@@ -1,6 +1,6 @@
 # Mind Meld — project guidance
 
-A public, replicable example of one repo running two live Cloudflare Workers: an always-current dev environment and a user-gated prod.
+One repo running two live Cloudflare Workers: an always-current dev environment and a user-gated prod.
 
 ## Layout
 
@@ -25,12 +25,12 @@ npm run dev            # the real Worker on :8787 via wrangler dev --env dev
 ## What agents get wrong here
 
 - **Every wrangler command names `--env`.** The config's top level is deliberately not deployable, so a forgotten flag lands on a visibly wrong Worker instead of silently on dev.
-- **Each `[env.<name>]` block repeats every binding.** A binding or variable is added to every block; CI dry-runs the deploy of each environment because one can break while another looks fine.
-- **README's "Deploy your own" is an executable recipe.** A stranger with a blank Cloudflare account follows it top to bottom without reading source. A change to configuration, environment variables, provisioning, secrets or the pipeline updates it in the same change. The Workers Builds settings exist only as dashboard state, and the README is their single written home.
+- **Each `[env.<name>]` block repeats every binding.** Both blocks live in the one `wrangler.toml` on every branch, and nothing is inherited between them, so a binding or variable is added to every block. CI dry-runs each block for that reason.
+- **The README documents how the environments are set up.** A change to configuration, environment variables, provisioning, secrets or the pipeline updates it in the same change. The Workers Builds settings and the `main` ruleset exist only as dashboard state, and the README is their single written home.
 - **An undocumented `Env` field fails the worker suite.** Document the field in `wrangler.toml` or `.env.example`; never relax the test.
 - **Order is a fractional key, never an array position.** Tasks, rows and sidebar items sort by their `order` string (`lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
 - **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
-- **Public repo, no personal data.** The membership allowlist rides in per-Worker secrets. Commits carry a GitHub noreply identity from global git config, and GitHub's email privacy setting keeps merge-button commits on it too.
+- **No personal values in committed files.** The repo is public and nothing checks this automatically; the membership allowlist is a per-Worker secret.
 - **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
 
 ## Clarify before building
@@ -49,4 +49,4 @@ A request that conflicts with a why-note or a test is flagged before either chan
 
 - **Why a change was made** goes in the pull request description, under the template's two headings, and in the commit message.
 - **Why the code looks the way it does** goes in a why-note, written only where the code would look wrong without it: a comment beside that code, or a few lines in `docs/DECISIONS.md` when no one place in the code owns it. A note states current reality only: no history, no plans, no placeholders, and nothing the code or a name already says. Delete the note when it stops being true.
-- The repo keeps no architecture or spec documents. Code, its comments and its tests describe the system. The README holds only what the code cannot say — the deploy recipe, dashboard settings, costs — and claims only what has been observed working.
+- The repo keeps no architecture or spec documents. Code, its comments and its tests describe the system. The README holds only what the code cannot say — environment setup, dashboard settings, costs — and claims only what has been observed working.

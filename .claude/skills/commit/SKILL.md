@@ -9,7 +9,7 @@ allowed-tools: Bash(git status *) Bash(git diff *) Bash(git log *) Bash(git add 
 2. Review the full diff (`git diff HEAD`) against CLAUDE.md. Look for:
    - a bug fix without a test that failed before it
    - a comment that restates code, tells history or holds a placeholder
-   - a configuration, secret or pipeline change without the matching README recipe change
+   - a configuration, secret or pipeline change without the matching README change
    - a wrangler command without `--env`
    - personal data in any file
    - changes unrelated to the task

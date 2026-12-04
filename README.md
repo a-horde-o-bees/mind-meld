@@ -14,7 +14,7 @@ One build serves three places:
 
 | Where | How |
 |---|---|
-| Browser | Served by the Worker at your domain |
+| Browser | Served by the Worker |
 | Installable app | A [PWA](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps), installed from the browser |
 | Google Play | A [Trusted Web Activity](https://developer.chrome.com/docs/android/trusted-web-activity) wrapping the same site — see [`packaging/android-twa`](packaging/android-twa/README.md) |
 
@@ -43,88 +43,87 @@ That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sig
 
 Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.toml`](packages/worker/wrangler.toml) for each deployed environment. Membership is an allowlist: with neither allowlist variable set, the Worker refuses every signup.
 
-## Deploy your own
+## Environments
 
-This repository is a recipe for running one Worker per environment from a single config file. The steps below take a blank Cloudflare account and an empty GitHub repo to one running environment, then to a promotion pipeline between as many environments as you run. This repo runs two, `dev` and `prod`, and ships both blocks.
+One `packages/worker/wrangler.toml` defines two Workers. Nothing is shared between them: each has its own Durable Objects, D1 database and secrets.
 
-An environment is four things: an `[env.<name>]` block in `packages/worker/wrangler.toml`, a D1 database, a Worker with its own secrets, and a git branch that deploys it. Every wrangler command names its environment with `--env <name>`. The config's top level is deliberately not deployable, so a forgotten flag produces a visibly wrong Worker rather than a silent deploy to the wrong one.
+| Environment | Worker | Deployed from | D1 database |
+|---|---|---|---|
+| `dev` | `mind-meld-dev` | `dev` branch | `mind-meld-dev` |
+| `prod` | `mind-meld-prod` | `main` branch | `mind-meld-prod` |
 
-Prerequisites: a Cloudflare account (the free plan suffices — SQLite-backed Durable Objects run on it), Node 20+, and a fork or clone of this repo pushed to your own GitHub.
+Every wrangler command names its environment with `--env <name>`. The config's top level is deliberately not deployable, so a forgotten flag produces a visibly wrong Worker rather than a silent deploy to the wrong one.
 
-### One environment
+An environment is four things: an `[env.<name>]` block in `wrangler.toml`, a D1 database, a Worker with its own secrets, and a git branch that deploys it.
 
-The walkthrough uses `dev`. Its `[env.dev]` block ships in `wrangler.toml` holding this deployment's values, marked `# yours` in the file; the steps below replace them with your own.
+### Setting up an environment
 
-**1. Authenticate wrangler** (opens a browser; no API token to store):
+The commands use `dev`; `prod` is the same with `prod` and `main` in place of `dev`. Requires a Cloudflare account (the free plan suffices, since SQLite-backed Durable Objects run on it) and Node 20+.
 
-```bash
-npx wrangler login
-```
+1. Authenticate wrangler. It opens a browser and stores no API token. An exported `CLOUDFLARE_API_TOKEN` silently overrides this login, so leave it unset.
 
-An exported `CLOUDFLARE_API_TOKEN` silently overrides this login, so leave it unset.
+   ```bash
+   npx wrangler login
+   ```
 
-**2. Provision the database**, from `packages/worker/`:
+2. Create the database from `packages/worker/`, and put the printed `database_id` in `[[env.dev.d1_databases]]`.
 
-```bash
-npx wrangler d1 create mind-meld-dev
-```
+   ```bash
+   npx wrangler d1 create mind-meld-dev
+   ```
 
-Paste the printed `database_id` into `[[env.dev.d1_databases]]`.
+3. In `[env.dev.vars]`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender. The membership allowlist is not in this file: it is a secret, set in the next step.
 
-**3. Make the config yours.** In `[env.dev.vars]`, set `APP_URL` to your Worker's origin (`https://mind-meld-dev.<your-subdomain>.workers.dev`) and `MAIL_FROM` to your sender. The membership allowlist is deliberately **not** in this file — it goes in as a secret in the next step, so personal addresses never sit in a public repo.
+4. Migrate, set secrets and deploy, from the repo root.
 
-**4. Migrate, set secrets, and deploy**, from the repo root:
+   ```bash
+   npm install
+   npm run db:migrate:dev
+   cd packages/worker
+   openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET --env dev
+   echo "ana@example.com" | npx wrangler secret put MIND_MELD_ALLOWED_EMAILS --env dev
+   cd ../..
+   npm run deploy:dev
+   ```
 
-```bash
-npm install
-npm run db:migrate:dev
-cd packages/worker
-openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET --env dev
-echo "you@example.com" | npx wrangler secret put MIND_MELD_ALLOWED_EMAILS --env dev
-cd ../..
-npm run deploy:dev
-```
+### Deployment
 
-The URL now serves the app, with signups limited to your allowlist.
+Each Worker is connected to its branch with Cloudflare Workers Builds (dashboard: Workers & Pages → the Worker → Settings → Build). These settings exist only in the dashboard:
 
-**5. Connect the pipeline.** In the Cloudflare dashboard: Workers & Pages → `mind-meld-dev` → Settings → Build → Connect. The first time, GitHub asks you to install the Cloudflare Workers and Pages app; grant it this repository only. If the app is already installed for other repositories, add this one under GitHub → Settings → Applications → the app → Configure → Repository access, and reopen the Connect dialog. Then set:
+| Setting | `mind-meld-dev` | `mind-meld-prod` |
+|---|---|---|
+| Git branch | `dev` | `main` |
+| Root directory | `/` | `/` |
+| Build command | `npm ci && npm run typecheck && npm test && npm run build` | same |
+| Deploy command | `cd packages/worker && npx wrangler d1 migrations apply mind-meld-dev --remote --env dev && npx wrangler deploy --env dev` | the same with `mind-meld-prod` and `--env prod` |
+| Preview builds | off | off |
+| API token, build variables | as offered | as offered |
 
-- Git branch: `dev`
-- Root directory: `/`
-- Build command: `npm ci && npm run typecheck && npm test && npm run build`
-- Deploy command: `cd packages/worker && npx wrangler d1 migrations apply mind-meld-dev --remote --env dev && npx wrangler deploy --env dev`
-- Enable Preview builds: off. Feature branches get CI on GitHub and deploy nowhere; the default preview command names no environment and would fail anyway.
-- API token and build variables: leave as offered. Cloudflare mints the token itself, and the Worker's runtime secrets are already set.
+A push to the branch builds and deploys. A red typecheck or test fails the build and nothing deploys, and migrations run before the code that expects them. Cloudflare mints its own token, so no API token is stored anywhere. Preview builds are off because the default preview command names no environment; feature branches get CI on GitHub and deploy nowhere.
 
-The first build runs on the next push to the branch; there is no button to start one.
+Connecting a Worker to the repository requires the Cloudflare Workers and Pages GitHub app to have access to it. The first build runs on the next push to the branch; there is no button to start one.
 
-From here every push to `dev` deploys. Cloudflare builds inside the platform, so no API token is ever copied anywhere; a red typecheck or test fails the build and never deploys; and migrations run before the code that expects them.
+### Releases
 
-### More environments, and promotion between them
+A release is a pull request from `dev` into `main`, merged with a merge commit so `dev` stays an ancestor of `main` and nothing is rebased. A hotfix merged straight to `main` is merged back into `dev` at once.
 
-Adding an environment is repeating the four things under another name: copy the `[env.dev]` block to `[env.<name>]` with its own Worker name and `APP_URL`, create its database, set its secrets with `--env <name>`, and connect its Worker to its own branch. Nothing is shared between environments — each has its own Durable Objects, database and secrets.
+`main` is protected by a GitHub ruleset that targets the branch by name rather than "default branch" (the default is `dev`): a pull request is required, the CI check must pass, only merge commits are allowed, and required approvals are zero.
 
-This repo promotes `dev` into `prod`: `[env.prod]` deploys `mind-meld-prod` from `main`, and the npm scripts exist for both (`deploy:prod`, `db:migrate:prod`, and their `dev` counterparts). To set it up, follow the steps above with `prod` in place of `dev` and `main` as the branch.
+### CI
 
-Promotion is a pull request from one environment's branch into the next, merged with a merge commit so the lower branch stays an ancestor of the higher one and nothing ever needs rebasing. Protect the branch that deploys production — in GitHub, Settings → Rules → Rulesets, targeting `main` by name rather than "default branch" (the default here is `dev`): require a pull request, require the CI check to pass, and allow only merge commits. Add a required review for any repo where more than one pair of hands merges; a solo or agent-operated repo can set required approvals to zero and still keep the protection that matters — nothing reaches `main`, and therefore production, by direct push or with failing checks.
+`.github/workflows/ci.yml` runs on every push and pull request: typecheck, tests, the client build, and a credential-free `wrangler deploy --dry-run` of each environment block. Both blocks are checked on every branch because they live in the same file and repeat every binding, so an edit can break one while the other still bundles.
 
-The working loop this produces: branch from `dev` and push freely (CI runs, nothing deploys) → merge into `dev` to see the feature live → pull-request `dev` into `main` to release. Feature branches deploy nowhere; they reach an environment only when you deliberately merge them.
+### Optional services
 
-### What CI does
+Each is set per environment.
 
-`.github/workflows/ci.yml` runs on every push and pull request: typecheck, tests, the client build, and a credential-free `wrangler deploy --dry-run` of every environment. The dry-run exists because each environment block repeats every binding and can break on its own while another environment looks fine — a broken declaration surfaces at commit time instead of at release. Workers Builds runs the same checks in its build command, so GitHub shows the verdict and Cloudflare acts on it: a red check is visible on the branch and never deploys.
-
-### Optional add-ons
-
-Each is independent and skippable, and each is set per environment:
-
-- **Google sign-in**: in Google Cloud Console create an OAuth 2.0 **Web application** client — your origin under "Authorised JavaScript origins", `https://YOUR-DOMAIN/api/auth/callback/google` under "Authorised redirect URIs" — then `wrangler secret put GOOGLE_CLIENT_ID --env <name>` and the same for `GOOGLE_CLIENT_SECRET`. The sign-in button appears on its own: the client asks `/api/config` what the server has configured.
-- **Real email** (verification and reset): a [Resend](https://resend.com) API key via `wrangler secret put RESEND_API_KEY --env <name>`; without it, emails are logged by the Worker instead of sent.
+- **Google sign-in**: a Google Cloud OAuth 2.0 **Web application** client with the Worker's origin under "Authorised JavaScript origins" and `<origin>/api/auth/callback/google` under "Authorised redirect URIs", then `wrangler secret put GOOGLE_CLIENT_ID --env <name>` and the same for `GOOGLE_CLIENT_SECRET`. The sign-in button appears once both are set.
+- **Email** (verification and reset): a [Resend](https://resend.com) API key via `wrangler secret put RESEND_API_KEY --env <name>`. Without it, emails are logged by the Worker instead of sent.
 - **Play Store app**: see [`packaging/android-twa`](packaging/android-twa/README.md).
 
-### Roughly what it costs
+### Cost
 
-For a team of about ten, this sits inside the free tier: SQLite-backed Durable Objects run on the Workers Free plan, websocket messages bill as requests, and hibernation means idle sockets cost nothing. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain ~$10/year. Check Cloudflare's current pricing before relying on these figures.
+For a team of about ten this fits the free tier: SQLite-backed Durable Objects run on the Workers Free plan, websocket messages bill as requests, and hibernation means idle sockets cost nothing. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
 
 ## Development
 

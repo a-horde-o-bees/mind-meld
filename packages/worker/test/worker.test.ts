@@ -61,9 +61,8 @@ describe('config parsing', () => {
 })
 
 describe('configuration contract', () => {
-  // Replicability guard: a variable the Worker reads but no template mentions
-  // is one a fresh clone can only discover by reading source. Every field of
-  // Env must be named in wrangler.toml or .env.example.
+  // Every field of Env must be named in wrangler.toml or .env.example, so no
+  // setting is discoverable only by reading source.
   it('documents every Env field in wrangler.toml or .env.example', () => {
     const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     const documented = read('wrangler.toml') + read('.env.example')

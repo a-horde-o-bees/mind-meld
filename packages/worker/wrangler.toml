@@ -13,8 +13,7 @@
 # Each has its own Durable Objects, D1 database and secrets — state never mixes.
 # Adding an environment is copying a block and giving it its own database.
 #
-# The values marked `# yours` are this deployment's; a clone replaces them and
-# keeps everything else. Secrets are never here (see below).
+# Secrets are never here (see below).
 
 # Deliberately not a real environment: a command that forgets `--env` targets
 # this name and gets a Worker with no bindings, so the mistake is visible
@@ -56,7 +55,7 @@ new_sqlite_classes = ["DocRoom"]
 [[env.dev.d1_databases]]
 binding = "DB"
 database_name = "mind-meld-dev"
-database_id = "f3b0ff64-c9d9-4744-80a5-415f3164994b" # yours
+database_id = "f3b0ff64-c9d9-4744-80a5-415f3164994b"
 migrations_dir = "migrations"
 
 # Built client. Files that exist are served directly; anything else falls
@@ -70,9 +69,9 @@ run_worker_first = ["/api/*", "/parties/*", "/.well-known/*"]
 
 [env.dev.vars]
 # Public origin of the deployment. Used for OAuth callbacks and email links.
-APP_URL = "https://mind-meld-dev.a-horde-o-bees.workers.dev" # yours
+APP_URL = "https://mind-meld-dev.a-horde-o-bees.workers.dev"
 MIND_MELD_ALLOW_ANY_SIGNUP = "0"
-MAIL_FROM = "Mind Meld <onboarding@resend.dev>" # yours
+MAIL_FROM = "Mind Meld <onboarding@resend.dev>"
 # Android TWA: package name and signing-key SHA-256 fingerprints (comma
 # separated) published at /.well-known/assetlinks.json. Empty disables the route.
 ANDROID_PACKAGE = ""
@@ -95,7 +94,7 @@ new_sqlite_classes = ["DocRoom"]
 [[env.prod.d1_databases]]
 binding = "DB"
 database_name = "mind-meld-prod"
-database_id = "31465ec0-7d0b-4fab-84ef-caefc55f1d5a" # yours
+database_id = "31465ec0-7d0b-4fab-84ef-caefc55f1d5a"
 migrations_dir = "migrations"
 
 [env.prod.assets]
@@ -105,8 +104,8 @@ not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/parties/*", "/.well-known/*"]
 
 [env.prod.vars]
-APP_URL = "https://mind-meld-prod.a-horde-o-bees.workers.dev" # yours
+APP_URL = "https://mind-meld-prod.a-horde-o-bees.workers.dev"
 MIND_MELD_ALLOW_ANY_SIGNUP = "0"
-MAIL_FROM = "Mind Meld <onboarding@resend.dev>" # yours
+MAIL_FROM = "Mind Meld <onboarding@resend.dev>"
 ANDROID_PACKAGE = ""
 ANDROID_FINGERPRINTS = ""
