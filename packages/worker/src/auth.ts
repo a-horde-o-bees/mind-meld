@@ -42,6 +42,8 @@ export function googleConfigured(env: Env): boolean {
  * Body of `GET /api/config`. `app` is a positive identity: a client served from
  * cache on an origin that no longer runs Mind Meld gets some other answer here
  * (Cloudflare's "worker not found" page, a stranger's Worker) and can tell.
+ * Never drop the field: a deploy without it shows every cached client the
+ * defunct-origin notice until it reloads against a build that has it again.
  */
 export function serverConfig(env: Env): {
   app: 'mind-meld'

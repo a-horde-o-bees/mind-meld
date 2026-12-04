@@ -12,17 +12,21 @@ README.md's "Deploy your own" section is the replication contract: a stranger �
 - CI dry-runs the deploy of every environment, because each `[env.<name>]` block repeats every binding and can break on its own while another environment looks fine — the dry-run surfaces a broken declaration at commit time instead of at release.
 - Every wrangler command names its environment with `--env`; the config's top level is deliberately not deployable, so a forgotten flag lands on a visibly wrong Worker instead of silently on dev.
 
-## Every change starts with a spec
+## Clarify before building
 
-Every change to this repo's contents, whatever its size, takes the brainstorming skill's architectural path before anything is implemented; a change that looks bounded is not exempt.
+Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this. Plan in plan mode; no plan or spec files are kept in the repo.
 
-## The architecture doc is the current state
+- Each settled answer that constrains behaviour becomes a test.
+- A why-note is written only where the code would look wrong without it: a comment beside that code, or a few lines in `docs/DECISIONS.md` when no one place in the code owns it. Delete the note when it stops being true.
+- A request that conflicts with a note or a test is flagged before either changes; a note is evidence to weigh, not an order.
 
-`docs/ARCHITECTURE.md` describes the system as built and changes with the code: a change that alters how the system works updates it in the same change. `docs/superpowers/specs/` holds dated decision records that are never edited to match later reality, so nothing points a reader there for current truth.
+## The code is the description
+
+The repo keeps no architecture or spec documents: code, its comments and its tests describe the system, and no document restates what they show. The README holds only what the code cannot say — the deploy recipe, dashboard settings, costs — and claims only what has been observed working.
 
 ## Public repo, no personal data
 
-Personal values stay out of every committed file: the membership allowlist rides in per-Worker secrets, and commits carry a GitHub noreply identity, which comes from global git config rather than anything in this repo.
+Personal values stay out of every committed file: the membership allowlist rides in per-Worker secrets, and commits carry a GitHub noreply identity, which comes from global git config rather than anything in this repo, and GitHub's email privacy setting keeps merge-button commits on it too.
 
 ## Environments
 

@@ -39,32 +39,9 @@ npm run dev:client     # terminal two: Vite on :5173, proxying /api and /parties
 
 That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sign-in request from the Vite origin is trusted.
 
-## Architecture
-
-How it works as built, including the package layout: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The decisions behind it, as dated records: [`docs/superpowers/specs/`](docs/superpowers/specs/).
-
-## Accounts
-
-Sign-in is [Better Auth](https://better-auth.com) on D1: email + password always, and Google once its two secrets are set. **Membership is an allowlist.** Set `MIND_MELD_ALLOWED_DOMAINS` or `MIND_MELD_ALLOWED_EMAILS`; with neither set the Worker refuses every signup unless you explicitly set `MIND_MELD_ALLOW_ANY_SIGNUP=1`, which lets anyone on the internet in. Verification and password-reset mail go through Resend, and without `RESEND_API_KEY` they are logged instead of sent.
-
 ## Configuration
 
-Set per environment in `packages/worker/wrangler.toml` under `[env.<name>.vars]`, or in `.env` locally. The two allowlist variables are set as per-environment secrets instead (`wrangler secret put NAME --env <name>`), keeping personal addresses out of the committed config:
-
-| Variable | Purpose |
-|---|---|
-| `APP_URL` | Public origin. Must match the Google OAuth client's authorised origin. |
-| `MIND_MELD_ALLOWED_DOMAINS` | Comma-separated domains that may hold an account (secret) |
-| `MIND_MELD_ALLOWED_EMAILS` | Comma-separated individual addresses (secret) |
-| `MIND_MELD_ALLOW_ANY_SIGNUP` | `1` to accept any address — read the warning above |
-| `MAIL_FROM` | Sender for verification and reset mail |
-| `ANDROID_PACKAGE`, `ANDROID_FINGERPRINTS` | Populate `/.well-known/assetlinks.json` for the Play app |
-| `MIND_MELD_EXTRA_ORIGINS` | Extra trusted origins, for the Vite dev server |
-| `MIND_MELD_SESSION_RECHECK_MS` | How often live sockets re-check their session (default 5 min) |
-
-Secrets, via `wrangler secret put NAME --env <name>` — never in the repo:
-
-`BETTER_AUTH_SECRET` (random 32+ bytes), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`.
+Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.toml`](packages/worker/wrangler.toml) for each deployed environment. Membership is an allowlist: with neither allowlist variable set, the Worker refuses every signup.
 
 ## Deploy your own
 
@@ -83,6 +60,8 @@ The walkthrough uses `dev`. Its `[env.dev]` block ships in `wrangler.toml` holdi
 ```bash
 npx wrangler login
 ```
+
+An exported `CLOUDFLARE_API_TOKEN` silently overrides this login, so leave it unset.
 
 **2. Provision the database**, from `packages/worker/`:
 
@@ -127,7 +106,7 @@ Adding an environment is repeating the four things under another name: copy the 
 
 This repo promotes `dev` into `prod`: `[env.prod]` deploys `mind-meld-prod` from `main`, and the npm scripts exist for both (`deploy:prod`, `db:migrate:prod`, and their `dev` counterparts). To set it up, follow the steps above with `prod` in place of `dev` and `main` as the branch.
 
-Promotion is a pull request from one environment's branch into the next, merged with a merge commit so the lower branch stays an ancestor of the higher one and nothing ever needs rebasing. Protect the branch that deploys production — in GitHub, Settings → Rules → Rulesets on `main`: require a pull request, require the CI check to pass, and allow only merge commits. Add a required review for any repo where more than one pair of hands merges; a solo or agent-operated repo can set required approvals to zero and still keep the protection that matters — nothing reaches `main`, and therefore production, by direct push or with failing checks.
+Promotion is a pull request from one environment's branch into the next, merged with a merge commit so the lower branch stays an ancestor of the higher one and nothing ever needs rebasing. Protect the branch that deploys production — in GitHub, Settings → Rules → Rulesets, targeting `main` by name rather than "default branch" (the default here is `dev`): require a pull request, require the CI check to pass, and allow only merge commits. Add a required review for any repo where more than one pair of hands merges; a solo or agent-operated repo can set required approvals to zero and still keep the protection that matters — nothing reaches `main`, and therefore production, by direct push or with failing checks.
 
 The working loop this produces: branch from `dev` and push freely (CI runs, nothing deploys) → merge into `dev` to see the feature live → pull-request `dev` into `main` to release. Feature branches deploy nowhere; they reach an environment only when you deliberately merge them.
 
