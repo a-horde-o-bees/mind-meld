@@ -52,7 +52,7 @@ One `packages/worker/wrangler.toml` defines two Workers. Nothing is shared betwe
 | `dev` | `mind-meld-dev` | `dev` branch | `mind-meld-dev` |
 | `prod` | `mind-meld-prod` | `main` branch | `mind-meld-prod` |
 
-Every wrangler command names its environment with `--env <name>`. The config's top level is deliberately not deployable, so a forgotten flag produces a visibly wrong Worker rather than a silent deploy to the wrong one.
+Every wrangler command names its environment with `--env <name>`, and Wrangler names each Worker `mind-meld-<name>`. The config's top level has no entry point, so a deploy without the flag fails.
 
 An environment is four things: an `[env.<name>]` block in `wrangler.toml`, a D1 database, a Worker with its own secrets, and a git branch that deploys it.
 
