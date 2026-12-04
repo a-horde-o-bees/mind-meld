@@ -53,6 +53,8 @@ export function serverConfig(env: Env): {
 }
 
 function build(env: Env) {
+  if (!env.BETTER_AUTH_SECRET) throw new Error('BETTER_AUTH_SECRET is not set')
+
   const google = googleConfigured(env)
     ? {
         google: {
@@ -66,7 +68,7 @@ function build(env: Env) {
     appName: 'Mind Meld',
     baseURL: env.APP_URL,
     basePath: '/api/auth',
-    secret: env.BETTER_AUTH_SECRET ?? 'dev-only-insecure-secret-change-me',
+    secret: env.BETTER_AUTH_SECRET,
     database: env.DB,
     // The deployed origin, plus any extra dev origins (the Vite server runs on
     // its own port and proxies here, so its origin arrives on every request).

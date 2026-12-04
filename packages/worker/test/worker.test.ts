@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { googleConfigured, serverConfig } from '../src/auth'
+import { getAuth, googleConfigured, serverConfig } from '../src/auth'
 import { assertAllowed } from '../src/membership'
 import { isTruthy, listVar, type Env } from '../src/env'
 import { isValidRoom } from '../src/routing'
@@ -190,5 +190,11 @@ describe('snapshot chunking', () => {
 
   it('rejects a nonsensical chunk size', () => {
     expect(() => splitSnapshot(bytes(10), 0)).toThrow()
+  })
+})
+
+describe('session signing secret', () => {
+  it('refuses to build auth without BETTER_AUTH_SECRET', () => {
+    expect(() => getAuth(env())).toThrow('BETTER_AUTH_SECRET')
   })
 })
