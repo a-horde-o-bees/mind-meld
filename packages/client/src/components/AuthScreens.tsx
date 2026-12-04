@@ -4,12 +4,6 @@ import { probeServer } from '../lib/server-config'
 
 type Mode = 'sign-in' | 'sign-up' | 'forgot'
 
-/**
- * Sign in, sign up, and password reset.
- *
- * Google and email/password sit side by side; both end in the same session
- * cookie, which is also what authorises the document sockets.
- */
 export function AuthScreens() {
   const [mode, setMode] = useState<Mode>('sign-in')
   const [name, setName] = useState('')

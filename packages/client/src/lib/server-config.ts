@@ -12,6 +12,8 @@
  *   redirected or came from another origin — something between the device and
  *   the origin intercepted the request, so it says nothing about the origin.
  *   All keep the app working from local data; a sick origin is not a dead one.
+ *   Signing into a captive portal fires no `online` event, so nothing
+ *   re-probes afterwards; the next reload does.
  * - `defunct`: some server answered, and it is not Mind Meld — Cloudflare's
  *   "worker not found" page, or whatever now lives at this name.
  */

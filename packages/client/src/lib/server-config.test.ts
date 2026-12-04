@@ -59,7 +59,6 @@ describe('probeServer', () => {
   })
 
   it('is offline, not defunct, when our origin answers 5xx', async () => {
-    // The origin exists and is unwell; a cached copy must not declare it dead.
     expect(await probeServer(text('error code: 1101', 500))).toEqual({ status: 'offline' })
     expect(await probeServer(json({ error: 'boom' }, 503))).toEqual({ status: 'offline' })
   })

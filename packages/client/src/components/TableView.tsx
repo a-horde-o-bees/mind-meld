@@ -230,8 +230,6 @@ export function TableView({ item, handle, workspaceDoc, self }: Props) {
   )
 }
 
-/* -------------------------------------------------------------- header --- */
-
 function ColumnHeader({
   column,
   index,
@@ -402,8 +400,6 @@ function swap(list: string[], a: number, b: number): string[] {
   return copy
 }
 
-/* ---------------------------------------------------------------- rows --- */
-
 function GroupRow({
   node,
   columns,
@@ -566,8 +562,6 @@ function parseInput(raw: string, type: ColumnType): CellValue {
 function formatNumber(value: number): string {
   return new Intl.NumberFormat().format(value)
 }
-
-/* -------------------------------------------------------------- import --- */
 
 function ImportDialog({
   onCancel,

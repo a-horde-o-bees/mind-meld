@@ -40,7 +40,6 @@ export default {
       return handleRoomRequest(request, env, url)
     }
 
-    // Yjs sync sockets: /parties/doc-room/<room>
     const synced = await routePartykitRequest(request, env, {
       onBeforeConnect: async (req, lobby) => {
         if (!isValidRoom(lobby.name)) {
@@ -70,7 +69,6 @@ export default {
   },
 } satisfies ExportedHandler<Env>
 
-/** `DELETE /api/rooms/<room>` discards a document's stored state. */
 async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const name = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
   if (!isValidRoom(name) || name === 'workspace') {

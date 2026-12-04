@@ -81,7 +81,6 @@ function escapeField(value: string): string {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/
 
-/** Guess a column type from its values, defaulting to text. */
 export function inferColumnType(values: readonly string[]): ColumnType {
   const filled = values.map((value) => value.trim()).filter((value) => value !== '')
   if (filled.length === 0) return 'text'

@@ -1,29 +1,52 @@
 # Mind Meld — project guidance
 
-What must stay true of this repo while the app grows: it is a public, replicable example of one repo running two live Workers — an always-current dev environment and a user-gated prod.
+One repo running two live Cloudflare Workers: an always-current dev environment and a user-gated prod.
 
-## The README is an executable recipe
+## Layout
 
-README.md's "Deploy your own" section is the replication contract: a stranger — human or agent — with a blank Cloudflare account and an empty GitHub repo follows it top to bottom and ends with the working two-environment pipeline, never reading source or guessing.
+- `packages/client` — Vite + React PWA. `src/collab/` holds the Yjs documents, `src/lib/` the pure helpers with their tests beside them, `src/components/` the views.
+- `packages/worker` — the Worker: router (`index.ts`), auth, and one Durable Object per document (`room.ts`). Tests live in `test/`.
+- `packaging/android-twa` — Play Store wrapper, no app code.
 
-- A change touching configuration, environment variables, provisioning, secrets, or the pipeline updates the recipe in the same change.
-- The Workers Builds settings exist only as dashboard state; the README's settings table is their single written home.
-- The worker suite fails on an `Env` field documented in neither `wrangler.toml` nor `.env.example`; that failure means document the field, never relax the test.
-- CI dry-runs the deploy of every environment, because each `[env.<name>]` block repeats every binding and can break on its own while another environment looks fine — the dry-run surfaces a broken declaration at commit time instead of at release.
-- Every wrangler command names its environment with `--env`; the config's top level is deliberately not deployable, so a forgotten flag lands on a visibly wrong Worker instead of silently on dev.
+## Commands
 
-## Every change starts with a spec
+Run from the repo root. There is no linter.
 
-Every change to this repo's contents, whatever its size, takes the brainstorming skill's architectural path before anything is implemented; a change that looks bounded is not exempt.
+```bash
+npm ci
+npm run typecheck      # both sides; add -w @mind-meld/worker or -w @mind-meld/client for one
+npm test
+npm run build          # client
+npm run dev            # the real Worker on :8787 via wrangler dev --env dev
+```
 
-## The architecture doc is the current state
+`/verify` runs the checks for whichever side changed. `/commit` runs verify, reviews the diff and commits without pushing.
 
-`docs/ARCHITECTURE.md` describes the system as built and changes with the code: a change that alters how the system works updates it in the same change. `docs/superpowers/specs/` holds dated decision records that are never edited to match later reality, so nothing points a reader there for current truth.
+## What agents get wrong here
 
-## Public repo, no personal data
+- **Every wrangler command names `--env`.** Wrangler names each Worker `mind-meld-<env>`. The config's top level has no entry point, so a deploy without the flag fails.
+- **Each `env.<name>` block repeats every binding.** Both blocks live in the one `wrangler.jsonc` on every branch, and Wrangler does not inherit bindings, vars or secrets, so one is added to every block. CI dry-runs each block for that reason.
+- **The README documents how the environments are set up.** A change to configuration, environment variables, provisioning, secrets or the pipeline updates it in the same change. The Workers Builds settings and the `main` ruleset exist only as dashboard state, and the README is their single written home.
+- **An undocumented `Env` field fails the worker suite.** Document the field in `wrangler.jsonc` or `.env.example`; never relax the test.
+- **Order is a fractional key, never an array position.** Tasks, rows and sidebar items sort by their `order` string (`lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
+- **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
+- **No personal values in committed files.** The repo is public and nothing checks this automatically; the membership allowlist is a per-Worker secret.
+- **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
 
-Personal values stay out of every committed file: the membership allowlist rides in per-Worker secrets, and commits carry a GitHub noreply identity, which comes from global git config rather than anything in this repo.
+## Clarify before building
 
-## Environments
+Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this. Plan in plan mode; no plan or spec files are kept in the repo.
 
-`dev` is the default branch: pull requests land there, and it deploys `mind-meld-dev` on push. Protected `main` deploys `mind-meld-prod` and receives only releases — `dev` merged in with a merge commit, only at the user's directive — so `dev` stays an ancestor of `main` and nothing is ever rebased. A hotfix merged straight to `main` is merged back into `dev` at once. Each Worker has its own Durable Objects, D1 database and secrets — nothing is shared between environments.
+A request that conflicts with a why-note or a test is flagged before either changes; a note is evidence to weigh, not an order.
+
+## Testing
+
+- Each settled answer that constrains behaviour becomes a test.
+- Every bug fix lands with a test that failed before the fix.
+- A known gap is recorded as an `it.todo` or `it.fails` test, not as a comment.
+
+## Where the why goes
+
+- **Why a change was made** goes in the pull request description, under the template's two headings, and in the commit message.
+- **Why the code looks the way it does** goes in a why-note, written only where the code would look wrong without it: a comment beside that code, or a few lines in `docs/DECISIONS.md` when no one place in the code owns it. A note states current reality only: no history, no plans, no placeholders, and nothing the code or a name already says. Delete the note when it stops being true.
+- The repo keeps no architecture or spec documents. Code, its comments and its tests describe the system. The README holds only what the code cannot say — environment setup, dashboard settings, costs — and claims only what has been observed working.

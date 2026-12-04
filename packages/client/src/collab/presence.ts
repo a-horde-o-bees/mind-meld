@@ -3,9 +3,6 @@ import type { Person } from '../lib/types'
 import type { DocHandle } from './docs'
 
 /**
- * Presence, driven by Yjs awareness: who else has this document open, and where
- * their cursor is inside the rich-text editors.
- *
  * Identity comes from the signed-in account rather than a self-declared name,
  * so the avatars on a document match the people who can actually open it.
  */
@@ -14,7 +11,6 @@ export interface PresenceState {
   user: Person & { color: string }
 }
 
-/** Stable, readable colour per user id — same person, same colour everywhere. */
 export function colorFor(id: string): string {
   let hash = 0
   for (let index = 0; index < id.length; index += 1) {
@@ -30,7 +26,6 @@ export function setLocalPresence(handle: DocHandle, person: Person): void {
   })
 }
 
-/** Everyone else currently in this document, one entry per person. */
 export function usePresence(handle: DocHandle | null, self: Person | null): (Person & { color: string })[] {
   const [people, setPeople] = useState<(Person & { color: string })[]>([])
 

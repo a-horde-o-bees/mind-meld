@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { googleConfigured, serverConfig } from '../src/auth'
+import { getAuth, googleConfigured, serverConfig } from '../src/auth'
 import { assertAllowed } from '../src/membership'
 import { isTruthy, listVar, type Env } from '../src/env'
 import { isValidRoom } from '../src/routing'
@@ -61,12 +61,11 @@ describe('config parsing', () => {
 })
 
 describe('configuration contract', () => {
-  // Replicability guard: a variable the Worker reads but no template mentions
-  // is one a fresh clone can only discover by reading source. Every field of
-  // Env must be named in wrangler.toml or .env.example.
-  it('documents every Env field in wrangler.toml or .env.example', () => {
+  // Every field of Env must be named in wrangler.jsonc or .env.example, so no
+  // setting is discoverable only by reading source.
+  it('documents every Env field in wrangler.jsonc or .env.example', () => {
     const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-    const documented = read('wrangler.toml') + read('.env.example')
+    const documented = read('wrangler.jsonc') + read('.env.example')
     const fields = [...read('src/env.ts').matchAll(/^ {2}(\w+)\??:/gm)].map((match) => match[1]!)
     expect(fields.length).toBeGreaterThan(0)
     const undocumented = fields.filter((field) => !documented.includes(field))
@@ -124,7 +123,6 @@ describe('membership allowlist', () => {
   })
 
   it('refuses everyone when no allowlist is configured', () => {
-    // An internet-reachable space that accepts any signup must be deliberate.
     expect(() => assertAllowed(env(), 'anyone@anywhere.net')).toThrow()
   })
 
@@ -192,5 +190,11 @@ describe('snapshot chunking', () => {
 
   it('rejects a nonsensical chunk size', () => {
     expect(() => splitSnapshot(bytes(10), 0)).toThrow()
+  })
+})
+
+describe('session signing secret', () => {
+  it('refuses to build auth without BETTER_AUTH_SECRET', () => {
+    expect(() => getAuth(env())).toThrow('BETTER_AUTH_SECRET')
   })
 })

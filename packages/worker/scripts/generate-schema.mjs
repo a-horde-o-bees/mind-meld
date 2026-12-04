@@ -3,8 +3,7 @@
  *
  * This asks the *installed* better-auth for its migration plan rather than
  * going through a separately versioned CLI: a schema that lags the library by
- * even one column fails at runtime (a missing `account.issuer` is exactly how
- * this bill came due once already).
+ * even one column fails at runtime, not at build.
  *
  * Run with: npm run db:generate -w @mind-meld/worker
  */

@@ -5,7 +5,6 @@ import { getAuth, type SessionUser } from './auth'
 import type { Env } from './env'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
 
-/** Headers the Worker attaches to an upgrade once it has resolved the session. */
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
   name: 'x-tp-user-name',
@@ -13,7 +12,6 @@ export const USER_HEADERS = {
   image: 'x-tp-user-image',
 } as const
 
-/** How often a live socket's session is re-checked against the database. */
 const DEFAULT_REVOCATION_INTERVAL_MS = 5 * 60 * 1000
 
 function revocationIntervalMs(env: Env): number {
@@ -30,7 +28,7 @@ interface ConnState {
 /**
  * One Durable Object per document.
  *
- * `YServer` owns the Yjs sync and awareness protocol, websocket hibernation and
+ * `YServer` owns the Yjs sync and awareness protocol and
  * the debounced save trigger; this subclass supplies storage, the authorisation
  * gate, and session revocation for sockets that are already open.
  */
@@ -40,7 +38,7 @@ export class DocRoom extends YServer<Env> {
     debounceMaxWait: 15000,
   }
 
-  /** Rebuild the document after a cold start or after hibernation evicted it. */
+  /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<Y.Doc | void> {
     const stored = await this.readSnapshot()
     if (!stored) return
@@ -49,12 +47,10 @@ export class DocRoom extends YServer<Env> {
     return doc
   }
 
-  /** Called debounced by YServer whenever the document changes. */
   override async onSave(): Promise<void> {
     await this.writeSnapshot(Y.encodeStateAsUpdate(this.document))
   }
 
-  /** `DELETE` from the Worker discards this document and disconnects everyone. */
   override async onRequest(request: Request): Promise<Response> {
     if (request.method !== 'DELETE') {
       return new Response('method not allowed', { status: 405 })
