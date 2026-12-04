@@ -1,5 +1,3 @@
-/** Plain data shapes shared by the pure helpers and the Yjs accessors. */
-
 export type ItemType = 'note' | 'tasks' | 'table'
 
 export interface WorkspaceItem {
@@ -19,7 +17,6 @@ export interface Column {
   id: string
   name: string
   type: ColumnType
-  /** Choices for `select` columns. */
   options?: string[]
   width?: number
 }

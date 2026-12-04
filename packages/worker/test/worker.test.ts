@@ -124,7 +124,6 @@ describe('membership allowlist', () => {
   })
 
   it('refuses everyone when no allowlist is configured', () => {
-    // An internet-reachable space that accepts any signup must be deliberate.
     expect(() => assertAllowed(env(), 'anyone@anywhere.net')).toThrow()
   })
 

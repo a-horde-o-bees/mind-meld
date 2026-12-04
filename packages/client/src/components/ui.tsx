@@ -3,8 +3,6 @@ import { colorFor } from '../collab/presence'
 import { initials } from '../lib/format'
 import type { Person } from '../lib/types'
 
-/** Shared presentational pieces, kept small and unopinionated. */
-
 export function Avatar({ person, size = 26, title }: { person: Person; size?: number; title?: string }) {
   const [failed, setFailed] = useState(false)
   const label = title ?? `${person.name} (${person.email})`
@@ -79,7 +77,6 @@ export function Chip({
   )
 }
 
-/** A button that opens a small popover, closing on outside click or Escape. */
 export function Menu({
   label,
   children,
@@ -133,7 +130,6 @@ export function Menu({
   )
 }
 
-/** Text that becomes an input when clicked. Used for titles and cells. */
 export function InlineText({
   value,
   onChange,

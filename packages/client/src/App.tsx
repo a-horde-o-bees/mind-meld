@@ -58,7 +58,6 @@ function Workspace({ self }: { self: Person }) {
 
   const presence = usePresence(workspace, self)
 
-  // The item's own document, opened only while it is on screen.
   const room = item ? roomFor(item.type, item.id) : null
   const handle = useDoc(room)
 

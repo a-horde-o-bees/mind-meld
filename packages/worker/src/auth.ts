@@ -167,7 +167,6 @@ function enforceMembership(env: Env, email: string): void {
   }
 }
 
-/** Resolve the signed-in user for a request, or null when there is no valid session. */
 export async function getSessionUser(env: Env, request: Request): Promise<SessionUser | null> {
   const session = await getAuth(env).api.getSession({ headers: request.headers })
   if (!session?.user) return null

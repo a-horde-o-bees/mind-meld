@@ -73,7 +73,6 @@ describe('keyBetween', () => {
 
 describe('concurrent moves', () => {
   it('keeps both items when two people move different items at once', () => {
-    // Starting list: a b c d, as three peers would see it.
     const a = keyBetween(null, null)
     const b = keyBetween(a, null)
     const c = keyBetween(b, null)
@@ -91,7 +90,6 @@ describe('concurrent moves', () => {
       { id: 'd', order: movedD },
     ].sort(byOrder)
 
-    // Nothing is lost or duplicated, and both intents survive.
     expect(merged.map((item) => item.id)).toEqual(['d', 'b', 'c', 'a'])
   })
 

@@ -1,5 +1,3 @@
-/** Small presentation helpers shared across views. */
-
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return '?'
@@ -35,7 +33,6 @@ const DATE_FORMAT_WITH_YEAR = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
 })
 
-/** Format a yyyy-mm-dd date, dropping the year when it is the current one. */
 export function formatDate(value: string | null, now = new Date()): string {
   if (!value) return ''
   const parsed = new Date(`${value}T00:00:00`)

@@ -102,7 +102,6 @@ export function deleteItem(doc: Y.Doc, id: string): void {
   itemsMap(doc).delete(id)
 }
 
-/** Move an item to a position in the sidebar list. */
 export function moveItem(doc: Y.Doc, id: string, targetIndex: number): void {
   const others = listItems(doc).filter((item) => item.id !== id)
   const index = Math.max(0, Math.min(targetIndex, others.length))

@@ -17,7 +17,6 @@ const BASE = DIGITS.length
 
 export class OrderKeyError extends Error {}
 
-/** The key used for the first item in an empty list. */
 export const FIRST_KEY = midpoint('', null)
 
 function digitAt(key: string, index: number): number {
@@ -84,7 +83,6 @@ export function keyBetween(before: string | null, after: string | null): string 
   return midpoint(before ?? '', after)
 }
 
-/** `n` keys in order, all strictly between `before` and `after`. */
 export function keysBetween(before: string | null, after: string | null, n: number): string[] {
   if (n <= 0) return []
   if (n === 1) return [keyBetween(before, after)]

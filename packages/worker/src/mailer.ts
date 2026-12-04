@@ -45,7 +45,6 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
   }
 }
 
-/** Minimal, legible HTML for the two mails this app sends. */
 export function actionEmail(heading: string, body: string, url: string, cta: string): Pick<Mail, 'html' | 'text'> {
   return {
     html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5;color:#111">

@@ -15,7 +15,6 @@ export function snapshotKey(index: number): string {
   return `snapshot:${index}`
 }
 
-/** Split an update into storage-sized pieces. An empty update yields no chunks. */
 export function splitSnapshot(update: Uint8Array, chunkBytes = CHUNK_BYTES): Uint8Array[] {
   if (chunkBytes <= 0) throw new Error('chunk size must be positive')
   const chunks: Uint8Array[] = []
@@ -25,7 +24,6 @@ export function splitSnapshot(update: Uint8Array, chunkBytes = CHUNK_BYTES): Uin
   return chunks
 }
 
-/** Reassemble chunks in order. */
 export function joinSnapshot(chunks: readonly Uint8Array[]): Uint8Array {
   const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
   const merged = new Uint8Array(total)
@@ -37,7 +35,6 @@ export function joinSnapshot(chunks: readonly Uint8Array[]): Uint8Array {
   return merged
 }
 
-/** Keys holding chunks left behind by a previous, longer snapshot. */
 export function staleKeys(previousCount: number, currentCount: number): string[] {
   if (previousCount <= currentCount) return []
   return Array.from({ length: previousCount - currentCount }, (_, index) =>

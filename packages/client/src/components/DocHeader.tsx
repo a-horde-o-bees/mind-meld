@@ -6,7 +6,6 @@ import { relativeTime } from '../lib/format'
 import type { Person, WorkspaceItem } from '../lib/types'
 import { Avatar, InlineText } from './ui'
 
-/** Title, live connection state, who else is here, and per-view actions. */
 export function DocHeader({
   item,
   handle,

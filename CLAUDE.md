@@ -17,7 +17,7 @@ README.md's "Deploy your own" section is the replication contract: a stranger â€
 Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this. Plan in plan mode; no plan or spec files are kept in the repo.
 
 - Each settled answer that constrains behaviour becomes a test.
-- A why-note is written only where the code would look wrong without it: a comment beside that code, or a few lines in `docs/DECISIONS.md` when no one place in the code owns it. Delete the note when it stops being true.
+- A why-note is written only where the code would look wrong without it: a comment beside that code, or a few lines in `docs/DECISIONS.md` when no one place in the code owns it. A note states current reality only: no history, no plans, no placeholders, and nothing the code or a name already says. Delete the note when it stops being true.
 - A request that conflicts with a note or a test is flagged before either changes; a note is evidence to weigh, not an order.
 
 ## The code is the description

@@ -3,14 +3,7 @@ import { byOrder, keyBetween } from '../lib/fractional'
 import type { Comment, Person, Subtask, Task, TaskPriority, TaskStatus } from '../lib/types'
 import { makeId } from './docs'
 
-/**
- * Task list document.
- *
- * Tasks live in a Y.Map keyed by id and are ordered by a fractional index
- * string, never by array position. That is what keeps manual reordering safe
- * when two people drag at the same time: each move rewrites one field on one
- * task instead of splicing a shared array.
- */
+/** Tasks are ordered by a fractional index string, never by array position: see `lib/fractional.ts`. */
 
 export function tasksMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>('tasks')
@@ -101,7 +94,6 @@ export function deleteTask(doc: Y.Doc, id: string): void {
   tasksMap(doc).delete(id)
 }
 
-/** Move a task to a position within the list as currently displayed. */
 export function moveTask(doc: Y.Doc, id: string, targetIndex: number): void {
   const others = listTasks(doc).filter((task) => task.id !== id)
   const index = Math.max(0, Math.min(targetIndex, others.length))
@@ -110,7 +102,6 @@ export function moveTask(doc: Y.Doc, id: string, targetIndex: number): void {
   updateTask(doc, id, { order: keyBetween(before, after) })
 }
 
-/** Move a task one place up or down among the tasks it is displayed with. */
 export function nudgeTask(doc: Y.Doc, visible: readonly Task[], id: string, delta: number): void {
   const from = visible.findIndex((task) => task.id === id)
   if (from === -1) return
@@ -129,8 +120,6 @@ export function description(doc: Y.Doc, taskId: string): Y.XmlFragment | null {
   const fragment = entry?.get('description')
   return fragment instanceof Y.XmlFragment ? fragment : null
 }
-
-/* ---------------------------------------------------------------- tags --- */
 
 export function tagsOf(doc: Y.Doc, taskId: string): Y.Array<string> | null {
   const value = entryFor(doc, taskId)?.get('tags')
@@ -152,8 +141,6 @@ export function removeTag(doc: Y.Doc, taskId: string, tag: string): void {
   if (index >= 0) tags.delete(index, 1)
   updateTask(doc, taskId, {})
 }
-
-/* ------------------------------------------------------------ subtasks --- */
 
 function subtasksMap(doc: Y.Doc, taskId: string): Y.Map<Y.Map<unknown>> | null {
   const value = entryFor(doc, taskId)?.get('subtasks')
@@ -222,8 +209,6 @@ export function moveSubtask(doc: Y.Doc, taskId: string, subtaskId: string, targe
   const after = index < others.length ? others[index]!.order : null
   updateSubtask(doc, taskId, subtaskId, { order: keyBetween(before, after) })
 }
-
-/* ------------------------------------------------------------ comments --- */
 
 function commentsArray(doc: Y.Doc, taskId: string): Y.Array<Y.Map<unknown>> | null {
   const value = entryFor(doc, taskId)?.get('comments')

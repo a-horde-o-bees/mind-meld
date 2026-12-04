@@ -1,5 +1,3 @@
-/* Mind Meld — hand-written CSS, light and dark, no framework. */
-
 :root {
   --bg: #ffffff;
   --bg-raised: #f6f7f9;
@@ -72,8 +70,6 @@ textarea {
   color: inherit;
 }
 
-/* ------------------------------------------------------------- controls -- */
-
 .button {
   display: inline-flex;
   gap: 6px;
@@ -144,8 +140,6 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-/* ---------------------------------------------------------------- shell -- */
-
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -204,8 +198,6 @@ button:focus-visible {
     transform: rotate(1turn);
   }
 }
-
-/* -------------------------------------------------------------- sidebar -- */
 
 .sidebar {
   display: flex;
@@ -347,8 +339,6 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-/* ----------------------------------------------------------- doc chrome -- */
-
 .doc {
   display: flex;
   flex-direction: column;
@@ -447,8 +437,6 @@ button:focus-visible {
   background: var(--danger);
 }
 
-/* -------------------------------------------------------------- avatars -- */
-
 .avatar {
   display: inline-grid;
   place-items: center;
@@ -507,8 +495,6 @@ button:focus-visible {
   cursor: pointer;
   padding: 0 0 0 2px;
 }
-
-/* ----------------------------------------------------------------- menu -- */
 
 .menu {
   position: relative;
@@ -617,8 +603,6 @@ button:focus-visible {
   cursor: not-allowed;
 }
 
-/* --------------------------------------------------------- inline edits -- */
-
 .inline-text {
   padding: 3px 4px;
   border: 1px solid transparent;
@@ -646,8 +630,6 @@ button:focus-visible {
   border-radius: 6px;
   background: var(--bg);
 }
-
-/* --------------------------------------------------------------- editor -- */
 
 .editor {
   max-width: 760px;
@@ -783,7 +765,6 @@ button:focus-visible {
   padding-left: 22px;
 }
 
-/* Remote carets from y-prosemirror. */
 .ProseMirror-yjs-cursor {
   position: relative;
   margin: 0 -1px;
@@ -803,8 +784,6 @@ button:focus-visible {
   white-space: nowrap;
   user-select: none;
 }
-
-/* ---------------------------------------------------------------- tasks -- */
 
 .tasks__controls,
 .table__controls {
@@ -899,8 +878,6 @@ button:focus-visible {
 .task__unassigned {
   color: var(--text-faint);
 }
-
-/* --------------------------------------------------------------- detail -- */
 
 /* On a wide screen the panel takes its own space, so a task's chips and
    avatar stay visible while it is open. Narrow screens keep it as an overlay,
@@ -1078,8 +1055,6 @@ button:focus-visible {
   font-size: 12px;
 }
 
-/* ---------------------------------------------------------------- table -- */
-
 .table__scroll {
   height: 100%;
   overflow: auto;
@@ -1243,8 +1218,6 @@ button:focus-visible {
   text-align: center;
 }
 
-/* ---------------------------------------------------------------- modal -- */
-
 .modal {
   position: fixed;
   inset: 0;
@@ -1287,8 +1260,6 @@ button:focus-visible {
   gap: 8px;
   justify-content: flex-end;
 }
-
-/* ----------------------------------------------------------------- auth -- */
 
 .auth {
   display: grid;
@@ -1401,8 +1372,6 @@ button:focus-visible {
   text-align: center;
 }
 
-/* ------------------------------------------------------------- overview -- */
-
 .overview {
   display: grid;
   place-content: center;
@@ -1451,8 +1420,6 @@ button:focus-visible {
   margin: 0;
   color: var(--text-dim);
 }
-
-/* ---------------------------------------------------------- responsive -- */
 
 @media (width <= 860px) {
   .shell {

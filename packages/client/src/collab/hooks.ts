@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type * as Y from 'yjs'
 import { acquireDoc, releaseDoc, statusOf, type ConnectionStatus, type DocHandle } from './docs'
 
-/** Open a document for as long as the component is mounted. */
 export function useDoc(room: string | null): DocHandle | null {
   const [handle, setHandle] = useState<DocHandle | null>(null)
 
@@ -87,13 +86,11 @@ export function useYValue<T>(
   // question — recompute it on the next read.
   useMemo(() => {
     cache.current.dirty = true
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target, ...deps])
 
   return useSyncExternalStore(subscribeAndInvalidate, getSnapshot, getSnapshot)
 }
 
-/** Live connection state for a document, for the status dot in the header. */
 export function useConnectionStatus(handle: DocHandle | null): ConnectionStatus {
   const [status, setStatus] = useState<ConnectionStatus>(() =>
     handle ? statusOf(handle) : 'connecting',
@@ -116,7 +113,6 @@ export function useConnectionStatus(handle: DocHandle | null): ConnectionStatus 
   return status
 }
 
-/** Debounce a rapidly changing value, for search boxes. */
 export function useDebounced<T>(value: T, delay = 150): T {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
