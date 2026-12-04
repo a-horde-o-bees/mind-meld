@@ -123,7 +123,7 @@ Each is set per environment.
 
 ### Cost
 
-For a team of about ten this fits the free tier: SQLite-backed Durable Objects run on the Workers Free plan, websocket messages bill as requests, and hibernation means idle sockets cost nothing. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
+SQLite-backed Durable Objects run on the Workers Free plan, and websocket messages bill as requests. WebSocket hibernation is off, so a document's Durable Object is billed for duration for as long as anyone has it open: about 11,000 GB-s a day for one document left open, against a free allowance of 13,000 GB-s a day. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
 
 ## Development
 
