@@ -74,7 +74,7 @@ The commands use `dev`; `prod` is the same with `prod` and `main` in place of `d
 
 3. In `env.dev.vars`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender. The membership allowlist is not in this file: it is a secret, set in the next step.
 
-4. Migrate, set secrets and deploy, from the repo root. `BETTER_AUTH_SECRET` is listed under `secrets.required`, so a deploy fails until it is set.
+4. Migrate, set secrets and deploy, from the repo root.
 
    ```bash
    npm install

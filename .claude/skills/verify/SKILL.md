@@ -10,7 +10,7 @@ Find what changed with `git status --short` and `git diff --name-only dev...HEAD
 |---|---|
 | `packages/worker/**` | `npm run typecheck -w @mind-meld/worker` then `npm test -w @mind-meld/worker` |
 | `packages/client/**` | `npm run typecheck -w @mind-meld/client`, `npm test -w @mind-meld/client`, then `npm run build` |
-| `packages/worker/wrangler.jsonc` | first `npm run types -w @mind-meld/worker`, then also, from `packages/worker`, `npx wrangler deploy --dry-run --outdir /tmp/dry-run-dev --env dev` and the same with `prod` |
+| `packages/worker/wrangler.jsonc` | also, from `packages/worker`, `npx wrangler deploy --dry-run --outdir /tmp/dry-run-dev --env dev` and the same with `prod` |
 | `package.json`, `package-lock.json`, `tsconfig.base.json` | both sides |
 | Only Markdown or `.claude/**` | nothing |
 

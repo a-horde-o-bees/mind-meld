@@ -14,13 +14,14 @@
 // Adding an environment is copying a block and giving it its own database.
 //
 // Secrets are set per environment with `wrangler secret put NAME --env <env>`
-// and never committed. `secrets.required` lists the ones a deploy fails
-// without; the optional ones are:
+// and never committed. `secrets.required` is not used: with it, `wrangler dev`
+// loads only the listed names from .env and drops the optional ones.
+//   BETTER_AUTH_SECRET   - random 32+ byte string signing sessions
 //   MIND_MELD_ALLOWED_DOMAINS / MIND_MELD_ALLOWED_EMAILS - who may hold an
 //                          account; secrets so personal addresses stay out of
 //                          this public file. With neither set the Worker refuses
 //                          every signup unless MIND_MELD_ALLOW_ANY_SIGNUP=1.
-//   GOOGLE_CLIENT_ID     - Google Cloud OAuth web client
+//   GOOGLE_CLIENT_ID     - Google Cloud OAuth web client (optional)
 //   GOOGLE_CLIENT_SECRET
 //   RESEND_API_KEY       - omit to log emails instead of sending them
 {
@@ -68,8 +69,6 @@
         "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*"]
       },
 
-      // BETTER_AUTH_SECRET is a random 32+ byte string that signs sessions.
-      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
 
       "vars": {
         // Public origin of the deployment. Used for OAuth callbacks and email links.
@@ -104,7 +103,6 @@
         "not_found_handling": "single-page-application",
         "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*"]
       },
-      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "vars": {
         "APP_URL": "https://mind-meld-prod.a-horde-o-bees.workers.dev",
         "MIND_MELD_ALLOW_ANY_SIGNUP": "0",
