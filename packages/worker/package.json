@@ -13,7 +13,8 @@
     "db:migrate:dev": "wrangler d1 migrations apply mind-meld-dev --remote --env dev",
     "db:migrate:prod": "wrangler d1 migrations apply mind-meld-prod --remote --env prod",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "types": "wrangler types --include-runtime=false --strict-vars=false",
+    "typecheck": "wrangler types --check && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "better-auth": "^1.4.21",

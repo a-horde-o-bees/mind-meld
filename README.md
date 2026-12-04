@@ -41,11 +41,11 @@ That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sig
 
 ## Configuration
 
-Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.toml`](packages/worker/wrangler.toml) for each deployed environment. Membership is an allowlist: with neither allowlist variable set, the Worker refuses every signup.
+Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.jsonc`](packages/worker/wrangler.jsonc) for each deployed environment. Membership is an allowlist: with neither allowlist variable set, the Worker refuses every signup.
 
 ## Environments
 
-One `packages/worker/wrangler.toml` defines two Workers. Nothing is shared between them: each has its own Durable Objects, D1 database and secrets.
+One `packages/worker/wrangler.jsonc` defines two Workers. Nothing is shared between them: each has its own Durable Objects, D1 database and secrets.
 
 | Environment | Worker | Deployed from | D1 database |
 |---|---|---|---|
@@ -54,7 +54,7 @@ One `packages/worker/wrangler.toml` defines two Workers. Nothing is shared betwe
 
 Every wrangler command names its environment with `--env <name>`, and Wrangler names each Worker `mind-meld-<name>`. The config's top level has no entry point, so a deploy without the flag fails.
 
-An environment is four things: an `[env.<name>]` block in `wrangler.toml`, a D1 database, a Worker with its own secrets, and a git branch that deploys it.
+An environment is four things: an `env.<name>` block in `wrangler.jsonc`, a D1 database, a Worker with its own secrets, and a git branch that deploys it.
 
 ### Setting up an environment
 
@@ -66,15 +66,15 @@ The commands use `dev`; `prod` is the same with `prod` and `main` in place of `d
    npx wrangler login
    ```
 
-2. Create the database from `packages/worker/`, and put the printed `database_id` in `[[env.dev.d1_databases]]`.
+2. Create the database from `packages/worker/`, and put the printed `database_id` in `env.dev.d1_databases`.
 
    ```bash
    npx wrangler d1 create mind-meld-dev
    ```
 
-3. In `[env.dev.vars]`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender. The membership allowlist is not in this file: it is a secret, set in the next step.
+3. In `env.dev.vars`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender. The membership allowlist is not in this file: it is a secret, set in the next step.
 
-4. Migrate, set secrets and deploy, from the repo root.
+4. Migrate, set secrets and deploy, from the repo root. `BETTER_AUTH_SECRET` is listed under `secrets.required`, so a deploy fails until it is set.
 
    ```bash
    npm install

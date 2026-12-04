@@ -25,9 +25,9 @@ npm run dev            # the real Worker on :8787 via wrangler dev --env dev
 ## What agents get wrong here
 
 - **Every wrangler command names `--env`.** Wrangler names each Worker `mind-meld-<env>`. The config's top level has no entry point, so a deploy without the flag fails.
-- **Each `[env.<name>]` block repeats every binding.** Both blocks live in the one `wrangler.toml` on every branch, and Wrangler does not inherit bindings or vars, so one is added to every block. CI dry-runs each block for that reason.
+- **Each `env.<name>` block repeats every binding.** Both blocks live in the one `wrangler.jsonc` on every branch, and Wrangler does not inherit bindings, vars or secrets, so one is added to every block. CI dry-runs each block for that reason.
 - **The README documents how the environments are set up.** A change to configuration, environment variables, provisioning, secrets or the pipeline updates it in the same change. The Workers Builds settings and the `main` ruleset exist only as dashboard state, and the README is their single written home.
-- **An undocumented `Env` field fails the worker suite.** Document the field in `wrangler.toml` or `.env.example`; never relax the test.
+- **`Env` is generated from `wrangler.jsonc`.** After changing the config, run `npm run types -w @mind-meld/worker`; typecheck fails while `worker-configuration.d.ts` is stale. Only optional secrets are declared by hand in `src/env.ts`, and the worker suite fails on one that `.env.example` does not document: document it, never relax the test.
 - **Order is a fractional key, never an array position.** Tasks, rows and sidebar items sort by their `order` string (`lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
 - **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
 - **No personal values in committed files.** The repo is public and nothing checks this automatically; the membership allowlist is a per-Worker secret.

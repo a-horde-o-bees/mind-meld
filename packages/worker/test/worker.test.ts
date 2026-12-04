@@ -61,11 +61,11 @@ describe('config parsing', () => {
 })
 
 describe('configuration contract', () => {
-  // Every field of Env must be named in wrangler.toml or .env.example, so no
+  // Every field of Env must be named in wrangler.jsonc or .env.example, so no
   // setting is discoverable only by reading source.
-  it('documents every Env field in wrangler.toml or .env.example', () => {
+  it('documents every Env field in wrangler.jsonc or .env.example', () => {
     const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-    const documented = read('wrangler.toml') + read('.env.example')
+    const documented = read('wrangler.jsonc') + read('.env.example')
     const fields = [...read('src/env.ts').matchAll(/^ {2}(\w+)\??:/gm)].map((match) => match[1]!)
     expect(fields.length).toBeGreaterThan(0)
     const undocumented = fields.filter((field) => !documented.includes(field))

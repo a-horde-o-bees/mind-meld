@@ -38,7 +38,7 @@ Because it runs in real Chrome rather than an embedded webview, Google sign-in n
                        --var ANDROID_FINGERPRINTS:AA:BB:CC:...
    ```
 
-   Or set both in `wrangler.toml` under `[vars]` and deploy normally. Verify:
+   Or set both in `wrangler.jsonc` under the environment's `vars` and deploy normally. Verify:
 
    ```bash
    curl https://YOUR-DOMAIN/.well-known/assetlinks.json
