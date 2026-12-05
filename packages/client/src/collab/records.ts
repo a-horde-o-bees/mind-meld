@@ -16,7 +16,7 @@ import { makeId } from './docs'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'link', 'schedule', 'relation', 'list'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'schedule', 'relation', 'list'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -82,6 +82,23 @@ const linksMap = (doc: Y.Doc) => doc.getMap<unknown>('links')
 // occurrence on two offline devices writes the same key, so it merges into
 // one outcome instead of two completions.
 const outcomesMap = (doc: Y.Doc) => doc.getMap<Entry>('outcomes')
+// Each formatted text is a top-level fragment of its own, named for its field
+// and record. Nested inside the record it would be created by whichever device
+// typed first, and a second device typing first too would replace it.
+const RICH_PREFIX = 'rt|'
+const richKey = (field: string, record: string) => `${RICH_PREFIX}${field}|${record}`
+
+/** A top-level type cannot be removed from a document, so its content is emptied. */
+function emptyRichText(doc: Y.Doc, matches: (field: string, record: string) => boolean): void {
+  for (const key of [...doc.share.keys()]) {
+    if (!key.startsWith(RICH_PREFIX)) continue
+    const [, field, record] = key.split('|')
+    if (!field || !record || !matches(field, record)) continue
+    const fragment = doc.getXmlFragment(key)
+    if (fragment.length > 0) fragment.delete(0, fragment.length)
+  }
+}
+
 const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
 
 // Record entries hold their own bookkeeping beside the values, so the
@@ -217,6 +234,7 @@ export function deleteField(doc: Y.Doc, id: string): void {
     for (const fieldId of doomed) fieldsMap(doc).delete(fieldId)
     for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) outcomesMap(doc).delete(key)
+    emptyRichText(doc, (field) => doomed.has(field))
     for (const [choiceId, entry] of choicesMap(doc)) {
       if (doomed.has(entry.get('field') as string)) choicesMap(doc).delete(choiceId)
     }
@@ -288,9 +306,10 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
       return typeof value === 'string' && isWebAddress(value)
     case 'schedule':
       return typeof value === 'string' && parseSchedule(value) !== null
+    case 'richtext':
     case 'relation':
     case 'list':
-      // Links and a list's items are stored beside the record, not in it.
+      // Formatted text, links and a list's items are stored beside the record, not in it.
       return false
   }
 }
@@ -309,7 +328,7 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, id: string, entry: E
   if (typeof order !== 'string' || parent === undefined) return null
   const values: Record<string, Value> = {}
   for (const field of fields.values()) {
-    if (field.parent !== (parent?.field ?? null) || field.kind === 'list' || field.kind === 'relation') continue
+    if (field.parent !== (parent?.field ?? null) || ['list', 'relation', 'richtext'].includes(field.kind)) continue
     const value = entry.get(field.id)
     if (value !== undefined && value !== null && fits(doc, field, value)) values[field.id] = value
   }
@@ -492,6 +511,7 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
       if (doomed.has(from!) || doomed.has(to!)) linksMap(doc).delete(key)
     }
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) outcomesMap(doc).delete(key)
+    emptyRichText(doc, (_field, record) => doomed.has(record))
   })
 }
 
@@ -613,4 +633,15 @@ export function setOutcome(doc: Y.Doc, fieldId: string, recordId: string, outcom
 /** Forget what happened to an occurrence, which makes it due again. */
 export function clearOutcome(doc: Y.Doc, fieldId: string, recordId: string, scheduled: string): void {
   outcomesMap(doc).delete(`${fieldId}|${recordId}|${scheduled}`)
+}
+
+/** The formatted text one record holds in a rich text field, for an editor to bind to. */
+export function richText(doc: Y.Doc, recordId: string, fieldId: string): Y.XmlFragment {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'richtext') throw new SchemaError(`field ${fieldId} is not rich text`)
+  const record = requireRecord(doc, recordId)
+  if (field.parent !== (record.parent?.field ?? null)) {
+    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+  }
+  return doc.getXmlFragment(richKey(fieldId, recordId))
 }

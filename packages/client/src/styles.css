@@ -1916,3 +1916,17 @@ button:focus-visible {
 .schedule__actions label {
   flex-wrap: wrap;
 }
+
+.records__preview {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.records__rich {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 4px 10px;
+}

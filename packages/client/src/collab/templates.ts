@@ -32,7 +32,7 @@ export const TEMPLATES: Template[] = [
       { id: 't-title', name: 'Task', kind: 'text' },
       { id: 't-status', name: 'Status', kind: 'choice', choices: ['To do', 'Doing', 'Blocked', 'Done'] },
       { id: 't-when', name: 'When', kind: 'schedule' },
-      { id: 't-notes', name: 'Notes', kind: 'text' },
+      { id: 't-notes', name: 'Notes', kind: 'richtext' },
     ],
   },
   {
@@ -49,6 +49,15 @@ export const TEMPLATES: Template[] = [
     label: 'Table',
     hint: 'A name column to build on.',
     fields: [{ id: 'b-name', name: 'Name', kind: 'text' }],
+  },
+  {
+    key: 'notes',
+    label: 'Notes',
+    hint: 'Titled pages of formatted text.',
+    fields: [
+      { id: 'n-title', name: 'Title', kind: 'text' },
+      { id: 'n-body', name: 'Text', kind: 'richtext' },
+    ],
   },
 ]
 

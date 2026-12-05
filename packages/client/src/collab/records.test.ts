@@ -22,6 +22,7 @@ import {
   moveUnder,
   removeLink,
   renameField,
+  richText,
   setFieldHidden,
   setFieldNoLoops,
   setOutcome,
@@ -499,5 +500,52 @@ describe('schedules', () => {
     const title = addField(doc, { name: 'Title', kind: 'text' })
     const record = addRecord(doc)
     expect(() => setOutcome(doc, title.id, record.id, { scheduled: '2026-01-01', state: 'done' })).toThrow(SchemaError)
+  })
+})
+
+describe('rich text', () => {
+  const write = (fragment: Y.XmlFragment, text: string) => {
+    const paragraph = new Y.XmlElement('paragraph')
+    paragraph.insert(0, [new Y.XmlText(text)])
+    fragment.insert(fragment.length, [paragraph])
+  }
+
+  it('keeps what two devices each typed first while offline', () => {
+    let field = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Notes', kind: 'richtext' }).id
+      record = addRecord(doc).id
+    })
+    write(richText(a, record, field), 'from a')
+    write(richText(b, record, field), 'from b')
+    sync(a, b)
+    const text = richText(a, record, field).toString()
+    expect(text).toContain('from a')
+    expect(text).toContain('from b')
+    expect(richText(b, record, field).toString()).toBe(text)
+  })
+
+  it('empties the text with its record or its field', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Notes', kind: 'richtext' })
+    const gone = addRecord(doc)
+    const kept = addRecord(doc)
+    write(richText(doc, gone.id, field.id), 'gone')
+    write(richText(doc, kept.id, field.id), 'kept')
+    deleteRecord(doc, gone.id)
+    expect(doc.getXmlFragment(`rt|${field.id}|${gone.id}`).length).toBe(0)
+    expect(richText(doc, kept.id, field.id).length).toBe(1)
+    deleteField(doc, field.id)
+    expect(doc.getXmlFragment(`rt|${field.id}|${kept.id}`).length).toBe(0)
+  })
+
+  it('is not a stored value and belongs to rich text fields only', () => {
+    const doc = new Y.Doc()
+    const notes = addField(doc, { name: 'Notes', kind: 'richtext' })
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setValue(doc, record.id, notes.id, 'plain')).toThrow(SchemaError)
+    expect(() => richText(doc, record.id, title.id)).toThrow(SchemaError)
   })
 })
