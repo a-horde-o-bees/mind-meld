@@ -1,5 +1,8 @@
+import { requireMcpAuth } from '@better-auth/mcp'
+import { createMcpHandler } from '@modelcontextprotocol/server'
 import { routePartykitRequest } from 'partyserver'
-import { getAuth, getSessionUser, serverConfig, type SessionUser } from './auth'
+import type { RoomCall } from './agent'
+import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
 import {
   CollectionError,
   createCollection,
@@ -17,7 +20,8 @@ import { listVar, type Env } from './env'
 import { CAPS, storageUsed } from './limits'
 import { inviteEmail, sendMail } from './mailer'
 import { addPerson, cancelInvite, listPeople, removeMember, roomsOf, setRole } from './members'
-import { ACCESS_HEADERS, USER_HEADERS } from './room'
+import { agentServer, ToolError } from './mcp'
+import { ACCESS_HEADERS, AGENT_PATH, USER_HEADERS } from './room'
 import { indexRoomOf, isValidRoom } from './routing'
 
 export { DocRoom } from './room'
@@ -36,8 +40,14 @@ export default {
       return assetLinks(env)
     }
 
-    if (url.pathname.startsWith('/api/auth/')) {
+    // The second pattern is what an agent app fetches to learn where and how
+    // to sign in; the sign-in plugins answer it from the same handler.
+    if (url.pathname.startsWith('/api/auth/') || OAUTH_DISCOVERY.test(url.pathname)) {
       return getAuth(env).handler(request)
+    }
+
+    if (url.pathname === '/mcp') {
+      return serveAgents(request, env)
     }
 
     // Which optional sign-in methods are live, so the client only renders
@@ -104,6 +114,40 @@ export default {
     return env.ASSETS.fetch(request)
   },
 } satisfies ExportedHandler<Env>
+
+const OAUTH_DISCOVERY = /^\/\.well-known\/(?:oauth-authorization-server|oauth-protected-resource|openid-configuration)(?:\/|$)/
+
+/**
+ * The MCP endpoint. A request gets in only with an access token this Worker
+ * issued for this address, after a person signed in and approved the agent;
+ * without one it is told where to send the person to do that.
+ */
+function serveAgents(request: Request, env: Env): Promise<Response> {
+  const protect = requireMcpAuth(
+    getAuth(env),
+    (authorised, claims) => {
+      const userId = claims.sub
+      if (!userId) return json({ error: 'the token names no account' }, 401)
+      const access = { db: env.DB, userId, rooms: (room: string, call: RoomCall) => askRoom(env, room, call) }
+      // Nothing is kept between requests, so there is nothing to stream:
+      // every answer is one JSON body.
+      return createMcpHandler(() => agentServer(access), { responseMode: 'json' }).fetch(authorised)
+    },
+    { resource: mcpResource(env) },
+  )
+  return protect(request)
+}
+
+async function askRoom(env: Env, room: string, call: RoomCall): Promise<unknown> {
+  const response = await env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+    new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call) }),
+  )
+  if (response.status === 400) {
+    throw new ToolError(((await response.json()) as { error: string }).error)
+  }
+  if (!response.ok) throw new Error(`room ${room} answered ${response.status}`)
+  return ((await response.json()) as { result: unknown }).result
+}
 
 async function answering(handle: () => Promise<Response>): Promise<Response> {
   try {

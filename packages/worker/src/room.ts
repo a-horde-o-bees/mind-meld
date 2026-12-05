@@ -1,6 +1,7 @@
 import type { Connection, ConnectionContext, WSMessage } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
+import { answerRoomCall, OperationError, writes, type RoomCall } from './agent'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
@@ -17,6 +18,9 @@ export const USER_HEADERS = {
 export const ACCESS_HEADERS = {
   role: 'x-tp-role',
 } as const
+
+/** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
+export const AGENT_PATH = '/agent'
 
 const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
 
@@ -113,6 +117,9 @@ export class DocRoom extends YServer<Env> {
   }
 
   override async onRequest(request: Request): Promise<Response> {
+    if (request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
+      return this.answerAgent((await request.json()) as RoomCall)
+    }
     if (request.method === 'POST') {
       await this.recheckConnections()
       return new Response(null, { status: 204 })
@@ -125,6 +132,27 @@ export class DocRoom extends YServer<Env> {
     }
     await this.ctx.storage.deleteAll()
     return new Response(null, { status: 204 })
+  }
+
+  private async answerAgent(call: RoomCall): Promise<Response> {
+    if (writes(call)) {
+      // A room woken by this call has not yet asked whether its creator is
+      // over their storage; an agent's write is held to that like anyone's.
+      await this.accountForStorage()
+      if (this.overStorage || documentFull(this.savedBytes, this.receivedSinceSave)) {
+        return Response.json({ error: 'This document cannot take changes: it is full, or the account that created it is out of storage.' }, { status: 400 })
+      }
+    }
+    try {
+      const result = answerRoomCall(this.document, call)
+      // Saved before answering, so an agent is never told a change was made
+      // that the room could still lose by being put to sleep.
+      if (writes(call)) await this.onSave()
+      return Response.json({ result })
+    } catch (err) {
+      if (err instanceof OperationError) return Response.json({ error: err.message }, { status: 400 })
+      throw err
+    }
   }
 
   override async onConnect(connection: Connection<ConnState>, ctx: ConnectionContext): Promise<void> {

@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { App } from './App'
+import { Authorize } from './components/Authorize'
 import './styles.css'
 
 // Keep the installed app up to date without asking: the document itself is
@@ -13,6 +14,7 @@ if (!container) throw new Error('missing #root')
 
 createRoot(container).render(
   <StrictMode>
-    <App />
+    {/* The one page outside the app's own hash routes: the server sends people to it by path. */}
+    {location.pathname === '/authorize' ? <Authorize /> : <App />}
   </StrictMode>,
 )

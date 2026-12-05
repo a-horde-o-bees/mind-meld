@@ -55,6 +55,7 @@ export default defineConfig({
       '/api': { target: WORKER_ORIGIN, changeOrigin: true },
       '/parties': { target: WORKER_ORIGIN, changeOrigin: true, ws: true },
       '/.well-known': { target: WORKER_ORIGIN, changeOrigin: true },
+      '/mcp': { target: WORKER_ORIGIN, changeOrigin: true },
     },
   },
   build: {

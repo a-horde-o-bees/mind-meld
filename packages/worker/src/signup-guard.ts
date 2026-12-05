@@ -23,6 +23,7 @@ const GUARDED = {
   '/send-verification-email': { rate: RATES.signUp, name: 'sign-up', challenged: true },
   '/request-password-reset': { rate: RATES.passwordReset, name: 'reset', challenged: true },
   '/sign-in/email': { rate: RATES.signIn, name: 'sign-in', challenged: false },
+  '/oauth2/register': { rate: RATES.registerApp, name: 'register-app', challenged: false },
 } as const
 
 /** Both halves, since the client cannot produce a token the secret would accept without the site key. */
@@ -85,7 +86,7 @@ export async function guardAuthAttempt(env: Env, attempt: AuthAttempt, now = Dat
     }
   }
 
-  if (typeof attempt.email === 'string') {
+  if ('email' in rate && typeof attempt.email === 'string') {
     const address = attempt.email.trim().toLowerCase()
     if (!(await withinRate(env.DB, `${name}:email:${address}`, rate.email, now))) {
       throw new GuardError('TOO_MANY_REQUESTS', SLOW_DOWN)

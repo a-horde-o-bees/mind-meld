@@ -15,25 +15,34 @@ export function migratedDatabase(): D1Database {
   const statement = (sql: string, values: SQLInputValue[] = []) => ({
     bind: (...bound: SQLInputValue[]) => statement(sql, bound),
     first: async () => sqlite.prepare(sql).get(...values) ?? null,
-    all: async () => ({ results: sqlite.prepare(sql).all(...values) }),
-    runSync: () => void sqlite.prepare(sql).run(...values),
+    // better-auth's adapter runs everything through `all`, writes included,
+    // and reads how many rows changed from `meta`.
+    allSync: () => {
+      if (/^\s*(select|pragma|with)\b/i.test(sql) || /\breturning\b/i.test(sql)) {
+        return { success: true, results: sqlite.prepare(sql).all(...values), meta: { changes: 0 } }
+      }
+      const done = sqlite.prepare(sql).run(...values)
+      return { success: true, results: [], meta: { changes: Number(done.changes), last_row_id: Number(done.lastInsertRowid) } }
+    },
+    all: async () => statement(sql, values).allSync(),
     run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } }),
   })
 
   return {
     prepare: (sql: string) => statement(sql),
+    exec: async (sql: string) => void sqlite.exec(sql),
     // Synchronous between begin and commit, as a D1 batch is atomic: two
     // overlapping batches must not share one transaction.
-    batch: async (statements: { runSync: () => void }[]) => {
+    batch: async (statements: { allSync: () => unknown }[]) => {
       sqlite.exec('begin')
       try {
-        for (const each of statements) each.runSync()
+        const answers = statements.map((each) => each.allSync())
         sqlite.exec('commit')
+        return answers
       } catch (err) {
         sqlite.exec('rollback')
         throw err
       }
-      return []
     },
   } as unknown as D1Database
 }

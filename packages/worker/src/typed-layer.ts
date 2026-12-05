@@ -1,0 +1,13 @@
+// The typed layer sits in the client package, beside the views that grew it.
+// This is the one place the Worker reaches across for it, so the rest of the
+// Worker does not depend on where it lives.
+export {
+  applyChanges,
+  OperationError,
+  readRecords,
+  readSchema,
+  type RecordQuery,
+} from '@mind-meld/client/src/collab/operations'
+export { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, updateItem } from '@mind-meld/client/src/collab/collection-index'
+export { makeId } from '@mind-meld/client/src/lib/id'
+export { applyTemplate, TEMPLATES } from '@mind-meld/client/src/collab/templates'
