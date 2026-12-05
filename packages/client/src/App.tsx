@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { indexRoomFor, roomFor } from './collab/docs'
 import { useDoc, useYValue } from './collab/hooks'
 import { ReadOnlyProvider, useReadOnlyGuard } from './collab/read-only'
@@ -8,12 +8,15 @@ import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
 import { NoteView } from './components/NoteView'
 import { Sidebar } from './components/Sidebar'
+import { TabBar } from './components/TabBar'
 import { TableView } from './components/TableView'
 import { TaskListView } from './components/TaskListView'
 import { EmptyState } from './components/ui'
 import { useSession } from './lib/auth-client'
 import { canWrite, useCollections, type Collection } from './lib/collections'
 import { useRoute } from './lib/router'
+import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
+import { inCollections, readTabs, sameTab, withoutTab, withTab, writeTabs, type Tab } from './lib/tabs'
 import type { Person, CollectionItem } from './lib/types'
 
 export function App() {
@@ -81,6 +84,33 @@ function Workspace({ self }: { self: Person }) {
   const open = (target: Collection, next: CollectionItem) =>
     navigate({ collectionId: target.id, type: next.type, id: next.id })
 
+  const [tabs, setTabs] = useState<Tab[]>(() => readTabs(localStorage, self.id))
+  const active = useMemo<Tab | null>(
+    () => (collectionId && route.type && route.id ? { collectionId, type: route.type, id: route.id } : null),
+    [collectionId, route.type, route.id],
+  )
+
+  useEffect(() => {
+    if (active) setTabs((current) => withTab(current, active))
+  }, [active])
+
+  useEffect(() => {
+    if (collections) setTabs((current) => inCollections(current, collections.map((each) => each.id)))
+  }, [collections])
+
+  useEffect(() => writeTabs(localStorage, self.id, tabs), [self.id, tabs])
+
+  const closeTab = useCallback(
+    (tab: Tab) => {
+      const { tabs: remaining, next } = withoutTab(tabs, tab)
+      setTabs(remaining)
+      if (active && sameTab(active, tab)) navigate(next ?? {})
+    },
+    [tabs, active, navigate],
+  )
+
+  const sidebar = useSidebarWidth()
+
   if (!collections) {
     return (
       <div className="boot">
@@ -91,7 +121,7 @@ function Workspace({ self }: { self: Person }) {
   }
 
   return (
-    <div className="shell">
+    <div className="shell" style={{ '--sidebar-width': `${sidebar.width}px` } as React.CSSProperties}>
       <Sidebar
         collections={collections}
         self={self}
@@ -103,35 +133,84 @@ function Workspace({ self }: { self: Person }) {
         }}
       />
 
+      <div
+        className="shell__resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the sidebar"
+        aria-valuenow={sidebar.width}
+        tabIndex={0}
+        title="Drag to resize. Double-click to reset."
+        {...sidebar.handle}
+      />
+
       <main className="shell__main">
-        <ReadOnlyProvider value={readOnly}>
-          {!item || !indexDoc ? (
-            <Overview />
-          ) : !handle ? (
-            <div className="boot">
-              <span className="boot__spinner" aria-hidden="true" />
-              <p>Opening {TYPE_LABELS[item.type].toLowerCase()}…</p>
-            </div>
-          ) : item.type === 'note' ? (
-            <NoteView item={item} handle={handle} indexDoc={indexDoc} self={self} />
-          ) : item.type === 'tasks' ? (
-            <TaskListView
-              item={item}
-              handle={handle}
-              indexDoc={indexDoc}
-              self={self}
-              openTaskId={route.taskId}
-              onOpenTask={(taskId) =>
-                navigate({ collectionId, type: item.type, id: item.id, taskId: taskId ?? null })
-              }
-            />
-          ) : (
-            <TableView item={item} handle={handle} indexDoc={indexDoc} self={self} />
-          )}
-        </ReadOnlyProvider>
+        <TabBar
+          tabs={tabs}
+          collections={collections}
+          active={active}
+          onSelect={(tab) => navigate(tab)}
+          onClose={closeTab}
+        />
+        <div className="shell__content">
+          <ReadOnlyProvider value={readOnly}>
+            {!item || !indexDoc ? (
+              <Overview />
+            ) : !handle ? (
+              <div className="boot">
+                <span className="boot__spinner" aria-hidden="true" />
+                <p>Opening {TYPE_LABELS[item.type].toLowerCase()}…</p>
+              </div>
+            ) : item.type === 'note' ? (
+              <NoteView item={item} handle={handle} indexDoc={indexDoc} self={self} />
+            ) : item.type === 'tasks' ? (
+              <TaskListView
+                item={item}
+                handle={handle}
+                indexDoc={indexDoc}
+                self={self}
+                openTaskId={route.taskId}
+                onOpenTask={(taskId) =>
+                  navigate({ collectionId, type: item.type, id: item.id, taskId: taskId ?? null })
+                }
+              />
+            ) : (
+              <TableView item={item} handle={handle} indexDoc={indexDoc} self={self} />
+            )}
+          </ReadOnlyProvider>
+        </div>
       </main>
     </div>
   )
+}
+
+const SIDEBAR_WIDTH_KEY = 'mind-meld:sidebar-width'
+
+function useSidebarWidth() {
+  const [width, setWidth] = useState(() =>
+    clampSidebarWidth(Number(localStorage.getItem(SIDEBAR_WIDTH_KEY) ?? SIDEBAR_DEFAULT), window.innerWidth),
+  )
+
+  const set = useCallback((next: number) => {
+    const clamped = clampSidebarWidth(next, window.innerWidth)
+    setWidth(clamped)
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped))
+  }, [])
+
+  return {
+    width,
+    handle: {
+      onPointerDown: (event: PointerEvent<HTMLDivElement>) => event.currentTarget.setPointerCapture(event.pointerId),
+      onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) set(event.clientX)
+      },
+      onDoubleClick: () => set(SIDEBAR_DEFAULT),
+      onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key === 'ArrowLeft') set(width - 16)
+        if (event.key === 'ArrowRight') set(width + 16)
+      },
+    },
+  }
 }
 
 function Overview() {
