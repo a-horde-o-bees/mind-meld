@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filtered, grouped, matches, sorter, type ViewField, type ViewRecord } from './view'
+import { NO_SETTINGS, filtered, grouped, matches, parseSettings, sorter, type ViewField, type ViewRecord } from './view'
 
 const fields: ViewField[] = [
   { id: 'title', kind: 'text' },
@@ -106,5 +106,27 @@ describe('grouping', () => {
       ['done', [done.id]],
       [null, [none.id]],
     ])
+  })
+})
+
+describe('stored settings', () => {
+  it('reads back what was written', () => {
+    const settings = {
+      filters: [{ field: 'cost', test: 'above' as const, value: 3 }, { field: 'done', test: 'empty' as const }],
+      sorts: [{ field: 'title', descending: true }],
+      group: 'status',
+    }
+    expect(parseSettings(JSON.stringify(settings))).toEqual(settings)
+  })
+
+  it('drops only the pieces it cannot read', () => {
+    const text = JSON.stringify({
+      filters: [{ field: 'cost', test: 'roughly', value: 3 }, { field: 'title', test: 'contains', value: 'a' }, 'junk'],
+      sorts: [{ field: 'title' }, null],
+      group: 7,
+    })
+    expect(parseSettings(text)).toEqual({ filters: [{ field: 'title', test: 'contains', value: 'a' }], sorts: [], group: null })
+    expect(parseSettings('not json')).toEqual(NO_SETTINGS)
+    expect(parseSettings(undefined)).toEqual(NO_SETTINGS)
   })
 })

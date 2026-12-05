@@ -157,3 +157,36 @@ export function grouped<T extends ViewRecord>(records: T[], field: string, value
     .map(([value, members]) => ({ value, records: members }))
     .sort((a, b) => compare(a.value, b.value, rank))
 }
+
+const TESTS = ['empty', 'filled', 'contains', 'is', 'isNot', 'below', 'above']
+
+function isFilter(raw: unknown): raw is Filter {
+  if (typeof raw !== 'object' || raw === null) return false
+  const { field, test, value } = raw as { field?: unknown; test?: unknown; value?: unknown }
+  if (typeof field !== 'string' || typeof test !== 'string' || !TESTS.includes(test)) return false
+  if (test === 'empty' || test === 'filled') return true
+  if (test === 'contains') return typeof value === 'string'
+  if (test === 'is' || test === 'isNot') return typeof value === 'string' || typeof value === 'boolean'
+  return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))
+}
+
+/** Settings read from storage. Anything unreadable is dropped, piece by piece. */
+export function parseSettings(text: unknown): ViewSettings {
+  let raw: unknown
+  try {
+    raw = typeof text === 'string' ? JSON.parse(text) : null
+  } catch {
+    raw = null
+  }
+  if (typeof raw !== 'object' || raw === null) return NO_SETTINGS
+  const { filters, sorts, group } = raw as { filters?: unknown; sorts?: unknown; group?: unknown }
+  return {
+    filters: Array.isArray(filters) ? filters.filter(isFilter) : [],
+    sorts: Array.isArray(sorts)
+      ? sorts
+          .filter((sort): sort is Sort => typeof sort?.field === 'string' && typeof sort?.descending === 'boolean')
+          .map((sort) => ({ field: sort.field, descending: sort.descending }))
+      : [],
+    group: typeof group === 'string' ? group : null,
+  }
+}

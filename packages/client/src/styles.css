@@ -1956,3 +1956,90 @@ a.records__chip:hover {
 .table__input.is-refused {
   border-color: var(--danger);
 }
+
+.views {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.views__tabs,
+.views__settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.views__tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 4px 8px;
+  font-weight: 600;
+}
+
+.views__tabs button.is-active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.views .views__add,
+.views__delete {
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px 8px;
+  font-weight: 400;
+}
+
+.views__delete {
+  margin-left: auto;
+  border-style: solid;
+}
+
+.views__settings {
+  background: var(--bg-raised);
+  font-size: 13px;
+}
+
+.views__name {
+  font-weight: 650;
+}
+
+.views__rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.views__rule input,
+.views__rule select {
+  max-width: 140px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: none;
+}
+
+.views__rule button {
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.records__count {
+  color: var(--text-faint);
+  font-weight: 400;
+  margin-left: 4px;
+}

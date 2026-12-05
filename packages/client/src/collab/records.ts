@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { isDocumentLink } from '../lib/document-link'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
+import { parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { makeId } from './docs'
 
@@ -647,4 +648,57 @@ export function richText(doc: Y.Doc, recordId: string, fieldId: string): Y.XmlFr
     throw new SchemaError(`field ${fieldId} does not belong to this record`)
   }
   return doc.getXmlFragment(richKey(fieldId, recordId))
+}
+
+/** A named arrangement of the document's top-level records, shared by everyone who opens it. */
+export interface SavedView {
+  id: string
+  name: string
+  order: string
+  settings: ViewSettings
+}
+
+const viewsMap = (doc: Y.Doc) => doc.getMap<Entry>('views')
+
+export function listViews(doc: Y.Doc): SavedView[] {
+  const views: SavedView[] = []
+  for (const [id, entry] of viewsMap(doc)) {
+    const order = entry.get('order')
+    if (typeof order !== 'string') continue
+    const name = entry.get('name')
+    views.push({ id, order, name: typeof name === 'string' ? name : '', settings: parseSettings(entry.get('settings')) })
+  }
+  return views.sort(byOrder)
+}
+
+export function addView(doc: Y.Doc, name: string): SavedView {
+  const id = makeId()
+  const order = keyBetween(lastOrder(listViews(doc)), null)
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    entry.set('name', name)
+    entry.set('order', order)
+    viewsMap(doc).set(id, entry)
+  })
+  return { id, name, order, settings: { filters: [], sorts: [], group: null } }
+}
+
+function requireView(doc: Y.Doc, id: string): Entry {
+  const entry = viewsMap(doc).get(id)
+  if (!entry) throw new SchemaError(`no view ${id}`)
+  return entry
+}
+
+export function renameView(doc: Y.Doc, id: string, name: string): void {
+  requireView(doc, id).set('name', name)
+}
+
+// The settings are one value, so two people changing the same view at once
+// keep one person's settings whole instead of a blend neither chose.
+export function setViewSettings(doc: Y.Doc, id: string, settings: ViewSettings): void {
+  requireView(doc, id).set('settings', JSON.stringify(settings))
+}
+
+export function deleteView(doc: Y.Doc, id: string): void {
+  viewsMap(doc).delete(id)
 }
