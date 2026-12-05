@@ -17,10 +17,7 @@ export function migratedDatabase(): D1Database {
     first: async () => sqlite.prepare(sql).get(...values) ?? null,
     all: async () => ({ results: sqlite.prepare(sql).all(...values) }),
     runSync: () => void sqlite.prepare(sql).run(...values),
-    run: async () => {
-      sqlite.prepare(sql).run(...values)
-      return {}
-    },
+    run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } }),
   })
 
   return {

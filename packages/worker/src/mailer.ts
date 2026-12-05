@@ -57,3 +57,32 @@ export function actionEmail(heading: string, body: string, url: string, cta: str
     text: `${heading}\n\n${body}\n\n${cta}: ${url}\n`,
   }
 }
+
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character]!)
+}
+
+/**
+ * Tells someone they were added to a collection. The inviter's name and the
+ * collection's name are whatever their authors typed, so they are escaped
+ * before they reach the HTML body.
+ */
+export function inviteEmail(
+  inviter: string,
+  collection: string,
+  appUrl: string,
+  joined: boolean,
+): Pick<Mail, 'subject' | 'html' | 'text'> {
+  const heading = `${inviter} added you to “${collection}”`
+  const body = joined
+    ? 'It is in your sidebar the next time you open Mind Meld.'
+    : 'Create a Mind Meld account with this email address to open it.'
+  const cta = joined ? 'Open Mind Meld' : 'Create an account'
+  return {
+    subject: `${heading} on Mind Meld`,
+    html: actionEmail(escapeHtml(heading), body, appUrl, cta).html,
+    text: actionEmail(heading, body, appUrl, cta).text,
+  }
+}
