@@ -26,4 +26,10 @@ describe('templates', () => {
       expect(listChoices(doc, 't-status')).toHaveLength(4)
     }
   })
+
+  it('gives the task list an "Assigned to" field that picks a collection member', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.label === 'Task list')!)
+    expect(listFields(doc).find((field) => field.name === 'Assigned to')?.kind).toBe('person')
+  })
 })

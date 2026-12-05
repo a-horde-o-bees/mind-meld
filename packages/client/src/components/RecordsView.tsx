@@ -79,7 +79,7 @@ const KIND_LABELS: Record<FieldKind, string> = {
   list: 'List',
   counter: 'Counter',
   calculated: 'Calculated',
-  person: 'Person',
+  person: 'Collection member',
 }
 
 /** Who can open the collection this document is in: the people a person field picks from. */
