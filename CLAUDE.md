@@ -33,9 +33,23 @@ npm run dev            # the real Worker on :8787 via wrangler dev --env dev
 - **No personal values in committed files.** The repo is public and nothing checks this automatically; the membership allowlist is a per-Worker secret.
 - **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
 
+## Workflow
+
+This repo uses no spec framework. Every change follows the same loop, built only from this file, the two skills and the pull request template:
+
+1. **Clarify** what the request leaves open (below).
+2. **Plan** in plan mode. The plan is thrown away once the work lands.
+3. **Build** the change with its tests (see Testing).
+4. **`/verify`**, then **`/commit`**.
+5. **Open a pull request into `dev`** using the template's two headings.
+
+Spec and planning tools are not used here, even when one is installed on the machine: no Superpowers brainstorming or plan-writing skills, no spec-kit, no OpenSpec, and no per-change spec, design or proposal files.
+
+The one planning file the repo may hold is a plan for work that spans several pull requests, in `docs/plans/`. It lists decisions and open questions only, loses each decision once a test or the code carries it, and is deleted when the work lands. Read the plan before working on its area.
+
 ## Clarify before building
 
-Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this. Plan in plan mode; no plan or spec files are kept in the repo.
+Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this.
 
 A request that conflicts with a why-note or a test is flagged before either changes; a note is evidence to weigh, not an order.
 
