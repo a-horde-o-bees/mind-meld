@@ -58,11 +58,16 @@ describe('keeping presence without the server', () => {
     const ana = client('ana')
     const ben = client('ben')
     applyAwarenessUpdate(ana.awareness, encodeAwarenessUpdate(ben.awareness, [ben.awareness.clientID]), 'remote')
+    let dropped = 0
+    ana.awareness.on('change', ({ removed }: { removed: number[] }) => {
+      dropped += removed.length
+    })
     for (let elapsed = 0; elapsed < SILENT_AFTER_MS * 3; elapsed += ANNOUNCE_EVERY_MS) {
       vi.advanceTimersByTime(ANNOUNCE_EVERY_MS)
       applyAwarenessUpdate(ana.awareness, unframe(ben.sent.at(-1)!), 'remote')
     }
     expect(names(ana.awareness)).toEqual(['ana', 'ben'])
+    expect(dropped).toBe(0)
     ana.stop()
     ben.stop()
   })

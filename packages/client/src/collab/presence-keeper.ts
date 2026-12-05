@@ -42,17 +42,28 @@ export function keepPresence(awareness: Awareness, send: (message: Uint8Array) =
   }
   awareness.on('change', onChange)
 
+  // When each other client was last heard from. Every announcement raises an
+  // `update`, while `change` is raised only when a state differs.
+  const started = Date.now()
+  const heard = new Map<number, number>()
+  const onUpdate = ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }) => {
+    for (const id of [...added, ...updated]) heard.set(id, Date.now())
+    for (const id of removed) heard.delete(id)
+  }
+  awareness.on('update', onUpdate)
+
   const timer = setInterval(() => {
     announce()
     const now = Date.now()
-    const silent = [...awareness.meta]
-      .filter(([id, meta]) => id !== awareness.clientID && awareness.getStates().has(id) && now - meta.lastUpdated >= SILENT_AFTER_MS)
-      .map(([id]) => id)
+    const silent = [...awareness.getStates().keys()].filter(
+      (id) => id !== awareness.clientID && now - (heard.get(id) ?? started) >= SILENT_AFTER_MS,
+    )
     if (silent.length > 0) removeAwarenessStates(awareness, silent, 'timeout')
   }, ANNOUNCE_EVERY_MS)
 
   return () => {
     clearInterval(timer)
     awareness.off('change', onChange)
+    awareness.off('update', onUpdate)
   }
 }
