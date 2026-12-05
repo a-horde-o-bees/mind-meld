@@ -541,6 +541,11 @@ button:focus-visible {
   box-shadow: var(--shadow);
 }
 
+.menu__popover--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
 .menu__popover--left {
   left: 0;
 }
