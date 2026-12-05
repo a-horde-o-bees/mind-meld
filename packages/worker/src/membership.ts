@@ -4,8 +4,7 @@ import { isTruthy, listVar, type Env } from './env'
  * Who may hold an account in this space.
  *
  * Kept free of any Worker-runtime or framework imports so the policy can be
- * unit tested directly — it is the rule that decides who can reach every
- * document, and it should be readable and checkable on its own.
+ * unit tested directly.
  */
 export class MembershipError extends Error {}
 

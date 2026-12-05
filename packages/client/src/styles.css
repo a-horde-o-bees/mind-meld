@@ -226,14 +226,16 @@ button:focus-visible {
   max-width: none;
 }
 
-.sidebar__new {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+.sidebar__new-collection {
+  width: 100%;
+  margin-top: 14px;
 }
 
-.sidebar__new .button:first-child {
-  grid-column: span 2;
+.sidebar__collection {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  margin-top: 10px;
 }
 
 .sidebar__list {
@@ -247,8 +249,8 @@ button:focus-visible {
   display: flex;
   gap: 6px;
   align-items: center;
-  width: 100%;
-  margin-top: 10px;
+  flex: 1;
+  min-width: 0;
   padding: 4px 2px;
   border: 0;
   background: none;
@@ -318,10 +320,6 @@ button:focus-visible {
   align-items: center;
   color: var(--text-dim);
   font-size: 12px;
-}
-
-.sidebar__presence-label {
-  margin-left: 4px;
 }
 
 .sidebar__account {

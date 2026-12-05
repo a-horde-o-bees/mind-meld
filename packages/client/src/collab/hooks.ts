@@ -2,20 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type * as Y from 'yjs'
 import { acquireDoc, releaseDoc, statusOf, type ConnectionStatus, type DocHandle } from './docs'
 
-export function useDoc(room: string | null): DocHandle | null {
+export function useDoc(room: string | null, collectionId: string | null): DocHandle | null {
   const [handle, setHandle] = useState<DocHandle | null>(null)
 
   useEffect(() => {
-    if (!room) {
+    if (!room || !collectionId) {
       setHandle(null)
       return
     }
-    const opened = acquireDoc(room)
+    const opened = acquireDoc(room, collectionId)
     setHandle(opened)
     return () => {
       releaseDoc(room)
     }
-  }, [room])
+  }, [room, collectionId])
 
   return handle && handle.room === room ? handle : null
 }

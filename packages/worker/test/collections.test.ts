@@ -170,6 +170,11 @@ describe('room access', () => {
   })
 })
 
+describe('the room', () => {
+  it.todo('drops updates from a reader and keeps syncing to them')
+  it.todo('closes an open socket once its membership is removed')
+})
+
 describe('deleting a document', () => {
   let household: string
 
