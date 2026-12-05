@@ -33,7 +33,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Order in a graph | Each link carries its own fractional key, ordering it among the links that leave the same record. Links arriving at a record are not ordered; that would take a second key owned by the target, and the user set it aside for now. A record's own key cannot do this, since it can sit first under one record and last under another | Raised by the user. Order needs an owner, and the source record owns the order of what it points at |
 | Ordering | A list is ordered by adding an order field holding a fractional key. A reorder writes one item's key | Already the app's pattern. A move in a Yjs array is a delete and an insert, which duplicates or loses items under concurrent moves |
 | Permissions inside a document | None. A field or record that needs a different audience lives in a different collection | The server grants access to a document, not to part of one |
-| Dates and times | An all-day value is a calendar date with no zone. A timed value is an instant plus the zone it was entered in | A birthday must not shift when its reader travels, and a meeting must |
 | Repeating items | A **Schedule** field holds a pattern and creates nothing. An **occurrence** is stored only when something happens to it: completed, skipped, moved or annotated. It is keyed by item and scheduled date. The next occurrence and the upcoming view are computed from the pattern and the stored occurrences. "After completion" counts days, weeks, months or years from the last completed occurrence. A changed pattern affects only the future | Requested by the user, for tasks, appointments and meetings alike. Completing the same occurrence on two offline devices merges into one, and nothing has to be spawned |
 | Schedule patterns | The iCalendar repeat vocabulary (every nth day, weekly on chosen days, monthly, yearly, an end date or count), plus "after completion" | An established vocabulary that calendar apps and agents already speak |
 | Field types | A fixed vocabulary built into the platform. Shapes are composed from it freely; an agent cannot define a new type with its own behaviour | Chosen by the user. Every interface can read every document, and merge behaviour is tested once per type |
@@ -50,7 +49,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 ## Order of work
 
 1. Collections, membership and roles, enforced in the room. Built. Hibernation remains.
-2. Schema-based documents, templates and schema editing by hand. Built. Per-view fields and layouts, group totals, timed schedules and type changes remain.
+2. Schema-based documents, templates and schema editing by hand. Built. Per-view fields and layouts, group totals and type changes remain.
 3. Schedules and the upcoming list. Built for all-day dates.
 4. Signup protection, then removal of the allowlist.
 5. The MCP server over the operations layer.

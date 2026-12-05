@@ -5,7 +5,9 @@ import {
   formatSchedule,
   localToday,
   nextDue,
+  occurrenceMoment,
   parseSchedule,
+  todayFor,
   type Outcome,
   type Repeat,
   type Schedule,
@@ -44,6 +46,29 @@ export function shortDate(date: string, today: string): string {
   })
 }
 
+/**
+ * How one occurrence reads on this device. A timed one is shown at the
+ * reader's own date and hour, which can be a different date from the one the
+ * schedule's zone puts it on.
+ */
+export function whenLabel(schedule: Schedule, date: string, now = new Date()): { text: string; overdue: boolean; at: number } {
+  const moment = occurrenceMoment(schedule, date)
+  if (moment === null) {
+    const [year, month, day] = date.split('-').map(Number) as [number, number, number]
+    return { text: shortDate(date, localToday(now)), overdue: date < localToday(now), at: new Date(year, month - 1, day).getTime() }
+  }
+  const local = new Date(moment)
+  const time = local.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return { text: `${shortDate(localToday(local), localToday(now))}, ${time}`, overdue: moment < now.getTime(), at: moment }
+}
+
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
+/** "Chicago time" for `America/Chicago`. */
+function zoneLabel(zone: string): string {
+  return `${zone.split('/').pop()!.replace(/_/g, ' ')} time`
+}
+
 export function ScheduleCell({
   value,
   outcomes,
@@ -57,19 +82,21 @@ export function ScheduleCell({
   onChange: (value: string | null) => void
   onOutcome: (outcome: Outcome) => void
 }) {
-  const today = localToday()
   const schedule = value === null ? null : parseSchedule(value)
+  // Outcomes of a timed schedule are dated in its zone, like its pattern.
+  const today = schedule ? todayFor(schedule) : localToday()
   const due = schedule ? nextDue(schedule, outcomes) : null
   const shown = due === null ? null : outcomes.find((outcome) => outcome.scheduled === due)?.movedTo ?? due
   const write = (next: Schedule) => onChange(formatSchedule(next))
 
+  const when = schedule && shown !== null ? whenLabel(schedule, shown) : null
   const label = !schedule ? (
     <span className="schedule__none">Set a schedule</span>
   ) : shown === null ? (
     <span className="schedule__none">Finished</span>
   ) : (
-    <span className={shown < today ? 'schedule__overdue' : undefined}>
-      {shortDate(shown, today)}
+    <span className={when!.overdue ? 'schedule__overdue' : undefined}>
+      {when!.text}
       {schedule.repeat.kind !== 'none' && <span className="schedule__repeat"> ↻</span>}
     </span>
   )
@@ -106,6 +133,22 @@ export function ScheduleCell({
               </label>
               {schedule && (
                 <>
+                  <label>
+                    Time
+                    <input
+                      type="time"
+                      value={schedule.time ?? ''}
+                      onChange={(event) => {
+                        const { time: _time, zone: _zone, ...rest } = schedule
+                        write(event.target.value === '' ? rest : { ...rest, time: event.target.value, zone: schedule.zone ?? deviceZone() })
+                      }}
+                    />
+                  </label>
+                  {schedule.zone !== undefined && (
+                    <p className="schedule__history" title="Everyone sees this at the same moment, in their own time">
+                      {zoneLabel(schedule.zone)}
+                    </p>
+                  )}
                   <label>
                     Repeats
                     <select
