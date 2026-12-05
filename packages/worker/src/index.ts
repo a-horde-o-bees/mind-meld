@@ -8,6 +8,7 @@ import {
   renameCollection,
   resolveRoomAccess,
   roomsToDelete,
+  locateDocument,
   unregisterDocument,
 } from './collections'
 import { listVar, type Env } from './env'
@@ -110,11 +111,16 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  if (request.method !== 'DELETE') {
+  if (request.method !== 'DELETE' && request.method !== 'GET') {
     return json({ error: 'method not allowed' }, 405)
   }
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
+
+  if (request.method === 'GET') {
+    const collectionId = await locateDocument(env.DB, user.id, name)
+    return collectionId ? json({ collectionId }) : json({ error: 'unknown room' }, 404)
+  }
 
   await unregisterDocument(env.DB, user.id, name)
   await wipeRoom(env, name)

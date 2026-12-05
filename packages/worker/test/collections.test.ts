@@ -5,10 +5,12 @@ import {
   deleteCollection,
   listCollections,
   renameCollection,
+  locateDocument,
   resolveRoomAccess,
   roomsToDelete,
   unregisterDocument,
 } from '../src/collections'
+import { removeMember } from '../src/members'
 import { indexRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
@@ -167,6 +169,26 @@ describe('room access', () => {
 
     await db.prepare(`delete from "collection_member" where "userId" = ? and "collectionId" = ?`).bind(ben, household).run()
     expect(await resolveRoomAccess(db, ben, 'note_a', null)).toBeNull()
+  })
+})
+
+describe('locating a linked document', () => {
+  it('tells a member which collection it is in, and tells everyone else nothing', async () => {
+    const household = (await createCollection(db, ana, 'Household')).id
+    await resolveRoomAccess(db, ana, 'doc_a', household)
+    expect(await locateDocument(db, ana, 'doc_a')).toBe(household)
+    expect(await locateDocument(db, ben, 'doc_a')).toBeNull()
+    expect(await locateDocument(db, ana, 'doc_missing')).toBeNull()
+    expect(await locateDocument(db, ana, indexRoomOf(household))).toBeNull()
+  })
+
+  it('follows membership: a reader can, a removed member cannot', async () => {
+    const household = (await createCollection(db, ana, 'Household')).id
+    await resolveRoomAccess(db, ana, 'doc_a', household)
+    await addMember(db, household, ben, 'reader')
+    expect(await locateDocument(db, ben, 'doc_a')).toBe(household)
+    await removeMember(db, ana, household, ben)
+    expect(await locateDocument(db, ben, 'doc_a')).toBeNull()
   })
 })
 

@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { isDocumentLink } from '../lib/document-link'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { makeId } from './docs'
@@ -16,7 +17,7 @@ import { makeId } from './docs'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'schedule', 'relation', 'list'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -304,6 +305,8 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
       return typeof value === 'string' && choicesMap(doc).get(value)?.get('field') === field.id
     case 'link':
       return typeof value === 'string' && isWebAddress(value)
+    case 'document':
+      return isDocumentLink(value)
     case 'schedule':
       return typeof value === 'string' && parseSchedule(value) !== null
     case 'richtext':

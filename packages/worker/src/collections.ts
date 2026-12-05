@@ -217,6 +217,17 @@ export async function resolveRoomAccess(
   return document?.role ? { collectionId: document.collectionId, role: document.role } : null
 }
 
+/**
+ * The collection a document is in, for someone who may open it. Everyone else
+ * gets null whether the document is private or does not exist, so a link to a
+ * document never reveals that it is there.
+ */
+export async function locateDocument(db: D1Database, userId: string, room: string): Promise<string | null> {
+  if (collectionOfIndexRoom(room) !== null) return null
+  const document = await documentAccess(db, userId, room)
+  return document?.role ? document.collectionId : null
+}
+
 /** Remove a document's registration, for a member allowed to delete it. */
 export async function unregisterDocument(db: D1Database, userId: string, room: string): Promise<void> {
   if (collectionOfIndexRoom(room) !== null) throw new CollectionError(404, 'No such document.')
