@@ -236,3 +236,20 @@ export async function unregisterDocument(db: D1Database, userId: string, room: s
   if (!canWrite(document.role)) throw new CollectionError(403, 'Readers cannot delete documents.')
   await db.prepare(`delete from "document" where "room" = ?`).bind(room).run()
 }
+
+/**
+ * Put a document in another collection, for someone who can write in both.
+ * Only the registration changes: the room, its id and its content stay, so
+ * links to the document keep working and offline edits still merge.
+ */
+export async function moveDocument(db: D1Database, userId: string, room: string, targetCollectionId: unknown): Promise<void> {
+  if (collectionOfIndexRoom(room) !== null) throw new CollectionError(404, 'No such document.')
+  if (typeof targetCollectionId !== 'string') throw new CollectionError(400, 'Name the collection to move it to.')
+  const document = await documentAccess(db, userId, room)
+  if (!document?.role) throw new CollectionError(404, 'No such document.')
+  if (!canWrite(document.role)) throw new CollectionError(403, 'Readers cannot move documents.')
+  const target = await membership(db, userId, targetCollectionId)
+  if (!target) throw new CollectionError(404, 'No such collection.')
+  if (!canWrite(target.role)) throw new CollectionError(403, 'You can only read that collection.')
+  await db.prepare(`update "document" set "collectionId" = ? where "room" = ?`).bind(targetCollectionId, room).run()
+}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import {
   createItem,
   deleteItem,
@@ -10,6 +10,7 @@ import {
 } from '../collab/collection-index'
 import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
+import { copyDocument, moveDocument } from '../collab/transfer'
 import { usePresence } from '../collab/presence'
 import { useReadOnlyGuard } from '../collab/read-only'
 import { signOutEverywhere, signOut } from '../lib/auth-client'
@@ -84,6 +85,7 @@ export function Sidebar({
           <CollectionSection
             key={collection.id}
             collection={collection}
+            others={collections.filter((other) => other.id !== collection.id && canWrite(other))}
             self={self}
             search={search}
             activeId={activeId}
@@ -135,6 +137,7 @@ export function Sidebar({
 
 function CollectionSection({
   collection,
+  others,
   self,
   search,
   activeId,
@@ -143,6 +146,8 @@ function CollectionSection({
   onClosed,
 }: {
   collection: Collection
+  /** The other collections this account can write in: where a document can be moved or copied to. */
+  others: Collection[]
   self: Person
   search: string
   activeId: string | null
@@ -183,6 +188,18 @@ function CollectionSection({
     await fetch(`/api/rooms/${encodeURIComponent(room)}`, { method: 'DELETE' }).catch(() => {})
     await forgetDoc(room).catch(() => {})
   }
+
+  const move = (item: CollectionItem, target: Collection) =>
+    reporting(async () => {
+      if (!indexDoc) return
+      await moveDocument(item, indexDoc, target.id)
+      if (activeId === item.id) onOpen(target, item)
+    })
+
+  const copy = (item: CollectionItem, target: Collection) =>
+    reporting(async () => {
+      onOpen(target, await copyDocument(item, collection.id, target.id, self.id))
+    })
 
   const rename = () => {
     const name = window.prompt('Rename the collection', collection.name)
@@ -325,6 +342,19 @@ function CollectionSection({
                     >
                       Change icon
                     </button>
+                    <button type="button" onClick={() => { void copy(item, collection); close() }}>
+                      Duplicate
+                    </button>
+                    {others.map((target) => (
+                      <Fragment key={target.id}>
+                        <button type="button" onClick={() => { void move(item, target); close() }}>
+                          Move to {target.name}
+                        </button>
+                        <button type="button" onClick={() => { void copy(item, target); close() }}>
+                          Copy to {target.name}
+                        </button>
+                      </Fragment>
+                    ))}
                     <button type="button" className="is-danger" onClick={() => { void remove(item); close() }}>
                       Delete
                     </button>
