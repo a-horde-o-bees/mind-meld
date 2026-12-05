@@ -5,6 +5,7 @@ import {
   createFolder,
   createItem,
   deleteFolder,
+  listChildren,
   listFolders,
   listItems,
   moveFolder,
@@ -129,5 +130,34 @@ describe('folders in a collection', () => {
     const moved = createItem(from, 'doc', 'Budget', 'u', trips.id)
     adoptItem(to, moved)
     expect(listItems(to)[0]).toMatchObject({ id: moved.id, folder: null })
+  })
+
+  it('orders folders and documents together, wherever each is dropped', () => {
+    const doc = new Y.Doc()
+    const budget = createItem(doc, 'doc', 'Budget', 'u')
+    const trips = createFolder(doc, 'Trips')
+    createItem(doc, 'doc', 'Notes', 'u')
+    const names = () => listChildren(doc, null).map((child) => (child.kind === 'folder' ? child.folder.title : child.item.title))
+    expect(names()).toEqual(['Budget', 'Trips', 'Notes'])
+    moveFolder(doc, trips.id, null, 0)
+    expect(names()).toEqual(['Trips', 'Budget', 'Notes'])
+    moveItem(doc, budget.id, 2)
+    expect(names()).toEqual(['Trips', 'Notes', 'Budget'])
+  })
+
+  it('can still place an entry beside two that were given the same key on different devices', () => {
+    const [a, b] = pair((doc) => {
+      createItem(doc, 'doc', 'First', 'u')
+    })
+    createItem(a, 'doc', 'From a', 'u')
+    createFolder(b, 'From b')
+    sync(a, b)
+    const tied = listChildren(a, null)
+    expect(tied[1]!.order).toBe(tied[2]!.order)
+    const first = tied[0]!.id
+    moveItem(a, first, 2)
+    sync(a, b)
+    expect(listChildren(a, null).map((child) => child.id)).toEqual(listChildren(b, null).map((child) => child.id))
+    expect(listChildren(a, null).at(-1)!.id).toBe(first)
   })
 })

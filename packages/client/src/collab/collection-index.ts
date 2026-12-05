@@ -71,8 +71,7 @@ export function createItem(
   authorId: string,
   folder: string | null = null,
 ): CollectionItem {
-  const items = listItems(doc).filter((item) => item.folder === folder)
-  const last = items.at(-1)?.order ?? null
+  const last = listChildren(doc, folder).at(-1)?.order ?? null
   const now = Date.now()
   const item: CollectionItem = {
     id: makeId(),
@@ -97,7 +96,7 @@ export function createItem(
 
 /** List a document that already exists, as a move from another collection does. It keeps its id and goes last. */
 export function adoptItem(doc: Y.Doc, item: CollectionItem): void {
-  const last = listItems(doc).filter((other) => other.id !== item.id && other.folder === null).at(-1)?.order ?? null
+  const last = listChildren(doc, null).filter((other) => other.id !== item.id).at(-1)?.order ?? null
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     // The folder it was in belongs to the collection it came from.
@@ -128,16 +127,43 @@ export function moveItem(doc: Y.Doc, id: string, targetIndex: number, folder?: s
   if (!current) return
   const target = folder === undefined ? current.folder : folder
   if (target !== null && !foldersMap(doc).has(target)) return
-  const others = listItems(doc).filter((item) => item.id !== id && item.folder === target)
-  const index = Math.max(0, Math.min(targetIndex, others.length))
-  const before = index > 0 ? others[index - 1]!.order : null
-  const after = index < others.length ? others[index]!.order : null
+  const order = slot(doc, id, target, targetIndex)
   const entry = itemsMap(doc).get(id)!
   doc.transact(() => {
-    entry.set('order', keyBetween(before, after))
+    entry.set('order', order)
     if (target === null) entry.delete('folder')
     else entry.set('folder', target)
   })
+}
+
+/** One thing listed inside a folder, or at the top of the collection. */
+export type Child = { id: string; order: string } & ({ kind: 'folder'; folder: Folder } | { kind: 'doc'; item: CollectionItem })
+
+/**
+ * What `parent` holds, folders and documents together in one hand-set order.
+ * Two entries can carry the same key when they were added on devices that
+ * could not see each other, so ties are broken by id.
+ */
+export function listChildren(doc: Y.Doc, parent: string | null): Child[] {
+  const children: Child[] = [
+    ...listFolders(doc)
+      .filter((folder) => folder.parent === parent)
+      .map((folder) => ({ kind: 'folder' as const, id: folder.id, order: folder.order, folder })),
+    ...listItems(doc)
+      .filter((item) => item.folder === parent)
+      .map((item) => ({ kind: 'doc' as const, id: item.id, order: item.order, item })),
+  ]
+  return children.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1))
+}
+
+/** The order key that puts `id` at `targetIndex` among the other children of `parent`. */
+function slot(doc: Y.Doc, id: string, parent: string | null, targetIndex: number): string {
+  const others = listChildren(doc, parent).filter((child) => child.id !== id)
+  const index = Math.max(0, Math.min(targetIndex, others.length))
+  const before = index > 0 ? others[index - 1]!.order : null
+  // Skip neighbours tied with the one before: no key fits between equal keys.
+  const after = others.slice(index).find((child) => before === null || child.order > before)?.order ?? null
+  return keyBetween(before, after)
 }
 
 export interface Folder {
@@ -197,7 +223,7 @@ export function listFolders(doc: Y.Doc): Folder[] {
 
 export function createFolder(doc: Y.Doc, title: string, parent: string | null = null): Folder {
   if (parent !== null && !foldersMap(doc).has(parent)) parent = null
-  const last = listFolders(doc).filter((folder) => folder.parent === parent).at(-1)?.order ?? null
+  const last = listChildren(doc, parent).at(-1)?.order ?? null
   const folder: Folder = { id: makeId(), title, order: keyBetween(last, null), parent, flag: null }
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
@@ -222,13 +248,10 @@ export function moveFolder(doc: Y.Doc, id: string, parent: string | null, target
   const byId = new Map(folders.map((folder) => [folder.id, folder]))
   if (!byId.has(id) || (parent !== null && !byId.has(parent))) return false
   for (let at = parent; at !== null; at = byId.get(at)!.parent) if (at === id) return false
-  const others = folders.filter((folder) => folder.id !== id && folder.parent === parent)
-  const index = Math.max(0, Math.min(targetIndex, others.length))
-  const before = index > 0 ? others[index - 1]!.order : null
-  const after = index < others.length ? others[index]!.order : null
+  const order = slot(doc, id, parent, targetIndex)
   const entry = foldersMap(doc).get(id)!
   doc.transact(() => {
-    entry.set('order', keyBetween(before, after))
+    entry.set('order', order)
     if (parent === null) entry.delete('parent')
     else entry.set('parent', parent)
   })
