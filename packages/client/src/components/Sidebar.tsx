@@ -25,7 +25,7 @@ import { relativeTime } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
 import type { CollectionItem, Person } from '../lib/types'
 import { PeopleDialog } from './PeopleDialog'
-import { Avatar, Menu } from './ui'
+import { Avatar, Menu, RenameInput } from './ui'
 
 
 async function reporting(action: () => Promise<void>): Promise<void> {
@@ -164,6 +164,8 @@ function CollectionSection({
   const [dragging, setDragging] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(false)
   const [showingPeople, setShowingPeople] = useState(false)
+  /** What is being renamed in place: a document's id, or the collection itself. */
+  const [renaming, setRenaming] = useState<string | 'collection' | null>(null)
 
   const writable = canWrite(collection)
   useReadOnlyGuard(indexDoc, !writable)
@@ -201,9 +203,7 @@ function CollectionSection({
       onOpen(target, await copyDocument(item, collection.id, target.id, self.id))
     })
 
-  const rename = () => {
-    const name = window.prompt('Rename the collection', collection.name)
-    if (!name?.trim() || name === collection.name) return
+  const rename = (name: string) => {
     void reporting(async () => {
       await renameCollection(collection.id, name)
       await onChanged()
@@ -224,16 +224,32 @@ function CollectionSection({
   return (
     <section>
       <div className="sidebar__collection">
-        <button
-          type="button"
-          className="sidebar__group"
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed((current) => !current)}
-        >
-          <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-          <span className="sidebar__item-title">{collection.name}</span>
-          <span className="sidebar__group-count">{items.length}</span>
-        </button>
+        {renaming === 'collection' ? (
+          <RenameInput
+            value={collection.name}
+            label="Collection name"
+            onDone={(name) => {
+              setRenaming(null)
+              if (name !== null) rename(name)
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="sidebar__group"
+            aria-expanded={!collapsed}
+            title={manageable ? 'Double-click to rename' : undefined}
+            onClick={() => setCollapsed((current) => !current)}
+            onDoubleClick={() => {
+              if (!manageable) return
+              // The two clicks of a double-click each toggled the section.
+              setRenaming('collection')
+            }}
+          >
+            <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+            <span className="sidebar__item-title">{collection.name}</span>
+          </button>
+        )}
 
         {presence.length > 0 && (
           <div className="sidebar__presence" title={presence.map((person) => person.name).join(', ')}>
@@ -264,7 +280,7 @@ function CollectionSection({
                 </button>
                 {manageable && (
                   <>
-                    <button type="button" onClick={() => { rename(); close() }}>
+                    <button type="button" onClick={() => { setRenaming('collection'); close() }}>
                       Rename
                     </button>
                     <button type="button" className="is-danger" onClick={() => { removeCollection(); close() }}>
@@ -311,10 +327,29 @@ function CollectionSection({
               setDragging(null)
             }}
           >
-            <button type="button" className="sidebar__open" onClick={() => onOpen(collection, item)}>
-              <span aria-hidden="true">{item.icon}</span>
-              <span className="sidebar__item-title">{item.title || 'Untitled'}</span>
-            </button>
+            {renaming === item.id && indexDoc ? (
+              <RenameInput
+                value={item.title}
+                label="Document name"
+                onDone={(title) => {
+                  setRenaming(null)
+                  if (title !== null) updateItem(indexDoc, item.id, { title })
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="sidebar__open"
+                title={writable ? 'Double-click to rename' : undefined}
+                onClick={() => onOpen(collection, item)}
+                onDoubleClick={() => {
+                  if (writable) setRenaming(item.id)
+                }}
+              >
+                <span aria-hidden="true">{item.icon}</span>
+                <span className="sidebar__item-title">{item.title || 'Untitled'}</span>
+              </button>
+            )}
             {writable && indexDoc && (
               <Menu label="⋯" title={`${item.title} actions`} align="right">
                 {(close) => (
@@ -323,8 +358,7 @@ function CollectionSection({
                     <button
                       type="button"
                       onClick={() => {
-                        const title = window.prompt('Rename', item.title)
-                        if (title !== null) updateItem(indexDoc, item.id, { title })
+                        setRenaming(item.id)
                         close()
                       }}
                     >
