@@ -1,0 +1,543 @@
+import { Fragment, useEffect, useState, useSyncExternalStore } from 'react'
+import type * as Y from 'yjs'
+import { updateItem } from '../collab/collection-index'
+import type { DocHandle } from '../collab/docs'
+import { useReadOnly } from '../collab/read-only'
+import {
+  FIELD_KINDS,
+  addChoice,
+  addField,
+  addRecord,
+  deleteChoice,
+  deleteField,
+  deleteRecord,
+  listChoices,
+  listFields,
+  listRecords,
+  moveField,
+  moveRecord,
+  moveUnder,
+  renameChoice,
+  renameField,
+  setFieldHidden,
+  setValue,
+  type Choice,
+  type Field,
+  type FieldKind,
+  type RecordItem,
+  type Value,
+} from '../collab/records'
+import type { CollectionItem, Person } from '../lib/types'
+import { toWebAddress } from '../lib/web-address'
+import { DocHeader } from './DocHeader'
+import { InlineText, Menu } from './ui'
+
+interface Props {
+  item: CollectionItem
+  handle: DocHandle
+  indexDoc: Y.Doc
+  self: Person
+}
+
+const KIND_LABELS: Record<FieldKind, string> = {
+  text: 'Text',
+  number: 'Number',
+  checkbox: 'Checkbox',
+  date: 'Date',
+  choice: 'Choice',
+  link: 'Link',
+  list: 'List',
+}
+
+export function RecordsView({ item, handle, indexDoc, self }: Props) {
+  return (
+    <div className="doc">
+      <DocHeader
+        item={item}
+        handle={handle}
+        self={self}
+        onRename={(title) => updateItem(indexDoc, item.id, { title })}
+      />
+      <div className="doc__body doc__body--table">
+        <div className="table__scroll">
+          <RecordsTable doc={handle.doc} parent={null} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const FLAG_TITLES = {
+  loop: 'Two people moved records under each other at the same time, so this one was placed here. Move it where it belongs, or keep it here.',
+  orphan: 'The record this one was moved under has been deleted, so it was placed here. Move it where it belongs, or keep it here.',
+}
+
+interface OutlineRow {
+  record: RecordItem
+  depth: number
+  /** Position among the records under the same one. */
+  index: number
+  siblings: RecordItem[]
+}
+
+/** The list's tree, flattened top to bottom for rendering as rows. */
+function outline(records: RecordItem[]): OutlineRow[] {
+  const under = new Map<string | null, RecordItem[]>()
+  for (const record of records) under.set(record.under, [...(under.get(record.under) ?? []), record])
+  const rows: OutlineRow[] = []
+  const walk = (parent: string | null, depth: number) => {
+    const siblings = under.get(parent) ?? []
+    siblings.forEach((record, index) => {
+      rows.push({ record, depth, index, siblings })
+      walk(record.id, depth + 1)
+    })
+  }
+  walk(null, 0)
+  return rows
+}
+
+/** Re-render on any change to the document; the lists below are rebuilt from it. */
+function useDocVersion(doc: Y.Doc): number {
+  const [store] = useState(() => {
+    let version = 0
+    return {
+      subscribe: (onChange: () => void) => {
+        const bump = () => {
+          version += 1
+          onChange()
+        }
+        doc.on('update', bump)
+        return () => doc.off('update', bump)
+      },
+      read: () => version,
+    }
+  })
+  return useSyncExternalStore(store.subscribe, store.read, store.read)
+}
+
+function RecordsTable({ doc, parent }: { doc: Y.Doc; parent: RecordItem['parent'] }) {
+  useDocVersion(doc)
+  const readOnly = useReadOnly()
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+
+  const fieldParent = parent?.field ?? null
+  const every = listFields(doc, fieldParent, { includeHidden: true })
+  const fields = every.filter((field) => !field.hidden)
+  const hidden = every.filter((field) => field.hidden)
+  const rows = outline(listRecords(doc, parent))
+
+  const toggle = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+
+  return (
+    <table className={`table records ${parent ? 'records--nested' : ''}`}>
+      <thead>
+        <tr>
+          {fields.map((field) => (
+            <th key={field.id}>
+              <FieldHeader doc={doc} field={field} index={every.indexOf(field)} readOnly={readOnly} />
+            </th>
+          ))}
+          <th className="records__tools">
+            {!readOnly && (
+              <Menu
+                label="+ Field"
+                title="Add a field"
+                // With no fields yet this cell is the whole row and starts at the left edge.
+                align={fields.length === 0 ? 'left' : 'right'}
+                className="records__add"
+              >
+                {(close) => (
+                  <>
+                    {FIELD_KINDS.map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => {
+                          addField(doc, { name: KIND_LABELS[kind], kind, parent: fieldParent })
+                          close()
+                        }}
+                      >
+                        {KIND_LABELS[kind]}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </Menu>
+            )}
+            {hidden.length > 0 && (
+              <Menu label={`${hidden.length} hidden`} title="Hidden fields" align="right" className="records__add">
+                {(close) => (
+                  <>
+                    {hidden.map((field) => (
+                      <button
+                        key={field.id}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => {
+                          setFieldHidden(doc, field.id, false)
+                          close()
+                        }}
+                      >
+                        Show {field.name || 'Untitled'}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </Menu>
+            )}
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ record, depth, index, siblings }) => (
+          <Fragment key={record.id}>
+            <tr className="table__row">
+              {fields.map((field, column) => (
+                <td
+                  key={field.id}
+                  className={column === 0 && record.flag ? 'is-flagged' : undefined}
+                  style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
+                >
+                  {column === 0 && record.flag && (
+                    <span className="records__flag" title={FLAG_TITLES[record.flag]}>
+                      ⚠
+                    </span>
+                  )}
+                  {field.kind === 'list' ? (
+                    <ListCell
+                      count={listRecords(doc, { record: record.id, field: field.id }).length}
+                      open={expanded.has(`${record.id}:${field.id}`)}
+                      onToggle={() => toggle(`${record.id}:${field.id}`)}
+                    />
+                  ) : (
+                    <Cell
+                      field={field}
+                      choices={field.kind === 'choice' ? listChoices(doc, field.id) : []}
+                      value={record.values[field.id] ?? null}
+                      readOnly={readOnly}
+                      onChange={(value) => setValue(doc, record.id, field.id, value)}
+                    />
+                  )}
+                </td>
+              ))}
+              <td className="records__tools">
+                {!readOnly && (
+                  <Menu label="⋯" title="Record actions" align="right">
+                    {(close) => (
+                      <>
+                        <button type="button" onClick={() => { addRecord(doc, { parent, under: record.id }); close() }}>
+                          Add under
+                        </button>
+                        <button type="button" disabled={index === 0} onClick={() => { moveRecord(doc, record.id, index - 1); close() }}>
+                          Move up
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === siblings.length - 1}
+                          onClick={() => { moveRecord(doc, record.id, index + 1); close() }}
+                        >
+                          Move down
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          onClick={() => { moveUnder(doc, record.id, siblings[index - 1]!.id); close() }}
+                        >
+                          Indent
+                        </button>
+                        <button
+                          type="button"
+                          disabled={record.under === null && record.flag === null}
+                          onClick={() => {
+                            const above = rows.find((row) => row.record.id === record.under)
+                            moveUnder(doc, record.id, above?.record.under ?? null)
+                            close()
+                          }}
+                        >
+                          {record.flag ? 'Keep here' : 'Outdent'}
+                        </button>
+                        <button type="button" className="is-danger" onClick={() => { deleteRecord(doc, record.id); close() }}>
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </Menu>
+                )}
+              </td>
+            </tr>
+            {fields
+              .filter((field) => field.kind === 'list' && expanded.has(`${record.id}:${field.id}`))
+              .map((field) => (
+                <tr key={field.id} className="records__nested-row">
+                  <td colSpan={fields.length + 1}>
+                    <div className="records__nested-label">{field.name || 'Untitled'}</div>
+                    <RecordsTable doc={doc} parent={{ record: record.id, field: field.id }} />
+                  </td>
+                </tr>
+              ))}
+          </Fragment>
+        ))}
+        {!readOnly && (
+          <tr>
+            <td colSpan={fields.length + 1}>
+              <button type="button" className="records__new" onClick={() => addRecord(doc, { parent })}>
+                + New
+              </button>
+            </td>
+          </tr>
+        )}
+        {readOnly && rows.length === 0 && (
+          <tr>
+            <td colSpan={fields.length + 1} className="records__empty">
+              Nothing here yet.
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  )
+}
+
+function FieldHeader({ doc, field, index, readOnly }: { doc: Y.Doc; field: Field; index: number; readOnly: boolean }) {
+  if (readOnly) return <span className="table__header-name">{field.name || 'Untitled'}</span>
+  return (
+    <div className="table__header-cell">
+      <InlineText
+        value={field.name}
+        onChange={(name) => renameField(doc, field.id, name)}
+        placeholder="Untitled"
+        className="table__header-name"
+        ariaLabel="Field name"
+      />
+      <Menu label="▾" title={`${field.name || 'Untitled'} (${KIND_LABELS[field.kind]})`} align="left">
+        {(close) => (
+          <>
+            {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
+            <button type="button" onClick={() => { moveField(doc, field.id, index - 1); close() }}>
+              Move left
+            </button>
+            <button type="button" onClick={() => { moveField(doc, field.id, index + 1); close() }}>
+              Move right
+            </button>
+            <button type="button" onClick={() => { setFieldHidden(doc, field.id, true); close() }}>
+              Hide
+            </button>
+            <button
+              type="button"
+              className="is-danger"
+              onClick={() => {
+                if (window.confirm(`Delete the field “${field.name || 'Untitled'}” and everything stored in it?`)) {
+                  deleteField(doc, field.id)
+                }
+                close()
+              }}
+            >
+              Delete
+            </button>
+          </>
+        )}
+      </Menu>
+    </div>
+  )
+}
+
+function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+  useDocVersion(doc)
+  const [draft, setDraft] = useState('')
+  const choices = listChoices(doc, field.id)
+  const add = () => {
+    const name = draft.trim()
+    if (name === '') return
+    addChoice(doc, field.id, name)
+    setDraft('')
+  }
+  return (
+    <div className="records__choices">
+      {choices.map((choice) => (
+        <div key={choice.id} className="records__choice">
+          <InlineText value={choice.name} onChange={(name) => renameChoice(doc, choice.id, name)} ariaLabel="Choice name" />
+          <button type="button" title="Remove choice" onClick={() => deleteChoice(doc, choice.id)}>
+            ✕
+          </button>
+        </div>
+      ))}
+      <input
+        className="table__input"
+        value={draft}
+        placeholder="Add a choice"
+        aria-label="Add a choice"
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') add()
+        }}
+        onBlur={add}
+      />
+    </div>
+  )
+}
+
+function ListCell({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="records__list-toggle" aria-expanded={open} onClick={onToggle}>
+      {open ? '▾' : '▸'} {count === 1 ? '1 item' : `${count} items`}
+    </button>
+  )
+}
+
+function Cell({
+  field,
+  choices,
+  value,
+  readOnly,
+  onChange,
+}: {
+  field: Field
+  choices: Choice[]
+  value: Value
+  readOnly: boolean
+  onChange: (value: Value) => void
+}) {
+  switch (field.kind) {
+    case 'checkbox':
+      return (
+        <input
+          type="checkbox"
+          checked={value === true}
+          disabled={readOnly}
+          aria-label={field.name}
+          onChange={(event) => onChange(event.target.checked ? true : null)}
+        />
+      )
+    case 'date':
+      return (
+        <input
+          type="date"
+          className="table__input"
+          value={typeof value === 'string' ? value : ''}
+          disabled={readOnly}
+          aria-label={field.name}
+          onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
+        />
+      )
+    case 'choice':
+      return (
+        <select
+          value={typeof value === 'string' ? value : ''}
+          disabled={readOnly}
+          aria-label={field.name}
+          onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
+        >
+          <option value="">—</option>
+          {choices.map((choice) => (
+            <option key={choice.id} value={choice.id}>
+              {choice.name || 'Untitled'}
+            </option>
+          ))}
+        </select>
+      )
+    case 'number':
+      return (
+        <DraftInput
+          label={field.name}
+          value={typeof value === 'number' ? String(value) : ''}
+          readOnly={readOnly}
+          inputMode="decimal"
+          parse={(text) => {
+            const number = Number(text)
+            return text.trim() !== '' && Number.isFinite(number) ? number : undefined
+          }}
+          onChange={onChange}
+        />
+      )
+    case 'link': {
+      const href = typeof value === 'string' ? value : ''
+      return (
+        <span className="records__link">
+          <DraftInput
+            label={field.name}
+            value={href}
+            readOnly={readOnly}
+            inputMode="url"
+            parse={(text) => toWebAddress(text)}
+            onChange={onChange}
+          />
+          {href && (
+            <a href={href} target="_blank" rel="noopener noreferrer" title="Open link">
+              ↗
+            </a>
+          )}
+        </span>
+      )
+    }
+    default:
+      return (
+        <DraftInput
+          label={field.name}
+          value={typeof value === 'string' ? value : ''}
+          readOnly={readOnly}
+          parse={(text) => text}
+          onChange={onChange}
+        />
+      )
+  }
+}
+
+/**
+ * A text box that writes on blur or Enter, not per keystroke, so a half-typed
+ * number or address is never stored. Text that does not parse is discarded.
+ */
+function DraftInput({
+  label,
+  value,
+  readOnly,
+  inputMode,
+  parse,
+  onChange,
+}: {
+  label: string
+  value: string
+  readOnly: boolean
+  inputMode?: 'decimal' | 'url'
+  parse: (text: string) => Value | undefined
+  onChange: (value: Value) => void
+}) {
+  const [draft, setDraft] = useState(value)
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) setDraft(value)
+  }, [value, focused])
+
+  const commit = () => {
+    setFocused(false)
+    if (draft === value) return
+    const parsed = draft.trim() === '' ? null : parse(draft)
+    if (parsed === undefined) setDraft(value)
+    else onChange(parsed)
+  }
+
+  return (
+    <input
+      className="table__input"
+      value={draft}
+      disabled={readOnly}
+      inputMode={inputMode}
+      aria-label={label}
+      onFocus={() => setFocused(true)}
+      onBlur={commit}
+      onChange={(event) => setDraft(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') {
+          setDraft(value)
+          event.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}

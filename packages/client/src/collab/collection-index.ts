@@ -14,12 +14,14 @@ export const DEFAULT_ICONS: Record<ItemType, string> = {
   note: '📝',
   tasks: '✅',
   table: '🌳',
+  doc: '🗂️',
 }
 
 export const TYPE_LABELS: Record<ItemType, string> = {
   note: 'Note',
   tasks: 'Task list',
   table: 'Table',
+  doc: 'Document',
 }
 
 export function itemsMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {

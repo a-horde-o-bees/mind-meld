@@ -18,7 +18,7 @@ export interface Route {
   taskId: string | null
 }
 
-const TYPES: ItemType[] = ['note', 'tasks', 'table']
+const TYPES: ItemType[] = ['note', 'tasks', 'table', 'doc']
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '')

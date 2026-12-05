@@ -26,7 +26,7 @@ import type { CollectionItem, ItemType, Person } from '../lib/types'
 import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu } from './ui'
 
-const ORDER: ItemType[] = ['note', 'tasks', 'table']
+const ORDER: ItemType[] = ['note', 'tasks', 'table', 'doc']
 
 async function reporting(action: () => Promise<void>): Promise<void> {
   try {
@@ -347,5 +347,6 @@ function CollectionSection({
 
 function defaultTitle(type: ItemType): string {
   if (type === 'note') return 'New note'
+  if (type === 'doc') return 'New document'
   return type === 'tasks' ? 'New task list' : 'New table'
 }

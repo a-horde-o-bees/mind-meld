@@ -14,6 +14,7 @@ import {
   listRecords,
   moveField,
   moveRecord,
+  moveUnder,
   renameField,
   setFieldHidden,
   setValue,
@@ -232,5 +233,102 @@ describe('records', () => {
     sync(a, b)
     expect(listRecords(a)).toEqual([])
     expect(listRecords(a, { record: task, field: steps })).toEqual([])
+  })
+})
+
+describe('trees', () => {
+  const shape = (doc: Y.Doc) =>
+    Object.fromEntries(listRecords(doc).map((record) => [record.id, [record.under, record.flag]]))
+
+  it('nests to any depth with one write per move', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const b = addRecord(doc, { under: a.id })
+    const c = addRecord(doc, { under: b.id })
+    const d = addRecord(doc)
+    moveUnder(doc, d.id, c.id)
+    expect(shape(doc)).toEqual({
+      [a.id]: [null, null],
+      [b.id]: [a.id, null],
+      [c.id]: [b.id, null],
+      [d.id]: [c.id, null],
+    })
+  })
+
+  it('refuses to put a record under itself or its own descendant', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const b = addRecord(doc, { under: a.id })
+    const c = addRecord(doc, { under: b.id })
+    expect(() => moveUnder(doc, a.id, a.id)).toThrow(SchemaError)
+    expect(() => moveUnder(doc, a.id, c.id)).toThrow(SchemaError)
+  })
+
+  it('refuses to put a record under one from another list', () => {
+    const doc = new Y.Doc()
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const task = addRecord(doc)
+    const step = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    expect(() => moveUnder(doc, step.id, task.id)).toThrow(SchemaError)
+  })
+
+  it('breaks a loop made by two offline moves the same way on both devices, and flags it', () => {
+    let x = ''
+    let y = ''
+    let child = ''
+    const [a, b] = pair((doc) => {
+      x = addRecord(doc).id
+      y = addRecord(doc).id
+      child = addRecord(doc, { under: x }).id
+    })
+    moveUnder(a, x, y)
+    moveUnder(b, y, x)
+    sync(a, b)
+    const lifted = x < y ? x : y
+    const other = x < y ? y : x
+    expect(shape(a)).toEqual(shape(b))
+    expect(shape(a)).toEqual({
+      [lifted]: [null, 'loop'],
+      [other]: [lifted, null],
+      [child]: [x, null],
+    })
+    moveUnder(a, lifted, null)
+    sync(a, b)
+    expect(shape(b)[lifted]).toEqual([null, null])
+  })
+
+  it('surfaces and flags a record moved offline under one deleted meanwhile', () => {
+    let target = ''
+    let moved = ''
+    const [a, b] = pair((doc) => {
+      target = addRecord(doc).id
+      moved = addRecord(doc).id
+    })
+    deleteRecord(a, target)
+    moveUnder(b, moved, target)
+    sync(a, b)
+    expect(shape(a)).toEqual({ [moved]: [null, 'orphan'] })
+    expect(shape(b)).toEqual(shape(a))
+  })
+
+  it('deletes a record with everything under it', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const b = addRecord(doc, { under: a.id })
+    addRecord(doc, { under: b.id })
+    const kept = addRecord(doc)
+    deleteRecord(doc, a.id)
+    expect(listRecords(doc).map((record) => record.id)).toEqual([kept.id])
+  })
+
+  it('orders a record among the records under the same one', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const first = addRecord(doc, { under: a.id })
+    addRecord(doc)
+    const second = addRecord(doc, { under: a.id })
+    moveRecord(doc, second.id, 0)
+    const under = listRecords(doc).filter((record) => record.under === a.id).map((record) => record.id)
+    expect(under).toEqual([second.id, first.id])
   })
 })
