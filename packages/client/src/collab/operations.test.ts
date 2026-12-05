@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { applyChanges, OperationError, readRecords, readSchema } from './operations'
+import { applyTemplate, TEMPLATES } from './templates'
+
+const tasks = () => {
+  const doc = new Y.Doc()
+  applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
+  return doc
+}
+
+describe('reading a document as data', () => {
+  it('describes the fields, their choices and nested fields, and the views', () => {
+    const doc = tasks()
+    applyChanges(doc, [
+      { op: 'add_field', name: 'Steps', kind: 'list', as: 'steps' },
+      { op: 'add_field', name: 'Step', kind: 'text', parent: '@steps' },
+      { op: 'add_view', name: 'Open', settings: { filters: [{ field: 't-status', test: 'isNot', value: 't-status-3' }] } },
+    ])
+    const schema = readSchema(doc)
+    expect(schema.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes', 'Steps'])
+    expect(schema.fields[1]!.choices!.map((choice) => choice.name)).toEqual(['To do', 'Doing', 'Blocked', 'Done'])
+    expect(schema.fields[5]!.fields!.map((field) => field.name)).toEqual(['Step'])
+    expect(schema.views).toMatchObject([{ name: 'Open', settings: { filters: [{ field: 't-status', test: 'isNot', value: 't-status-3' }] } }])
+  })
+
+  it('reads text as Markdown, relations as the ids they link to, and schedules with what is due', () => {
+    const doc = tasks()
+    const [, first, second] = applyChanges(doc, [
+      { op: 'add_field', name: 'Blocks', kind: 'relation', as: 'blocks' },
+      { op: 'add_record', as: 'a', values: { 't-title': 'Water plants', 't-notes': 'Use the **small** can.', 't-when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } } } },
+      { op: 'add_record', as: 'b', values: { 't-title': 'Buy a can' } },
+      { op: 'add_link', field: '@blocks', from: '@b', to: '@a' },
+      { op: 'set_outcome', record: '@a', field: 't-when', scheduled: '2026-01-05', state: 'done', on: '2026-01-05' },
+    ])
+    const blocks = readSchema(doc).fields.find((field) => field.name === 'Blocks')!.id
+    const read = readRecords(doc)
+    expect(read[0]).toEqual({
+      id: first!.id,
+      values: {
+        't-title': 'Water plants',
+        't-notes': 'Use the **small** can.',
+        't-when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } },
+      },
+      due: { 't-when': '2026-01-12' },
+      outcomes: { 't-when': [{ scheduled: '2026-01-05', state: 'done', on: '2026-01-05' }] },
+    })
+    expect(read[1]).toEqual({ id: second!.id, values: { 't-title': 'Buy a can', [blocks]: [first!.id] } })
+  })
+
+  it('applies a saved view: its filters, its sorts and the fields it hides', () => {
+    const doc = tasks()
+    const created = applyChanges(doc, [
+      { op: 'add_record', values: { 't-title': 'b', 't-status': 't-status-0' } },
+      { op: 'add_record', values: { 't-title': 'done', 't-status': 't-status-3' } },
+      { op: 'add_record', values: { 't-title': 'a', 't-status': 't-status-0' } },
+      { op: 'add_view', name: 'Open', settings: { filters: [{ field: 't-status', test: 'is', value: 't-status-0' }], sorts: [{ field: 't-title', descending: false }], hide: ['t-status'] } },
+    ])
+    expect(readRecords(doc, { view: created[3]!.id }).map((record) => record.values)).toEqual([{ 't-title': 'a' }, { 't-title': 'b' }])
+  })
+
+  it('reads the items of a list field, and one record on its own', () => {
+    const doc = tasks()
+    const created = applyChanges(doc, [
+      { op: 'add_field', name: 'Steps', kind: 'list', as: 'steps' },
+      { op: 'add_field', name: 'Step', kind: 'text', parent: '@steps', as: 'step' },
+      { op: 'add_record', as: 'task', values: { 't-title': 'Move house' } },
+      { op: 'add_record', parent: { record: '@task', field: '@steps' }, values: { '@step': 'Pack' } },
+    ])
+    const [steps, step, task, item] = created.map((each) => each.id)
+    expect(readRecords(doc, { parent: { record: task!, field: steps! } })).toEqual([{ id: item, values: { [step!]: 'Pack' } }])
+    expect(readRecords(doc, { record: item! })).toEqual([{ id: item, values: { [step!]: 'Pack' } }])
+    expect(() => readRecords(doc, { record: 'nope' })).toThrow(OperationError)
+  })
+})
+
+describe('changing a document through named operations', () => {
+  it('makes every change in a list or none of them', () => {
+    const doc = tasks()
+    const before = Y.encodeStateAsUpdate(doc)
+    expect(() =>
+      applyChanges(doc, [
+        { op: 'add_record', values: { 't-title': 'Kept?' } },
+        { op: 'add_field', name: 'Cost', kind: 'money' },
+      ]),
+    ).toThrow('change 1 (add_field): unknown field kind money')
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before)
+    expect(readRecords(doc)).toEqual([])
+  })
+
+  it('refuses a value its field cannot hold, as the app does', () => {
+    const doc = tasks()
+    expect(() => applyChanges(doc, [{ op: 'add_record', values: { 't-status': 'Done' } }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'add_record', values: { 't-when': { start: 'tomorrow' } } }])).toThrow('takes a schedule')
+    expect(() => applyChanges(doc, [{ op: 'add_record', values: { nope: 1 } }])).toThrow('no field nope')
+  })
+
+  it('names a person only from the people it is told may be named', () => {
+    const doc = tasks()
+    const people = { u1: 'Ana' }
+    const [record] = applyChanges(doc, [{ op: 'add_record', values: { 't-assignee': 'u1' } }], { people })
+    expect(readRecords(doc)[0]!.values['t-assignee']).toBe('u1')
+    expect(() => applyChanges(doc, [{ op: 'set_values', record: record!.id, values: { 't-assignee': 'u2' } }], { people })).toThrow('member of this collection')
+  })
+
+  it('reaches other clients as an ordinary update that merges with theirs', () => {
+    const server = tasks()
+    const device = new Y.Doc()
+    Y.applyUpdate(device, Y.encodeStateAsUpdate(server))
+    const [record] = applyChanges(server, [{ op: 'add_record', values: { 't-title': 'Draft', 't-notes': 'One.\n\nTwo.' } }])
+    Y.applyUpdate(device, Y.encodeStateAsUpdate(server, Y.encodeStateVector(device)))
+
+    // Offline, the device adds a record of its own while the agent edits the text.
+    applyChanges(device, [{ op: 'add_record', values: { 't-title': 'From the device' } }])
+    applyChanges(server, [{ op: 'edit_text', record: record!.id, field: 't-notes', find: 'Two.', replace: 'Two, and three.' }])
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(device, Y.encodeStateVector(server)))
+
+    const read = readRecords(server)
+    expect(read.map((each) => each.values['t-title']).sort()).toEqual(['Draft', 'From the device'])
+    expect(read.find((each) => each.id === record!.id)!.values['t-notes']).toBe('One.\n\nTwo, and three.')
+  })
+
+  it('edits text only where the words to find match exactly once', () => {
+    const doc = tasks()
+    const [record] = applyChanges(doc, [{ op: 'add_record', values: { 't-notes': 'la la' } }])
+    const edit = (find: string) => applyChanges(doc, [{ op: 'edit_text', record: record!.id, field: 't-notes', find, replace: 'x' }])
+    expect(() => edit('la')).toThrow('matches 2')
+    expect(() => edit('zz')).toThrow('matches 0')
+  })
+
+  it('reshapes fields, moves records into a tree and removes them', () => {
+    const doc = tasks()
+    const [a, b] = applyChanges(doc, [
+      { op: 'add_record', values: { 't-title': 'A' } },
+      { op: 'add_record', values: { 't-title': 'B' } },
+    ])
+    applyChanges(doc, [
+      { op: 'change_field', field: 't-title', name: 'Title', index: 1 },
+      { op: 'change_field', field: 't-notes', hidden: true },
+      { op: 'move_record', record: b!.id, under: a!.id },
+      { op: 'add_choice', field: 't-status', name: 'Waiting' },
+    ])
+    const schema = readSchema(doc)
+    expect(schema.fields.slice(0, 2).map((field) => field.name)).toEqual(['Status', 'Title'])
+    expect(schema.fields.find((field) => field.id === 't-notes')!.hidden).toBe(true)
+    expect(schema.fields[0]!.choices!.at(-1)!.name).toBe('Waiting')
+    expect(readRecords(doc)[1]).toMatchObject({ id: b!.id, under: a!.id })
+    expect(() => applyChanges(doc, [{ op: 'move_record', record: a!.id, under: b!.id }])).toThrow('cannot sit under itself')
+
+    applyChanges(doc, [{ op: 'delete_record', record: a!.id }, { op: 'delete_field', field: 't-when' }])
+    expect(readRecords(doc)).toEqual([])
+    expect(readSchema(doc).fields.some((field) => field.id === 't-when')).toBe(false)
+  })
+
+  it('keeps text that merely looks like a name given earlier', () => {
+    const doc = tasks()
+    applyChanges(doc, [
+      { op: 'add_record', as: 'home', values: { 't-title': 'First' } },
+      { op: 'add_record', values: { 't-title': '@work', 't-notes': '@home' }, under: '@home' },
+    ])
+    const [first, second] = readRecords(doc)
+    expect(second).toMatchObject({ under: first!.id, values: { 't-title': '@work', 't-notes': '@home' } })
+  })
+
+  it('picks a choice made earlier in the same list by the name it was given', () => {
+    const doc = tasks()
+    const [choice] = applyChanges(doc, [
+      { op: 'add_choice', field: 't-status', name: 'Waiting', as: 'waiting' },
+      { op: 'add_record', values: { 't-status': '@waiting' } },
+    ])
+    expect(readRecords(doc)[0]!.values['t-status']).toBe(choice!.id)
+  })
+})

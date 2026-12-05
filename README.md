@@ -44,7 +44,7 @@ That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sig
 
 ## Configuration
 
-Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.jsonc`](packages/worker/wrangler.jsonc) for each deployed environment. Membership is an allowlist: with neither allowlist variable set, the Worker refuses every signup.
+Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.jsonc`](packages/worker/wrangler.jsonc) for each deployed environment. Anyone can sign up once the environment has its Turnstile keys; without them the Worker creates no new accounts. The rate limits and per-account caps are constants in [`packages/worker/src/limits.ts`](packages/worker/src/limits.ts).
 
 ## Environments
 
@@ -75,16 +75,19 @@ The commands use `dev`; `prod` is the same with `prod` and `main` in place of `d
    npx wrangler d1 create mind-meld-dev
    ```
 
-3. In `env.dev.vars`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender. The membership allowlist is not in this file: it is a secret, set in the next step.
+3. In `env.dev.vars`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender.
 
-4. Migrate, set secrets and deploy, from the repo root.
+4. Create a Turnstile widget for the environment: Cloudflare dashboard, **Turnstile**, **Add widget**, with the Worker's hostname (the host of `APP_URL`) as its only hostname and the **Managed** mode. It shows a site key and a secret key, used in the next step. Each environment has its own widget.
+
+5. Migrate, set secrets and deploy, from the repo root.
 
    ```bash
    npm install
    npm run db:migrate:dev
    cd packages/worker
    openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET --env dev
-   echo "ana@example.com" | npx wrangler secret put MIND_MELD_ALLOWED_EMAILS --env dev
+   npx wrangler secret put TURNSTILE_SITE_KEY --env dev      # paste the widget's site key
+   npx wrangler secret put TURNSTILE_SECRET_KEY --env dev    # paste its secret key
    cd ../..
    npm run deploy:dev
    ```

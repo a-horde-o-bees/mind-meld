@@ -20,6 +20,8 @@
 
 export type ServerConfig = {
   providers: { google: boolean }
+  /** Null when the server asks for no human check, and accepts no sign-up. */
+  turnstileSiteKey: string | null
 }
 
 export type ServerProbe =
@@ -55,8 +57,15 @@ export async function probeServer(
   } catch {
     return { status: 'defunct' }
   }
-  const record = body as { app?: unknown; providers?: { google?: unknown } } | null
+  const record = body as { app?: unknown; providers?: { google?: unknown }; turnstileSiteKey?: unknown } | null
   if (record?.app !== APP_IDENTITY) return { status: 'defunct' }
 
-  return { status: 'ok', config: { providers: { google: record.providers?.google === true } } }
+  return {
+    status: 'ok',
+    config: {
+      providers: { google: record.providers?.google === true },
+      turnstileSiteKey:
+        typeof record.turnstileSiteKey === 'string' && record.turnstileSiteKey !== '' ? record.turnstileSiteKey : null,
+    },
+  }
 }

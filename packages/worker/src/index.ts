@@ -60,6 +60,10 @@ export default {
     }
 
     const synced = await routePartykitRequest(request, env, {
+      // A room takes plain requests only from this Worker, which asks it to
+      // wipe itself or re-check its sockets. Passed through from outside, the
+      // same request would let anyone who knows a room's name do that.
+      onBeforeRequest: () => new Response('not found', { status: 404 }),
       onBeforeConnect: async (req, lobby) => {
         if (!isValidRoom(lobby.name)) {
           return new Response('unknown room', { status: 404 })

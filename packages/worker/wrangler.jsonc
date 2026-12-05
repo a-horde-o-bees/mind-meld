@@ -17,10 +17,12 @@
 // and never committed. `secrets.required` is not used: with it, `wrangler dev`
 // loads only the listed names from .env and drops the optional ones.
 //   BETTER_AUTH_SECRET   - random 32+ byte string signing sessions
-//   MIND_MELD_ALLOWED_DOMAINS / MIND_MELD_ALLOWED_EMAILS - who may hold an
-//                          account; secrets so personal addresses stay out of
-//                          this public file. With neither set the Worker refuses
-//                          every signup unless MIND_MELD_ALLOW_ANY_SIGNUP=1.
+//   TURNSTILE_SITE_KEY   - the two keys of a Cloudflare Turnstile widget whose
+//   TURNSTILE_SECRET_KEY   hostnames include this Worker's. Sign-up and password
+//                          reset are checked against it, and without both keys
+//                          the Worker creates no new accounts. The site key is
+//                          public; it is a secret only so it is set beside the
+//                          other one.
 //   GOOGLE_CLIENT_ID     - Google Cloud OAuth web client (optional)
 //   GOOGLE_CLIENT_SECRET
 //   RESEND_API_KEY       - omit to log emails instead of sending them
@@ -76,7 +78,6 @@
       "vars": {
         // Public origin of the deployment. Used for OAuth callbacks and email links.
         "APP_URL": "https://mind-meld-dev.a-horde-o-bees.workers.dev",
-        "MIND_MELD_ALLOW_ANY_SIGNUP": "0",
         // The domain must be verified in Resend for the account whose API key
         // this Worker holds; Resend rejects any other sender.
         "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
@@ -110,7 +111,6 @@
       },
       "vars": {
         "APP_URL": "https://mind-meld-prod.a-horde-o-bees.workers.dev",
-        "MIND_MELD_ALLOW_ANY_SIGNUP": "0",
         "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
         "ANDROID_PACKAGE": "",
         "ANDROID_FINGERPRINTS": ""
