@@ -41,6 +41,7 @@ import type { CollectionItem, Person } from '../lib/types'
 import { addDays, localToday, parseSchedule, upcoming } from '../lib/schedule'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
+import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, shortDate } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
@@ -59,7 +60,8 @@ const KIND_LABELS: Record<FieldKind, string> = {
   date: 'Date',
   choice: 'Choice',
   richtext: 'Rich text',
-  link: 'Link',
+  link: 'Web link',
+  document: 'Document link',
   schedule: 'Schedule',
   relation: 'Relation',
   list: 'List',
@@ -272,7 +274,13 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                       ⚠
                     </span>
                   )}
-                  {field.kind === 'richtext' ? (
+                  {field.kind === 'document' ? (
+                    <DocumentLinkCell
+                      value={(record.values[field.id] as string | undefined) ?? null}
+                      readOnly={readOnly}
+                      onChange={(value) => setValue(doc, record.id, field.id, value)}
+                    />
+                  ) : field.kind === 'richtext' ? (
                     <button
                       type="button"
                       className="records__list-toggle records__preview"

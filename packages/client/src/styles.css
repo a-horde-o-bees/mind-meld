@@ -1930,3 +1930,29 @@ button:focus-visible {
   background: var(--bg);
   padding: 4px 10px;
 }
+
+a.records__chip {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.records__chip:hover {
+  text-decoration: underline;
+}
+
+.records__chip.is-unavailable {
+  background: var(--bg-sunken);
+  color: var(--text-faint);
+}
+
+.records__unlink {
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.table__input.is-refused {
+  border-color: var(--danger);
+}
