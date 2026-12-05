@@ -1,10 +1,11 @@
 # Mind Meld
 
-Collections of notes, task lists and tables that update live as everyone in them types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
+Collections of documents whose shape you define, updating live as everyone in them types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
 
-- **📝 Notes** — rich text (no markup on screen), edited concurrently with each person's cursor visible and labelled.
-- **✅ Task lists** — reorder by dragging or with `Alt+↑` / `Alt+↓`; open any task for status, assignee, due date, priority, tags, a full description, a checklist and comments.
-- **🌳 Tables** — typed columns, and grouping by any column turns the table into a searchable tree with per-branch counts and totals. CSV in and out.
+- **🗂️ Documents** — records with fields you add, rename, reorder and hide by hand. Start from a task list, a list, a table or notes, then reshape it.
+- **Field kinds** — text, rich text, number, checkbox, date, choice, web link, document link, schedule, relation and nested list.
+- **↻ Schedules** — a repeat pattern per record, with occurrences ticked off as they happen and an upcoming forecast.
+- **Trees and graphs** — records nest to any depth, and relation fields link them to each other.
 
 Everything works offline and re-syncs on reconnect, so the installable app is usable on a phone with no signal.
 

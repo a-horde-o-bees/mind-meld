@@ -6,7 +6,7 @@ import type { ItemType } from './types'
  * whether it opens at all are decided when it is read, by what the reader is
  * allowed to see.
  */
-const ROOM = /^(note|tasks|table|doc)_([A-Za-z0-9_-]{1,48})$/
+const ROOM = /^(doc)_([A-Za-z0-9_-]{1,48})$/
 
 export function isDocumentLink(value: unknown): value is string {
   return typeof value === 'string' && ROOM.test(value)

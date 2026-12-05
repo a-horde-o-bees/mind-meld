@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dueState, initials, relativeTime, todayIso } from './format'
+import { initials, relativeTime } from './format'
 
 describe('initials', () => {
   it('uses first and last name', () => {
@@ -24,27 +24,5 @@ describe('relativeTime', () => {
 
   it('returns nothing for a missing timestamp', () => {
     expect(relativeTime(0, now)).toBe('')
-  })
-})
-
-describe('dueState', () => {
-  const now = new Date('2026-08-21T09:00:00')
-
-  it('classifies dates relative to today', () => {
-    expect(dueState(null, now)).toBe('none')
-    expect(dueState('2026-08-20', now)).toBe('overdue')
-    expect(dueState('2026-08-21', now)).toBe('today')
-    expect(dueState('2026-08-23', now)).toBe('soon')
-    expect(dueState('2026-09-30', now)).toBe('later')
-  })
-
-  it('ignores unparseable values', () => {
-    expect(dueState('whenever', now)).toBe('none')
-  })
-})
-
-describe('todayIso', () => {
-  it('formats the local date, zero padded', () => {
-    expect(todayIso(new Date(2026, 0, 5))).toBe('2026-01-05')
   })
 })

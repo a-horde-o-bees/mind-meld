@@ -27,7 +27,7 @@ export default defineConfig({
         id: '/',
         name: 'Mind Meld',
         short_name: 'Planner',
-        description: 'Shared notes, task lists and tables for a team, updating live as you type.',
+        description: 'Shared documents a team shapes for itself, updating live as you type.',
         start_url: '/',
         scope: '/',
         display: 'standalone',
