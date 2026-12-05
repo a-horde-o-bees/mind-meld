@@ -5,6 +5,7 @@ import {
   createCollection,
   deleteCollection,
   listCollections,
+  orderCollections,
   renameCollection,
   resolveRoomAccess,
   roomsToDelete,
@@ -180,7 +181,7 @@ async function handleCollectionRequest(
     .filter(Boolean)
     .map(decodeURIComponent)
   const body = async () =>
-    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown }
+    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown; order?: unknown }
   const notAllowed = () => json({ error: 'method not allowed' }, 405)
 
   if (rest.length > 0) return json({ error: 'not found' }, 404)
@@ -191,6 +192,10 @@ async function handleCollectionRequest(
     }
     if (request.method === 'POST') {
       return json({ collection: await createCollection(env.DB, user.id, (await body()).name) }, 201)
+    }
+    if (request.method === 'PATCH') {
+      await orderCollections(env.DB, user.id, (await body()).order)
+      return json({ ok: true })
     }
     return notAllowed()
   }

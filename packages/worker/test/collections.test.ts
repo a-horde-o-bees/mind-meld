@@ -4,6 +4,7 @@ import {
   createCollection,
   deleteCollection,
   listCollections,
+  orderCollections,
   renameCollection,
   locateDocument,
   moveDocument,
@@ -269,5 +270,49 @@ describe('moving a document', () => {
     expect(await status(moveDocument(db, ana, 'doc_a', bens))).toBe(404)
     expect(await status(moveDocument(db, ana, 'doc_missing', work))).toBe(404)
     expect(await status(moveDocument(db, ana, indexRoomOf(household), work))).toBe(404)
+  })
+})
+
+describe('sidebar order', () => {
+  const names = async (userId: string) => (await listCollections(db, userId)).map((collection) => collection.name)
+
+  it('lists collections in the order the member chose, with Personal always first', async () => {
+    const trips = await createCollection(db, ana, 'Trips')
+    const house = await createCollection(db, ana, 'House')
+    const personal = (await listCollections(db, ana)).find((collection) => collection.personal)!
+    await orderCollections(db, ana, { [house.id]: 'A', [trips.id]: 'B', [personal.id]: 'Z' })
+    expect(await names(ana)).toEqual(['Personal', 'House', 'Trips'])
+  })
+
+  it('puts a collection the member has not placed after the placed ones', async () => {
+    const trips = await createCollection(db, ana, 'Trips')
+    await createCollection(db, ana, 'House')
+    const work = await createCollection(db, ana, 'Work')
+    await orderCollections(db, ana, { [work.id]: 'A', [trips.id]: 'B' })
+    expect(await names(ana)).toEqual(['Personal', 'Work', 'Trips', 'House'])
+  })
+
+  it("leaves another member's list alone", async () => {
+    const trips = await createCollection(db, ana, 'Trips')
+    const house = await createCollection(db, ana, 'House')
+    await addMember(db, trips.id, ben, 'editor')
+    await addMember(db, house.id, ben, 'editor')
+    const before = await names(ben)
+    await orderCollections(db, ana, { [house.id]: 'A', [trips.id]: 'B' })
+    await orderCollections(db, ana, { [house.id]: 'B', [trips.id]: 'A' })
+    expect(await names(ben)).toEqual(before)
+  })
+
+  it('skips a collection the caller is not in', async () => {
+    const trips = await createCollection(db, ana, 'Trips')
+    await orderCollections(db, ben, { [trips.id]: 'A' })
+    expect((await listCollections(db, ana)).find((collection) => collection.id === trips.id)?.order).toBeNull()
+  })
+
+  it('refuses anything that is not a map of order keys', async () => {
+    const trips = await createCollection(db, ana, 'Trips')
+    expect(await status(orderCollections(db, ana, { [trips.id]: 'not a key!' }))).toBe(400)
+    expect(await status(orderCollections(db, ana, [trips.id]))).toBe(400)
+    expect(await status(orderCollections(db, ana, undefined))).toBe(400)
   })
 })

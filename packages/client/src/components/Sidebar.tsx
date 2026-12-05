@@ -1,4 +1,6 @@
-import { Fragment, useMemo, useState } from 'react'
+import { DragDropProvider } from '@dnd-kit/react'
+import { isSortable, useSortable } from '@dnd-kit/react/sortable'
+import { Fragment, useMemo, useState, type ComponentProps } from 'react'
 import {
   createFolder,
   deleteFolder,
@@ -20,11 +22,14 @@ import {
   canWrite,
   createCollection,
   deleteCollection,
+  orderCollections,
+  ordersForMove,
   renameCollection,
   type Collection,
 } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
+import { DRAG_SENSORS } from '../lib/drag'
 import type { CollectionItem, Person } from '../lib/types'
 import { CollectionTree } from './CollectionTree'
 import { PeopleDialog } from './PeopleDialog'
@@ -55,6 +60,50 @@ export function Sidebar({
   onClosed: (collectionId: string) => void
 }) {
   const [search, setSearch] = useState('')
+  // The order just dropped, shown until the server's list comes back with it.
+  const [dropped, setDropped] = useState<string[] | null>(null)
+
+  const personal = collections.filter((collection) => collection.personal)
+  const shared = useMemo(() => {
+    const listed = collections.filter((collection) => !collection.personal)
+    if (!dropped) return listed
+    const position = (collection: Collection) => {
+      const index = dropped.indexOf(collection.id)
+      return index === -1 ? dropped.length : index
+    }
+    return [...listed].sort((a, b) => position(a) - position(b))
+  }, [collections, dropped])
+
+  const sectionProps = (collection: Collection) => ({
+    collection,
+    others: collections.filter((other) => other.id !== collection.id && canWrite(other)),
+    self,
+    search,
+    activeId,
+    onOpen,
+    onChanged,
+    onClosed,
+  })
+
+  const onDragEnd: ComponentProps<typeof DragDropProvider>['onDragEnd'] = (event) => {
+    const source = event.operation.source
+    if (event.canceled || !isSortable(source)) return
+    const from = source.sortable.initialIndex
+    const to = source.sortable.index
+    const orders = ordersForMove(shared, from, to)
+    if (Object.keys(orders).length === 0) return
+    const next = shared.map((collection) => collection.id)
+    next.splice(to, 0, ...next.splice(from, 1))
+    setDropped(next)
+    void reporting(async () => {
+      try {
+        await orderCollections(orders)
+        await onChanged()
+      } finally {
+        setDropped(null)
+      }
+    })
+  }
 
   const create = () => {
     const name = window.prompt('Name the new collection')
@@ -84,19 +133,14 @@ export function Sidebar({
       />
 
       <div className="sidebar__list">
-        {collections.map((collection) => (
-          <CollectionSection
-            key={collection.id}
-            collection={collection}
-            others={collections.filter((other) => other.id !== collection.id && canWrite(other))}
-            self={self}
-            search={search}
-            activeId={activeId}
-            onOpen={onOpen}
-            onChanged={onChanged}
-            onClosed={onClosed}
-          />
+        {personal.map((collection) => (
+          <CollectionSection key={collection.id} {...sectionProps(collection)} />
         ))}
+        <DragDropProvider sensors={DRAG_SENSORS} onDragEnd={onDragEnd}>
+          {shared.map((collection, index) => (
+            <SortableSection key={collection.id} index={index} {...sectionProps(collection)} />
+          ))}
+        </DragDropProvider>
 
         <button type="button" className="button sidebar__new-collection" onClick={create}>
           + New collection
@@ -138,6 +182,14 @@ export function Sidebar({
   )
 }
 
+type SectionProps = ComponentProps<typeof CollectionSection>
+
+/** A collection that can be dragged by its heading to a new place among the others. */
+function SortableSection({ index, ...props }: SectionProps & { index: number }) {
+  const { ref, handleRef, isDragSource } = useSortable({ id: props.collection.id, index })
+  return <CollectionSection {...props} sectionRef={ref} handleRef={handleRef} dragging={isDragSource} />
+}
+
 function CollectionSection({
   collection,
   others,
@@ -147,6 +199,9 @@ function CollectionSection({
   onOpen,
   onChanged,
   onClosed,
+  sectionRef,
+  handleRef,
+  dragging = false,
 }: {
   collection: Collection
   /** The other collections this account can write in: where a document can be moved or copied to. */
@@ -157,6 +212,10 @@ function CollectionSection({
   onOpen: (collection: Collection, item: CollectionItem) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
+  sectionRef?: (element: Element | null) => void
+  /** Set when the heading drags the collection to a new place. */
+  handleRef?: (element: Element | null) => void
+  dragging?: boolean
 }) {
   const handle = useDoc(indexRoomFor(collection.id), collection.id)
   const indexDoc = handle?.doc ?? null
@@ -235,7 +294,7 @@ function CollectionSection({
   }
 
   return (
-    <section>
+    <section ref={sectionRef} className={dragging ? 'is-dragging' : undefined}>
       <div className="sidebar__collection">
         {renaming === 'collection' ? (
           <RenameInput
@@ -250,6 +309,7 @@ function CollectionSection({
           <button
             type="button"
             className="sidebar__group"
+            ref={handleRef}
             aria-expanded={!collapsed}
             title={manageable ? 'Double-click to rename' : undefined}
             onClick={() => setCollapsed((current) => !current)}

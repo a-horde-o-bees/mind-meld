@@ -2122,3 +2122,9 @@ a.records__chip:hover {
 .sidebar__item.is-drop-target {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+
+.sidebar__list section.is-dragging {
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  opacity: 0.85;
+}

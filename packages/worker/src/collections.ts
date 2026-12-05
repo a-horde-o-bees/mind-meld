@@ -16,6 +16,8 @@ export interface CollectionSummary {
   name: string
   role: Role
   personal: boolean
+  /** This member's own sidebar position for the collection; null until they place it. */
+  order: string | null
 }
 
 export class CollectionError extends Error {
@@ -45,17 +47,19 @@ function cleanName(name: unknown): string {
 async function readCollections(db: D1Database, userId: string): Promise<CollectionSummary[]> {
   const { results } = await db
     .prepare(
-      `select c."id", c."name", m."role", c."personalOf" from "collection_member" m
+      `select c."id", c."name", m."role", m."order", c."personalOf" from "collection_member" m
        join "collection" c on c."id" = m."collectionId"
-       where m."userId" = ? order by c."personalOf" is null, c."createdAt", c."id"`,
+       where m."userId" = ?
+       order by c."personalOf" is null, m."order" is null, m."order", c."createdAt", c."id"`,
     )
     .bind(userId)
-    .all<{ id: string; name: string; role: Role; personalOf: string | null }>()
+    .all<{ id: string; name: string; role: Role; order: string | null; personalOf: string | null }>()
   return results.map((row) => ({
     id: row.id,
     name: row.name,
     role: row.role,
     personal: row.personalOf !== null,
+    order: row.order,
   }))
 }
 
@@ -121,7 +125,33 @@ export async function createCollection(
       `An account can create ${CAPS.collectionsPerAccount} collections. Delete one to make another.`,
     )
   }
-  return { id, name: cleaned, role: 'owner', personal: false }
+  return { id, name: cleaned, role: 'owner', personal: false, order: null }
+}
+
+const ORDER_KEY = /^[0-9A-Za-z]{1,64}$/
+const ORDERS_MAX = 500
+
+/**
+ * Record where the caller keeps collections in their own sidebar. The order
+ * belongs to the member, not the collection, so nobody else's list moves.
+ * A collection the caller is not in is skipped without saying so.
+ */
+export async function orderCollections(db: D1Database, userId: string, orders: unknown): Promise<void> {
+  const entries = orders !== null && typeof orders === 'object' && !Array.isArray(orders) ? Object.entries(orders) : []
+  if (
+    entries.length === 0 ||
+    entries.length > ORDERS_MAX ||
+    !entries.every(([, key]) => typeof key === 'string' && ORDER_KEY.test(key))
+  ) {
+    throw new CollectionError(400, 'An order is a map of collection ids to order keys.')
+  }
+  await db.batch(
+    entries.map(([collectionId, key]) =>
+      db
+        .prepare(`update "collection_member" set "order" = ? where "collectionId" = ? and "userId" = ?`)
+        .bind(key, collectionId, userId),
+    ),
+  )
 }
 
 export async function membership(
