@@ -598,8 +598,8 @@ describe('views', () => {
     const [a, b] = pair((doc) => {
       view = addView(doc, 'Mine').id
     })
-    const fromA = { filters: [{ field: 'f', test: 'filled' as const }], sorts: [], group: null }
-    const fromB = { filters: [], sorts: [{ field: 'g', descending: true }], group: 'g' }
+    const fromA = { filters: [{ field: 'f', test: 'filled' as const }], sorts: [], group: null, hide: [], totals: [] }
+    const fromB = { filters: [], sorts: [{ field: 'g', descending: true }], group: 'g', hide: [], totals: [] }
     setViewSettings(a, view, fromA)
     setViewSettings(b, view, fromB)
     sync(a, b)
@@ -612,7 +612,7 @@ describe('views', () => {
     const doc = new Y.Doc()
     const view = addView(doc, 'Odd')
     doc.getMap<Y.Map<unknown>>('views').get(view.id)!.set('settings', '{broken')
-    expect(listViews(doc)[0]!.settings).toEqual({ filters: [], sorts: [], group: null })
+    expect(listViews(doc)[0]!.settings).toEqual({ filters: [], sorts: [], group: null, hide: [], totals: [] })
     deleteView(doc, view.id)
     expect(listViews(doc)).toEqual([])
   })

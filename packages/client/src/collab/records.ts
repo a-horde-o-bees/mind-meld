@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { isDocumentLink } from '../lib/document-link'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
-import { parseSettings, type ViewSettings } from '../lib/view'
+import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { makeId } from './docs'
 
@@ -844,7 +844,7 @@ export function addView(doc: Y.Doc, name: string): SavedView {
     entry.set('order', order)
     viewsMap(doc).set(id, entry)
   })
-  return { id, name, order, settings: { filters: [], sorts: [], group: null } }
+  return { id, name, order, settings: NO_SETTINGS }
 }
 
 function requireView(doc: Y.Doc, id: string): Entry {

@@ -44,9 +44,13 @@ export interface ViewSettings {
   sorts: Sort[]
   /** The field whose values gather the top-level records into groups. */
   group: string | null
+  /** Fields this view leaves out. Listing what is hidden means a field added later shows in every view. */
+  hide: string[]
+  /** Number fields added up for each group, and for everything shown. */
+  totals: string[]
 }
 
-export const NO_SETTINGS: ViewSettings = { filters: [], sorts: [], group: null }
+export const NO_SETTINGS: ViewSettings = { filters: [], sorts: [], group: null, hide: [], totals: [] }
 
 function isEmpty(value: ViewValue | undefined): boolean {
   return value === undefined || value === null || value === '' || value === false
@@ -179,7 +183,8 @@ export function parseSettings(text: unknown): ViewSettings {
     raw = null
   }
   if (typeof raw !== 'object' || raw === null) return NO_SETTINGS
-  const { filters, sorts, group } = raw as { filters?: unknown; sorts?: unknown; group?: unknown }
+  const { filters, sorts, group, hide, totals } = raw as { filters?: unknown; sorts?: unknown; group?: unknown; hide?: unknown; totals?: unknown }
+  const ids = (list: unknown) => (Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === 'string'))] : [])
   return {
     filters: Array.isArray(filters) ? filters.filter(isFilter) : [],
     sorts: Array.isArray(sorts)
@@ -188,5 +193,18 @@ export function parseSettings(text: unknown): ViewSettings {
           .map((sort) => ({ field: sort.field, descending: sort.descending }))
       : [],
     group: typeof group === 'string' ? group : null,
+    hide: ids(hide),
+    totals: ids(totals),
   }
+}
+
+/** The sum of a field over some records. Records with no number in it add nothing. */
+export function total(records: ViewRecord[], field: string): number {
+  let sum = 0
+  for (const record of records) {
+    const value = record.values[field]
+    if (typeof value === 'number' && Number.isFinite(value)) sum += value
+  }
+  // Adding decimals in binary leaves dust such as 0.30000000000000004.
+  return Math.round(sum * 1e9) / 1e9
 }
