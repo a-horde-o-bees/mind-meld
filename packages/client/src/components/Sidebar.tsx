@@ -108,6 +108,7 @@ export function Sidebar({
           }
           title="Account"
           className="sidebar__account"
+          opens="up"
         >
           {(close) => (
             <>
@@ -243,7 +244,7 @@ function CollectionSection({
             {(close) => (
               <>
                 <button type="button" onClick={() => { setShowingPeople(true); close() }}>
-                  People
+                  Share
                 </button>
                 {manageable && (
                   <>

@@ -83,12 +83,14 @@ export function Menu({
   title,
   className = '',
   align = 'left',
+  opens = 'down',
 }: {
   label: ReactNode
   children: (close: () => void) => ReactNode
   title?: string
   className?: string
   align?: 'left' | 'right'
+  opens?: 'down' | 'up'
 }) {
   const [open, setOpen] = useState(false)
   const container = useRef<HTMLDivElement>(null)
@@ -122,7 +124,7 @@ export function Menu({
         {label}
       </button>
       {open && (
-        <div className={`menu__popover menu__popover--${align}`} role="menu">
+        <div className={`menu__popover menu__popover--${align} menu__popover--${opens}`} role="menu">
           {children(() => setOpen(false))}
         </div>
       )}
