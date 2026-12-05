@@ -261,14 +261,12 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
         <div className="records__templates">
           {TEMPLATES.map((template) => (
             <button key={template.key} type="button" onClick={() => applyTemplate(doc, template)}>
-              <strong>{template.label}</strong>
+              <strong>
+                <span aria-hidden="true">{template.icon}</span> {template.label}
+              </strong>
               <span>{template.hint}</span>
             </button>
           ))}
-          <button type="button" onClick={() => addField(doc, { name: 'Name', kind: 'text' })}>
-            <strong>Blank</strong>
-            <span>One short text field, and you take it from there.</span>
-          </button>
         </div>
       </div>
     )

@@ -160,4 +160,10 @@ describe('folders in a collection', () => {
     expect(listChildren(a, null).map((child) => child.id)).toEqual(listChildren(b, null).map((child) => child.id))
     expect(listChildren(a, null).at(-1)!.id).toBe(first)
   })
+
+  it('lists a new document under the icon it was created with', () => {
+    const doc = new Y.Doc()
+    const made = createItem(doc, 'doc', 'New task list', 'u1', null, '✅')
+    expect(listItems(doc).find((item) => item.id === made.id)?.icon).toBe('✅')
+  })
 })

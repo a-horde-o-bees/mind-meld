@@ -70,6 +70,7 @@ export function createItem(
   title: string,
   authorId: string,
   folder: string | null = null,
+  icon: string = DEFAULT_ICONS[type],
 ): CollectionItem {
   const last = listChildren(doc, folder).at(-1)?.order ?? null
   const now = Date.now()
@@ -77,7 +78,7 @@ export function createItem(
     id: makeId(),
     type,
     title,
-    icon: DEFAULT_ICONS[type],
+    icon,
     order: keyBetween(last, null),
     folder,
     createdAt: now,

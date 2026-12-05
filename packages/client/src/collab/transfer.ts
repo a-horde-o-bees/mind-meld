@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import type { CollectionItem } from '../lib/types'
 import { adoptItem, createItem, deleteItem, updateItem } from './collection-index'
+import { applyTemplate, type Template } from './templates'
 import { acquireDoc, indexRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
 
 const SYNC_WAIT_MS = 10_000
@@ -73,4 +74,23 @@ export async function copyDocument(
     releaseDoc(sourceRoom)
     releaseDoc(indexRoom)
   }
+}
+
+/**
+ * Make a document that already has its starting shape, so nothing is ever
+ * listed without one. The shape is written locally before the document is
+ * first opened; its fixed field ids make that safe to do without the server.
+ */
+export function createDocument(
+  index: Y.Doc,
+  collectionId: string,
+  template: Template,
+  authorId: string,
+  folder: string | null = null,
+): CollectionItem {
+  const created = createItem(index, 'doc', template.title, authorId, folder, template.icon)
+  const room = roomFor(created.type, created.id)
+  applyTemplate(acquireDoc(room, collectionId).doc, template)
+  releaseDoc(room)
+  return created
 }

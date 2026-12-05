@@ -1,7 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import {
   createFolder,
-  createItem,
   deleteFolder,
   deleteItem,
   listFolders,
@@ -12,7 +11,8 @@ import {
 } from '../collab/collection-index'
 import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
-import { copyDocument, moveDocument } from '../collab/transfer'
+import { TEMPLATES } from '../collab/templates'
+import { copyDocument, createDocument, moveDocument } from '../collab/transfer'
 import { usePresence } from '../collab/presence'
 import { useReadOnlyGuard } from '../collab/read-only'
 import { signOutEverywhere, signOut } from '../lib/auth-client'
@@ -179,10 +179,20 @@ function CollectionSection({
     return items.filter((item) => matchesText(query, `${item.title} ${TYPE_LABELS[item.type]}`))
   }, [items, search])
 
-  const create = () => {
-    if (!indexDoc) return
-    onOpen(collection, createItem(indexDoc, 'doc', 'New document', self.id))
-  }
+  const shapes = (folder: string | null, close: () => void) =>
+    TEMPLATES.map((template) => (
+      <button
+        key={template.key}
+        type="button"
+        title={template.hint}
+        onClick={() => {
+          if (indexDoc) onOpen(collection, createDocument(indexDoc, collection.id, template, self.id, folder))
+          close()
+        }}
+      >
+        <span aria-hidden="true">{template.icon}</span> {template.label}
+      </button>
+    ))
 
   const remove = async (item: CollectionItem) => {
     if (!indexDoc || !window.confirm(`Delete “${item.title}”? This cannot be undone.`)) return
@@ -263,15 +273,14 @@ function CollectionSection({
         )}
 
         {writable && (
-          <button
-            type="button"
-            className="menu__trigger"
-            title={`New document in ${collection.name}`}
-            aria-label={`New document in ${collection.name}`}
-            onClick={create}
-          >
-            +
-          </button>
+          <Menu label="+" title={`New document in ${collection.name}`} align="right">
+            {(close) => (
+              <>
+                <div className="menu__label">Start from</div>
+                {shapes(null, close)}
+              </>
+            )}
+          </Menu>
         )}
 
         {(writable || !collection.personal) && (
@@ -388,15 +397,14 @@ function CollectionSection({
                   <button type="button" onClick={() => { rename(); close() }}>
                     Rename
                   </button>
-                  <button type="button" onClick={() => { onOpen(collection, createItem(indexDoc, 'doc', 'New document', self.id, folder.id)); close() }}>
-                    New document here
-                  </button>
                   <button type="button" onClick={() => { createFolder(indexDoc, 'New folder', folder.id); close() }}>
                     New folder here
                   </button>
                   <button type="button" className="is-danger" title="What is inside moves up a level" onClick={() => { deleteFolder(indexDoc, folder.id); close() }}>
                     Delete folder
                   </button>
+                  <div className="menu__label">New document here</div>
+                  {shapes(folder.id, close)}
                 </>
               )}
             </Menu>
