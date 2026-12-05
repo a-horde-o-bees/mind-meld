@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import { nextDue, upcoming, type Outcome, type Schedule } from './schedule'
+
+const dates = (schedule: Schedule, outcomes: Outcome[], today: string, to: string) =>
+  upcoming(schedule, outcomes, today, to).map((item) => item.date)
+
+describe('patterns', () => {
+  it('yields a single date when nothing repeats', () => {
+    const once: Schedule = { start: '2026-03-10', repeat: { kind: 'none' } }
+    expect(dates(once, [], '2026-03-01', '2026-12-31')).toEqual(['2026-03-10'])
+    expect(nextDue(once, [{ scheduled: '2026-03-10', state: 'done' }])).toBeNull()
+  })
+
+  it('repeats every nth day', () => {
+    const schedule: Schedule = { start: '2026-01-01', repeat: { kind: 'daily', every: 3 } }
+    expect(dates(schedule, [], '2026-01-01', '2026-01-10')).toEqual(['2026-01-01', '2026-01-04', '2026-01-07', '2026-01-10'])
+  })
+
+  it('repeats weekly on chosen days, every other week', () => {
+    // 2026-01-05 is a Monday.
+    const schedule: Schedule = { start: '2026-01-05', repeat: { kind: 'weekly', every: 2, days: [1, 4] } }
+    expect(dates(schedule, [], '2026-01-05', '2026-01-23')).toEqual(['2026-01-05', '2026-01-08', '2026-01-19', '2026-01-22'])
+  })
+
+  it('repeats weekly on the start day when no day is chosen', () => {
+    const schedule: Schedule = { start: '2026-01-07', repeat: { kind: 'weekly', every: 1, days: [] } }
+    expect(dates(schedule, [], '2026-01-07', '2026-01-21')).toEqual(['2026-01-07', '2026-01-14', '2026-01-21'])
+  })
+
+  it('falls on the last day of a month too short for the start day', () => {
+    const schedule: Schedule = { start: '2026-01-31', repeat: { kind: 'monthly', every: 1 } }
+    expect(dates(schedule, [], '2026-01-01', '2026-04-30')).toEqual(['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30'])
+  })
+
+  it('repeats yearly, with 29 February falling on the 28th outside leap years', () => {
+    const schedule: Schedule = { start: '2028-02-29', repeat: { kind: 'yearly', every: 1 } }
+    expect(dates(schedule, [], '2028-01-01', '2030-12-31')).toEqual(['2028-02-29', '2029-02-28', '2030-02-28'])
+  })
+
+  it('stops at its end date', () => {
+    const schedule: Schedule = { start: '2026-01-01', repeat: { kind: 'daily', every: 1 }, until: '2026-01-03' }
+    expect(dates(schedule, [], '2026-01-01', '2026-02-01')).toEqual(['2026-01-01', '2026-01-02', '2026-01-03'])
+    expect(nextDue(schedule, [{ scheduled: '2026-01-03', state: 'done' }])).toBeNull()
+  })
+})
+
+describe('outcomes', () => {
+  const daily: Schedule = { start: '2026-01-01', repeat: { kind: 'daily', every: 1 } }
+
+  it('moves on once an occurrence is done or skipped', () => {
+    expect(nextDue(daily, [])).toBe('2026-01-01')
+    expect(nextDue(daily, [{ scheduled: '2026-01-01', state: 'done' }])).toBe('2026-01-02')
+    expect(
+      nextDue(daily, [
+        { scheduled: '2026-01-01', state: 'done' },
+        { scheduled: '2026-01-02', state: 'skipped' },
+      ]),
+    ).toBe('2026-01-03')
+  })
+
+  it('keeps one overdue occurrence however long a task is ignored', () => {
+    const list = upcoming(daily, [{ scheduled: '2026-01-01', state: 'done' }], '2026-03-01', '2026-03-03')
+    expect(list.filter((item) => item.overdue).map((item) => item.scheduled)).toEqual(['2026-01-02'])
+  })
+
+  it('shows a moved occurrence on its new date and leaves the pattern alone', () => {
+    const weekly: Schedule = { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } }
+    const list = upcoming(weekly, [{ scheduled: '2026-01-05', state: 'open', movedTo: '2026-01-07' }], '2026-01-01', '2026-01-19')
+    expect(list.map((item) => [item.scheduled, item.date])).toEqual([
+      ['2026-01-05', '2026-01-07'],
+      ['2026-01-12', '2026-01-12'],
+      ['2026-01-19', '2026-01-19'],
+    ])
+  })
+
+  it('counts "days after completion" from the day it was completed', () => {
+    const after: Schedule = { start: '2026-01-01', repeat: { kind: 'after', days: 10 } }
+    expect(nextDue(after, [])).toBe('2026-01-01')
+    expect(nextDue(after, [{ scheduled: '2026-01-01', state: 'done', on: '2026-01-04' }])).toBe('2026-01-14')
+  })
+
+  it('projects later "after completion" dates and marks them as such', () => {
+    const after: Schedule = { start: '2026-01-01', repeat: { kind: 'after', days: 10 } }
+    const list = upcoming(after, [{ scheduled: '2026-01-01', state: 'done', on: '2026-01-04' }], '2026-01-05', '2026-02-05')
+    expect(list.map((item) => [item.date, item.projected])).toEqual([
+      ['2026-01-14', false],
+      ['2026-01-24', true],
+      ['2026-02-03', true],
+    ])
+  })
+
+  it('changes only the future when the pattern changes', () => {
+    const done: Outcome[] = [{ scheduled: '2026-01-01', state: 'done' }, { scheduled: '2026-01-02', state: 'done' }]
+    const changed: Schedule = { start: '2026-01-01', repeat: { kind: 'daily', every: 7 } }
+    expect(nextDue(changed, done)).toBe('2026-01-08')
+  })
+})
