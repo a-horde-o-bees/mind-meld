@@ -24,6 +24,8 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Moving a document to another collection | The document's D1 row is repointed. The Yjs document, its id and its room stay the same, and open sockets are re-checked against the new membership | The move is one atomic write, and edits made offline before it still merge afterwards |
 | Copying a document | A new document with a new id is seeded from the source's current state, in the target collection. The two never sync again | A copy shares no id with its source, so the two cannot be merged by accident |
 | Moving or copying part of a document | An operation in the typed layer: write the items into the target document, then for a move delete them from the source | Yjs cannot move content between documents, so it is two writes that are not atomic. A failure between them leaves a duplicate, never a loss |
+| Version history | Not part of this work. A document holds only its current state | Set aside by the user |
+| Deleting a document | Permanent, as today: the room's storage is wiped | With no version history there is nothing to recover from |
 | Account settings | A settings page where a person changes their display name and other account settings | Requested by the user |
 | Links between documents | By id, and every interface tolerates a target that is briefly missing | Changes across two documents are never atomic |
 | How agents and custom interfaces reach data | A typed operations layer (create task, set recurrence, move, share…) in a shared package, exposed to agents through an MCP server. Nothing writes to raw Yjs structures directly | Yjs enforces no schema. One contract keeps every interface writing data that the others can read |
@@ -41,4 +43,3 @@ Any group of people shares structured data that merges without conflicts. Each p
 ## Open questions
 
 - Invitations: by email, by link, or both.
-- Version history, so that a buggy view's edits can be undone.
