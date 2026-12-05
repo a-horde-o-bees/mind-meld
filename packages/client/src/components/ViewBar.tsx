@@ -1,8 +1,12 @@
+import { DragDropProvider } from '@dnd-kit/react'
+import { isSortable, useSortable } from '@dnd-kit/react/sortable'
+import { useState } from 'react'
 import type * as Y from 'yjs'
 import {
   addView,
   deleteView,
   listChoices,
+  moveView,
   renameView,
   setViewSettings,
   type Field,
@@ -10,7 +14,8 @@ import {
   type SavedView,
 } from '../collab/records'
 import type { Filter, FilterTest, ViewSettings } from '../lib/view'
-import { InlineText, Menu } from './ui'
+import { DRAG_SENSORS } from '../lib/drag'
+import { InlineText, Menu, RenameInput } from './ui'
 
 /** Kinds whose values a view can test, order and gather by. */
 const FILTERABLE: FieldKind[] = ['text', 'number', 'counter', 'calculated', 'checkbox', 'date', 'choice', 'link', 'person']
@@ -69,18 +74,26 @@ export function ViewBar({
         <button type="button" role="tab" aria-selected={active === null} className={active === null ? 'is-active' : ''} onClick={() => onSelect(null)}>
           All
         </button>
-        {views.map((view) => (
-          <button
-            key={view.id}
-            type="button"
-            role="tab"
-            aria-selected={active?.id === view.id}
-            className={active?.id === view.id ? 'is-active' : ''}
-            onClick={() => onSelect(view.id)}
-          >
-            {view.name || 'Untitled'}
-          </button>
-        ))}
+        <DragDropProvider
+          sensors={DRAG_SENSORS}
+          onDragEnd={(event) => {
+            const source = event.operation.source
+            if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
+            moveView(doc, String(source.id), source.sortable.index)
+          }}
+        >
+          {views.map((view, index) => (
+            <ViewTab
+              key={view.id}
+              doc={doc}
+              view={view}
+              index={index}
+              selected={active?.id === view.id}
+              readOnly={readOnly}
+              onSelect={() => onSelect(view.id)}
+            />
+          ))}
+        </DragDropProvider>
         {!readOnly && (
           <button type="button" className="views__add" title="Save a new view" onClick={() => onSelect(addView(doc, 'New view').id)}>
             + View
@@ -274,5 +287,52 @@ function FilterValue({
     />
   ) : (
     <input type="date" aria-label="Value" disabled={readOnly} value={String(filter.value)} onChange={(event) => onChange({ ...filter, value: event.target.value })} />
+  )
+}
+
+/** A saved view's tab: click to show it, drag to reorder, double-click to rename. */
+function ViewTab({
+  doc,
+  view,
+  index,
+  selected,
+  readOnly,
+  onSelect,
+}: {
+  doc: Y.Doc
+  view: SavedView
+  index: number
+  selected: boolean
+  readOnly: boolean
+  onSelect: () => void
+}) {
+  const { ref } = useSortable({ id: view.id, index, disabled: readOnly })
+  const [renaming, setRenaming] = useState(false)
+
+  if (renaming) {
+    return (
+      <RenameInput
+        value={view.name}
+        label="View name"
+        onDone={(next) => {
+          setRenaming(false)
+          if (next !== null) renameView(doc, view.id, next)
+        }}
+      />
+    )
+  }
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      className={selected ? 'is-active' : ''}
+      title={readOnly ? undefined : 'Drag to reorder. Double-click to rename.'}
+      onClick={onSelect}
+      onDoubleClick={() => !readOnly && setRenaming(true)}
+    >
+      {view.name || 'Untitled'}
+    </button>
   )
 }

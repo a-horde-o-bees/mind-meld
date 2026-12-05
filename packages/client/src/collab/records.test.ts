@@ -24,6 +24,7 @@ import {
   listRecords,
   listViews,
   moveField,
+  moveView,
   moveLink,
   moveRecord,
   moveUnder,
@@ -584,6 +585,28 @@ describe('rich text', () => {
 })
 
 describe('views', () => {
+  it('moves a view to a new place among the others', () => {
+    const doc = new Y.Doc()
+    const [open, mine, done] = ['Open', 'Mine', 'Done'].map((name) => addView(doc, name))
+    moveView(doc, done!.id, 0)
+    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Open', 'Mine'])
+    moveView(doc, open!.id, 99)
+    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Mine', 'Open'])
+    moveView(doc, mine!.id, 1)
+    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Mine', 'Open'])
+  })
+
+  it('keeps every view when two devices move different ones at once', () => {
+    const [a, b] = pair()
+    const views = ['Open', 'Mine', 'Done'].map((name) => addView(a, name))
+    sync(a, b)
+    moveView(a, views[2]!.id, 0)
+    moveView(b, views[0]!.id, 2)
+    sync(a, b)
+    expect(listViews(a).map((view) => view.name).sort()).toEqual(['Done', 'Mine', 'Open'])
+    expect(listViews(b)).toEqual(listViews(a))
+  })
+
   it('keeps both views added offline on two devices', () => {
     const [a, b] = pair()
     addView(a, 'Open')
