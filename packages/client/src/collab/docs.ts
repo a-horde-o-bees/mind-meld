@@ -49,7 +49,6 @@ interface Entry {
 
 const entries = new Map<string, Entry>()
 
-/** Grace period before a document with no viewers is torn down. */
 const REAP_DELAY_MS = 30_000
 
 export function acquireDoc(room: string): DocHandle {
@@ -109,7 +108,6 @@ export function releaseDoc(room: string): void {
   }, REAP_DELAY_MS)
 }
 
-/** Forget a document entirely, including its offline copy. Used after deletion. */
 export async function forgetDoc(room: string): Promise<void> {
   const entry = entries.get(room)
   if (entry) {
@@ -129,7 +127,6 @@ export function statusOf(handle: DocHandle): ConnectionStatus {
   return handle.provider.wsconnecting ? 'connecting' : 'offline'
 }
 
-/** Short, URL-safe, collision-resistant id for items, rows, tasks and columns. */
 export function makeId(): string {
   const bytes = new Uint8Array(9)
   crypto.getRandomValues(bytes)

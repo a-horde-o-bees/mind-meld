@@ -27,7 +27,6 @@ export interface Term {
 
 export interface Query {
   terms: Term[]
-  /** True when the query asks for nothing, so everything matches. */
   isEmpty: boolean
 }
 
@@ -37,7 +36,6 @@ export const EMPTY_QUERY: Query = { terms: [], isEmpty: true }
 // stays one token rather than splitting at the space.
 const TOKEN_PATTERN = /(?:"[^"]*"|[^\s"])+/g
 
-/** Split on whitespace, keeping quoted phrases together and dropping the quotes. */
 export function tokenize(input: string): string[] {
   return [...input.matchAll(TOKEN_PATTERN)]
     .map((match) => match[0].replace(/"/g, ''))
@@ -118,7 +116,6 @@ function asBoolean(value: string): boolean | null {
   return null
 }
 
-/** Compare a cell against one term, ignoring negation. */
 function matchesValue(cell: CellValue, term: Term, column: Column | undefined): boolean {
   const text = cellToText(cell)
 
@@ -166,7 +163,6 @@ function comparablePair(cell: CellValue, value: string, column: Column | undefin
   return actual !== null && wanted !== null ? [actual, wanted] : null
 }
 
-/** Does a record of cells satisfy every term? */
 export function matchesQuery(
   query: Query,
   cells: Record<string, CellValue>,
@@ -186,7 +182,6 @@ export function matchesQuery(
   })
 }
 
-/** Convenience wrapper for searching plain text records like the sidebar list. */
 export function matchesText(query: Query, text: string): boolean {
   if (query.isEmpty) return true
   const haystack = text.toLowerCase()

@@ -29,11 +29,6 @@ import { RichTextEditor } from './RichTextEditor'
 import { Avatar, Chip, InlineText, Menu } from './ui'
 import { STATUS_LABELS } from './task-labels'
 
-/**
- * The "open for more robust info" half of a task list: everything that would
- * clutter a row, including a full collaborative description, an ordered
- * checklist and a comment thread.
- */
 export function TaskDetail({
   task,
   handle,

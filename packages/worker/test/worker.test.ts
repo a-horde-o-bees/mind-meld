@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { googleConfigured } from '../src/auth'
+import { getAuth, googleConfigured, serverConfig } from '../src/auth'
+import { sendMail } from '../src/mailer'
 import { assertAllowed } from '../src/membership'
 import { isTruthy, listVar, type Env } from '../src/env'
 import { isValidRoom } from '../src/routing'
@@ -61,12 +62,11 @@ describe('config parsing', () => {
 })
 
 describe('configuration contract', () => {
-  // Replicability guard: a variable the Worker reads but no template mentions
-  // is one a fresh clone can only discover by reading source. Every field of
-  // Env must be named in wrangler.toml or .env.example.
-  it('documents every Env field in wrangler.toml or .env.example', () => {
+  // Every field of Env must be named in wrangler.jsonc or .env.example, so no
+  // setting is discoverable only by reading source.
+  it('documents every Env field in wrangler.jsonc or .env.example', () => {
     const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-    const documented = read('wrangler.toml') + read('.env.example')
+    const documented = read('wrangler.jsonc') + read('.env.example')
     const fields = [...read('src/env.ts').matchAll(/^ {2}(\w+)\??:/gm)].map((match) => match[1]!)
     expect(fields.length).toBeGreaterThan(0)
     const undocumented = fields.filter((field) => !documented.includes(field))
@@ -84,6 +84,16 @@ describe('google provider detection', () => {
     expect(googleConfigured(env())).toBe(false)
     // An empty string is unset, not configured.
     expect(googleConfigured(env({ GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' }))).toBe(false)
+  })
+})
+
+describe('server config', () => {
+  it('identifies the app so a cached client can tell a live origin from a dead one', () => {
+    expect(serverConfig(env())).toEqual({ app: 'mind-meld', providers: { google: false } })
+    expect(
+      serverConfig(env({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' })).providers
+        .google,
+    ).toBe(true)
   })
 })
 
@@ -114,7 +124,6 @@ describe('membership allowlist', () => {
   })
 
   it('refuses everyone when no allowlist is configured', () => {
-    // An internet-reachable space that accepts any signup must be deliberate.
     expect(() => assertAllowed(env(), 'anyone@anywhere.net')).toThrow()
   })
 
@@ -182,5 +191,41 @@ describe('snapshot chunking', () => {
 
   it('rejects a nonsensical chunk size', () => {
     expect(() => splitSnapshot(bytes(10), 0)).toThrow()
+  })
+})
+
+describe('session signing secret', () => {
+  it('refuses to build auth without BETTER_AUTH_SECRET', () => {
+    expect(() => getAuth(env())).toThrow('BETTER_AUTH_SECRET')
+  })
+})
+
+describe('outgoing mail', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const sent = async (overrides: Partial<Env>) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'))
+    vi.stubGlobal('fetch', fetchMock)
+    await sendMail(env({ RESEND_API_KEY: 'key', ...overrides }), {
+      to: 'ana@example.com',
+      subject: 'Hello',
+      html: '<p>Hello</p>',
+      text: 'Hello',
+    })
+    return JSON.parse(fetchMock.mock.calls[0]![1].body as string)
+  }
+
+  it('sends from the configured sender', async () => {
+    expect((await sent({})).from).toBe('Mind Meld <planner@example.com>')
+  })
+
+  it('directs replies to MAIL_REPLY_TO when it is set', async () => {
+    expect((await sent({ MAIL_REPLY_TO: 'support@example.com' })).reply_to).toBe(
+      'support@example.com',
+    )
+  })
+
+  it('sends no reply-to header without one', async () => {
+    expect(await sent({})).not.toHaveProperty('reply_to')
   })
 })

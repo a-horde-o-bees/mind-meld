@@ -38,7 +38,23 @@ export function googleConfigured(env: Env): boolean {
   return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
 }
 
+/**
+ * Body of `GET /api/config`. `app` is a positive identity: a client served from
+ * cache on an origin that no longer runs Mind Meld gets some other answer here
+ * (Cloudflare's "worker not found" page, a stranger's Worker) and can tell.
+ * Never drop the field: a deploy without it shows every cached client the
+ * defunct-origin notice until it reloads against a build that has it again.
+ */
+export function serverConfig(env: Env): {
+  app: 'mind-meld'
+  providers: { google: boolean }
+} {
+  return { app: 'mind-meld', providers: { google: googleConfigured(env) } }
+}
+
 function build(env: Env) {
+  if (!env.BETTER_AUTH_SECRET) throw new Error('BETTER_AUTH_SECRET is not set')
+
   const google = googleConfigured(env)
     ? {
         google: {
@@ -52,7 +68,7 @@ function build(env: Env) {
     appName: 'Mind Meld',
     baseURL: env.APP_URL,
     basePath: '/api/auth',
-    secret: env.BETTER_AUTH_SECRET ?? 'dev-only-insecure-secret-change-me',
+    secret: env.BETTER_AUTH_SECRET,
     database: env.DB,
     // The deployed origin, plus any extra dev origins (the Vite server runs on
     // its own port and proxies here, so its origin arrives on every request).
@@ -153,7 +169,6 @@ function enforceMembership(env: Env, email: string): void {
   }
 }
 
-/** Resolve the signed-in user for a request, or null when there is no valid session. */
 export async function getSessionUser(env: Env, request: Request): Promise<SessionUser | null> {
   const session = await getAuth(env).api.getSession({ headers: request.headers })
   if (!session?.user) return null

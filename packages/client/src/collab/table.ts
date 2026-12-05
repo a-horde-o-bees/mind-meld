@@ -58,8 +58,6 @@ export function listRows(doc: Y.Doc): Row[] {
   return rows.sort(byOrder)
 }
 
-/* ------------------------------------------------------------- columns --- */
-
 export function addColumn(doc: Y.Doc, name: string, type: ColumnType = 'text'): Column {
   const id = makeId()
   doc.transact(() => {
@@ -157,8 +155,6 @@ export function addOption(doc: Y.Doc, columnId: string, option: string): void {
   value.push([trimmed])
 }
 
-/* ---------------------------------------------------------------- rows --- */
-
 export function addRow(doc: Y.Doc, cells: Record<string, CellValue> = {}, atIndex?: number): Row {
   const existing = listRows(doc)
   const index = atIndex ?? existing.length
@@ -198,7 +194,6 @@ export function moveRow(doc: Y.Doc, rowId: string, targetIndex: number): void {
   if (entry) entry.set('order', keyBetween(before, after))
 }
 
-/** Replace the whole table, used by CSV import. */
 export function replaceContents(doc: Y.Doc, columns: readonly Column[], rows: readonly Row[]): void {
   doc.transact(() => {
     const columnList = columnsArray(doc)
@@ -231,7 +226,6 @@ export function replaceContents(doc: Y.Doc, columns: readonly Column[], rows: re
   })
 }
 
-/** Append rows to an existing table, matching columns by name. */
 export function appendRows(doc: Y.Doc, columns: readonly Column[], rows: readonly Row[]): void {
   const existingColumns = listColumns(doc)
   const byName = new Map(existingColumns.map((column) => [column.name.toLowerCase(), column]))
@@ -263,8 +257,6 @@ export function appendRows(doc: Y.Doc, columns: readonly Column[], rows: readonl
   })
 }
 
-/* ---------------------------------------------------------------- view --- */
-
 export function groupBy(doc: Y.Doc): string[] {
   const value = viewMap(doc).get('groupBy')
   return value instanceof Y.Array ? (value.toArray() as string[]) : []
@@ -295,7 +287,6 @@ export function toggleCollapsed(doc: Y.Doc, path: string): void {
   setCollapsed(doc, [...current])
 }
 
-/** Seed a brand-new table so it is usable the moment it opens. */
 export function seedTable(doc: Y.Doc): void {
   if (columnsArray(doc).length > 0 || rowsMap(doc).size > 0) return
   doc.transact(() => {

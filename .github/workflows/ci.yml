@@ -32,7 +32,7 @@ jobs:
       - name: Build client
         run: npm run build
 
-      # Catches a broken wrangler.toml or a Worker that fails to bundle, without
+      # Catches a broken wrangler.jsonc or a Worker that fails to bundle, without
       # needing credentials. Every environment, so a config edit that only
       # breaks one of them cannot slip through a green check.
       - name: Validate the Worker bundle (dev)

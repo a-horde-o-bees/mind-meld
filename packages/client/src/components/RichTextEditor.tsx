@@ -12,20 +12,10 @@ import type * as Y from 'yjs'
 import type { DocHandle } from '../collab/docs'
 import { editorKeymap, markdownInputRules, marks, nodes, schema } from './editor-schema'
 
-/**
- * Collaborative rich-text editor.
- *
- * `ySyncPlugin` keeps the ProseMirror document and the Y.XmlFragment in step,
- * `yCursorPlugin` draws teammates' carets with their names, and `yUndoPlugin`
- * scopes undo to your own edits so Ctrl+Z never reverts someone else's
- * sentence. Used for both notes and task descriptions.
- */
-
 interface Props {
   fragment: Y.XmlFragment
   handle: DocHandle
   placeholder?: string
-  /** Compact chrome for the task detail panel. */
   compact?: boolean
   autoFocus?: boolean
 }
@@ -67,7 +57,6 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
       dispatchTransaction(this: EditorView, transaction: Transaction) {
         if (destroyed) return
         this.updateState(this.state.apply(transaction))
-        // Re-render the toolbar so its active states follow the selection.
         setVersion((value) => value + 1)
       },
     })
@@ -93,7 +82,6 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
 interface ToolbarProps {
   view: EditorView | null
   compact?: boolean
-  /** Bumped on every transaction; keeps the active states in step. */
   version: number
 }
 
