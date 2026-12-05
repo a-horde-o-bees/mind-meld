@@ -17,8 +17,11 @@ export type Repeat =
   | { kind: 'weekly'; every: number; days: number[] }
   | { kind: 'monthly'; every: number }
   | { kind: 'yearly'; every: number }
-  /** This many days after the last one was completed. */
-  | { kind: 'after'; days: number }
+  /** This long after the last one was completed. */
+  | { kind: 'after'; every: number; unit: Unit }
+
+export type Unit = 'day' | 'week' | 'month' | 'year'
+export const UNITS: Unit[] = ['day', 'week', 'month', 'year']
 
 export interface Schedule {
   start: string
@@ -73,6 +76,13 @@ function addMonths(date: string, months: number): string {
   const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
   first.setUTCDate(Math.min(day, last))
   return first.toISOString().slice(0, 10)
+}
+
+function addInterval(date: string, count: number, unit: Unit): string {
+  const every = interval(count)
+  if (unit === 'day') return addDays(date, every)
+  if (unit === 'week') return addDays(date, every * 7)
+  return addMonths(date, unit === 'month' ? every : every * 12)
 }
 
 function interval(value: number): number {
@@ -136,7 +146,7 @@ export function nextDue(schedule: Schedule, outcomes: Outcome[]): string | null 
   const last = outcomes.filter(resolved).sort((a, b) => (a.scheduled < b.scheduled ? 1 : -1))[0]
   if (schedule.repeat.kind === 'after') {
     if (!last) return schedule.start
-    const next = addDays(last.on ?? last.scheduled, Math.max(1, Math.floor(schedule.repeat.days) || 1))
+    const next = addInterval(last.on ?? last.scheduled, schedule.repeat.every, schedule.repeat.unit)
     return schedule.until !== undefined && next > schedule.until ? null : next
   }
   // Far enough ahead to hold the next date of any pattern this module accepts.
@@ -160,11 +170,11 @@ export function upcoming(schedule: Schedule, outcomes: Outcome[], today: string,
 
   const list = [entry(next, false)]
   if (schedule.repeat.kind === 'after') {
-    const step = Math.max(1, Math.floor(schedule.repeat.days) || 1)
+    const { every, unit } = schedule.repeat
     // Later dates assume each one is completed on the day it falls due.
     let from = list[0]!.date < today ? today : list[0]!.date
     for (;;) {
-      from = addDays(from, step)
+      from = addInterval(from, every, unit)
       if (from > to || (schedule.until !== undefined && from > schedule.until)) break
       list.push(entry(from, true))
     }
@@ -198,13 +208,13 @@ export function parseSchedule(text: string): Schedule | null {
   const { start, repeat, until } = raw as { start?: unknown; repeat?: unknown; until?: unknown }
   if (!isCalendarDate(start) || typeof repeat !== 'object' || repeat === null) return null
   if (until !== undefined && !isCalendarDate(until)) return null
-  const { kind, every, days } = repeat as { kind?: unknown; every?: unknown; days?: unknown }
+  const { kind, every, days, unit } = repeat as { kind?: unknown; every?: unknown; days?: unknown; unit?: unknown }
   let parsed: Repeat
   if (kind === 'none') parsed = { kind }
   else if ((kind === 'daily' || kind === 'monthly' || kind === 'yearly') && isCount(every)) parsed = { kind, every }
   else if (kind === 'weekly' && isCount(every) && Array.isArray(days) && days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)) {
     parsed = { kind, every, days: [...new Set(days as number[])].sort() }
-  } else if (kind === 'after' && isCount(days)) parsed = { kind, days }
+  } else if (kind === 'after' && isCount(every) && UNITS.includes(unit as Unit)) parsed = { kind, every, unit: unit as Unit }
   else return null
   return until === undefined ? { start, repeat: parsed } : { start, repeat: parsed, until }
 }
@@ -238,6 +248,6 @@ export function describeRepeat(repeat: Repeat): string {
     case 'yearly':
       return every('year', repeat.every)
     case 'after':
-      return repeat.days === 1 ? '1 day after completion' : `${repeat.days} days after completion`
+      return `${repeat.every} ${repeat.unit}${repeat.every === 1 ? '' : 's'} after completion`
   }
 }
