@@ -177,89 +177,6 @@ button:focus-visible {
   outline: none;
 }
 
-.tabs {
-  display: flex;
-  gap: 10px;
-  align-items: flex-end;
-  padding: 6px 10px 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-raised);
-  overflow-x: auto;
-}
-
-.tabs__group {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.tabs__label {
-  max-width: 220px;
-  padding: 0 8px;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.tabs__row {
-  display: flex;
-  gap: 2px;
-  border-top: 2px solid var(--border-strong);
-}
-
-.tabs__tab {
-  display: flex;
-  align-items: center;
-  color: var(--text-dim);
-}
-
-.tabs__tab:hover {
-  background: var(--bg-sunken);
-}
-
-.tabs__tab.is-active {
-  background: var(--bg);
-  color: var(--text);
-  box-shadow: inset 0 -2px 0 var(--accent);
-}
-
-.tabs__open {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  max-width: 200px;
-  padding: 6px 4px 6px 10px;
-  border: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
-
-.tabs__title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tabs__close {
-  padding: 2px 8px 2px 4px;
-  border: 0;
-  background: none;
-  color: var(--text-faint);
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.tabs__close:hover {
-  color: var(--text);
-}
-
 .boot {
   display: grid;
   place-content: center;
@@ -2127,4 +2044,53 @@ a.records__chip:hover {
   border-radius: 8px;
   background: var(--bg-sunken);
   opacity: 0.85;
+}
+
+/* The workbench: dockview's light theme, pulled toward the app's own colours. */
+.workbench {
+  flex: 1;
+  min-height: 0;
+  --dv-group-view-background-color: var(--bg);
+  --dv-tabs-and-actions-container-background-color: var(--bg-raised);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-color: var(--text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-dim);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-dim);
+  --dv-separator-border: var(--border);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-tabs-and-actions-container-height: 36px;
+  --dv-tabs-and-actions-container-font-size: 13px;
+}
+
+.doc-tab {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 220px;
+  height: 100%;
+  padding: 0 4px 0 10px;
+}
+
+.doc-tab__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-tab__close {
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.doc-tab__close:hover {
+  background: var(--bg-sunken);
+  color: var(--text);
 }

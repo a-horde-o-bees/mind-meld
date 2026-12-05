@@ -1,19 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { indexRoomFor, roomFor } from './collab/docs'
-import { useDoc, useYValue } from './collab/hooks'
-import { ReadOnlyProvider, useReadOnlyGuard } from './collab/read-only'
-import { RecordsView } from './components/RecordsView'
-import { getItem, itemsMap } from './collab/collection-index'
+import { useCallback, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
 import { Sidebar } from './components/Sidebar'
-import { TabBar } from './components/TabBar'
-import { EmptyState } from './components/ui'
+import { Workbench } from './components/Workbench'
 import { useSession } from './lib/auth-client'
-import { canWrite, useCollections, type Collection } from './lib/collections'
+import { useCollections, type Collection } from './lib/collections'
 import { useRoute } from './lib/router'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
-import { inCollections, readTabs, sameTab, withoutTab, withTab, writeTabs, type Tab } from './lib/tabs'
+import type { Tab } from './lib/workbench'
 import type { Person, CollectionItem } from './lib/types'
 
 export function App() {
@@ -52,46 +46,12 @@ function Workspace({ self }: { self: Person }) {
   const collection = collections?.find((candidate) => candidate.id === route.collectionId) ?? null
   const collectionId = collection?.id ?? null
 
-  const index = useDoc(collectionId ? indexRoomFor(collectionId) : null, collectionId)
-  const indexDoc = index?.doc ?? null
-
-  const item = useYValue(
-    indexDoc ? itemsMap(indexDoc) : null,
-    () => (indexDoc && route.id ? getItem(indexDoc, route.id) : null),
-    [indexDoc, route.id],
-  )
-
-  const room = item ? roomFor(item.type, item.id) : null
-  const handle = useDoc(room, collectionId)
-  const readOnly = collection !== null && !canWrite(collection)
-  useReadOnlyGuard(handle?.doc ?? null, readOnly)
-
   const open = (target: Collection, next: CollectionItem) =>
     navigate({ collectionId: target.id, type: next.type, id: next.id })
 
-  const [tabs, setTabs] = useState<Tab[]>(() => readTabs(localStorage, self.id))
   const active = useMemo<Tab | null>(
     () => (collectionId && route.type && route.id ? { collectionId, type: route.type, id: route.id } : null),
     [collectionId, route.type, route.id],
-  )
-
-  useEffect(() => {
-    if (active) setTabs((current) => withTab(current, active))
-  }, [active])
-
-  useEffect(() => {
-    if (collections) setTabs((current) => inCollections(current, collections.map((each) => each.id)))
-  }, [collections])
-
-  useEffect(() => writeTabs(localStorage, self.id, tabs), [self.id, tabs])
-
-  const closeTab = useCallback(
-    (tab: Tab) => {
-      const { tabs: remaining, next } = withoutTab(tabs, tab)
-      setTabs(remaining)
-      if (active && sameTab(active, tab)) navigate(next ?? {})
-    },
-    [tabs, active, navigate],
   )
 
   const sidebar = useSidebarWidth()
@@ -110,7 +70,7 @@ function Workspace({ self }: { self: Person }) {
       <Sidebar
         collections={collections}
         self={self}
-        activeId={item?.id ?? null}
+        activeId={active?.id ?? null}
         onOpen={open}
         onChanged={refresh}
         onClosed={(closed) => {
@@ -130,27 +90,7 @@ function Workspace({ self }: { self: Person }) {
       />
 
       <main className="shell__main">
-        <TabBar
-          tabs={tabs}
-          collections={collections}
-          active={active}
-          onSelect={(tab) => navigate(tab)}
-          onClose={closeTab}
-        />
-        <div className="shell__content">
-          <ReadOnlyProvider value={readOnly}>
-            {!item || !indexDoc ? (
-              <Overview />
-            ) : !handle ? (
-              <div className="boot">
-                <span className="boot__spinner" aria-hidden="true" />
-                <p>Opening document…</p>
-              </div>
-            ) : (
-              <RecordsView collectionId={collectionId!} item={item} handle={handle} indexDoc={indexDoc} self={self} />
-            )}
-          </ReadOnlyProvider>
-        </div>
+        <Workbench self={self} collections={collections} active={active} onActive={(tab) => navigate(tab ?? {})} />
       </main>
     </div>
   )
@@ -183,29 +123,4 @@ function useSidebarWidth() {
       },
     },
   }
-}
-
-function Overview() {
-  const tips = [
-    ['🗂️ Documents', 'Start from a task list, a list, a table or notes, then add, rename and reorder fields to make it yours.'],
-    ['↻ Schedules', 'A schedule field repeats on a pattern. Tick an occurrence off and the next one appears under Upcoming.'],
-    ['🔗 Links', 'Relate records to each other, or paste another document’s address to link to it.'],
-  ]
-
-  return (
-    <div className="overview">
-      <EmptyState
-        title="Pick something from the sidebar"
-        hint="Or press + beside a collection to create a document."
-      />
-      <ul className="overview__tips">
-        {tips.map(([title, body]) => (
-          <li key={title}>
-            <strong>{title}</strong>
-            <span>{body}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
 }
