@@ -1444,6 +1444,10 @@ button:focus-visible {
   text-align: center;
 }
 
+.auth__footnote a {
+  color: var(--text-dim);
+}
+
 .overview {
   display: grid;
   place-content: center;
