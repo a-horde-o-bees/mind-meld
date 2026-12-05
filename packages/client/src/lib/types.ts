@@ -6,6 +6,8 @@ export interface CollectionItem {
   title: string
   icon: string
   order: string
+  /** The folder it is filed in, or null at the top of its collection. */
+  folder: string | null
   createdAt: number
   createdBy: string
   updatedAt: number
