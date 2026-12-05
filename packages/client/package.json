@@ -11,6 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@dnd-kit/dom": "0.5.3",
+    "@dnd-kit/react": "0.5.3",
     "@headless-tree/core": "1.8.1",
     "@headless-tree/react": "1.8.1",
     "better-auth": "^1.4.21",
