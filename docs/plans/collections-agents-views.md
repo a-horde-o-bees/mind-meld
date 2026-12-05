@@ -18,6 +18,8 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Where permissions are enforced | In the room, on every incoming update: updates from readers are dropped, and sockets without membership are refused | A CRDT client can write anything to its local copy, so rules stored inside the document protect nothing |
 | Existing data in the `workspace` room | Not migrated. Collections start empty, the old rooms are left unreachable, and no migration code is written | Chosen by the user: the current data is not worth the migration code |
 | What replaces the `workspace` room | One index document per collection, listing that collection's documents | Today's single index is the single shared space the collections are replacing |
+| Where membership is stored | D1 tables beside the auth tables: collections, and members with their role | Accounts already live in D1, and listing a person's collections is one query with nothing to keep in sync |
+| Room names | The collection id is part of the room name, ahead of the document kind and id | The room reads its collection from its own name and checks membership with one query. A document id claimed under another collection is a different, empty room |
 | Links between documents | By id, and every interface tolerates a target that is briefly missing | Changes across two documents are never atomic |
 | How agents and custom interfaces reach data | A typed operations layer (create task, set recurrence, move, share…) in a shared package, exposed to agents through an MCP server. Nothing writes to raw Yjs structures directly | Yjs enforces no schema. One contract keeps every interface writing data that the others can read |
 | Where custom views live | Per account, as documents in a personal collection, so they follow the user to every device | Views sync the same way data does, and need no separate storage |
@@ -33,6 +35,5 @@ Any group of people shares structured data that merges without conflicts. Each p
 
 ## Open questions
 
-- How room names encode the collection (today `note_<id>`, `tasks_<id>`, `table_<id>`), and where membership is stored: D1 beside the auth tables, or a Durable Object per collection.
 - Invitations: by email, by link, or both.
 - Version history, so that a buggy view's edits can be undone.
