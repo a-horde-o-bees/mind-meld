@@ -6,16 +6,19 @@ import {
   addField,
   addLink,
   addRecord,
+  addView,
   clearOutcome,
   deleteChoice,
   deleteField,
   deleteRecord,
+  deleteView,
   getRecord,
   listChoices,
   listFields,
   listLinks,
   listOutcomes,
   listRecords,
+  listViews,
   moveField,
   moveLink,
   moveRecord,
@@ -27,6 +30,7 @@ import {
   setFieldNoLoops,
   setOutcome,
   setValue,
+  setViewSettings,
 } from './records'
 
 /** Two devices that start from the same state and then work offline. */
@@ -152,6 +156,24 @@ describe('values', () => {
     const record = addRecord(doc)
     doc.getMap<Y.Map<unknown>>('records').get(record.id)!.set(cost.id, 'four')
     expect(getRecord(doc, record.id)!.values).toEqual({})
+  })
+
+  it('stores nothing on a record for a field it has no value in', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc, { values: { [title.id]: 'x' } })
+    const stored = () => [...doc.getMap<Y.Map<unknown>>('records').get(record.id)!.keys()].filter((key) => !key.startsWith('$'))
+
+    const done = addField(doc, { name: 'Done', kind: 'checkbox' })
+    addField(doc, { name: 'Cost', kind: 'number' })
+    expect(stored()).toEqual([title.id])
+
+    setValue(doc, record.id, done.id, true)
+    setValue(doc, record.id, done.id, null)
+    setValue(doc, record.id, title.id, null)
+    expect(stored()).toEqual([])
+    expect(addRecord(doc, { values: { [title.id]: null } }).values).toEqual({ [title.id]: null })
+    expect([...doc.getMap<Y.Map<unknown>>('records').values()].every((entry) => !entry.has(title.id))).toBe(true)
   })
 
   it('clears a value set to null', () => {
@@ -552,5 +574,40 @@ describe('rich text', () => {
     const record = addRecord(doc)
     expect(() => setValue(doc, record.id, notes.id, 'plain')).toThrow(SchemaError)
     expect(() => richText(doc, record.id, title.id)).toThrow(SchemaError)
+  })
+})
+
+describe('views', () => {
+  it('keeps both views added offline on two devices', () => {
+    const [a, b] = pair()
+    addView(a, 'Open')
+    addView(b, 'By status')
+    sync(a, b)
+    expect(new Set(listViews(a).map((view) => view.name))).toEqual(new Set(['Open', 'By status']))
+    expect(listViews(b)).toEqual(listViews(a))
+  })
+
+  it('keeps one whole set of settings when two devices change the same view', () => {
+    let view = ''
+    const [a, b] = pair((doc) => {
+      view = addView(doc, 'Mine').id
+    })
+    const fromA = { filters: [{ field: 'f', test: 'filled' as const }], sorts: [], group: null }
+    const fromB = { filters: [], sorts: [{ field: 'g', descending: true }], group: 'g' }
+    setViewSettings(a, view, fromA)
+    setViewSettings(b, view, fromB)
+    sync(a, b)
+    const merged = listViews(a)[0]!.settings
+    expect([fromA, fromB]).toContainEqual(merged)
+    expect(listViews(b)[0]!.settings).toEqual(merged)
+  })
+
+  it('reads a view with unreadable settings as unfiltered', () => {
+    const doc = new Y.Doc()
+    const view = addView(doc, 'Odd')
+    doc.getMap<Y.Map<unknown>>('views').get(view.id)!.set('settings', '{broken')
+    expect(listViews(doc)[0]!.settings).toEqual({ filters: [], sorts: [], group: null })
+    deleteView(doc, view.id)
+    expect(listViews(doc)).toEqual([])
   })
 })

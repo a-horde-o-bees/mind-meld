@@ -22,9 +22,10 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Version history | Not part of this work. A document holds only its current state | Set aside by the user |
 | Deleting a document | Permanent, as today: the room's storage is wiped | With no version history there is nothing to recover from |
 | Account settings | A settings page where a person changes their display name and other account settings | Requested by the user |
+| Sparse records | A record stores only the fields it has a value in. Adding a field writes to no record, and clearing a value removes its key | Confirmed with the user. A schema change costs one entry however many records exist |
 | What a document is | A set of records with fields. Its schema is stored inside the document, so it syncs, merges and is permissioned like the data | People are not limited to shapes the platform ships. The platform's job is storing and sharing the data safely |
 | Default shapes | Templates: a starting schema plus default views, chosen when a document is created and freely reshaped afterwards. The first are task list (with a recurrence field), list, table and text | A default is a starting point, not a special kind of document |
-| Views | Saved settings over a document's records: which fields, sorted, filtered and grouped how, in which layout. An edit made in a view is written to the underlying records | The way data is stored need not be the way it is looked at |
+| Views | Saved settings over a document's records: filtered, sorted and grouped how, and later which fields and in which layout. A view is stored in the document and shared by everyone who opens it; editors can change it. An edit made in a view is written to the underlying records | The way data is stored need not be the way it is looked at. Shared was chosen by the user; private views can follow with personal views |
 | Who can change a schema | Anyone who can edit the document, by hand in the app. An agent working through MCP is a faster way to do the same things, never the only way | Shaping data must not depend on having an agent |
 | Field identity | Every field and every choice has a permanent id. Renaming, reordering, adding and hiding never touch stored values | An edit made offline against an older schema still lands in the right field |
 | What a field can hold | Shapes nest from four kinds: a single value, rich text, a record, and a list of any of these. A field can itself be a list or a text | Requested by the user: a field is a shape of its own, not only a cell |
@@ -52,7 +53,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 ## Order of work
 
 1. Collections, membership and roles, enforced in the room. Built. Moving and copying documents and hibernation remain.
-2. Schema-based documents, templates and schema editing by hand. Built. Views (saved sort, filter and grouping), people fields, counters, calculated fields, timed schedules and type changes remain.
+2. Schema-based documents, templates and schema editing by hand. Built. Per-view fields and layouts, people fields, counters, calculated fields, timed schedules and type changes remain.
 3. Schedules and the upcoming list. Built for all-day dates.
 4. Signup protection, then removal of the allowlist.
 5. The MCP server over the operations layer.

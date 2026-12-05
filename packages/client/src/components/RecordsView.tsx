@@ -18,6 +18,7 @@ import {
   listLinks,
   listOutcomes,
   listRecords,
+  listViews,
   moveField,
   moveRecord,
   moveUnder,
@@ -39,12 +40,14 @@ import {
 import { TEMPLATES, applyTemplate } from '../collab/templates'
 import type { CollectionItem, Person } from '../lib/types'
 import { addDays, localToday, parseSchedule, upcoming } from '../lib/schedule'
+import { filtered, grouped, sorter, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, shortDate } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
+import { ViewBar } from './ViewBar'
 
 interface Props {
   item: CollectionItem
@@ -100,6 +103,13 @@ export function RecordsView({ item, handle, indexDoc, self }: Props) {
   )
 }
 
+function groupLabel(doc: Y.Doc, field: Field, value: Value): string {
+  if (value === null) return field.kind === 'checkbox' ? 'Not ticked' : 'None'
+  if (field.kind === 'checkbox') return 'Ticked'
+  if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name || 'Untitled'
+  return String(value)
+}
+
 function preview(fragment: Y.XmlFragment): string {
   const text = fragmentText(fragment).replace(/\s+/g, ' ').trim()
   return text.length > 60 ? `${text.slice(0, 60)}…` : text
@@ -119,9 +129,15 @@ interface OutlineRow {
 }
 
 /** The list's tree, flattened top to bottom for rendering as rows. */
-function outline(records: RecordItem[]): OutlineRow[] {
+function outline(records: RecordItem[], compare?: (a: RecordItem, b: RecordItem) => number): OutlineRow[] {
   const under = new Map<string | null, RecordItem[]>()
-  for (const record of records) under.set(record.under, [...(under.get(record.under) ?? []), record])
+  const known = new Set(records.map((record) => record.id))
+  for (const record of records) {
+    // A group holds only some of the list, so a record whose parent sits elsewhere starts a branch here.
+    const key = record.under !== null && known.has(record.under) ? record.under : null
+    under.set(key, [...(under.get(key) ?? []), record])
+  }
+  if (compare) for (const siblings of under.values()) siblings.sort(compare)
   const rows: OutlineRow[] = []
   const walk = (parent: string | null, depth: number) => {
     const siblings = under.get(parent) ?? []
@@ -164,7 +180,23 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
   const fields = every.filter((field) => !field.hidden)
   const hidden = every.filter((field) => field.hidden)
   const records = listRecords(doc, parent)
-  const rows = outline(records)
+  const views = parent === null ? listViews(doc) : []
+  const [viewId, setViewId] = useState<string | null>(null)
+  const view = views.find((each) => each.id === viewId) ?? null
+  const settings: ViewSettings | null = view?.settings ?? null
+  const choiceOrder = Object.fromEntries(
+    every.filter((field) => field.kind === 'choice').map((field) => [field.id, listChoices(doc, field.id).map((choice) => choice.id)]),
+  )
+  const shown = settings ? filtered(records, settings.filters, every) : records
+  const compare = settings && settings.sorts.length > 0 ? sorter(settings.sorts, choiceOrder) : undefined
+  const groupField = settings?.group ? every.find((field) => field.id === settings.group) : undefined
+  const sections = groupField
+    ? grouped(shown, groupField.id, choiceOrder[groupField.id]).map((group) => ({
+        label: groupLabel(doc, groupField, group.value),
+        rows: outline(group.records, compare),
+      }))
+    : [{ label: null, rows: outline(shown, compare) }]
+  const rows = sections.flatMap((section) => section.rows)
   const title = fields.find((field) => field.kind === 'text')
   const labelOf = (id: string) => {
     const value = title && records.find((record) => record.id === id)?.values[title.id]
@@ -200,6 +232,10 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
   }
 
   return (
+    <>
+    {parent === null && (
+      <ViewBar doc={doc} fields={every} views={views} active={view} readOnly={readOnly} onSelect={setViewId} />
+    )}
     <table className={`table records ${parent ? 'records--nested' : ''}`}>
       <thead>
         <tr>
@@ -260,7 +296,16 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
         </tr>
       </thead>
       <tbody>
-        {rows.map(({ record, depth, index, siblings }) => (
+        {sections.map((section, at) => (
+          <Fragment key={at}>
+            {section.label !== null && (
+              <tr className="table__group">
+                <th colSpan={fields.length + 1}>
+                  {section.label} <span className="records__count">{section.rows.length}</span>
+                </th>
+              </tr>
+            )}
+        {section.rows.map(({ record, depth, index, siblings }) => (
           <Fragment key={record.id}>
             <tr className="table__row">
               {fields.map((field, column) => (
@@ -332,12 +377,12 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                         <button type="button" onClick={() => { addRecord(doc, { parent, under: record.id }); close() }}>
                           Add under
                         </button>
-                        <button type="button" disabled={index === 0} onClick={() => { moveRecord(doc, record.id, index - 1); close() }}>
+                        <button type="button" disabled={index === 0 || compare !== undefined} onClick={() => { moveRecord(doc, record.id, index - 1); close() }}>
                           Move up
                         </button>
                         <button
                           type="button"
-                          disabled={index === siblings.length - 1}
+                          disabled={index === siblings.length - 1 || compare !== undefined}
                           onClick={() => { moveRecord(doc, record.id, index + 1); close() }}
                         >
                           Move down
@@ -392,6 +437,8 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
               ))}
           </Fragment>
         ))}
+          </Fragment>
+        ))}
         {!readOnly && (
           <tr>
             <td colSpan={fields.length + 1}>
@@ -410,6 +457,7 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
         )}
       </tbody>
     </table>
+    </>
   )
 }
 
