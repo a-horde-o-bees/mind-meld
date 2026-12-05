@@ -63,7 +63,7 @@ export interface Invite {
   role: Role
 }
 
-export const ROLE_LABELS: Record<Role, string> = { owner: 'Owner', editor: 'Editor', reader: 'Reader' }
+export const ROLE_LABELS: Record<Role, string> = { reader: 'Reader', editor: 'Editor', owner: 'Owner' }
 
 const memberPath = (id: string, userId: string) => `${pathOf(id)}/members/${encodeURIComponent(userId)}`
 
