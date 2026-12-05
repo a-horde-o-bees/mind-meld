@@ -118,7 +118,7 @@ A release is a pull request from `dev` into `main`, merged with a merge commit s
 Each is set per environment.
 
 - **Google sign-in**: a Google Cloud OAuth 2.0 **Web application** client with the Worker's origin under "Authorised JavaScript origins" and `<origin>/api/auth/callback/google` under "Authorised redirect URIs", then `wrangler secret put GOOGLE_CLIENT_ID --env <name>` and the same for `GOOGLE_CLIENT_SECRET`. The sign-in button appears once both are set.
-- **Email** (verification and reset): a [Resend](https://resend.com) API key via `wrangler secret put RESEND_API_KEY --env <name>`. Without it, emails are logged by the Worker instead of sent.
+- **Email** (verification and reset): a [Resend](https://resend.com) API key via `wrangler secret put RESEND_API_KEY --env <name>`. Without it, emails are logged by the Worker instead of sent. The `MAIL_FROM` var must use a domain verified in that Resend account; Resend's shared `onboarding@resend.dev` sender delivers only to the account owner's own address. `MAIL_FROM` is send-only, so `wrangler secret put MAIL_REPLY_TO --env <name>` names the mailbox that receives replies. A repository secret on GitHub does not reach a Worker.
 - **Play Store app**: see [`packaging/android-twa`](packaging/android-twa/README.md).
 
 ### Cost
