@@ -2,6 +2,7 @@ import type { Connection, ConnectionContext } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
 import { getAuth, type SessionUser } from './auth'
+import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
 
@@ -11,6 +12,12 @@ export const USER_HEADERS = {
   email: 'x-tp-user-email',
   image: 'x-tp-user-image',
 } as const
+
+export const ACCESS_HEADERS = {
+  role: 'x-tp-role',
+} as const
+
+const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
 
 const DEFAULT_REVOCATION_INTERVAL_MS = 5 * 60 * 1000
 
@@ -23,6 +30,7 @@ function revocationIntervalMs(env: Env): number {
 interface ConnState {
   user: SessionUser
   cookie: string
+  role: Role
 }
 
 /**
@@ -64,24 +72,35 @@ export class DocRoom extends YServer<Env> {
 
   override async onConnect(connection: Connection<ConnState>, ctx: ConnectionContext): Promise<void> {
     const user = readUser(ctx.request)
-    if (!user) {
+    const role = ctx.request.headers.get(ACCESS_HEADERS.role) as Role | null
+    if (!user || !role || !ROLES.includes(role)) {
       // The Worker gates upgrades before they reach here, so this is defence in
       // depth: a socket that arrives without an identity never joins the room.
       connection.close(4401, 'unauthorized')
       return
     }
 
-    connection.setState({ user, cookie: ctx.request.headers.get('cookie') ?? '' })
+    connection.setState({ user, cookie: ctx.request.headers.get('cookie') ?? '', role })
     await this.scheduleRevocationCheck()
     await super.onConnect(connection, ctx)
   }
 
   /**
-   * Re-validate every open socket's session.
+   * A CRDT client can write anything to its own copy, so a reader's updates are
+   * dropped here; nothing stored inside the document could stop them.
+   */
+  override isReadOnly(connection: Connection<ConnState>): boolean {
+    const role = connection.state?.role
+    return !role || !canWrite(role)
+  }
+
+  /**
+   * Re-validate every open socket's session and its place in the collection.
    *
-   * Checking only at upgrade time would make "sign out everywhere" cosmetic:
-   * new logins would be blocked while already-connected clients kept syncing
-   * for as long as they stayed connected.
+   * Checking only at upgrade time would make "sign out everywhere" and a
+   * removal from a collection cosmetic: new connections would be blocked while
+   * already-connected clients kept syncing for as long as they stayed
+   * connected.
    */
   override async onAlarm(): Promise<void> {
     const connections = [...this.getConnections<ConnState>()]
@@ -98,6 +117,13 @@ export class DocRoom extends YServer<Env> {
           })
           if (!session?.user || session.user.id !== state.user.id) {
             connection.close(4401, 'session ended')
+            return
+          }
+          const access = await resolveRoomAccess(this.env.DB, state.user.id, this.name, null)
+          if (!access) {
+            connection.close(4403, 'access removed')
+          } else if (access.role !== state.role) {
+            connection.setState({ ...state, role: access.role })
           }
         } catch (err) {
           console.error('[room] session re-check failed:', err)

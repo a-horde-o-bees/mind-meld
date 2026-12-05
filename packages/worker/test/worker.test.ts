@@ -22,7 +22,7 @@ const env = (overrides: Partial<Env> = {}): Env =>
 
 describe('room names', () => {
   it('accepts the shapes this app creates', () => {
-    expect(isValidRoom('workspace')).toBe(true)
+    expect(isValidRoom('index_0b9f6c1e-7a52-4c1d-9a55-2f6f1f7f0c11')).toBe(true)
     expect(isValidRoom('note_a1b2c3')).toBe(true)
     expect(isValidRoom('tasks_ABC-123_x')).toBe(true)
     expect(isValidRoom('table_0000')).toBe(true)
@@ -34,6 +34,7 @@ describe('room names', () => {
     expect(isValidRoom('../etc/passwd')).toBe(false)
     expect(isValidRoom('note_a/b')).toBe(false)
     expect(isValidRoom('other_abc')).toBe(false)
+    expect(isValidRoom('workspace')).toBe(false)
     expect(isValidRoom('note_')).toBe(false)
     expect(isValidRoom('')).toBe(false)
     expect(isValidRoom(`note_${'x'.repeat(49)}`)).toBe(false)
