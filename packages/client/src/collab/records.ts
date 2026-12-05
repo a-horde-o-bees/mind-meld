@@ -3,7 +3,7 @@ import { isDocumentLink } from '../lib/document-link'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
-import { makeId } from './docs'
+import { makeId } from '../lib/id'
 
 /**
  * Schema-based document: a schema of fields and the records that fill them,
