@@ -1253,6 +1253,45 @@ button:focus-visible {
   resize: vertical;
 }
 
+.people {
+  display: grid;
+  gap: 6px;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.people__row,
+.people__add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.people__who {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.people__add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.people__email,
+.people__role {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.people__error {
+  margin: 0;
+  color: var(--danger);
+}
+
 .modal__actions {
   display: flex;
   gap: 8px;

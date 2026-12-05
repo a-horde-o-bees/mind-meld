@@ -50,6 +50,43 @@ export async function deleteCollection(id: string): Promise<void> {
   await request(pathOf(id), 'DELETE')
 }
 
+export interface Member {
+  userId: string
+  name: string
+  email: string
+  image: string | null
+  role: Role
+}
+
+export interface Invite {
+  email: string
+  role: Role
+}
+
+export const ROLE_LABELS: Record<Role, string> = { owner: 'Owner', editor: 'Editor', reader: 'Reader' }
+
+const memberPath = (id: string, userId: string) => `${pathOf(id)}/members/${encodeURIComponent(userId)}`
+
+export async function listPeople(id: string): Promise<{ members: Member[]; invites: Invite[] }> {
+  return (await request(`${pathOf(id)}/members`, 'GET')) as { members: Member[]; invites: Invite[] }
+}
+
+export async function addPerson(id: string, email: string, role: Role): Promise<{ email: string; joined: boolean }> {
+  return (await request(`${pathOf(id)}/members`, 'POST', { email, role })) as { email: string; joined: boolean }
+}
+
+export async function setRole(id: string, userId: string, role: Role): Promise<void> {
+  await request(memberPath(id, userId), 'PATCH', { role })
+}
+
+export async function removeMember(id: string, userId: string): Promise<void> {
+  await request(memberPath(id, userId), 'DELETE')
+}
+
+export async function cancelInvite(id: string, email: string): Promise<void> {
+  await request(`${pathOf(id)}/invites/${encodeURIComponent(email)}`, 'DELETE')
+}
+
 /**
  * The collections this account belongs to.
  *
@@ -77,8 +114,14 @@ export function useCollections(userId: string): {
 
   useEffect(() => {
     void refresh()
+    // Someone else can add this account to a collection, or change its role,
+    // at any time; coming back to the app is when that should show.
     window.addEventListener('online', refresh)
-    return () => window.removeEventListener('online', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('focus', refresh)
+    }
   }, [refresh])
 
   return { collections, refresh }

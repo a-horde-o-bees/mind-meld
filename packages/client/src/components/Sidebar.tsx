@@ -22,6 +22,7 @@ import {
 import { relativeTime } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
 import type { CollectionItem, ItemType, Person } from '../lib/types'
+import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu } from './ui'
 
 const ORDER: ItemType[] = ['note', 'tasks', 'table']
@@ -156,6 +157,7 @@ function CollectionSection({
   const presence = usePresence(handle, self)
   const [dragging, setDragging] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(false)
+  const [showingPeople, setShowingPeople] = useState(false)
 
   const writable = canWrite(collection)
   const manageable = collection.role === 'owner' && !collection.personal
@@ -236,21 +238,41 @@ function CollectionSection({
           </Menu>
         )}
 
-        {manageable && (
+        {!collection.personal && (
           <Menu label="⋯" title={`${collection.name} actions`} align="right">
             {(close) => (
               <>
-                <button type="button" onClick={() => { rename(); close() }}>
-                  Rename
+                <button type="button" onClick={() => { setShowingPeople(true); close() }}>
+                  People
                 </button>
-                <button type="button" className="is-danger" onClick={() => { removeCollection(); close() }}>
-                  Delete collection
-                </button>
+                {manageable && (
+                  <>
+                    <button type="button" onClick={() => { rename(); close() }}>
+                      Rename
+                    </button>
+                    <button type="button" className="is-danger" onClick={() => { removeCollection(); close() }}>
+                      Delete collection
+                    </button>
+                  </>
+                )}
               </>
             )}
           </Menu>
         )}
       </div>
+
+      {showingPeople && (
+        <PeopleDialog
+          collection={collection}
+          self={self}
+          onClose={() => setShowingPeople(false)}
+          onLeft={() => {
+            setShowingPeople(false)
+            onClosed(collection.id)
+            void onChanged()
+          }}
+        />
+      )}
 
       {!collapsed &&
         visible.map((item) => (
