@@ -31,7 +31,7 @@ npm run dev            # the real Worker on :8787 via wrangler dev --env dev
 - **Order is a fractional key, never an array position.** Tasks, rows and sidebar items sort by their `order` string (`lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
 - **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
 - **No personal values in committed files.** The repo is public and nothing checks this automatically; the membership allowlist is a per-Worker secret.
-- **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
+- **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push, and are merged as soon as their checks pass. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
 
 ## Workflow
 
@@ -42,6 +42,7 @@ This repo uses no spec framework. Every change follows the same loop, built only
 3. **Build** the change with its tests (see Testing).
 4. **`/verify`**, then **`/commit`**.
 5. **Open a pull request into `dev`** using the template's two headings.
+6. **Merge it into `dev` once its checks pass**, without waiting for review. The user reviews changes live on the dev site, and `main` is where their approval is required.
 
 Spec and planning tools are not used here, even when one is installed on the machine: no Superpowers brainstorming or plan-writing skills, no spec-kit, no OpenSpec, and no per-change spec, design or proposal files.
 
