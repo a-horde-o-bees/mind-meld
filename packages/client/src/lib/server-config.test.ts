@@ -25,21 +25,32 @@ describe('probeServer', () => {
       }),
     ).toEqual({
       status: 'ok',
-      config: { providers: { google: true } },
+      config: { providers: { google: true }, turnstileSiteKey: null },
     })
     expect(probed).toBe('/api/config')
     expect(await probeServer(json({ app: 'mind-meld', providers: { google: false } }))).toEqual({
       status: 'ok',
-      config: { providers: { google: false } },
+      config: { providers: { google: false }, turnstileSiteKey: null },
     })
+  })
+
+  it('reads the Turnstile site key, and treats anything but a non-empty string as none', async () => {
+    const key = async (turnstileSiteKey: unknown) => {
+      const probe = await probeServer(json({ app: 'mind-meld', providers: {}, turnstileSiteKey }))
+      return probe.status === 'ok' ? probe.config.turnstileSiteKey : probe.status
+    }
+    expect(await key('0x4AAA')).toBe('0x4AAA')
+    expect(await key('')).toBeNull()
+    expect(await key(null)).toBeNull()
+    expect(await key(true)).toBeNull()
   })
 
   it('treats a provider flag that is not exactly true as off', async () => {
     const probe = await probeServer(json({ app: 'mind-meld', providers: { google: 'yes' } }))
-    expect(probe).toEqual({ status: 'ok', config: { providers: { google: false } } })
+    expect(probe).toEqual({ status: 'ok', config: { providers: { google: false }, turnstileSiteKey: null } })
     expect(await probeServer(json({ app: 'mind-meld' }))).toEqual({
       status: 'ok',
-      config: { providers: { google: false } },
+      config: { providers: { google: false }, turnstileSiteKey: null },
     })
   })
 

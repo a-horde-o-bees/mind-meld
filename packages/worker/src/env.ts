@@ -6,10 +6,6 @@ export interface Env {
   ASSETS: Fetcher
 
   APP_URL: string
-  /** Allowlist values arrive as per-Worker secrets, so deployments without them exist. */
-  MIND_MELD_ALLOWED_DOMAINS?: string
-  MIND_MELD_ALLOWED_EMAILS?: string
-  MIND_MELD_ALLOW_ANY_SIGNUP: string
   MAIL_FROM: string
   ANDROID_PACKAGE: string
   ANDROID_FINGERPRINTS: string
@@ -20,6 +16,8 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string
   GOOGLE_CLIENT_SECRET?: string
   RESEND_API_KEY?: string
+  TURNSTILE_SITE_KEY?: string
+  TURNSTILE_SECRET_KEY?: string
   MAIL_REPLY_TO?: string
 }
 
@@ -28,8 +26,4 @@ export function listVar(value: string | undefined): string[] {
     .split(/[,\s]+/)
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean)
-}
-
-export function isTruthy(value: string | undefined): boolean {
-  return value === '1' || value?.toLowerCase() === 'true'
 }
