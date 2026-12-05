@@ -74,13 +74,25 @@ describe('outcomes', () => {
   })
 
   it('counts "days after completion" from the day it was completed', () => {
-    const after: Schedule = { start: '2026-01-01', repeat: { kind: 'after', days: 10 } }
+    const after: Schedule = { start: '2026-01-01', repeat: { kind: 'after', every: 10, unit: 'day' } }
     expect(nextDue(after, [])).toBe('2026-01-01')
     expect(nextDue(after, [{ scheduled: '2026-01-01', state: 'done', on: '2026-01-04' }])).toBe('2026-01-14')
   })
 
+  it('counts weeks, months and years after completion too', () => {
+    const done: Outcome[] = [{ scheduled: '2026-01-01', state: 'done', on: '2026-01-31' }]
+    const after = (every: number, unit: 'week' | 'month' | 'year'): Schedule => ({
+      start: '2026-01-01',
+      repeat: { kind: 'after', every, unit },
+    })
+    expect(nextDue(after(2, 'week'), done)).toBe('2026-02-14')
+    expect(nextDue(after(1, 'month'), done)).toBe('2026-02-28')
+    expect(nextDue(after(3, 'year'), done)).toBe('2029-01-31')
+    expect(describeRepeat(after(2, 'week').repeat)).toBe('2 weeks after completion')
+  })
+
   it('projects later "after completion" dates and marks them as such', () => {
-    const after: Schedule = { start: '2026-01-01', repeat: { kind: 'after', days: 10 } }
+    const after: Schedule = { start: '2026-01-01', repeat: { kind: 'after', every: 10, unit: 'day' } }
     const list = upcoming(after, [{ scheduled: '2026-01-01', state: 'done', on: '2026-01-04' }], '2026-01-05', '2026-02-05')
     expect(list.map((item) => [item.date, item.projected])).toEqual([
       ['2026-01-14', false],
@@ -110,6 +122,7 @@ describe('stored schedules', () => {
       '{"start":"2026-01-01","repeat":{"kind":"daily","every":0}}',
       '{"start":"2026-01-01","repeat":{"kind":"weekly","every":1,"days":[7]}}',
       '{"start":"2026-01-01","repeat":{"kind":"hourly","every":1}}',
+      '{"start":"2026-01-01","repeat":{"kind":"after","every":2,"unit":"fortnight"}}',
       '{"start":"2026-01-01","repeat":{"kind":"none"},"until":"soon"}',
     ]) {
       expect(parseSchedule(text)).toBeNull()
@@ -119,6 +132,6 @@ describe('stored schedules', () => {
   it('describes a pattern in words', () => {
     expect(describeRepeat({ kind: 'weekly', every: 2, days: [1, 4] })).toBe('Every 2 weeks on Mon, Thu')
     expect(describeRepeat({ kind: 'daily', every: 1 })).toBe('Every day')
-    expect(describeRepeat({ kind: 'after', days: 10 })).toBe('10 days after completion')
+    expect(describeRepeat({ kind: 'after', every: 10, unit: 'day' })).toBe('10 days after completion')
   })
 })

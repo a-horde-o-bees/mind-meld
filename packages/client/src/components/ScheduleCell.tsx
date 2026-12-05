@@ -1,4 +1,16 @@
-import { addDays, describeRepeat, formatSchedule, localToday, nextDue, parseSchedule, type Outcome, type Repeat, type Schedule } from '../lib/schedule'
+import {
+  UNITS,
+  addDays,
+  describeRepeat,
+  formatSchedule,
+  localToday,
+  nextDue,
+  parseSchedule,
+  type Outcome,
+  type Repeat,
+  type Schedule,
+  type Unit,
+} from '../lib/schedule'
 import { Menu } from './ui'
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
@@ -16,7 +28,7 @@ const REPEAT_LABELS: Record<Repeat['kind'], string> = {
 function withKind(kind: Repeat['kind']): Repeat {
   if (kind === 'none') return { kind }
   if (kind === 'weekly') return { kind, every: 1, days: [] }
-  if (kind === 'after') return { kind, days: 7 }
+  if (kind === 'after') return { kind, every: 1, unit: 'week' }
   return { kind, every: 1 }
 }
 
@@ -109,19 +121,34 @@ export function ScheduleCell({
                   </label>
                   {schedule.repeat.kind !== 'none' && (
                     <label>
-                      {schedule.repeat.kind === 'after' ? 'Days after' : 'Every'}
+                      {schedule.repeat.kind === 'after' ? 'After' : 'Every'}
                       <input
                         type="number"
                         min={1}
                         max={999}
-                        value={schedule.repeat.kind === 'after' ? schedule.repeat.days : schedule.repeat.every}
+                        value={schedule.repeat.every}
                         onChange={(event) => {
                           const count = Math.max(1, Math.min(999, Math.floor(Number(event.target.value)) || 1))
                           const repeat = schedule.repeat
-                          if (repeat.kind === 'after') write({ ...schedule, repeat: { ...repeat, days: count } })
-                          else if (repeat.kind !== 'none') write({ ...schedule, repeat: { ...repeat, every: count } })
+                          if (repeat.kind !== 'none') write({ ...schedule, repeat: { ...repeat, every: count } })
                         }}
                       />
+                      {schedule.repeat.kind === 'after' && (
+                        <select
+                          aria-label="Unit"
+                          value={schedule.repeat.unit}
+                          onChange={(event) => {
+                            const repeat = schedule.repeat
+                            if (repeat.kind === 'after') write({ ...schedule, repeat: { ...repeat, unit: event.target.value as Unit } })
+                          }}
+                        >
+                          {UNITS.map((unit) => (
+                            <option key={unit} value={unit}>
+                              {unit}s
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </label>
                   )}
                   {schedule.repeat.kind === 'weekly' && (
