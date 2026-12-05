@@ -1,0 +1,461 @@
+import * as Y from 'yjs'
+import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
+import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
+import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
+import * as records from './records'
+import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
+
+/**
+ * The typed layer as plain data: a document's shape and records read out as
+ * JSON, and changes described as a list of named operations. An agent, or any
+ * interface that is not this app's own code, works with a document only
+ * through here, so everything it writes is something every view can read.
+ */
+
+export class OperationError extends Error {}
+
+export interface FieldShape {
+  id: string
+  name: string
+  kind: FieldKind
+  hidden?: true
+  unique?: true
+  noLoops?: true
+  calc?: records.Calculation
+  choices?: { id: string; name: string }[]
+  /** The fields of a list field's items. */
+  fields?: FieldShape[]
+}
+
+export interface DocumentShape {
+  fields: FieldShape[]
+  views: { id: string; name: string; settings: ViewSettings }[]
+}
+
+function shapeOf(doc: Y.Doc, field: Field): FieldShape {
+  return {
+    id: field.id,
+    name: field.name,
+    kind: field.kind,
+    ...(field.hidden ? { hidden: true as const } : {}),
+    ...(field.unique ? { unique: true as const } : {}),
+    ...(field.noLoops ? { noLoops: true as const } : {}),
+    ...(field.calc ? { calc: field.calc } : {}),
+    ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
+    ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id) } : {}),
+  }
+}
+
+function shapesUnder(doc: Y.Doc, parent: string | null): FieldShape[] {
+  return records.listFields(doc, parent, { includeHidden: true }).map((field) => shapeOf(doc, field))
+}
+
+export function readSchema(doc: Y.Doc): DocumentShape {
+  return {
+    fields: shapesUnder(doc, null),
+    views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
+  }
+}
+
+export type ReadValue = Value | string[] | Schedule
+
+export interface ReadRecord {
+  id: string
+  /** The record in the same list this one sits under. */
+  under?: string
+  flag?: 'loop' | 'orphan'
+  /** By field id. Text is Markdown, a relation is the ids it links to, a schedule is its pattern. */
+  values: Record<string, ReadValue>
+  /** For each schedule field with a pattern: the next date that is neither done nor skipped, or null when it has run out. */
+  due?: Record<string, string | null>
+  /** For each schedule field: what has been recorded about its occurrences. */
+  outcomes?: Record<string, Outcome[]>
+}
+
+export interface RecordQuery {
+  /** A list field of one record, to read its items. The document's own records when left out. */
+  parent?: { record: string; field: string }
+  /** A saved view whose filters, sorts and hidden fields to apply. Top-level records only. */
+  view?: string
+  /** Read just this record, wherever it sits. */
+  record?: string
+}
+
+function describe(doc: Y.Doc, record: RecordItem, fields: Field[], linked: Map<string, records.Link[]>): ReadRecord {
+  const values: Record<string, ReadValue> = {}
+  const due: Record<string, string | null> = {}
+  const outcomes: Record<string, Outcome[]> = {}
+  for (const field of fields) {
+    if (field.kind === 'richtext') {
+      const markdown = readMarkdown(records.richText(doc, record.id, field.id))
+      if (markdown !== '') values[field.id] = markdown
+    } else if (field.kind === 'relation') {
+      const targets = (linked.get(field.id) ?? []).filter((link) => link.from === record.id).map((link) => link.to)
+      if (targets.length > 0) values[field.id] = targets
+    } else if (field.kind === 'schedule') {
+      const stored = record.values[field.id]
+      const schedule = typeof stored === 'string' ? parseSchedule(stored) : null
+      if (!schedule) continue
+      values[field.id] = schedule
+      const recorded = records.listOutcomes(doc, field.id, record.id)
+      due[field.id] = nextDue(schedule, recorded)
+      if (recorded.length > 0) outcomes[field.id] = recorded
+    } else if (record.values[field.id] !== undefined) {
+      values[field.id] = record.values[field.id]!
+    }
+  }
+  return {
+    id: record.id,
+    ...(record.under === null ? {} : { under: record.under }),
+    ...(record.flag ? { flag: record.flag } : {}),
+    values,
+    ...(Object.keys(due).length > 0 ? { due } : {}),
+    ...(Object.keys(outcomes).length > 0 ? { outcomes } : {}),
+  }
+}
+
+export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
+  let parent: RecordItem['parent'] = null
+  let listed: RecordItem[]
+  if (query.record !== undefined) {
+    const record = records.getRecord(doc, query.record)
+    if (!record) throw new OperationError(`no record ${query.record}`)
+    parent = record.parent
+    listed = [record]
+  } else {
+    if (query.parent) {
+      if (!records.getRecord(doc, query.parent.record)) throw new OperationError(`no record ${query.parent.record}`)
+      if (records.getField(doc, query.parent.field)?.kind !== 'list') throw new OperationError(`field ${query.parent.field} is not a list`)
+      parent = query.parent
+    }
+    listed = records.listRecords(doc, parent)
+  }
+
+  let fields = records.listFields(doc, parent?.field ?? null, { includeHidden: true })
+  if (query.view !== undefined) {
+    if (parent !== null) throw new OperationError('a view arranges the top-level records only')
+    const view = records.listViews(doc).find((each) => each.id === query.view)
+    if (!view) throw new OperationError(`no view ${query.view}`)
+    const choiceOrder = Object.fromEntries(
+      fields.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]),
+    )
+    listed = filtered(listed, view.settings.filters, fields).sort(sorter(view.settings.sorts, choiceOrder))
+    fields = fields.filter((field) => !view.settings.hide.includes(field.id))
+  }
+
+  const linked = new Map(fields.filter((field) => field.kind === 'relation').map((field) => [field.id, records.listLinks(doc, field.id)]))
+  return listed.map((record) => describe(doc, record, fields, linked))
+}
+
+export interface ChangeContext {
+  /** The people a person field may name, by account id, with the name to remember them by. */
+  people?: Record<string, string>
+}
+
+export interface Created {
+  /** The position in the list of changes of the one that made this. */
+  change: number
+  as?: string
+  id: string
+}
+
+type Args = Record<string, unknown>
+
+/** What a list of changes carries from one change to the next. */
+interface Making extends ChangeContext {
+  /** The ids created so far under the names their changes gave them. */
+  named: Map<string, string>
+}
+
+function text(args: Args, key: string): string {
+  const value = args[key]
+  if (typeof value !== 'string') throw new OperationError(`"${key}" must be a string`)
+  return value
+}
+
+function optionalText(args: Args, key: string): string | undefined {
+  return args[key] === undefined ? undefined : text(args, key)
+}
+
+function nullableText(args: Args, key: string): string | null | undefined {
+  return args[key] === null ? null : optionalText(args, key)
+}
+
+function optionalFlag(args: Args, key: string): boolean | undefined {
+  const value = args[key]
+  if (value !== undefined && typeof value !== 'boolean') throw new OperationError(`"${key}" must be true or false`)
+  return value
+}
+
+function optionalIndex(args: Args, key: string): number | undefined {
+  const value = args[key]
+  if (value !== undefined && (typeof value !== 'number' || !Number.isInteger(value) || value < 0)) {
+    throw new OperationError(`"${key}" must be a position counted from 0`)
+  }
+  return value as number | undefined
+}
+
+function object(value: unknown, what: string): Args {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new OperationError(`${what} must be an object`)
+  return value as Args
+}
+
+function settingsFrom(raw: unknown): ViewSettings {
+  const given = object(raw, '"settings"')
+  const parsed = parseSettings(JSON.stringify({ ...NO_SETTINGS, ...given }))
+  const count = (list: unknown) => (Array.isArray(list) ? list.length : 0)
+  if (parsed.filters.length !== count(given.filters) || parsed.sorts.length !== count(given.sorts)) {
+    throw new OperationError('a filter or sort in "settings" is not one a view understands')
+  }
+  return parsed
+}
+
+function parentOf(args: Args): RecordItem['parent'] {
+  if (args.parent === undefined || args.parent === null) return null
+  const parent = object(args.parent, '"parent"')
+  return { record: text(parent, 'record'), field: text(parent, 'field') }
+}
+
+/** Store one value the way its field's kind is stored. */
+function put(doc: Y.Doc, recordId: string, fieldId: string, value: unknown, context: Making): void {
+  const field = records.getField(doc, fieldId)
+  if (!field) throw new OperationError(`no field ${fieldId}`)
+  switch (field.kind) {
+    case 'choice':
+      return records.setValue(doc, recordId, fieldId, resolve(value, context.named) as Value)
+    case 'richtext':
+      if (value !== null && typeof value !== 'string') throw new OperationError(`field ${fieldId} takes Markdown`)
+      writeMarkdown(records.richText(doc, recordId, fieldId), value ?? '')
+      return
+    case 'person': {
+      if (value === null) return records.setPerson(doc, recordId, fieldId, null)
+      const name = typeof value === 'string' ? context.people?.[value] : undefined
+      if (name === undefined) throw new OperationError(`field ${fieldId} takes the account id of a member of this collection`)
+      return records.setPerson(doc, recordId, fieldId, { id: value as string, name })
+    }
+    case 'schedule': {
+      if (value === null) return records.setValue(doc, recordId, fieldId, null)
+      const schedule = parseSchedule(JSON.stringify(value))
+      if (!schedule) throw new OperationError(`field ${fieldId} takes a schedule: { start, repeat, until?, time?, zone? }`)
+      return records.setValue(doc, recordId, fieldId, formatSchedule(schedule))
+    }
+    case 'relation':
+      throw new OperationError(`field ${fieldId} is a relation: use add_link and remove_link`)
+    case 'list':
+      throw new OperationError(`field ${fieldId} is a list: use add_record with "parent"`)
+    case 'counter':
+      throw new OperationError(`field ${fieldId} is a counter: use count`)
+    case 'calculated':
+      throw new OperationError(`field ${fieldId} is calculated and cannot be set`)
+    default:
+      return records.setValue(doc, recordId, fieldId, value as Value)
+  }
+}
+
+function putAll(doc: Y.Doc, recordId: string, values: unknown, context: Making): void {
+  for (const [fieldId, value] of Object.entries(object(values, '"values"'))) put(doc, recordId, fieldId, value, context)
+}
+
+/** Make one change, returning the id of what it created, if anything. */
+function make(doc: Y.Doc, op: string, args: Args, context: Making): string | null {
+  switch (op) {
+    case 'add_field': {
+      const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: nullableText(args, 'parent') ?? null })
+      if (args.choices !== undefined) {
+        if (!Array.isArray(args.choices) || args.choices.some((name) => typeof name !== 'string')) throw new OperationError('"choices" must be a list of names')
+        for (const name of args.choices as string[]) records.addChoice(doc, field.id, name)
+      }
+      changeField(doc, field.id, args)
+      return field.id
+    }
+    case 'change_field': {
+      const id = text(args, 'field')
+      const name = optionalText(args, 'name')
+      if (name !== undefined) records.renameField(doc, id, name)
+      const index = optionalIndex(args, 'index')
+      if (index !== undefined) records.moveField(doc, id, index)
+      changeField(doc, id, args)
+      return null
+    }
+    case 'delete_field': {
+      const id = text(args, 'field')
+      if (!records.getField(doc, id)) throw new OperationError(`no field ${id}`)
+      records.deleteField(doc, id)
+      return null
+    }
+    case 'add_choice':
+      return records.addChoice(doc, text(args, 'field'), text(args, 'name')).id
+    case 'rename_choice':
+      records.renameChoice(doc, text(args, 'choice'), text(args, 'name'))
+      return null
+    case 'delete_choice':
+      records.deleteChoice(doc, text(args, 'choice'))
+      return null
+    case 'add_view': {
+      const view = records.addView(doc, text(args, 'name'))
+      if (args.settings !== undefined) records.setViewSettings(doc, view.id, settingsFrom(args.settings))
+      return view.id
+    }
+    case 'change_view': {
+      const id = text(args, 'view')
+      const name = optionalText(args, 'name')
+      if (name !== undefined) records.renameView(doc, id, name)
+      if (args.settings !== undefined) records.setViewSettings(doc, id, settingsFrom(args.settings))
+      return null
+    }
+    case 'delete_view':
+      records.deleteView(doc, text(args, 'view'))
+      return null
+    case 'add_record': {
+      const record = records.addRecord(doc, { parent: parentOf(args), under: nullableText(args, 'under') ?? null })
+      if (args.values !== undefined) putAll(doc, record.id, args.values, context)
+      return record.id
+    }
+    case 'set_values':
+      if (!records.getRecord(doc, text(args, 'record'))) throw new OperationError(`no record ${text(args, 'record')}`)
+      putAll(doc, text(args, 'record'), args.values, context)
+      return null
+    case 'move_record': {
+      const id = text(args, 'record')
+      const under = nullableText(args, 'under')
+      if (under !== undefined) records.moveUnder(doc, id, under)
+      const index = optionalIndex(args, 'index')
+      if (index !== undefined) records.moveRecord(doc, id, index)
+      if (under === undefined && index === undefined) throw new OperationError('give "under", "index" or both')
+      return null
+    }
+    case 'delete_record': {
+      const id = text(args, 'record')
+      if (!records.getRecord(doc, id)) throw new OperationError(`no record ${id}`)
+      records.deleteRecord(doc, id)
+      return null
+    }
+    case 'count':
+      records.countBy(doc, text(args, 'record'), text(args, 'field'), args.by as number)
+      return null
+    case 'add_link': {
+      const [field, from, to] = [text(args, 'field'), text(args, 'from'), text(args, 'to')]
+      records.addLink(doc, field, from, to)
+      const index = optionalIndex(args, 'index')
+      if (index !== undefined) records.moveLink(doc, field, from, to, index)
+      return null
+    }
+    case 'move_link': {
+      const index = optionalIndex(args, 'index')
+      if (index === undefined) throw new OperationError('"index" must be a position counted from 0')
+      records.moveLink(doc, text(args, 'field'), text(args, 'from'), text(args, 'to'), index)
+      return null
+    }
+    case 'remove_link':
+      records.removeLink(doc, text(args, 'field'), text(args, 'from'), text(args, 'to'))
+      return null
+    case 'set_outcome': {
+      const state = text(args, 'state')
+      if (state !== 'done' && state !== 'skipped' && state !== 'open') throw new OperationError('"state" is done, skipped or open')
+      const on = optionalText(args, 'on')
+      const movedTo = optionalText(args, 'movedTo')
+      records.setOutcome(doc, text(args, 'field'), text(args, 'record'), {
+        scheduled: text(args, 'scheduled'),
+        state,
+        ...(on === undefined ? {} : { on }),
+        ...(movedTo === undefined ? {} : { movedTo }),
+      })
+      return null
+    }
+    case 'clear_outcome':
+      records.clearOutcome(doc, text(args, 'field'), text(args, 'record'), text(args, 'scheduled'))
+      return null
+    case 'write_text':
+      writeMarkdown(records.richText(doc, text(args, 'record'), text(args, 'field')), text(args, 'markdown'), optionalText(args, 'base'))
+      return null
+    case 'edit_text': {
+      const fragment = records.richText(doc, text(args, 'record'), text(args, 'field'))
+      const current = readMarkdown(fragment)
+      const find = text(args, 'find')
+      const found = find === '' ? 0 : current.split(find).length - 1
+      if (found !== 1) throw new OperationError(`"find" must match exactly one place in the text, and it matches ${found}`)
+      writeMarkdown(fragment, current.replace(find, () => text(args, 'replace')), current)
+      return null
+    }
+    default:
+      throw new OperationError(`unknown operation "${op}"`)
+  }
+}
+
+function changeField(doc: Y.Doc, id: string, args: Args): void {
+  const hidden = optionalFlag(args, 'hidden')
+  if (hidden !== undefined) records.setFieldHidden(doc, id, hidden)
+  const unique = optionalFlag(args, 'unique')
+  if (unique !== undefined) records.setFieldUnique(doc, id, unique)
+  const noLoops = optionalFlag(args, 'noLoops')
+  if (noLoops !== undefined) records.setFieldNoLoops(doc, id, noLoops)
+  if (args.calc !== undefined) {
+    const calc = object(args.calc, '"calc"')
+    records.setCalculation(doc, id, { over: text(calc, 'over'), sum: nullableText(calc, 'sum') ?? null })
+  }
+}
+
+// What a person wrote stays as written even when it happens to look like a
+// name given earlier in the same list of changes.
+const WRITTEN = new Set(['name', 'markdown', 'base', 'find', 'replace', 'as', 'choices'])
+
+/**
+ * Swap each `@name` for the id an earlier change created under that name.
+ * Inside `values` only the field ids are swapped here: whether a value is an
+ * id or someone's words depends on its field, so `put` decides.
+ */
+function resolve(value: unknown, named: Map<string, string>): unknown {
+  if (typeof value === 'string') return (value.startsWith('@') && named.get(value.slice(1))) || value
+  if (Array.isArray(value)) return value.map((each) => resolve(each, named))
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, each]) => {
+      if (key === 'values' && typeof each === 'object' && each !== null) {
+        return [key, Object.fromEntries(Object.entries(each).map(([field, held]) => [resolve(field, named), held]))]
+      }
+      return [key, WRITTEN.has(key) ? each : resolve(each, named)]
+    }),
+  )
+}
+
+const MOST_CHANGES = 500
+
+/**
+ * Make a list of changes to a document, all of them or none. Each is checked
+ * as the app's own edits are; the first that cannot be made stops the list and
+ * leaves the document as it was. A change that creates something may name it
+ * with `as`, and later changes in the list refer to it as `@name`.
+ */
+export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}): Created[] {
+  if (!Array.isArray(changes) || changes.length === 0) throw new OperationError('give at least one change')
+  if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
+
+  // Yjs cannot roll a document back, so the changes are made to a copy and
+  // only what the copy gained is carried over.
+  const draft = new Y.Doc()
+  Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
+  const named = new Map<string, string>()
+  const created: Created[] = []
+  try {
+    changes.forEach((raw, change) => {
+      let op = '?'
+      try {
+        const args = resolve(object(raw, 'a change'), named) as Args
+        op = text(args, 'op')
+        const as = optionalText(args, 'as')
+        const id = draft.transact(() => make(draft, op, args, { ...context, named }))
+        if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
+        if (id !== null && as !== undefined) named.set(as, id)
+      } catch (err) {
+        if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
+          throw new OperationError(`change ${change} (${op}): ${err.message}`)
+        }
+        throw err
+      }
+    })
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(draft, Y.encodeStateVector(doc)))
+  } finally {
+    draft.destroy()
+  }
+  return created
+}

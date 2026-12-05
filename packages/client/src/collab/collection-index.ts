@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { byOrder, keyBetween } from '../lib/fractional'
 import type { ItemType, CollectionItem } from '../lib/types'
-import { makeId } from './docs'
+import { makeId } from '../lib/id'
 
 /**
  * A collection's index: one small document listing everything in it.
