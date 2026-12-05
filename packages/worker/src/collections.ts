@@ -1,3 +1,4 @@
+import { CAPS } from './limits'
 import { claimInvites } from './members'
 import { collectionOfIndexRoom } from './routing'
 
@@ -21,7 +22,7 @@ export interface CollectionSummary {
 
 export class CollectionError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404,
+    readonly status: 400 | 403 | 404 | 429,
     message: string,
   ) {
     super(message)
@@ -101,14 +102,29 @@ export async function createCollection(
 ): Promise<CollectionSummary> {
   const cleaned = cleanName(name)
   const id = crypto.randomUUID()
+  // The cap is part of the insert, so two requests at once cannot both pass
+  // it. It counts what the account created, not what it owns: anyone can make
+  // someone else an owner.
   await db.batch([
     db
-      .prepare(`insert into "collection" ("id", "name", "personalOf", "createdAt") values (?, ?, null, ?)`)
-      .bind(id, cleaned, Date.now()),
+      .prepare(
+        `insert into "collection" ("id", "name", "personalOf", "createdAt", "createdBy")
+         select ?, ?, null, ?, ? where (select count(*) from "collection" where "createdBy" = ?) < ?`,
+      )
+      .bind(id, cleaned, Date.now(), userId, userId, CAPS.collectionsPerAccount),
     db
-      .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'owner')`)
-      .bind(id, userId),
+      .prepare(
+        `insert into "collection_member" ("collectionId", "userId", "role")
+         select "id", ?, 'owner' from "collection" where "id" = ?`,
+      )
+      .bind(userId, id),
   ])
+  if (!(await membership(db, userId, id))) {
+    throw new CollectionError(
+      403,
+      `An account can create ${CAPS.collectionsPerAccount} collections. Delete one to make another.`,
+    )
+  }
   return { id, name: cleaned, role: 'owner', personal: false, order: null }
 }
 
@@ -237,11 +253,15 @@ export async function resolveRoomAccess(
     const member = await membership(db, userId, claimedCollectionId)
     if (!member || !canWrite(member.role)) return null
     await db
-      .prepare(`insert or ignore into "document" ("room", "collectionId") values (?, ?)`)
-      .bind(room, claimedCollectionId)
+      .prepare(
+        `insert or ignore into "document" ("room", "collectionId", "createdBy")
+         select ?, ?, ? where (select count(*) from "document" where "createdBy" = ?) < ?`,
+      )
+      .bind(room, claimedCollectionId, userId, userId, CAPS.documentsPerAccount)
       .run()
     // Read back rather than trust the insert: another collection's member may
-    // have registered the same room a moment earlier.
+    // have registered the same room a moment earlier, or the account may be at
+    // its document cap, which leaves the room unregistered and closed.
     document = await documentAccess(db, userId, room)
   }
   return document?.role ? { collectionId: document.collectionId, role: document.role } : null

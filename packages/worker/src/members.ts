@@ -1,4 +1,5 @@
 import { CollectionError, membership, type Role } from './collections'
+import { RATES, withinRate } from './limits'
 
 /**
  * Who is in a collection, and how that changes. Kept beside `collections.ts`
@@ -86,6 +87,9 @@ export async function addPerson(
   const address = cleanEmail(email)
   const cleanedRole = cleanRole(role)
   await ownerOfShared(db, userId, collectionId)
+  if (!(await withinRate(db, `invite:user:${userId}`, RATES.invite))) {
+    throw new CollectionError(429, `An account can add ${RATES.invite.max} people a day. Try again tomorrow.`)
+  }
 
   const account = await db
     .prepare(`select "id" from "user" where lower("email") = ? and "emailVerified" = 1`)
