@@ -12,7 +12,7 @@ export interface TabGroup {
   tabs: Tab[]
 }
 
-const TYPES: readonly string[] = ['note', 'tasks', 'table']
+const TYPES: readonly string[] = ['note', 'tasks', 'table', 'doc']
 
 export function sameTab(a: Tab, b: Tab): boolean {
   return a.collectionId === b.collectionId && a.id === b.id

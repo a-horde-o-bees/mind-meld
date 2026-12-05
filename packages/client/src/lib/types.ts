@@ -1,4 +1,4 @@
-export type ItemType = 'note' | 'tasks' | 'table'
+export type ItemType = 'note' | 'tasks' | 'table' | 'doc'
 
 export interface CollectionItem {
   id: string

@@ -3,6 +3,7 @@ import { indexRoomFor, roomFor } from './collab/docs'
 import { useDoc, useYValue } from './collab/hooks'
 import { ReadOnlyProvider, useReadOnlyGuard } from './collab/read-only'
 import { seedTable } from './collab/table'
+import { RecordsView } from './components/RecordsView'
 import { getItem, itemsMap, TYPE_LABELS } from './collab/collection-index'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
@@ -174,6 +175,8 @@ function Workspace({ self }: { self: Person }) {
                   navigate({ collectionId, type: item.type, id: item.id, taskId: taskId ?? null })
                 }
               />
+            ) : item.type === 'doc' ? (
+              <RecordsView item={item} handle={handle} indexDoc={indexDoc} self={self} />
             ) : (
               <TableView item={item} handle={handle} indexDoc={indexDoc} self={self} />
             )}

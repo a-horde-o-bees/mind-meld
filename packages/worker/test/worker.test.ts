@@ -26,6 +26,7 @@ describe('room names', () => {
     expect(isValidRoom('note_a1b2c3')).toBe(true)
     expect(isValidRoom('tasks_ABC-123_x')).toBe(true)
     expect(isValidRoom('table_0000')).toBe(true)
+    expect(isValidRoom('doc_a1b2c3')).toBe(true)
   })
 
   it('rejects anything else', () => {

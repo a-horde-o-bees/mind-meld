@@ -42,6 +42,14 @@ export interface RecordItem {
   order: string
   /** The record this one is nested under, with the list field it sits in. */
   parent: { record: string; field: string } | null
+  /** The record in the same list this one sits under, at any depth, or null at the list's top. */
+  under: string | null
+  /**
+   * Set when the stored position could not be honoured and the record is shown
+   * at the top of its list instead: `loop` when concurrent moves put records
+   * under each other, `orphan` when the record it sat under is gone.
+   */
+  flag: 'loop' | 'orphan' | null
   values: Record<string, Value>
 }
 
@@ -58,6 +66,7 @@ const recordsMap = (doc: Y.Doc) => doc.getMap<Entry>('records')
 const PARENT_RECORD = '$parent'
 const PARENT_FIELD = '$field'
 const ORDER = '$order'
+const UNDER = '$under'
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -275,12 +284,47 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, id: string, entry: E
     const value = entry.get(field.id)
     if (value !== undefined && value !== null && fits(doc, field, value)) values[field.id] = value
   }
-  return { id, order, parent, values }
+  const under = entry.get(UNDER)
+  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values }
 }
 
 /**
- * The top-level records, or the items of one record's list field, in order.
- * An item whose parent record or list field is gone is not listed.
+ * Turn stored `under` pointers into a tree every device agrees on. Yjs merges
+ * two valid moves into a loop, or keeps a record under one deleted meanwhile,
+ * so the stored pointers are a request and this is the ruling: the record
+ * with the lowest id in a loop, and any record whose target is missing, is
+ * shown at the top of the list and flagged until someone moves it.
+ */
+function settleTree(records: RecordItem[]): void {
+  const byId = new Map(records.map((record) => [record.id, record]))
+  for (const record of records) {
+    if (record.under !== null && !byId.has(record.under)) {
+      record.under = null
+      record.flag = 'orphan'
+    }
+  }
+  const settled = new Set<string>()
+  for (const start of records) {
+    const path: string[] = []
+    let current: RecordItem | undefined = start
+    while (current && !settled.has(current.id) && !path.includes(current.id)) {
+      path.push(current.id)
+      current = current.under === null ? undefined : byId.get(current.under)
+    }
+    if (current && !settled.has(current.id)) {
+      const loop = path.slice(path.indexOf(current.id))
+      const lifted = byId.get(loop.reduce((lowest, id) => (id < lowest ? id : lowest)))!
+      lifted.under = null
+      lifted.flag = 'loop'
+    }
+    for (const id of path) settled.add(id)
+  }
+}
+
+/**
+ * Every record of the top level, or of one record's list field, in order. A
+ * list is a tree of any depth: each record's `under` names the one above it.
+ * An item whose owning record or list field is gone is not listed.
  */
 export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): RecordItem[] {
   const fields = allFields(doc)
@@ -291,6 +335,7 @@ export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): Re
     if (!record) continue
     if (parent === null ? record.parent === null : sameParent(record.parent, parent)) records.push(record)
   }
+  settleTree(records)
   return records.sort(byOrder)
 }
 
@@ -300,7 +345,9 @@ function sameParent(a: RecordItem['parent'], b: { record: string; field: string 
 
 export function getRecord(doc: Y.Doc, id: string): RecordItem | null {
   const entry = recordsMap(doc).get(id)
-  return entry ? readRecord(doc, allFields(doc), id, entry) : null
+  const raw = entry ? readRecord(doc, allFields(doc), id, entry) : null
+  if (!raw) return null
+  return listRecords(doc, raw.parent).find((record) => record.id === id) ?? null
 }
 
 function requireRecord(doc: Y.Doc, id: string): RecordItem {
@@ -319,9 +366,10 @@ function checkValue(doc: Y.Doc, record: { parent: RecordItem['parent'] }, fieldI
 
 export function addRecord(
   doc: Y.Doc,
-  input: { parent?: RecordItem['parent']; values?: Record<string, Value> } = {},
+  input: { parent?: RecordItem['parent']; under?: string | null; values?: Record<string, Value> } = {},
 ): RecordItem {
   const parent = input.parent ?? null
+  const under = input.under ?? null
   if (parent) {
     const owner = requireRecord(doc, parent.record)
     const list = requireField(doc, parent.field)
@@ -332,11 +380,16 @@ export function addRecord(
   const values = input.values ?? {}
   for (const [fieldId, value] of Object.entries(values)) checkValue(doc, { parent }, fieldId, value)
 
+  const siblings = listRecords(doc, parent)
+  if (under !== null && !siblings.some((record) => record.id === under)) {
+    throw new SchemaError(`record ${under} is not in this list`)
+  }
   const id = makeId()
-  const order = keyBetween(lastOrder(listRecords(doc, parent)), null)
+  const order = keyBetween(lastOrder(siblings), null)
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     entry.set(ORDER, order)
+    if (under !== null) entry.set(UNDER, under)
     if (parent) {
       entry.set(PARENT_RECORD, parent.record)
       entry.set(PARENT_FIELD, parent.field)
@@ -344,7 +397,7 @@ export function addRecord(
     for (const [fieldId, value] of Object.entries(values)) if (value !== null) entry.set(fieldId, value)
     recordsMap(doc).set(id, entry)
   })
-  return { id, order, parent, values: { ...values } }
+  return { id, order, parent, under, flag: null, values: { ...values } }
 }
 
 export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: Value): void {
@@ -354,21 +407,47 @@ export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: V
   else entry.set(fieldId, value)
 }
 
-/** Move a record to `index` among its siblings. */
+/** Move a record to `index` among the records under the same one. */
 export function moveRecord(doc: Y.Doc, id: string, index: number): void {
   const record = requireRecord(doc, id)
-  const siblings = listRecords(doc, record.parent).filter((other) => other.id !== id)
+  const siblings = listRecords(doc, record.parent).filter(
+    (other) => other.id !== id && other.under === record.under,
+  )
   recordsMap(doc)
     .get(id)!
     .set(ORDER, orderForIndex(siblings.map((other) => other.order), clamp(index, siblings.length)))
+}
+
+/**
+ * Put a record under another in the same list, or at the list's top with
+ * null. Writing the position also settles a flagged record.
+ */
+export function moveUnder(doc: Y.Doc, id: string, under: string | null): void {
+  const record = requireRecord(doc, id)
+  if (under !== null) {
+    const list = new Map(listRecords(doc, record.parent).map((other) => [other.id, other]))
+    if (!list.has(under)) throw new SchemaError(`record ${under} is not in this list`)
+    for (let at: string | null = under; at !== null; at = list.get(at)?.under ?? null) {
+      if (at === id) throw new SchemaError('a record cannot sit under itself')
+    }
+  }
+  const entry = recordsMap(doc).get(id)!
+  if (under === null) {
+    // An explicit null, not a delete: it must win over the stale pointer of a
+    // flagged record on every device.
+    entry.set(UNDER, null)
+  } else {
+    entry.set(UNDER, under)
+  }
 }
 
 /** Remove a record and everything nested under it. */
 export function deleteRecord(doc: Y.Doc, id: string): void {
   const children = new Map<string, string[]>()
   for (const [recordId, entry] of recordsMap(doc)) {
-    const owner = entry.get(PARENT_RECORD)
-    if (typeof owner === 'string') children.set(owner, [...(children.get(owner) ?? []), recordId])
+    for (const owner of [entry.get(PARENT_RECORD), entry.get(UNDER)]) {
+      if (typeof owner === 'string') children.set(owner, [...(children.get(owner) ?? []), recordId])
+    }
   }
   const doomed = new Set<string>()
   const collect = (recordId: string) => {
