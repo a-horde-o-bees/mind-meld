@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { indexRoomFor, roomFor } from './collab/docs'
 import { useDoc, useYValue } from './collab/hooks'
+import { ReadOnlyProvider, useReadOnlyGuard } from './collab/read-only'
 import { seedTable } from './collab/table'
 import { getItem, itemsMap, TYPE_LABELS } from './collab/collection-index'
 import { AuthScreens } from './components/AuthScreens'
@@ -11,7 +12,7 @@ import { TableView } from './components/TableView'
 import { TaskListView } from './components/TaskListView'
 import { EmptyState } from './components/ui'
 import { useSession } from './lib/auth-client'
-import { useCollections, type Collection } from './lib/collections'
+import { canWrite, useCollections, type Collection } from './lib/collections'
 import { useRoute } from './lib/router'
 import type { Person, CollectionItem } from './lib/types'
 
@@ -62,9 +63,11 @@ function Workspace({ self }: { self: Person }) {
 
   const room = item ? roomFor(item.type, item.id) : null
   const handle = useDoc(room, collectionId)
+  const readOnly = collection !== null && !canWrite(collection)
+  useReadOnlyGuard(handle?.doc ?? null, readOnly)
 
   useEffect(() => {
-    if (item?.type === 'table' && handle) {
+    if (item?.type === 'table' && handle && !readOnly) {
       // Only seed once the server's state has arrived. Seeding on the local
       // cache alone would give a second person opening the table a duplicate
       // set of columns, because their cache starts empty.
@@ -73,7 +76,7 @@ function Workspace({ self }: { self: Person }) {
         seedTable(handle.doc)
       })
     }
-  }, [item?.type, handle])
+  }, [item?.type, handle, readOnly])
 
   const open = (target: Collection, next: CollectionItem) =>
     navigate({ collectionId: target.id, type: next.type, id: next.id })
@@ -101,29 +104,31 @@ function Workspace({ self }: { self: Person }) {
       />
 
       <main className="shell__main">
-        {!item || !indexDoc ? (
-          <Overview />
-        ) : !handle ? (
-          <div className="boot">
-            <span className="boot__spinner" aria-hidden="true" />
-            <p>Opening {TYPE_LABELS[item.type].toLowerCase()}…</p>
-          </div>
-        ) : item.type === 'note' ? (
-          <NoteView item={item} handle={handle} indexDoc={indexDoc} self={self} />
-        ) : item.type === 'tasks' ? (
-          <TaskListView
-            item={item}
-            handle={handle}
-            indexDoc={indexDoc}
-            self={self}
-            openTaskId={route.taskId}
-            onOpenTask={(taskId) =>
-              navigate({ collectionId, type: item.type, id: item.id, taskId: taskId ?? null })
-            }
-          />
-        ) : (
-          <TableView item={item} handle={handle} indexDoc={indexDoc} self={self} />
-        )}
+        <ReadOnlyProvider value={readOnly}>
+          {!item || !indexDoc ? (
+            <Overview />
+          ) : !handle ? (
+            <div className="boot">
+              <span className="boot__spinner" aria-hidden="true" />
+              <p>Opening {TYPE_LABELS[item.type].toLowerCase()}…</p>
+            </div>
+          ) : item.type === 'note' ? (
+            <NoteView item={item} handle={handle} indexDoc={indexDoc} self={self} />
+          ) : item.type === 'tasks' ? (
+            <TaskListView
+              item={item}
+              handle={handle}
+              indexDoc={indexDoc}
+              self={self}
+              openTaskId={route.taskId}
+              onOpenTask={(taskId) =>
+                navigate({ collectionId, type: item.type, id: item.id, taskId: taskId ?? null })
+              }
+            />
+          ) : (
+            <TableView item={item} handle={handle} indexDoc={indexDoc} self={self} />
+          )}
+        </ReadOnlyProvider>
       </main>
     </div>
   )

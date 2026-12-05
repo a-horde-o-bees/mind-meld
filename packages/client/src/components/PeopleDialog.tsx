@@ -14,9 +14,7 @@ import {
 import type { Person } from '../lib/types'
 import { Avatar } from './ui'
 
-// Readers are left out until the editors have a read-only state: a reader's
-// changes are dropped by the server, and the editors do not yet say so.
-const INVITABLE: Role[] = ['editor', 'owner']
+const ROLES = Object.keys(ROLE_LABELS) as Role[]
 
 export function PeopleDialog({
   collection,
@@ -113,13 +111,11 @@ export function PeopleDialog({
                       void attempt(() => setRole(collection.id, member.userId, event.target.value as Role))
                     }
                   >
-                    {(Object.keys(ROLE_LABELS) as Role[])
-                      .filter((option) => INVITABLE.includes(option) || option === member.role)
-                      .map((option) => (
-                        <option key={option} value={option}>
-                          {ROLE_LABELS[option]}
-                        </option>
-                      ))}
+                    {ROLES.map((option) => (
+                      <option key={option} value={option}>
+                        {ROLE_LABELS[option]}
+                      </option>
+                    ))}
                   </select>
                 ) : (
                   <span className="people__role">{ROLE_LABELS[member.role]}</span>
@@ -164,7 +160,7 @@ export function PeopleDialog({
               onChange={(event) => setEmail(event.target.value)}
             />
             <select value={role} aria-label="Role" onChange={(event) => setNewRole(event.target.value as Role)}>
-              {INVITABLE.map((option) => (
+              {ROLES.map((option) => (
                 <option key={option} value={option}>
                   {ROLE_LABELS[option]}
                 </option>

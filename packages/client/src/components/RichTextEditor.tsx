@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ySyncPlugin, yCursorPlugin, yUndoPlugin } from 'y-prosemirror'
 import type * as Y from 'yjs'
 import type { DocHandle } from '../collab/docs'
+import { useReadOnly } from '../collab/read-only'
 import { editorKeymap, markdownInputRules, marks, nodes, schema } from './editor-schema'
 
 interface Props {
@@ -24,6 +25,7 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
   const mount = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const [version, setVersion] = useState(0)
+  const readOnly = useReadOnly()
 
   useEffect(() => {
     if (!mount.current) return
@@ -51,6 +53,7 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
     const editorView = new EditorView(mount.current, {
       state,
       attributes: { class: 'prose', 'aria-label': placeholder ?? 'Editor' },
+      editable: () => !readOnly,
       // ProseMirror invokes this with the view as `this`. Referring to the
       // `editorView` binding instead would throw during construction, because
       // the constructor can dispatch before the const is initialised.
@@ -61,7 +64,7 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
       },
     })
     setView(editorView)
-    if (autoFocus) editorView.focus()
+    if (autoFocus && !readOnly) editorView.focus()
 
     return () => {
       destroyed = true
@@ -69,11 +72,11 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
       setView(null)
     }
     // A different fragment means a different document: rebuild the view.
-  }, [fragment, handle, placeholder, autoFocus])
+  }, [fragment, handle, placeholder, autoFocus, readOnly])
 
   return (
     <div className={compact ? 'editor editor--compact' : 'editor'}>
-      <Toolbar view={view} compact={compact} version={version} />
+      {!readOnly && <Toolbar view={view} compact={compact} version={version} />}
       <div className="editor__surface" ref={mount} />
     </div>
   )

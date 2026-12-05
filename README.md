@@ -138,7 +138,6 @@ Pull requests target `dev`, the default branch. `main` receives only releases, m
 ## Not built yet
 
 - iOS packaging, and any native shell (Capacitor)
-- Reader as a role you can assign: the server enforces it, the editors have no read-only state
 - File attachments
 - Document history and restore
 - Server-side search across documents
