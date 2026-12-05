@@ -863,6 +863,12 @@ export function setViewSettings(doc: Y.Doc, id: string, settings: ViewSettings):
   requireView(doc, id).set('settings', JSON.stringify(settings))
 }
 
+export function moveView(doc: Y.Doc, id: string, index: number): void {
+  const entry = requireView(doc, id)
+  const others = listViews(doc).filter((view) => view.id !== id)
+  entry.set('order', orderForIndex(others.map((view) => view.order), clamp(index, others.length)))
+}
+
 export function deleteView(doc: Y.Doc, id: string): void {
   viewsMap(doc).delete(id)
 }
