@@ -151,14 +151,15 @@ function lastOrder(items: { order: string }[]): string | null {
 
 export function addField(
   doc: Y.Doc,
-  input: { name: string; kind: FieldKind; parent?: string | null },
+  // A template passes its own id, so applying it twice merges into one field.
+  input: { name: string; kind: FieldKind; parent?: string | null; id?: string },
 ): Field {
   if (!isKind(input.kind)) throw new SchemaError(`unknown field kind ${String(input.kind)}`)
   const parent = input.parent ?? null
   if (parent !== null && requireField(doc, parent).kind !== 'list') {
     throw new SchemaError('only a list field has fields of its own')
   }
-  const id = makeId()
+  const id = input.id ?? makeId()
   const order = keyBetween(lastOrder(listFields(doc, parent, { includeHidden: true })), null)
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
@@ -232,9 +233,9 @@ export function listChoices(doc: Y.Doc, fieldId: string): Choice[] {
   return choices.sort(byOrder)
 }
 
-export function addChoice(doc: Y.Doc, fieldId: string, name: string): Choice {
+export function addChoice(doc: Y.Doc, fieldId: string, name: string, givenId?: string): Choice {
   if (requireField(doc, fieldId).kind !== 'choice') throw new SchemaError('only a choice field has choices')
-  const id = makeId()
+  const id = givenId ?? makeId()
   const order = keyBetween(lastOrder(listChoices(doc, fieldId)), null)
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
