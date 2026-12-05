@@ -2,6 +2,7 @@ import { clearDocument, IndexeddbPersistence } from 'y-indexeddb'
 import YProvider from 'y-partyserver/provider'
 import * as Y from 'yjs'
 import type { ItemType } from '../lib/types'
+import { keepPresence } from './presence-keeper'
 
 /**
  * Document manager.
@@ -44,6 +45,7 @@ export interface DocHandle {
 
 interface Entry {
   handle: DocHandle
+  stopPresence: () => void
   refs: number
   /** Set when refs hit zero, so a quick remount reuses the live socket. */
   reaper: ReturnType<typeof setTimeout> | null
@@ -92,7 +94,10 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
     }),
   }
 
-  entries.set(room, { handle, refs: 1, reaper: null })
+  const stopPresence = keepPresence(provider.awareness, (message) => {
+    if (provider.ws?.readyState === WebSocket.OPEN) provider.ws.send(message)
+  })
+  entries.set(room, { handle, stopPresence, refs: 1, reaper: null })
   return handle
 }
 
@@ -106,6 +111,7 @@ export function releaseDoc(room: string): void {
     const current = entries.get(room)
     if (!current || current.refs > 0) return
     entries.delete(room)
+    current.stopPresence()
     current.handle.provider.destroy()
     void current.handle.persistence.destroy()
     current.handle.doc.destroy()
@@ -117,6 +123,7 @@ export async function forgetDoc(room: string): Promise<void> {
   if (entry) {
     entries.delete(room)
     if (entry.reaper) clearTimeout(entry.reaper)
+    entry.stopPresence()
     entry.handle.provider.destroy()
     await entry.handle.persistence.destroy()
     entry.handle.doc.destroy()

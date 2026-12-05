@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { getAuth, googleConfigured, serverConfig } from '../src/auth'
+import { getAuth, googleConfigured, serverConfig, sessionCookies } from '../src/auth'
 import { sendMail } from '../src/mailer'
 import { assertAllowed } from '../src/membership'
 import { isTruthy, listVar, type Env } from '../src/env'
@@ -228,5 +228,13 @@ describe('outgoing mail', () => {
 
   it('sends no reply-to header without one', async () => {
     expect(await sent({})).not.toHaveProperty('reply_to')
+  })
+})
+
+describe('the cookies kept with an open socket', () => {
+  it('are the session ones only, whatever prefix the browser was given', () => {
+    const header = 'theme=dark; better-auth.session_token=abc.def; other=1; __Secure-better-auth.session_token=xyz=='
+    expect(sessionCookies(header)).toBe('better-auth.session_token=abc.def; __Secure-better-auth.session_token=xyz==')
+    expect(sessionCookies('')).toBe('')
   })
 })
