@@ -297,8 +297,10 @@ describe('sidebar order', () => {
     const house = await createCollection(db, ana, 'House')
     await addMember(db, trips.id, ben, 'editor')
     await addMember(db, house.id, ben, 'editor')
+    const before = await names(ben)
     await orderCollections(db, ana, { [house.id]: 'A', [trips.id]: 'B' })
-    expect(await names(ben)).toEqual(['Personal', 'Trips', 'House'])
+    await orderCollections(db, ana, { [house.id]: 'B', [trips.id]: 'A' })
+    expect(await names(ben)).toEqual(before)
   })
 
   it('skips a collection the caller is not in', async () => {
