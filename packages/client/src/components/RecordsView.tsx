@@ -32,6 +32,7 @@ import {
   type RecordItem,
   type Value,
 } from '../collab/records'
+import { TEMPLATES, applyTemplate } from '../collab/templates'
 import type { CollectionItem, Person } from '../lib/types'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
@@ -56,6 +57,20 @@ const KIND_LABELS: Record<FieldKind, string> = {
 }
 
 export function RecordsView({ item, handle, indexDoc, self }: Props) {
+  // The start screen offers templates for an empty document, and the local
+  // cache is empty on a device that has never opened this one.
+  const [synced, setSynced] = useState(false)
+  useEffect(() => {
+    let current = true
+    setSynced(false)
+    void handle.whenSynced.then(() => {
+      if (current) setSynced(true)
+    })
+    return () => {
+      current = false
+    }
+  }, [handle])
+
   return (
     <div className="doc">
       <DocHeader
@@ -66,7 +81,7 @@ export function RecordsView({ item, handle, indexDoc, self }: Props) {
       />
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
-          <RecordsTable doc={handle.doc} parent={null} />
+          <RecordsTable doc={handle.doc} parent={null} synced={synced} />
         </div>
       </div>
     </div>
@@ -121,7 +136,7 @@ function useDocVersion(doc: Y.Doc): number {
   return useSyncExternalStore(store.subscribe, store.read, store.read)
 }
 
-function RecordsTable({ doc, parent }: { doc: Y.Doc; parent: RecordItem['parent'] }) {
+function RecordsTable({ doc, parent, synced = true }: { doc: Y.Doc; parent: RecordItem['parent']; synced?: boolean }) {
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
@@ -144,6 +159,27 @@ function RecordsTable({ doc, parent }: { doc: Y.Doc; parent: RecordItem['parent'
       if (!next.delete(key)) next.add(key)
       return next
     })
+
+  if (parent === null && every.length === 0 && records.length === 0 && !readOnly) {
+    if (!synced) return <div className="records__start">Checking for the latest version…</div>
+    return (
+      <div className="records__start">
+        <p>Start from a shape. Everything can be changed afterwards.</p>
+        <div className="records__templates">
+          {TEMPLATES.map((template) => (
+            <button key={template.key} type="button" onClick={() => applyTemplate(doc, template)}>
+              <strong>{template.label}</strong>
+              <span>{template.hint}</span>
+            </button>
+          ))}
+          <button type="button" onClick={() => addField(doc, { name: 'Text', kind: 'text' })}>
+            <strong>Blank</strong>
+            <span>One text field, and you take it from there.</span>
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <table className={`table records ${parent ? 'records--nested' : ''}`}>

@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { listChoices, listFields } from './records'
+import { TEMPLATES, applyTemplate } from './templates'
+
+describe('templates', () => {
+  it.each(TEMPLATES)('$label adds its fields in order', (template) => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, template)
+    expect(listFields(doc).map((field) => field.name)).toEqual(template.fields.map((field) => field.name))
+    for (const field of template.fields) {
+      expect(listChoices(doc, field.id).map((choice) => choice.name)).toEqual(field.choices ?? [])
+    }
+  })
+
+  it('merges into one set of fields when two devices apply it to the same empty document', () => {
+    const template = TEMPLATES[0]!
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    applyTemplate(a, template)
+    applyTemplate(b, template)
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    for (const doc of [a, b]) {
+      expect(listFields(doc).map((field) => field.name)).toEqual(template.fields.map((field) => field.name))
+      expect(listChoices(doc, 't-status')).toHaveLength(4)
+    }
+  })
+})
