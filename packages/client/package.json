@@ -16,6 +16,7 @@
     "@headless-tree/core": "1.8.1",
     "@headless-tree/react": "1.8.1",
     "better-auth": "^1.4.21",
+    "dockview-react": "8.11.1",
     "markdown-it": "^15.0.3",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.3",
