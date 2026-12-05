@@ -24,6 +24,9 @@
 //   GOOGLE_CLIENT_ID     - Google Cloud OAuth web client (optional)
 //   GOOGLE_CLIENT_SECRET
 //   RESEND_API_KEY       - omit to log emails instead of sending them
+//   MAIL_REPLY_TO        - mailbox that receives replies (optional); MAIL_FROM
+//                          is send-only. A secret so the address stays out of
+//                          this public file.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "mind-meld",
@@ -74,7 +77,9 @@
         // Public origin of the deployment. Used for OAuth callbacks and email links.
         "APP_URL": "https://mind-meld-dev.a-horde-o-bees.workers.dev",
         "MIND_MELD_ALLOW_ANY_SIGNUP": "0",
-        "MAIL_FROM": "Mind Meld <onboarding@resend.dev>",
+        // The domain must be verified in Resend for the account whose API key
+        // this Worker holds; Resend rejects any other sender.
+        "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
         // Android TWA: package name and signing-key SHA-256 fingerprints (comma
         // separated) published at /.well-known/assetlinks.json. Empty disables
         // the route.

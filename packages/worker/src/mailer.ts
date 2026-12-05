@@ -32,6 +32,7 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
     body: JSON.stringify({
       from: env.MAIL_FROM,
       to: [mail.to],
+      ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO } : {}),
       subject: mail.subject,
       html: mail.html,
       text: mail.text,
