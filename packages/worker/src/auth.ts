@@ -179,3 +179,16 @@ export async function getSessionUser(env: Env, request: Request): Promise<Sessio
     image: session.user.image ?? null,
   }
 }
+
+/**
+ * The part of a cookie header that proves the session. A socket's state is
+ * kept with the socket while the room sleeps, in at most 16 KB, and a browser
+ * may send far more than that in cookies that are nobody's session.
+ */
+export function sessionCookies(header: string): string {
+  return header
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.slice(0, pair.indexOf('=')).endsWith('session_token'))
+    .join('; ')
+}

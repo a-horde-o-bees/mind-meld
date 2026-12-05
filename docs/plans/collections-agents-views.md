@@ -11,7 +11,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Question | Decision | Why |
 |---|---|---|
 | Storage model | Yjs over Cloudflare Durable Objects with `y-partyserver`, one Durable Object per document, as built today | It already merges concurrent edits and works offline |
-| Idle cost | WebSocket hibernation is turned on as part of the room rewrite. Each client re-announces its presence when someone joins and every 30 seconds, and drops anyone silent for 90 seconds | Without hibernation an open document is billed for as long as a tab shows it. A wake clears the room's in-memory presence list, so clients keep presence correct themselves |
 | The permission boundary | A **collection**: a named set of people, for one purpose, holding as many documents as it needs (task lists, notes, tables, relational data) | The server can grant access to a document, not to part of one. Grouping documents under one membership keeps the grants simple, and each document still loads on its own |
 | Items in more than one collection | Not supported. A different group of people means a different collection | Keeps each document under exactly one set of permissions |
 | Where permissions are enforced | In the room, on every incoming update: updates from readers are dropped, and sockets without membership are refused | A CRDT client can write anything to its local copy, so rules stored inside the document protect nothing |
@@ -49,7 +48,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 
 ## Order of work
 
-1. Collections, membership and roles, enforced in the room. Built. Hibernation remains.
+1. Collections, membership and roles, enforced in the room. Built.
 2. Schema-based documents, templates and schema editing by hand. Built. Per-view fields and layouts, group totals, timed schedules and type changes remain.
 3. Schedules and the upcoming list. Built for all-day dates.
 4. Signup protection, then removal of the allowlist.

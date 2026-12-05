@@ -125,7 +125,7 @@ Each is set per environment.
 
 ### Cost
 
-SQLite-backed Durable Objects run on the Workers Free plan, and websocket messages bill as requests. WebSocket hibernation is off, so a document's Durable Object is billed for duration for as long as anyone has it open: about 11,000 GB-s a day for one document left open, against a free allowance of 13,000 GB-s a day. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
+SQLite-backed Durable Objects run on the Workers Free plan, and websocket messages bill as requests. WebSocket hibernation is on, so a document's Durable Object should be billed for duration only while it handles a message, not for as long as a tab shows it; each open tab sends a presence message every 30 seconds. Sleeping and waking has been observed on a local Worker, and the effect on the bill has not yet been observed on Cloudflare. Without hibernation one document left open cost about 11,000 GB-s a day, against a free allowance of 13,000 GB-s a day. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
 
 ## Development
 
