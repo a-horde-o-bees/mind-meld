@@ -15,6 +15,7 @@ import {
   listChoices,
   listFields,
   listLinks,
+  listOutcomes,
   listRecords,
   moveField,
   moveRecord,
@@ -24,6 +25,7 @@ import {
   renameField,
   setFieldHidden,
   setFieldNoLoops,
+  setOutcome,
   setValue,
   type Choice,
   type Field,
@@ -34,8 +36,10 @@ import {
 } from '../collab/records'
 import { TEMPLATES, applyTemplate } from '../collab/templates'
 import type { CollectionItem, Person } from '../lib/types'
+import { addDays, localToday, parseSchedule, upcoming } from '../lib/schedule'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
+import { ScheduleCell, shortDate } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
 
 interface Props {
@@ -52,6 +56,7 @@ const KIND_LABELS: Record<FieldKind, string> = {
   date: 'Date',
   choice: 'Choice',
   link: 'Link',
+  schedule: 'Schedule',
   relation: 'Relation',
   list: 'List',
 }
@@ -82,6 +87,7 @@ export function RecordsView({ item, handle, indexDoc, self }: Props) {
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
           <RecordsTable doc={handle.doc} parent={null} synced={synced} />
+          <UpcomingList doc={handle.doc} />
         </div>
       </div>
     </div>
@@ -256,7 +262,15 @@ function RecordsTable({ doc, parent, synced = true }: { doc: Y.Doc; parent: Reco
                       ⚠
                     </span>
                   )}
-                  {field.kind === 'relation' ? (
+                  {field.kind === 'schedule' ? (
+                    <ScheduleCell
+                      value={(record.values[field.id] as string | undefined) ?? null}
+                      outcomes={listOutcomes(doc, field.id, record.id)}
+                      readOnly={readOnly}
+                      onChange={(value) => setValue(doc, record.id, field.id, value)}
+                      onOutcome={(outcome) => setOutcome(doc, field.id, record.id, outcome)}
+                    />
+                  ) : field.kind === 'relation' ? (
                     <RelationCell
                       links={listLinks(doc, field.id).filter((link) => link.from === record.id)}
                       records={records}
@@ -357,6 +371,58 @@ function RecordsTable({ doc, parent, synced = true }: { doc: Y.Doc; parent: Reco
         )}
       </tbody>
     </table>
+  )
+}
+
+const UPCOMING_DAYS = 60
+
+/** Every scheduled record's coming occurrences, forecast from its pattern, soonest first. */
+function UpcomingList({ doc }: { doc: Y.Doc }) {
+  useDocVersion(doc)
+  const readOnly = useReadOnly()
+  const fields = listFields(doc)
+  const schedules = fields.filter((field) => field.kind === 'schedule')
+  if (schedules.length === 0) return null
+
+  const today = localToday()
+  const title = fields.find((field) => field.kind === 'text')
+  const items = listRecords(doc).flatMap((record) =>
+    schedules.flatMap((field) => {
+      const value = record.values[field.id]
+      const schedule = typeof value === 'string' ? parseSchedule(value) : null
+      if (!schedule) return []
+      const label = title && typeof record.values[title.id] === 'string' ? (record.values[title.id] as string) : ''
+      return upcoming(schedule, listOutcomes(doc, field.id, record.id), today, addDays(today, UPCOMING_DAYS)).map(
+        (item, index) => ({ ...item, record: record.id, field: field.id, label: label || 'Untitled', first: index === 0 }),
+      )
+    }),
+  )
+  items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+
+  return (
+    <section className="upcoming">
+      <h2>Upcoming, next {UPCOMING_DAYS} days</h2>
+      {items.length === 0 && <p className="records__empty">Nothing scheduled.</p>}
+      <ul>
+        {items.map((item) => (
+          <li key={`${item.field}:${item.record}:${item.scheduled}`} className={item.overdue ? 'is-overdue' : ''}>
+            <span className="upcoming__date">{shortDate(item.date, today)}</span>
+            <span className="upcoming__label">{item.label}</span>
+            {item.overdue && <span className="upcoming__note">overdue</span>}
+            {item.projected && <span className="upcoming__note" title="Assumes the earlier ones are completed on time">estimated</span>}
+            {item.first && !readOnly && (
+              <button
+                type="button"
+                title="Mark done"
+                onClick={() => setOutcome(doc, item.field, item.record, { scheduled: item.scheduled, state: 'done', on: today })}
+              >
+                ✓
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

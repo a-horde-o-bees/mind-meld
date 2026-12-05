@@ -27,11 +27,11 @@ export const TEMPLATES: Template[] = [
   {
     key: 'tasks',
     label: 'Task list',
-    hint: 'Tasks with a status, a due date and notes.',
+    hint: 'Tasks with a status, a schedule that can repeat, and notes.',
     fields: [
       { id: 't-title', name: 'Task', kind: 'text' },
       { id: 't-status', name: 'Status', kind: 'choice', choices: ['To do', 'Doing', 'Blocked', 'Done'] },
-      { id: 't-due', name: 'Due', kind: 'date' },
+      { id: 't-when', name: 'When', kind: 'schedule' },
       { id: 't-notes', name: 'Notes', kind: 'text' },
     ],
   },

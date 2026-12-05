@@ -6,6 +6,7 @@ import {
   addField,
   addLink,
   addRecord,
+  clearOutcome,
   deleteChoice,
   deleteField,
   deleteRecord,
@@ -13,14 +14,17 @@ import {
   listChoices,
   listFields,
   listLinks,
+  listOutcomes,
   listRecords,
   moveField,
+  moveLink,
   moveRecord,
   moveUnder,
   removeLink,
   renameField,
   setFieldHidden,
   setFieldNoLoops,
+  setOutcome,
   setValue,
 } from './records'
 
@@ -121,6 +125,7 @@ describe('values', () => {
     expect(() => setValue(doc, record.id, cost.id, 'four')).toThrow(SchemaError)
     expect(() => setValue(doc, record.id, cost.id, Number.NaN)).toThrow(SchemaError)
     expect(() => setValue(doc, record.id, due.id, '2026-13-40')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, due.id, '2026-02-30')).toThrow(SchemaError)
     expect(() => setValue(doc, record.id, due.id, 'tomorrow')).toThrow(SchemaError)
     expect(() => setValue(doc, record.id, status.id, 'not-a-choice')).toThrow(SchemaError)
     expect(() => setValue(doc, record.id, 'missing', 'x')).toThrow(SchemaError)
@@ -408,6 +413,23 @@ describe('relations', () => {
     expect(listLinks(a, ids.field)).toEqual([])
   })
 
+  it('orders the links from one record, and keeps the order through a concurrent add', () => {
+    const { ids, docs: [a, b] } = graph()
+    const extra = addRecord(a).id
+    sync(a, b)
+    addLink(a, ids.field, ids.a, ids.b)
+    addLink(a, ids.field, ids.a, ids.c)
+    sync(a, b)
+    moveLink(a, ids.field, ids.a, ids.c, 0)
+    addLink(b, ids.field, ids.a, extra)
+    sync(a, b)
+    const targets = (doc: Y.Doc) => listLinks(doc, ids.field).map((link) => link.to)
+    expect(targets(a)).toEqual([ids.c, ids.b, extra])
+    expect(targets(b)).toEqual(targets(a))
+  })
+
+  it.todo('orders the links arriving at one record, with a second key owned by the target')
+
   it('links only records of the list the field belongs to', () => {
     const doc = new Y.Doc()
     const relation = addField(doc, { name: 'Related', kind: 'relation' })
@@ -416,5 +438,66 @@ describe('relations', () => {
     const step = addRecord(doc, { parent: { record: task.id, field: steps.id } })
     expect(() => addLink(doc, relation.id, task.id, step.id)).toThrow(SchemaError)
     expect(() => addLink(doc, steps.id, task.id, task.id)).toThrow(SchemaError)
+  })
+})
+
+describe('schedules', () => {
+  const pattern = '{"start":"2026-01-01","repeat":{"kind":"daily","every":1}}'
+
+  function scheduled() {
+    const ids = { field: '', record: '' }
+    const docs = pair((doc) => {
+      ids.field = addField(doc, { name: 'When', kind: 'schedule' }).id
+      ids.record = addRecord(doc, { values: { [ids.field]: pattern } }).id
+    })
+    return { ids, docs }
+  }
+
+  it('stores a schedule and refuses what is not one', () => {
+    const { ids, docs: [doc] } = scheduled()
+    expect(getRecord(doc, ids.record)!.values[ids.field]).toBe(pattern)
+    expect(() => setValue(doc, ids.record, ids.field, '{"start":"someday"}')).toThrow(SchemaError)
+  })
+
+  it('merges the same occurrence completed on two offline devices into one', () => {
+    const { ids, docs: [a, b] } = scheduled()
+    setOutcome(a, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done', on: '2026-01-01' })
+    setOutcome(b, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done', on: '2026-01-02' })
+    sync(a, b)
+    expect(listOutcomes(a, ids.field, ids.record)).toHaveLength(1)
+    expect(listOutcomes(a, ids.field, ids.record)).toEqual(listOutcomes(b, ids.field, ids.record))
+  })
+
+  it('keeps different occurrences completed on two offline devices', () => {
+    const { ids, docs: [a, b] } = scheduled()
+    setOutcome(a, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done' })
+    setOutcome(b, ids.field, ids.record, { scheduled: '2026-01-02', state: 'skipped' })
+    sync(a, b)
+    expect(listOutcomes(a, ids.field, ids.record).map((outcome) => outcome.state)).toEqual(['done', 'skipped'])
+  })
+
+  it('makes an occurrence due again when its outcome is cleared', () => {
+    const { ids, docs: [doc] } = scheduled()
+    setOutcome(doc, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done' })
+    clearOutcome(doc, ids.field, ids.record, '2026-01-01')
+    expect(listOutcomes(doc, ids.field, ids.record)).toEqual([])
+  })
+
+  it('drops outcomes with their record or field', () => {
+    const { ids, docs: [doc] } = scheduled()
+    const other = addRecord(doc, { values: { [ids.field]: pattern } })
+    setOutcome(doc, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done' })
+    setOutcome(doc, ids.field, other.id, { scheduled: '2026-01-01', state: 'done' })
+    deleteRecord(doc, ids.record)
+    expect(doc.getMap('outcomes').size).toBe(1)
+    deleteField(doc, ids.field)
+    expect(doc.getMap('outcomes').size).toBe(0)
+  })
+
+  it('records outcomes only against a schedule field', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setOutcome(doc, title.id, record.id, { scheduled: '2026-01-01', state: 'done' })).toThrow(SchemaError)
   })
 })

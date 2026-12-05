@@ -1,5 +1,6 @@
 import * as Y from 'yjs'
-import { byOrder, keyBetween, orderForIndex } from '../lib/fractional'
+import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
+import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { makeId } from './docs'
 
 /**
@@ -15,7 +16,7 @@ import { makeId } from './docs'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'link', 'relation', 'list'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'link', 'schedule', 'relation', 'list'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -37,6 +38,8 @@ export interface Link {
   field: string
   from: string
   to: string
+  /** Where this link sorts among the links from the same record. */
+  order: string
   /** True when the field allows no loops and this link is part of one. */
   looped: boolean
 }
@@ -73,7 +76,12 @@ const choicesMap = (doc: Y.Doc) => doc.getMap<Entry>('choices')
 const recordsMap = (doc: Y.Doc) => doc.getMap<Entry>('records')
 // One key per link, so the same link made on two devices merges into one and
 // different links never overwrite each other, as values in one array would.
-const linksMap = (doc: Y.Doc) => doc.getMap<true>('links')
+// The value is the link's order key among the links from the same record.
+const linksMap = (doc: Y.Doc) => doc.getMap<unknown>('links')
+// One key per occurrence that something happened to. Completing the same
+// occurrence on two offline devices writes the same key, so it merges into
+// one outcome instead of two completions.
+const outcomesMap = (doc: Y.Doc) => doc.getMap<Entry>('outcomes')
 const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
 
 // Record entries hold their own bookkeeping beside the values, so the
@@ -83,7 +91,6 @@ const PARENT_FIELD = '$field'
 const ORDER = '$order'
 const UNDER = '$under'
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/
 
 function isWebAddress(value: string): boolean {
   try {
@@ -209,6 +216,7 @@ export function deleteField(doc: Y.Doc, id: string): void {
   doc.transact(() => {
     for (const fieldId of doomed) fieldsMap(doc).delete(fieldId)
     for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
+    for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) outcomesMap(doc).delete(key)
     for (const [choiceId, entry] of choicesMap(doc)) {
       if (doomed.has(entry.get('field') as string)) choicesMap(doc).delete(choiceId)
     }
@@ -273,11 +281,13 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
     case 'checkbox':
       return typeof value === 'boolean'
     case 'date':
-      return typeof value === 'string' && DATE.test(value) && !Number.isNaN(Date.parse(value))
+      return isCalendarDate(value)
     case 'choice':
       return typeof value === 'string' && choicesMap(doc).get(value)?.get('field') === field.id
     case 'link':
       return typeof value === 'string' && isWebAddress(value)
+    case 'schedule':
+      return typeof value === 'string' && parseSchedule(value) !== null
     case 'relation':
     case 'list':
       // Links and a list's items are stored beside the record, not in it.
@@ -481,6 +491,7 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
       const [, from, to] = key.split('|')
       if (doomed.has(from!) || doomed.has(to!)) linksMap(doc).delete(key)
     }
+    for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) outcomesMap(doc).delete(key)
   })
 }
 
@@ -507,7 +518,8 @@ function reaches(edges: Map<string, string[]>, from: string, to: string): boolea
 /**
  * The links of a relation field: a graph over the records of one list, where
  * loops and several links into one record are allowed. A link whose record is
- * gone is not listed. When the field allows no loops, every link that is part
+ * gone is not listed. Links are ordered within the record they lead from, so
+ * what a record points at can be arranged by hand. When the field allows no loops, every link that is part
  * of a loop a merge produced is marked, so a person can pick which to remove.
  */
 export function listLinks(doc: Y.Doc, fieldId: string): Link[] {
@@ -515,12 +527,15 @@ export function listLinks(doc: Y.Doc, fieldId: string): Link[] {
   if (!field || field.kind !== 'relation') return []
   const links: Link[] = []
   const edges = new Map<string, string[]>()
-  for (const key of [...linksMap(doc).keys()].sort()) {
+  for (const [key, value] of linksMap(doc)) {
     const [owner, from, to] = key.split('|')
     if (owner !== fieldId || !from || !to || !recordsMap(doc).has(from) || !recordsMap(doc).has(to)) continue
-    links.push({ field: fieldId, from, to, looped: false })
+    links.push({ field: fieldId, from, to, order: typeof value === 'string' ? value : FIRST_KEY, looped: false })
     edges.set(from, [...(edges.get(from) ?? []), to])
   }
+  links.sort((a, b) =>
+    a.from !== b.from ? (a.from < b.from ? -1 : 1) : byOrder({ id: a.to, order: a.order }, { id: b.to, order: b.order }),
+  )
   if (field.noLoops) for (const link of links) link.looped = reaches(edges, link.to, link.from)
   return links
 }
@@ -538,7 +553,17 @@ export function addLink(doc: Y.Doc, fieldId: string, from: string, to: string): 
     for (const link of listLinks(doc, fieldId)) edges.set(link.from, [...(edges.get(link.from) ?? []), link.to])
     if (reaches(edges, to, from)) throw new SchemaError('That link would close a loop, and this field allows none.')
   }
-  linksMap(doc).set(linkKey(fieldId, from, to), true)
+  if (linksMap(doc).has(linkKey(fieldId, from, to))) return
+  const siblings = listLinks(doc, fieldId).filter((link) => link.from === from)
+  linksMap(doc).set(linkKey(fieldId, from, to), keyBetween(lastOrder(siblings), null))
+}
+
+/** Move a link to `index` among the links from the same record. */
+export function moveLink(doc: Y.Doc, fieldId: string, from: string, to: string, index: number): void {
+  const key = linkKey(fieldId, from, to)
+  if (!linksMap(doc).has(key)) throw new SchemaError('no such link')
+  const siblings = listLinks(doc, fieldId).filter((link) => link.from === from && link.to !== to)
+  linksMap(doc).set(key, orderForIndex(siblings.map((link) => link.order), clamp(index, siblings.length)))
 }
 
 export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
@@ -548,4 +573,44 @@ export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string
 export function setFieldNoLoops(doc: Y.Doc, fieldId: string, noLoops: boolean): void {
   requireRelation(doc, fieldId)
   fieldsMap(doc).get(fieldId)!.set('noLoops', noLoops)
+}
+
+const DATE_ONLY = isCalendarDate
+
+/** What has happened to the occurrences of one record's schedule. */
+export function listOutcomes(doc: Y.Doc, fieldId: string, recordId: string): Outcome[] {
+  const outcomes: Outcome[] = []
+  const prefix = `${fieldId}|${recordId}|`
+  for (const [key, entry] of outcomesMap(doc)) {
+    if (!key.startsWith(prefix)) continue
+    const scheduled = key.slice(prefix.length)
+    const state = entry.get('state')
+    if (!DATE_ONLY(scheduled) || (state !== 'done' && state !== 'skipped' && state !== 'open')) continue
+    const outcome: Outcome = { scheduled, state }
+    const on = entry.get('on')
+    const movedTo = entry.get('movedTo')
+    if (DATE_ONLY(on)) outcome.on = on
+    if (DATE_ONLY(movedTo)) outcome.movedTo = movedTo
+    outcomes.push(outcome)
+  }
+  return outcomes.sort((a, b) => (a.scheduled < b.scheduled ? -1 : 1))
+}
+
+/** Record what happened to one occurrence, named by the date its pattern gave it. */
+export function setOutcome(doc: Y.Doc, fieldId: string, recordId: string, outcome: Outcome): void {
+  if (requireField(doc, fieldId).kind !== 'schedule') throw new SchemaError(`field ${fieldId} is not a schedule`)
+  requireRecord(doc, recordId)
+  for (const date of [outcome.scheduled, outcome.on, outcome.movedTo]) {
+    if (date !== undefined && !DATE_ONLY(date)) throw new SchemaError(`not a date: ${String(date)}`)
+  }
+  const entry = new Y.Map<unknown>()
+  entry.set('state', outcome.state)
+  if (outcome.on) entry.set('on', outcome.on)
+  if (outcome.movedTo) entry.set('movedTo', outcome.movedTo)
+  outcomesMap(doc).set(`${fieldId}|${recordId}|${outcome.scheduled}`, entry)
+}
+
+/** Forget what happened to an occurrence, which makes it due again. */
+export function clearOutcome(doc: Y.Doc, fieldId: string, recordId: string, scheduled: string): void {
+  outcomesMap(doc).delete(`${fieldId}|${recordId}|${scheduled}`)
 }
