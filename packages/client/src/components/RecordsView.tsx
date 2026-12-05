@@ -57,12 +57,12 @@ interface Props {
 }
 
 const KIND_LABELS: Record<FieldKind, string> = {
-  text: 'Text',
+  text: 'Short text',
   number: 'Number',
   checkbox: 'Checkbox',
   date: 'Date',
   choice: 'Choice',
-  richtext: 'Rich text',
+  richtext: 'Text',
   link: 'Web link',
   document: 'Document link',
   schedule: 'Schedule',
@@ -222,9 +222,9 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
               <span>{template.hint}</span>
             </button>
           ))}
-          <button type="button" onClick={() => addField(doc, { name: 'Text', kind: 'text' })}>
+          <button type="button" onClick={() => addField(doc, { name: 'Name', kind: 'text' })}>
             <strong>Blank</strong>
-            <span>One text field, and you take it from there.</span>
+            <span>One short text field, and you take it from there.</span>
           </button>
         </div>
       </div>
