@@ -49,7 +49,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 2. Schema-based documents, templates and schema editing by hand. Built. View layouts other than the table, and type changes, remain.
 3. Schedules and the upcoming list. Built.
 4. Signup protection and removal of the allowlist. Built. Telling the client that an account is out of storage remains; `GET /api/usage` reports what it has used.
-5. The MCP server over the operations layer.
+5. The MCP server over the operations layer. Built: sign-in, the tools and the typed layer as data. Deleting documents and managing collections and members are left to the app.
 6. Custom view code: storage, sandboxing, sharing.
 
 ## Open questions
@@ -57,4 +57,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 - How a field's type changes. Proposed: never in place. A conversion adds a new field with a recorded rule, from a built-in set, for deriving it from the old one. The old field is hidden and kept, readers follow the chain of rules, a value set in the new field wins over a late edit to the old one, and that late edit is kept and flagged. Every schema change is appended to a log in the document.
 - Data that only grows, such as logs. Proposed: out of scope beyond the account storage limit and a warning. A counter keeps one subtotal per editing session, so a heavily used one grows too.
 - Whether content snapshots return once agents can write, since nothing else undoes a bad write.
+- Where the typed layer lives. It was decided as a shared package and still sits in the client package, which the Worker imports through one file (`packages/worker/src/typed-layer.ts`). Moving it means moving `collab/records.ts` and the helpers it uses while the views are still being built on them.
+- Whether a person can approve an agent for less than everything they can do: some collections only, or reading only. Today approval is all or nothing, and there is no page listing or revoking what was approved.
 - The values of the per-account caps and the rate limits. Proposed values are live in `packages/worker/src/limits.ts`, awaiting the user's word.

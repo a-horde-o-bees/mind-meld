@@ -16,10 +16,16 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "better-auth": "^1.4.21",
+    "@better-auth/cimd": "^1.7.29",
+    "@better-auth/mcp": "^1.7.29",
+    "@better-auth/oauth-provider": "^1.7.29",
+    "@mind-meld/client": "0.1.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "better-auth": "^1.7.29",
     "kysely": "^0.29.5",
     "y-partyserver": "^2.2.0",
-    "yjs": "^13.6.32"
+    "yjs": "^13.6.32",
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260424.1",

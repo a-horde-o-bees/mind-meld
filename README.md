@@ -8,6 +8,7 @@ Collections of documents whose shape you define, updating live as everyone in th
 - **Views** — saved with the document for everyone: filters, sorts, groups, which fields show, and totals per group.
 - **Move and copy** — a document moves to another collection keeping its address, or is copied into a separate document.
 - **Trees and graphs** — records nest to any depth, and relation fields link them to each other.
+- **Agents** — an [MCP](https://modelcontextprotocol.io) server at `/mcp`. An agent app signs in as you and reads and changes your documents through the same typed operations the app uses, with the role you have in each collection.
 
 Everything works offline and re-syncs on reconnect, so the installable app is usable on a phone with no signal.
 
@@ -41,6 +42,14 @@ npm run dev:client     # terminal two: Vite on :5173, proxying /api and /parties
 ```
 
 That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sign-in request from the Vite origin is trusted.
+
+## Connecting an agent
+
+Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's schema and records, and change fields, views, records and text. It cannot delete a document, create a collection or change who is in one.
+
+Nothing is configured per environment: the address agents use and the sign-in endpoints all derive from `APP_URL`. An app introduces itself either with a Client ID Metadata Document or by registering itself, and neither grants anything until a signed-in person approves it.
+
+Observed working on a local Worker with a scripted client: discovery, registration, sign-in, approval, token exchange and refresh, and every tool. Not yet observed with an agent app against a deployed environment.
 
 ## Configuration
 
@@ -146,4 +155,5 @@ Pull requests target `dev`, the default branch. `main` receives only releases, m
 - iOS packaging, and any native shell (Capacitor)
 - File attachments
 - Document history and restore
+- Seeing and revoking the agent apps you approved, and approving one for only some collections or for reading only
 - Server-side search across documents

@@ -1,21 +1,7 @@
 import { parseHash } from './router'
-import type { ItemType } from './types'
+import { isDocumentLink } from './document-ref'
 
-/**
- * An internal link stores only the linked document's room name. Its title and
- * whether it opens at all are decided when it is read, by what the reader is
- * allowed to see.
- */
-const ROOM = /^(doc)_([A-Za-z0-9_-]{1,48})$/
-
-export function isDocumentLink(value: unknown): value is string {
-  return typeof value === 'string' && ROOM.test(value)
-}
-
-export function linkedDocument(value: string): { type: ItemType; id: string } | null {
-  const match = ROOM.exec(value)
-  return match ? { type: match[1] as ItemType, id: match[2]! } : null
-}
+export { isDocumentLink, linkedDocument } from './document-ref'
 
 /** The link for a document's address as copied from the browser, or null. */
 export function documentLinkFromAddress(address: string): string | null {

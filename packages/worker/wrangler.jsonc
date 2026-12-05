@@ -1,7 +1,8 @@
 // Cloudflare deploy config for Mind Meld.
 //
 // One Worker owns everything at a single origin: the static client (via
-// `assets`), the auth endpoints, and the Yjs sync sockets. Same-origin means
+// `assets`), the auth endpoints, the Yjs sync sockets, and the MCP endpoint
+// agents connect to. Same-origin means
 // the session cookie is sent on the websocket upgrade with no CORS work.
 //
 // Every deployable environment is a named block under `env`, selected with
@@ -66,12 +67,12 @@
 
       // Built client. Files that exist are served directly; anything else
       // falls through to index.html so client-side routing works.
-      // `run_worker_first` keeps the API and sync paths away from that fallback.
+      // `run_worker_first` keeps the API, sync and agent paths away from that fallback.
       "assets": {
         "directory": "../client/dist",
         "binding": "ASSETS",
         "not_found_handling": "single-page-application",
-        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*"]
+        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*", "/mcp"]
       },
 
 
@@ -107,7 +108,7 @@
         "directory": "../client/dist",
         "binding": "ASSETS",
         "not_found_handling": "single-page-application",
-        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*"]
+        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*", "/mcp"]
       },
       "vars": {
         "APP_URL": "https://mind-meld-prod.a-horde-o-bees.workers.dev",

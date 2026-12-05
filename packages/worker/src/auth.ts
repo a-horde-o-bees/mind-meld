@@ -1,5 +1,8 @@
+import { cimd } from '@better-auth/cimd'
+import { mcp } from '@better-auth/mcp'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
+import { jwt } from 'better-auth/plugins'
 import { listVar, type Env } from './env'
 import { actionEmail, sendMail } from './mailer'
 import { assertSignupOpen, guardAuthAttempt, GuardError, TURNSTILE_HEADER, turnstileConfigured } from './signup-guard'
@@ -58,6 +61,14 @@ export function serverConfig(env: Env): {
   }
 }
 
+/** The address agents connect to, which is also what their access tokens are issued for. */
+export function mcpResource(env: Env): string {
+  return `${env.APP_URL}/mcp`
+}
+
+/** Where a person approves an agent's request to connect. A page of the client app. */
+export const AUTHORIZE_PAGE = '/authorize'
+
 function build(env: Env) {
   if (!env.BETTER_AUTH_SECRET) throw new Error('BETTER_AUTH_SECRET is not set')
 
@@ -115,6 +126,43 @@ function build(env: Env) {
     },
 
     socialProviders: google,
+
+    // Agents get their tokens from the OAuth endpoints below, so the session
+    // JWT route that the jwt plugin would add is switched off: nothing here
+    // needs it, and it would sign browser sessions with the same key.
+    disabledPaths: ['/token'],
+
+    plugins: [
+      jwt({ disableSettingJwtHeader: true }),
+      // Lets an agent act as a person who signs in and approves it. The token
+      // it gets names only that person; what they may touch is looked up in
+      // the collections on every call, so a change of role applies at once.
+      mcp({
+        resource: mcpResource(env),
+        loginPage: AUTHORIZE_PAGE,
+        consentPage: AUTHORIZE_PAGE,
+        // Agent apps introduce themselves in one of two ways: by a metadata
+        // document at an address they own (below), or, for apps that predate
+        // that, by registering themselves here. Neither grants anything until
+        // a signed-in person approves the app.
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        // Desktop and command-line agents take the sign-in back on a local
+        // port, which a registration read as a website's would be refused.
+        clientRegistrationDefaultApplicationType: 'infer',
+        // No app acts on its own behalf here: every token stands for a person.
+        grantTypes: ['authorization_code', 'refresh_token'],
+        // Auth is rebuilt for each request, and without this the plugin
+        // would read its resource table on every one of them.
+        resourceSeedScope: 'process',
+      }),
+      cimd({
+        metadataProfile: 'mcp-2026-07-28',
+        // A Worker's fetch leaves from Cloudflare's network and cannot reach
+        // a private address, which is what the plugin asks of its transport.
+        fetchClientMetadataResource: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
+      }),
+    ],
 
     session: {
       // Sliding window: an active teammate is never signed out, while a device

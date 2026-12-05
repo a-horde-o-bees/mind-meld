@@ -1,0 +1,229 @@
+import { McpServer } from '@modelcontextprotocol/server'
+import { z } from 'zod'
+import { TEMPLATE_KEYS, type RoomCall } from './agent'
+import { canWrite, CollectionError, listCollections, membership, resolveRoomAccess, type RoomAccess } from './collections'
+import { listPeople } from './members'
+import { indexRoomOf, isValidRoom } from './routing'
+import { makeId } from './typed-layer'
+
+/**
+ * The tools an agent has, each acting as the account that authorised it. An
+ * agent gets exactly what that person's role in a collection allows, checked
+ * here before anything reaches a room, and changes documents only through the
+ * typed layer the app itself uses.
+ *
+ * Kept free of Worker-runtime imports: `rooms` is how a call reaches a room,
+ * so the tools run against plain documents and a real SQLite database in tests.
+ */
+export interface AgentAccess {
+  db: D1Database
+  userId: string
+  rooms: (room: string, call: RoomCall) => Promise<unknown>
+}
+
+/** A refusal the agent is told about in words, so it can correct itself. */
+export class ToolError extends Error {}
+
+const TITLE_MAX = 200
+
+function documentRoom(id: string): string {
+  const room = `doc_${id}`
+  // A document nobody may open answers exactly like one that does not exist.
+  if (!isValidRoom(room)) throw new ToolError('No such document.')
+  return room
+}
+
+async function documentAccess(access: AgentAccess, id: string, write: boolean): Promise<{ room: string } & RoomAccess> {
+  const room = documentRoom(id)
+  const granted = await resolveRoomAccess(access.db, access.userId, room, null)
+  if (!granted) throw new ToolError('No such document.')
+  if (write && !canWrite(granted.role)) throw new ToolError('This account can only read that document.')
+  return { room, ...granted }
+}
+
+async function collectionRole(access: AgentAccess, id: string, write: boolean): Promise<void> {
+  const member = await membership(access.db, access.userId, id)
+  if (!member) throw new ToolError('No such collection.')
+  if (write && !canWrite(member.role)) throw new ToolError('This account can only read that collection.')
+}
+
+function cleanTitle(title: string): string {
+  const cleaned = title.trim()
+  if (cleaned === '' || cleaned.length > TITLE_MAX) throw new ToolError(`A title is 1 to ${TITLE_MAX} characters.`)
+  return cleaned
+}
+
+const collection = z.string().describe('A collection id, from list_collections.')
+const document = z.string().describe('A document id, from list_documents.')
+
+const CHANGES = `The changes, made in order. All of them are made or none: the first that cannot be made stops the list and nothing is changed. Each is an object with "op" and that operation's fields. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes.
+
+Shape (fields, choices, views):
+- add_field { name, kind, parent?, choices?, hidden?, unique?, noLoops?, calc? } kind is one of text, number, checkbox, date, choice, richtext, link, document, schedule, relation, list, counter, calculated, person. parent is a list field's id, to give that list's items a field. choices is a list of names for a choice field.
+- change_field { field, name?, index?, hidden?, unique?, noLoops?, calc? } index is its position among its sibling fields, from 0. calc is { over: list field id, sum: number field id of that list, or null to count items }.
+- delete_field { field } removes the field and every value in it.
+- add_choice { field, name }, rename_choice { choice, name }, delete_choice { choice }
+- add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view }. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.
+
+Records:
+- add_record { values?, under?, parent? } under is the id of the record it sits beneath in a tree. parent is { record, field } to add an item to that record's list field.
+- set_values { record, values } values is { field id: value }. null clears a value. text: string. number: number. checkbox: boolean. date: "YYYY-MM-DD". choice: a choice id. link: an http(s) address. document: "doc_" followed by a document id. person: an account id from list_members. richtext: Markdown, replacing the whole text. schedule: { start: "YYYY-MM-DD", repeat, until?, time?: "HH:MM", zone?: IANA zone } where repeat is { kind: "none" } | { kind: "daily" | "monthly" | "yearly", every } | { kind: "weekly", every, days: [0-6, Sunday is 0] } | { kind: "after", every, unit: "day" | "week" | "month" | "year" }.
+- move_record { record, under?, index? } under moves it beneath another record (null for the top); index is its position among the records beside it, from 0.
+- delete_record { record } removes it and everything under it.
+- count { record, field, by } adds to a counter field.
+- add_link { field, from, to, index? }, move_link { field, from, to, index }, remove_link { field, from, to } for a relation field between two records.
+- set_outcome { record, field, scheduled, state, on?, movedTo? } records what happened to the occurrence of a schedule that falls on the date "scheduled": state is done, skipped or open. clear_outcome { record, field, scheduled } forgets it.
+
+Text (richtext fields):
+- edit_text { record, field, find, replace } replaces the one place the Markdown "find" occurs. Prefer this for small edits.
+- write_text { record, field, markdown, base? } stores new Markdown. Pass as "base" the Markdown you read before editing, so only the parts you changed are touched and someone else's typing elsewhere is kept; the write is refused if they changed the same part, and you should read the text again.`
+
+interface Tool<Input extends z.ZodType> {
+  name: string
+  title: string
+  description: string
+  input: Input
+  readOnly: boolean
+  // Declared as a method so tools with different inputs fit in one list.
+  run(access: AgentAccess, args: z.infer<Input>): Promise<unknown>
+}
+
+const tool = <Input extends z.ZodType>(definition: Tool<Input>) => definition
+
+export const TOOLS = [
+  tool({
+    name: 'list_collections',
+    title: 'List collections',
+    description: 'The collections this account belongs to, with its role in each: owner and editor can change documents, reader can only read them.',
+    input: z.object({}),
+    readOnly: true,
+    run: (access) => listCollections(access.db, access.userId),
+  }),
+  tool({
+    name: 'list_members',
+    title: 'List members',
+    description: 'The people in a collection and their roles. A person field holds one of these account ids.',
+    input: z.object({ collection }),
+    readOnly: true,
+    run: async (access, args) => {
+      const { members } = await listPeople(access.db, access.userId, args.collection)
+      return members.map(({ userId, name, role }) => ({ id: userId, name, role }))
+    },
+  }),
+  tool({
+    name: 'list_documents',
+    title: 'List documents',
+    description: 'The documents in a collection, each with the folder it is filed in, if any.',
+    input: z.object({ collection }),
+    readOnly: true,
+    run: async (access, args) => {
+      await collectionRole(access, args.collection, false)
+      return access.rooms(indexRoomOf(args.collection), { call: 'items' })
+    },
+  }),
+  tool({
+    name: 'create_document',
+    title: 'Create document',
+    description: 'Make a new document in a collection. A template gives it starting fields, which can be reshaped afterwards; without one it starts with no fields.',
+    input: z.object({
+      collection,
+      title: z.string(),
+      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text.'),
+    }),
+    readOnly: false,
+    run: async (access, args) => {
+      const title = cleanTitle(args.title)
+      await collectionRole(access, args.collection, true)
+      const id = makeId()
+      const room = documentRoom(id)
+      // Opening the room as its creator is what registers it in the collection
+      // and counts it against that account's storage, so it comes before the
+      // document is listed: a refusal then leaves nothing behind.
+      if (!(await resolveRoomAccess(access.db, access.userId, room, args.collection))) {
+        throw new ToolError('This account has no storage left for another document.')
+      }
+      const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId })
+      if (args.template) await access.rooms(room, { call: 'template', key: args.template })
+      return item
+    },
+  }),
+  tool({
+    name: 'rename_document',
+    title: 'Rename document',
+    description: "Change a document's title.",
+    input: z.object({ document, title: z.string() }),
+    readOnly: false,
+    run: async (access, args) => {
+      const title = cleanTitle(args.title)
+      const { collectionId } = await documentAccess(access, args.document, true)
+      return access.rooms(indexRoomOf(collectionId), { call: 'rename_item', id: args.document, title })
+    },
+  }),
+  tool({
+    name: 'read_schema',
+    title: 'Read schema',
+    description: "A document's fields (with their ids, kinds, choices and the fields nested in list fields) and its saved views. Read this before reading or changing records: values are keyed by field id.",
+    input: z.object({ document }),
+    readOnly: true,
+    run: async (access, args) => access.rooms((await documentAccess(access, args.document, false)).room, { call: 'schema' }),
+  }),
+  tool({
+    name: 'read_records',
+    title: 'Read records',
+    description: 'The records of a document, in order, with values keyed by field id. Rich text is given as Markdown, a relation as the ids it links to, and a schedule as its pattern, with "due" giving its next open date. "under" is the record a record sits beneath in a tree.',
+    input: z.object({
+      document,
+      view: z.string().optional().describe('A saved view id: apply its filters and sorts and leave out the fields it hides.'),
+      parent: z.object({ record: z.string(), field: z.string() }).optional().describe("Read the items of this record's list field instead of the document's own records."),
+      record: z.string().optional().describe('Read only this record.'),
+    }),
+    readOnly: true,
+    run: async (access, args) => {
+      const { document: id, ...query } = args
+      return access.rooms((await documentAccess(access, id, false)).room, { call: 'records', query })
+    },
+  }),
+  tool({
+    name: 'change_document',
+    title: 'Change document',
+    description: "Change a document's fields, views, records and text. Returns the id of everything the changes created.",
+    input: z.object({ document, changes: z.array(z.looseObject({ op: z.string() })).min(1).describe(CHANGES) }),
+    readOnly: false,
+    run: async (access, args) => {
+      const { room, collectionId } = await documentAccess(access, args.document, true)
+      const { members } = await listPeople(access.db, access.userId, collectionId)
+      const people = Object.fromEntries(members.map((member) => [member.userId, member.name]))
+      return access.rooms(room, { call: 'change', changes: args.changes, people })
+    },
+  }),
+]
+
+const INSTRUCTIONS =
+  'Mind Meld holds collections of documents that people edit together live. A document is a set of records with fields the people using it define. Find a document with list_collections and list_documents, read its shape with read_schema, then read or change it. You act as the person who connected you and can do what their role in each collection allows. People may be editing while you work: make small, targeted changes, and edit text with edit_text or write_text with "base" so their typing is kept.'
+
+export function agentServer(access: AgentAccess): McpServer {
+  const server = new McpServer({ name: 'mind-meld', title: 'Mind Meld', version: '1.0.0' }, { instructions: INSTRUCTIONS })
+  for (const each of TOOLS as Tool<z.ZodType>[]) {
+    server.registerTool(
+      each.name,
+      {
+        title: each.title,
+        description: each.description,
+        inputSchema: each.input,
+        annotations: { readOnlyHint: each.readOnly, openWorldHint: false },
+      },
+      async (args) => {
+        try {
+          const result = await each.run(access, args)
+          return { content: [{ type: 'text' as const, text: JSON.stringify(result ?? { ok: true }) }] }
+        } catch (err) {
+          if (err instanceof ToolError || err instanceof CollectionError) {
+            return { content: [{ type: 'text' as const, text: err.message }], isError: true }
+          }
+          throw err
+        }
+      },
+    )
+  }
+  return server
+}
