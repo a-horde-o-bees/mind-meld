@@ -20,6 +20,7 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string
   GOOGLE_CLIENT_SECRET?: string
   RESEND_API_KEY?: string
+  MAIL_REPLY_TO?: string
 }
 
 export function listVar(value: string | undefined): string[] {

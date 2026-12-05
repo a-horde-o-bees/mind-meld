@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { googleConfigured, serverConfig } from '../src/auth'
+import { getAuth, googleConfigured, serverConfig } from '../src/auth'
+import { sendMail } from '../src/mailer'
 import { assertAllowed } from '../src/membership'
 import { isTruthy, listVar, type Env } from '../src/env'
 import { isValidRoom } from '../src/routing'
@@ -190,5 +191,41 @@ describe('snapshot chunking', () => {
 
   it('rejects a nonsensical chunk size', () => {
     expect(() => splitSnapshot(bytes(10), 0)).toThrow()
+  })
+})
+
+describe('session signing secret', () => {
+  it('refuses to build auth without BETTER_AUTH_SECRET', () => {
+    expect(() => getAuth(env())).toThrow('BETTER_AUTH_SECRET')
+  })
+})
+
+describe('outgoing mail', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const sent = async (overrides: Partial<Env>) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'))
+    vi.stubGlobal('fetch', fetchMock)
+    await sendMail(env({ RESEND_API_KEY: 'key', ...overrides }), {
+      to: 'ana@example.com',
+      subject: 'Hello',
+      html: '<p>Hello</p>',
+      text: 'Hello',
+    })
+    return JSON.parse(fetchMock.mock.calls[0]![1].body as string)
+  }
+
+  it('sends from the configured sender', async () => {
+    expect((await sent({})).from).toBe('Mind Meld <planner@example.com>')
+  })
+
+  it('directs replies to MAIL_REPLY_TO when it is set', async () => {
+    expect((await sent({ MAIL_REPLY_TO: 'support@example.com' })).reply_to).toBe(
+      'support@example.com',
+    )
+  })
+
+  it('sends no reply-to header without one', async () => {
+    expect(await sent({})).not.toHaveProperty('reply_to')
   })
 })

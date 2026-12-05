@@ -28,7 +28,7 @@ interface ConnState {
 /**
  * One Durable Object per document.
  *
- * `YServer` owns the Yjs sync and awareness protocol, websocket hibernation and
+ * `YServer` owns the Yjs sync and awareness protocol and
  * the debounced save trigger; this subclass supplies storage, the authorisation
  * gate, and session revocation for sockets that are already open.
  */
@@ -38,7 +38,7 @@ export class DocRoom extends YServer<Env> {
     debounceMaxWait: 15000,
   }
 
-  /** Rebuild the document after a cold start or after hibernation evicted it. */
+  /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<Y.Doc | void> {
     const stored = await this.readSnapshot()
     if (!stored) return

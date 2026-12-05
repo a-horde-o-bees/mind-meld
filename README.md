@@ -118,12 +118,12 @@ A release is a pull request from `dev` into `main`, merged with a merge commit s
 Each is set per environment.
 
 - **Google sign-in**: a Google Cloud OAuth 2.0 **Web application** client with the Worker's origin under "Authorised JavaScript origins" and `<origin>/api/auth/callback/google` under "Authorised redirect URIs", then `wrangler secret put GOOGLE_CLIENT_ID --env <name>` and the same for `GOOGLE_CLIENT_SECRET`. The sign-in button appears once both are set.
-- **Email** (verification and reset): a [Resend](https://resend.com) API key via `wrangler secret put RESEND_API_KEY --env <name>`. Without it, emails are logged by the Worker instead of sent.
+- **Email** (verification and reset): a [Resend](https://resend.com) API key via `wrangler secret put RESEND_API_KEY --env <name>`. Without it, emails are logged by the Worker instead of sent. The `MAIL_FROM` var must use a domain verified in that Resend account; Resend's shared `onboarding@resend.dev` sender delivers only to the account owner's own address. `MAIL_FROM` is send-only, so `wrangler secret put MAIL_REPLY_TO --env <name>` names the mailbox that receives replies. A repository secret on GitHub does not reach a Worker.
 - **Play Store app**: see [`packaging/android-twa`](packaging/android-twa/README.md).
 
 ### Cost
 
-For a team of about ten this fits the free tier: SQLite-backed Durable Objects run on the Workers Free plan, websocket messages bill as requests, and hibernation means idle sockets cost nothing. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
+SQLite-backed Durable Objects run on the Workers Free plan, and websocket messages bill as requests. WebSocket hibernation is off, so a document's Durable Object is billed for duration for as long as anyone has it open: about 11,000 GB-s a day for one document left open, against a free allowance of 13,000 GB-s a day. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
 
 ## Development
 
