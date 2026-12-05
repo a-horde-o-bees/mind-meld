@@ -4,6 +4,15 @@ import { listChoices, listFields } from './records'
 import { TEMPLATES, applyTemplate } from './templates'
 
 describe('templates', () => {
+  it('gives every starting shape its own icon and a name for the new document', () => {
+    expect(new Set(TEMPLATES.map((template) => template.icon)).size).toBe(TEMPLATES.length)
+    expect(TEMPLATES.every((template) => template.title.trim() !== '')).toBe(true)
+  })
+
+  it('leaves no shape without a field, so a new document is never undefined', () => {
+    expect(TEMPLATES.every((template) => template.fields.length > 0)).toBe(true)
+  })
+
   it.each(TEMPLATES)('$label adds its fields in order', (template) => {
     const doc = new Y.Doc()
     applyTemplate(doc, template)
