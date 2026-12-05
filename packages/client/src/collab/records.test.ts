@@ -8,6 +8,10 @@ import {
   addRecord,
   addView,
   clearOutcome,
+  countBy,
+  duplicates,
+  setCalculation,
+  setFieldUnique,
   deleteChoice,
   deleteField,
   deleteRecord,
@@ -609,5 +613,152 @@ describe('views', () => {
     expect(listViews(doc)[0]!.settings).toEqual({ filters: [], sorts: [], group: null })
     deleteView(doc, view.id)
     expect(listViews(doc)).toEqual([])
+  })
+})
+
+describe('counters', () => {
+  it('has no value until someone counts', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Votes', kind: 'counter' })
+    const record = addRecord(doc)
+    expect(field.id in listRecords(doc)[0]!.values).toBe(false)
+    countBy(doc, record.id, field.id, 2)
+    countBy(doc, record.id, field.id, -1)
+    expect(listRecords(doc)[0]!.values[field.id]).toBe(1)
+  })
+
+  it('adds up counts made on two devices that could not see each other', () => {
+    let field = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Votes', kind: 'counter' }).id
+      record = addRecord(doc).id
+      countBy(doc, record, field, 1)
+    })
+    countBy(a, record, field, 2)
+    countBy(b, record, field, 3)
+    countBy(b, record, field, -1)
+    sync(a, b)
+    expect(listRecords(a)[0]!.values[field]).toBe(5)
+    expect(listRecords(b)[0]!.values[field]).toBe(5)
+  })
+
+  it('cannot be set like a stored value, and counts only by a number', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Votes', kind: 'counter' })
+    const text = addField(doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setValue(doc, record.id, field.id, 4)).toThrow(SchemaError)
+    expect(() => countBy(doc, record.id, field.id, Number.NaN)).toThrow(SchemaError)
+    expect(() => countBy(doc, record.id, text.id, 1)).toThrow(SchemaError)
+  })
+
+  it('forgets the counts of a deleted record or field', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Votes', kind: 'counter' })
+    const other = addField(doc, { name: 'Likes', kind: 'counter' })
+    const record = addRecord(doc)
+    const kept = addRecord(doc)
+    countBy(doc, record.id, field.id, 1)
+    countBy(doc, kept.id, field.id, 1)
+    countBy(doc, kept.id, other.id, 1)
+    deleteRecord(doc, record.id)
+    expect(doc.getMap('counts').size).toBe(2)
+    deleteField(doc, field.id)
+    expect(doc.getMap('counts').size).toBe(1)
+  })
+})
+
+describe('unique fields', () => {
+  it('flags the records that share a value instead of refusing the write', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Code', kind: 'text' })
+    setFieldUnique(doc, field.id, true)
+    expect(listFields(doc)[0]!.unique).toBe(true)
+    const one = addRecord(doc, { values: { [field.id]: 'A1' } })
+    const two = addRecord(doc, { values: { [field.id]: ' a1 ' } })
+    addRecord(doc, { values: { [field.id]: 'B2' } })
+    addRecord(doc)
+    expect(duplicates(listRecords(doc), field.id)).toEqual(new Set([one.id, two.id]))
+  })
+
+  it('flags the same value written on two devices at once', () => {
+    let field = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Code', kind: 'number' }).id
+      setFieldUnique(doc, field, true)
+    })
+    addRecord(a, { values: { [field]: 7 } })
+    addRecord(b, { values: { [field]: 7 } })
+    sync(a, b)
+    expect(duplicates(listRecords(a), field).size).toBe(2)
+  })
+
+  it('applies only to kinds that hold one comparable value', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Done', kind: 'checkbox' })
+    expect(() => setFieldUnique(doc, field.id, true)).toThrow(SchemaError)
+  })
+})
+
+describe('calculated fields', () => {
+  function seed(doc: Y.Doc) {
+    const lines = addField(doc, { name: 'Lines', kind: 'list' })
+    const amount = addField(doc, { name: 'Amount', kind: 'number', parent: lines.id })
+    const votes = addField(doc, { name: 'Votes', kind: 'counter', parent: lines.id })
+    const count = addField(doc, { name: 'Line count', kind: 'calculated' })
+    const total = addField(doc, { name: 'Total', kind: 'calculated' })
+    setCalculation(doc, count.id, { over: lines.id, sum: null })
+    setCalculation(doc, total.id, { over: lines.id, sum: amount.id })
+    const order = addRecord(doc)
+    return { lines, amount, votes, count, total, order }
+  }
+
+  it('counts and adds up a nested list when read, storing nothing', () => {
+    const doc = new Y.Doc()
+    const { lines, amount, count, total, order } = seed(doc)
+    const empty = addRecord(doc)
+    const parent = { record: order.id, field: lines.id }
+    addRecord(doc, { parent, values: { [amount.id]: 2.5 } })
+    addRecord(doc, { parent, values: { [amount.id]: 4 } })
+    addRecord(doc, { parent })
+    const [first, second] = listRecords(doc)
+    expect(first!.values).toMatchObject({ [count.id]: 3, [total.id]: 6.5 })
+    expect(second!.id).toBe(empty.id)
+    expect(second!.values).toMatchObject({ [count.id]: 0, [total.id]: 0 })
+    expect(doc.getMap<Y.Map<unknown>>('records').get(order.id)!.has(total.id)).toBe(false)
+    expect(() => setValue(doc, order.id, total.id, 9)).toThrow(SchemaError)
+  })
+
+  it('adds up a counter, and includes items added on another device', () => {
+    let ids!: ReturnType<typeof seed>
+    const [a, b] = pair((doc) => {
+      ids = seed(doc)
+    })
+    const sumVotes = addField(a, { name: 'All votes', kind: 'calculated' })
+    setCalculation(a, sumVotes.id, { over: ids.lines.id, sum: ids.votes.id })
+    const parent = { record: ids.order.id, field: ids.lines.id }
+    const line = addRecord(a, { parent, values: { [ids.amount.id]: 1 } })
+    countBy(a, line.id, ids.votes.id, 2)
+    addRecord(b, { parent, values: { [ids.amount.id]: 10 } })
+    sync(a, b)
+    expect(listRecords(b)[0]!.values).toMatchObject({ [ids.count.id]: 2, [ids.total.id]: 11, [sumVotes.id]: 2 })
+  })
+
+  it('accepts only a list beside it and a number inside that list', () => {
+    const doc = new Y.Doc()
+    const { lines, count } = seed(doc)
+    const name = addField(doc, { name: 'Name', kind: 'text' })
+    const label = addField(doc, { name: 'Label', kind: 'text', parent: lines.id })
+    expect(() => setCalculation(doc, count.id, { over: name.id, sum: null })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, count.id, { over: lines.id, sum: label.id })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, name.id, { over: lines.id, sum: null })).toThrow(SchemaError)
+  })
+
+  it('has no value once the list it reads is deleted', () => {
+    const doc = new Y.Doc()
+    const { lines, count } = seed(doc)
+    deleteField(doc, lines.id)
+    expect(count.id in listRecords(doc)[0]!.values).toBe(false)
   })
 })

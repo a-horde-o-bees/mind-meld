@@ -2043,3 +2043,52 @@ a.records__chip:hover {
   font-weight: 400;
   margin-left: 4px;
 }
+
+.records .is-duplicate {
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+
+.records__counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.records__counter button {
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--text-dim);
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.records__counter button:hover {
+  color: var(--text);
+}
+
+.records__counter-value,
+.records__calculated {
+  font-variant-numeric: tabular-nums;
+}
+
+.records__calculated {
+  color: var(--text-dim);
+  padding: 3px 5px;
+}
+
+.records__calculation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px;
+}
+
+.records__hint {
+  color: var(--text-dim);
+  margin: 0;
+  padding: 4px 8px;
+  max-width: 220px;
+}

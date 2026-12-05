@@ -3,7 +3,7 @@
 Collections of documents whose shape you define, updating live as everyone in them types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
 
 - **🗂️ Documents** — records with fields you add, rename, reorder and hide by hand. Start from a task list, a list, a table or notes, then reshape it.
-- **Field kinds** — short text, Markdown text, number, checkbox, date, choice, web link, document link, schedule, relation and nested list.
+- **Field kinds** — short text, Markdown text, number, checkbox, date, choice, web link, document link, schedule, relation, nested list, counter and calculated (a count or sum over a nested list). A field can be marked to flag duplicate values.
 - **↻ Schedules** — a repeat pattern per record, with occurrences ticked off as they happen and an upcoming forecast.
 - **Trees and graphs** — records nest to any depth, and relation fields link them to each other.
 
