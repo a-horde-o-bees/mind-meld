@@ -18,7 +18,7 @@ import { makeId } from './docs'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list', 'counter', 'calculated'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -33,6 +33,15 @@ export interface Field {
   parent: string | null
   /** On a relation field: links that close a loop are refused, and flagged when a merge makes one. */
   noLoops: boolean
+  /** Values are expected to differ between the records of a list. Never enforced: duplicates are flagged when read. */
+  unique: boolean
+  /** On a calculated field: the list it counts, and the number field of that list it adds up instead when one is named. */
+  calc: Calculation | null
+}
+
+export interface Calculation {
+  over: string
+  sum: string | null
 }
 
 /** One edge of the graph a relation field draws between the records of a list. */
@@ -101,6 +110,11 @@ function emptyRichText(doc: Y.Doc, matches: (field: string, record: string) => b
   }
 }
 
+// A counter is one subtotal per device session and reads as their sum. Two
+// devices adding to one stored number would each write their own total and the
+// merge would keep one of them; each writing only its own subtotal keeps both.
+const countsMap = (doc: Y.Doc) => doc.getMap<unknown>('counts')
+
 const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
 
 // Record entries hold their own bookkeeping beside the values, so the
@@ -129,6 +143,8 @@ function readField(id: string, entry: Entry): Field | null {
   if (!isKind(kind) || typeof order !== 'string') return null
   const name = entry.get('name')
   const parent = entry.get('parent')
+  const over = entry.get('over')
+  const sum = entry.get('sum')
   return {
     id,
     kind,
@@ -137,6 +153,8 @@ function readField(id: string, entry: Entry): Field | null {
     hidden: entry.get('hidden') === true,
     parent: typeof parent === 'string' ? parent : null,
     noLoops: entry.get('noLoops') === true,
+    unique: entry.get('unique') === true,
+    calc: kind === 'calculated' && typeof over === 'string' ? { over, sum: typeof sum === 'string' ? sum : null } : null,
   }
 }
 
@@ -195,7 +213,7 @@ export function addField(
     if (parent !== null) entry.set('parent', parent)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null }
 }
 
 export function renameField(doc: Y.Doc, id: string, name: string): void {
@@ -236,6 +254,7 @@ export function deleteField(doc: Y.Doc, id: string): void {
     for (const fieldId of doomed) fieldsMap(doc).delete(fieldId)
     for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) outcomesMap(doc).delete(key)
+    for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) countsMap(doc).delete(key)
     emptyRichText(doc, (field) => doomed.has(field))
     for (const [choiceId, entry] of choicesMap(doc)) {
       if (doomed.has(entry.get('field') as string)) choicesMap(doc).delete(choiceId)
@@ -313,7 +332,10 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
     case 'richtext':
     case 'relation':
     case 'list':
-      // Formatted text, links and a list's items are stored beside the record, not in it.
+    case 'counter':
+    case 'calculated':
+      // Formatted text, links, a list's items and a counter's subtotals are
+      // stored beside the record, and a calculated value is stored nowhere.
       return false
   }
 }
@@ -326,13 +348,64 @@ function readParent(entry: Entry): RecordItem['parent'] | undefined {
   return { record, field }
 }
 
-function readRecord(doc: Y.Doc, fields: Map<string, Field>, id: string, entry: Entry): RecordItem | null {
+type Derive = (field: Field, record: string) => number | undefined
+
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/**
+ * The values that are worked out when read: a counter's subtotals added up,
+ * and a calculated field's count or sum over a nested list. A counter nobody
+ * has counted on has no value; a calculation always has one.
+ */
+function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
+  const tallies = new Map<string, number>()
+  for (const [key, value] of countsMap(doc)) {
+    if (!isNumber(value)) continue
+    const [field, record] = key.split('|')
+    tallies.set(`${field}|${record}`, (tallies.get(`${field}|${record}`) ?? 0) + value)
+  }
+  const calculations = [...fields.values()].filter((field) => {
+    if (field.kind !== 'calculated' || !field.calc) return false
+    const over = fields.get(field.calc.over)
+    if (over?.kind !== 'list' || over.parent !== field.parent) return false
+    if (field.calc.sum === null) return true
+    const sum = fields.get(field.calc.sum)
+    return sum?.parent === over.id && (sum.kind === 'number' || sum.kind === 'counter')
+  })
+  const results = new Map<string, number>()
+  if (calculations.length > 0) {
+    for (const [id, entry] of recordsMap(doc)) {
+      const owner = entry.get(PARENT_RECORD)
+      const list = entry.get(PARENT_FIELD)
+      if (typeof owner !== 'string') continue
+      for (const field of calculations) {
+        if (field.calc!.over !== list) continue
+        const sum = field.calc!.sum
+        const stored = sum === null ? 1 : fields.get(sum)!.kind === 'counter' ? tallies.get(`${sum}|${id}`) : entry.get(sum)
+        const key = `${field.id}|${owner}`
+        results.set(key, (results.get(key) ?? 0) + (isNumber(stored) ? stored : 0))
+      }
+    }
+  }
+  return (field, record) => {
+    if (field.kind === 'counter') return tallies.get(`${field.id}|${record}`)
+    if (calculations.includes(field)) return results.get(`${field.id}|${record}`) ?? 0
+    return undefined
+  }
+}
+
+function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, id: string, entry: Entry): RecordItem | null {
   const order = entry.get(ORDER)
   const parent = readParent(entry)
   if (typeof order !== 'string' || parent === undefined) return null
   const values: Record<string, Value> = {}
   for (const field of fields.values()) {
     if (field.parent !== (parent?.field ?? null) || ['list', 'relation', 'richtext'].includes(field.kind)) continue
+    if (field.kind === 'counter' || field.kind === 'calculated') {
+      const derived = derive(field, id)
+      if (derived !== undefined) values[field.id] = derived
+      continue
+    }
     const value = entry.get(field.id)
     if (value !== undefined && value !== null && fits(doc, field, value)) values[field.id] = value
   }
@@ -382,8 +455,9 @@ export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): Re
   const fields = allFields(doc)
   if (parent && (!recordsMap(doc).has(parent.record) || fields.get(parent.field)?.kind !== 'list')) return []
   const records: RecordItem[] = []
+  const derive = deriver(doc, fields)
   for (const [id, entry] of recordsMap(doc)) {
-    const record = readRecord(doc, fields, id, entry)
+    const record = readRecord(doc, fields, derive, id, entry)
     if (!record) continue
     if (parent === null ? record.parent === null : sameParent(record.parent, parent)) records.push(record)
   }
@@ -397,7 +471,7 @@ function sameParent(a: RecordItem['parent'], b: { record: string; field: string 
 
 export function getRecord(doc: Y.Doc, id: string): RecordItem | null {
   const entry = recordsMap(doc).get(id)
-  const raw = entry ? readRecord(doc, allFields(doc), id, entry) : null
+  const raw = entry ? readRecord(doc, allFields(doc), () => undefined, id, entry) : null
   if (!raw) return null
   return listRecords(doc, raw.parent).find((record) => record.id === id) ?? null
 }
@@ -493,6 +567,22 @@ export function moveUnder(doc: Y.Doc, id: string, under: string | null): void {
   }
 }
 
+/**
+ * Add `by` to a counter, or take away with a negative number. Counts made on
+ * devices that could not see each other all survive the merge.
+ */
+export function countBy(doc: Y.Doc, recordId: string, fieldId: string, by: number): void {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'counter') throw new SchemaError(`field ${fieldId} is not a counter`)
+  if (field.parent !== (requireRecord(doc, recordId).parent?.field ?? null)) {
+    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+  }
+  if (!isNumber(by)) throw new SchemaError('a counter counts by a number')
+  const key = `${fieldId}|${recordId}|${doc.clientID}`
+  const mine = countsMap(doc).get(key)
+  countsMap(doc).set(key, (isNumber(mine) ? mine : 0) + by)
+}
+
 /** Remove a record and everything nested under it. */
 export function deleteRecord(doc: Y.Doc, id: string): void {
   const children = new Map<string, string[]>()
@@ -515,6 +605,7 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
       if (doomed.has(from!) || doomed.has(to!)) linksMap(doc).delete(key)
     }
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) outcomesMap(doc).delete(key)
+    for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) countsMap(doc).delete(key)
     emptyRichText(doc, (_field, record) => doomed.has(record))
   })
 }
@@ -597,6 +688,56 @@ export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string
 export function setFieldNoLoops(doc: Y.Doc, fieldId: string, noLoops: boolean): void {
   requireRelation(doc, fieldId)
   fieldsMap(doc).get(fieldId)!.set('noLoops', noLoops)
+}
+
+const UNIQUE_KINDS: FieldKind[] = ['text', 'number', 'date', 'link', 'document']
+
+/** Mark a field as expected to hold a different value on every record of a list. */
+export function setFieldUnique(doc: Y.Doc, fieldId: string, unique: boolean): void {
+  if (!UNIQUE_KINDS.includes(requireField(doc, fieldId).kind)) throw new SchemaError(`field ${fieldId} cannot be marked unique`)
+  fieldsMap(doc).get(fieldId)!.set('unique', unique)
+}
+
+export function canBeUnique(field: Field): boolean {
+  return UNIQUE_KINDS.includes(field.kind)
+}
+
+/**
+ * The records of one list that share their value of `fieldId` with another.
+ * Text is compared without regard to case or surrounding spaces.
+ */
+export function duplicates(records: RecordItem[], fieldId: string): Set<string> {
+  const holders = new Map<string, string[]>()
+  for (const record of records) {
+    const value = record.values[fieldId]
+    if (value === undefined || value === null || value === '') continue
+    const key = typeof value === 'string' ? `s:${value.trim().toLowerCase()}` : `${typeof value}:${String(value)}`
+    holders.set(key, [...(holders.get(key) ?? []), record.id])
+  }
+  return new Set([...holders.values()].filter((ids) => ids.length > 1).flat())
+}
+
+/**
+ * Point a calculated field at a list beside it: it counts the list's items, or
+ * adds up one of the list's number or counter fields when `sum` names one.
+ */
+export function setCalculation(doc: Y.Doc, fieldId: string, calc: Calculation): void {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'calculated') throw new SchemaError(`field ${fieldId} is not calculated`)
+  const over = requireField(doc, calc.over)
+  if (over.kind !== 'list' || over.parent !== field.parent) throw new SchemaError(`field ${calc.over} is not a list beside this field`)
+  if (calc.sum !== null) {
+    const sum = requireField(doc, calc.sum)
+    if (sum.parent !== over.id || (sum.kind !== 'number' && sum.kind !== 'counter')) {
+      throw new SchemaError(`field ${calc.sum} is not a number in that list`)
+    }
+  }
+  doc.transact(() => {
+    const entry = fieldsMap(doc).get(fieldId)!
+    entry.set('over', calc.over)
+    if (calc.sum === null) entry.delete('sum')
+    else entry.set('sum', calc.sum)
+  })
 }
 
 const DATE_ONLY = isCalendarDate

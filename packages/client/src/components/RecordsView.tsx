@@ -10,9 +10,12 @@ import {
   addField,
   addLink,
   addRecord,
+  canBeUnique,
+  countBy,
   deleteChoice,
   deleteField,
   deleteRecord,
+  duplicates,
   listChoices,
   listFields,
   listLinks,
@@ -26,8 +29,10 @@ import {
   renameChoice,
   renameField,
   richText,
+  setCalculation,
   setFieldHidden,
   setFieldNoLoops,
+  setFieldUnique,
   setOutcome,
   setValue,
   type Choice,
@@ -68,6 +73,8 @@ const KIND_LABELS: Record<FieldKind, string> = {
   schedule: 'Schedule',
   relation: 'Relation',
   list: 'List',
+  counter: 'Counter',
+  calculated: 'Calculated',
 }
 
 export function RecordsView({ item, handle, indexDoc, self }: Props) {
@@ -197,6 +204,7 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
       }))
     : [{ label: null, rows: outline(shown, compare) }]
   const rows = sections.flatMap((section) => section.rows)
+  const repeated = new Map(fields.filter((field) => field.unique).map((field) => [field.id, duplicates(records, field.id)]))
   const title = fields.find((field) => field.kind === 'text')
   const labelOf = (id: string) => {
     const value = title && records.find((record) => record.id === id)?.values[title.id]
@@ -311,7 +319,12 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
               {fields.map((field, column) => (
                 <td
                   key={field.id}
-                  className={column === 0 && record.flag ? 'is-flagged' : undefined}
+                  className={
+                    [column === 0 && record.flag ? 'is-flagged' : '', repeated.get(field.id)?.has(record.id) ? 'is-duplicate' : '']
+                      .join(' ')
+                      .trim() || undefined
+                  }
+                  title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
                   style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
                 >
                   {column === 0 && record.flag && (
@@ -352,6 +365,17 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                       onAdd={(to) => addLink(doc, field.id, record.id, to)}
                       onRemove={(to) => removeLink(doc, field.id, record.id, to)}
                     />
+                  ) : field.kind === 'counter' ? (
+                    <CounterCell
+                      name={field.name}
+                      value={(record.values[field.id] as number | undefined) ?? 0}
+                      readOnly={readOnly}
+                      onStep={(by) => countBy(doc, record.id, field.id, by)}
+                    />
+                  ) : field.kind === 'calculated' ? (
+                    <span className="records__calculated">
+                      {field.id in record.values ? String(record.values[field.id]) : 'Not set up'}
+                    </span>
                   ) : field.kind === 'list' ? (
                     <ListCell
                       count={listRecords(doc, { record: record.id, field: field.id }).length}
@@ -528,6 +552,12 @@ function FieldHeader({ doc, field, index, readOnly }: { doc: Y.Doc; field: Field
         {(close) => (
           <>
             {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
+            {field.kind === 'calculated' && <CalculationEditor doc={doc} field={field} />}
+            {canBeUnique(field) && (
+              <button type="button" onClick={() => { setFieldUnique(doc, field.id, !field.unique); close() }}>
+                {field.unique ? 'Stop flagging duplicates' : 'Flag duplicates'}
+              </button>
+            )}
             {field.kind === 'relation' && (
               <button type="button" onClick={() => { setFieldNoLoops(doc, field.id, !field.noLoops); close() }}>
                 {field.noLoops ? 'Allow loops' : 'Forbid loops'}
@@ -652,6 +682,66 @@ function RelationCell({
               </option>
             ))}
         </select>
+      )}
+    </span>
+  )
+}
+
+/** Which list a calculated field reads, and whether it counts the items or adds up one of their numbers. */
+function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+  const lists = listFields(doc, field.parent, { includeHidden: true }).filter((other) => other.kind === 'list')
+  const over = lists.find((list) => list.id === field.calc?.over)
+  const numbers = over
+    ? listFields(doc, over.id, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter')
+    : []
+  if (lists.length === 0) return <p className="records__hint">Add a List field first; this field counts or adds up its items.</p>
+  return (
+    <div className="records__calculation">
+      <select
+        aria-label="List to read"
+        value={over?.id ?? ''}
+        onChange={(event) => {
+          if (event.target.value !== '') setCalculation(doc, field.id, { over: event.target.value, sum: null })
+        }}
+      >
+        {!over && <option value="">Pick a list</option>}
+        {lists.map((list) => (
+          <option key={list.id} value={list.id}>
+            {list.name || 'Untitled'}
+          </option>
+        ))}
+      </select>
+      {over && (
+        <select
+          aria-label="What to work out"
+          value={numbers.some((number) => number.id === field.calc?.sum) ? field.calc!.sum! : ''}
+          onChange={(event) => setCalculation(doc, field.id, { over: over.id, sum: event.target.value === '' ? null : event.target.value })}
+        >
+          <option value="">Count the items</option>
+          {numbers.map((number) => (
+            <option key={number.id} value={number.id}>
+              Add up {number.name || 'Untitled'}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  )
+}
+
+function CounterCell({ name, value, readOnly, onStep }: { name: string; value: number; readOnly: boolean; onStep: (by: number) => void }) {
+  return (
+    <span className="records__counter">
+      {!readOnly && (
+        <button type="button" aria-label={`Take one from ${name}`} onClick={() => onStep(-1)}>
+          −
+        </button>
+      )}
+      <span className="records__counter-value">{value}</span>
+      {!readOnly && (
+        <button type="button" aria-label={`Add one to ${name}`} onClick={() => onStep(1)}>
+          +
+        </button>
       )}
     </span>
   )
