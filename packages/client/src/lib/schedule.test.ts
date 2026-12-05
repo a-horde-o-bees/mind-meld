@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextDue, upcoming, type Outcome, type Schedule } from './schedule'
+import { describeRepeat, formatSchedule, nextDue, parseSchedule, upcoming, type Outcome, type Schedule } from './schedule'
 
 const dates = (schedule: Schedule, outcomes: Outcome[], today: string, to: string) =>
   upcoming(schedule, outcomes, today, to).map((item) => item.date)
@@ -93,5 +93,32 @@ describe('outcomes', () => {
     const done: Outcome[] = [{ scheduled: '2026-01-01', state: 'done' }, { scheduled: '2026-01-02', state: 'done' }]
     const changed: Schedule = { start: '2026-01-01', repeat: { kind: 'daily', every: 7 } }
     expect(nextDue(changed, done)).toBe('2026-01-08')
+  })
+})
+
+describe('stored schedules', () => {
+  it('reads back what it wrote', () => {
+    const schedule: Schedule = { start: '2026-01-05', repeat: { kind: 'weekly', every: 2, days: [1, 4] }, until: '2026-06-01' }
+    expect(parseSchedule(formatSchedule(schedule))).toEqual(schedule)
+  })
+
+  it('refuses anything that is not a schedule', () => {
+    for (const text of [
+      'nonsense',
+      '{}',
+      '{"start":"2026-02-30","repeat":{"kind":"none"}}',
+      '{"start":"2026-01-01","repeat":{"kind":"daily","every":0}}',
+      '{"start":"2026-01-01","repeat":{"kind":"weekly","every":1,"days":[7]}}',
+      '{"start":"2026-01-01","repeat":{"kind":"hourly","every":1}}',
+      '{"start":"2026-01-01","repeat":{"kind":"none"},"until":"soon"}',
+    ]) {
+      expect(parseSchedule(text)).toBeNull()
+    }
+  })
+
+  it('describes a pattern in words', () => {
+    expect(describeRepeat({ kind: 'weekly', every: 2, days: [1, 4] })).toBe('Every 2 weeks on Mon, Thu')
+    expect(describeRepeat({ kind: 'daily', every: 1 })).toBe('Every day')
+    expect(describeRepeat({ kind: 'after', days: 10 })).toBe('10 days after completion')
   })
 })

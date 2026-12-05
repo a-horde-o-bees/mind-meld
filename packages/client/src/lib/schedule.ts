@@ -176,3 +176,68 @@ export function upcoming(schedule: Schedule, outcomes: Outcome[], today: string,
   }
   return list.filter((item, index) => index === 0 || item.date <= to).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
 }
+
+/** A real calendar date written `YYYY-MM-DD`; 30 February is not one. */
+export function isCalendarDate(value: unknown): value is string {
+  return typeof value === 'string' && DATE.test(value) && fromDays(toDays(value)) === value
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 999
+}
+
+/** A schedule read from storage, or null when it is not one this module accepts. */
+export function parseSchedule(text: string): Schedule | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (typeof raw !== 'object' || raw === null) return null
+  const { start, repeat, until } = raw as { start?: unknown; repeat?: unknown; until?: unknown }
+  if (!isCalendarDate(start) || typeof repeat !== 'object' || repeat === null) return null
+  if (until !== undefined && !isCalendarDate(until)) return null
+  const { kind, every, days } = repeat as { kind?: unknown; every?: unknown; days?: unknown }
+  let parsed: Repeat
+  if (kind === 'none') parsed = { kind }
+  else if ((kind === 'daily' || kind === 'monthly' || kind === 'yearly') && isCount(every)) parsed = { kind, every }
+  else if (kind === 'weekly' && isCount(every) && Array.isArray(days) && days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)) {
+    parsed = { kind, every, days: [...new Set(days as number[])].sort() }
+  } else if (kind === 'after' && isCount(days)) parsed = { kind, days }
+  else return null
+  return until === undefined ? { start, repeat: parsed } : { start, repeat: parsed, until }
+}
+
+export function formatSchedule(schedule: Schedule): string {
+  return JSON.stringify(schedule)
+}
+
+/** The device's own calendar date, which is what "today" means for an all-day schedule. */
+export function localToday(now = new Date()): string {
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** The pattern in words, such as "Every 2 weeks on Mon, Thu". */
+export function describeRepeat(repeat: Repeat): string {
+  const every = (unit: string, count: number) => (count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`)
+  switch (repeat.kind) {
+    case 'none':
+      return 'Once'
+    case 'daily':
+      return every('day', repeat.every)
+    case 'weekly':
+      return repeat.days.length === 0
+        ? every('week', repeat.every)
+        : `${every('week', repeat.every)} on ${repeat.days.map((day) => WEEKDAYS[day]).join(', ')}`
+    case 'monthly':
+      return every('month', repeat.every)
+    case 'yearly':
+      return every('year', repeat.every)
+    case 'after':
+      return repeat.days === 1 ? '1 day after completion' : `${repeat.days} days after completion`
+  }
+}
