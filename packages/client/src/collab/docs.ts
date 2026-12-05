@@ -138,8 +138,4 @@ export function statusOf(handle: DocHandle): ConnectionStatus {
   return handle.provider.wsconnecting ? 'connecting' : 'offline'
 }
 
-export function makeId(): string {
-  const bytes = new Uint8Array(9)
-  crypto.getRandomValues(bytes)
-  return Array.from(bytes, (byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 12)
-}
+export { makeId } from '../lib/id'

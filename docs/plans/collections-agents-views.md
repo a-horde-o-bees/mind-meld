@@ -55,7 +55,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 ## Open questions
 
 - How a field's type changes. Proposed: never in place. A conversion adds a new field with a recorded rule, from a built-in set, for deriving it from the old one. The old field is hidden and kept, readers follow the chain of rules, a value set in the new field wins over a late edit to the old one, and that late edit is kept and flagged. Every schema change is appended to a log in the document.
-- How an agent's Markdown write is applied. Proposed: as a diff against the stored text, block by block, so it does not overwrite what someone is typing.
 - Data that only grows, such as logs. Proposed: out of scope beyond the document size cap and a warning. A counter keeps one subtotal per editing session, so a heavily used one grows too.
 - Whether content snapshots return once agents can write, since nothing else undoes a bad write.
 - The values of the per-account caps and the rate limits. Proposed values are live in `packages/worker/src/limits.ts`, awaiting the user's word.
