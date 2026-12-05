@@ -5,6 +5,7 @@ Collections of documents whose shape you define, updating live as everyone in th
 - **🗂️ Documents** — records with fields you add, rename, reorder and hide by hand. Start from a task list, a list, a table or notes, then reshape it.
 - **Field kinds** — short text, Markdown text, number, checkbox, date, choice, web link, document link, schedule, relation, nested list, collection member, counter and calculated (a count or sum over a nested list). A field can be marked to flag duplicate values.
 - **↻ Schedules** — a repeat pattern per record, with occurrences ticked off as they happen and an upcoming forecast.
+- **Move and copy** — a document moves to another collection keeping its address, or is copied into a separate document.
 - **Trees and graphs** — records nest to any depth, and relation fields link them to each other.
 
 Everything works offline and re-syncs on reconnect, so the installable app is usable on a phone with no signal.

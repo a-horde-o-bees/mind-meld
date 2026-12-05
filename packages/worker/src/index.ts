@@ -9,6 +9,7 @@ import {
   resolveRoomAccess,
   roomsToDelete,
   locateDocument,
+  moveDocument,
   unregisterDocument,
 } from './collections'
 import { listVar, type Env } from './env'
@@ -111,7 +112,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  if (request.method !== 'DELETE' && request.method !== 'GET') {
+  if (!['DELETE', 'GET', 'PATCH'].includes(request.method)) {
     return json({ error: 'method not allowed' }, 405)
   }
   const user = await getSessionUser(env, request)
@@ -120,6 +121,16 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
   if (request.method === 'GET') {
     const collectionId = await locateDocument(env.DB, user.id, name)
     return collectionId ? json({ collectionId }) : json({ error: 'unknown room' }, 404)
+  }
+
+  if (request.method === 'PATCH') {
+    const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown }
+    await moveDocument(env.DB, user.id, name, body.collectionId)
+    // Whoever has the document open is checked against the new collection now.
+    await env.DocRoom.get(env.DocRoom.idFromName(name))
+      .fetch(new Request('https://room.internal/', { method: 'POST' }))
+      .catch(() => {})
+    return json({ ok: true })
   }
 
   await unregisterDocument(env.DB, user.id, name)

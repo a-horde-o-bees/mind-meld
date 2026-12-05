@@ -6,6 +6,7 @@ import {
   listCollections,
   renameCollection,
   locateDocument,
+  moveDocument,
   resolveRoomAccess,
   roomsToDelete,
   unregisterDocument,
@@ -223,5 +224,50 @@ describe('deleting a document', () => {
 
   it('never removes a collection index', async () => {
     expect(await status(unregisterDocument(db, ana, indexRoomOf(household)))).toBe(404)
+  })
+})
+
+describe('moving a document', () => {
+  let household: string
+  let work: string
+
+  beforeEach(async () => {
+    household = (await createCollection(db, ana, 'Household')).id
+    work = (await createCollection(db, ana, 'Work')).id
+    await resolveRoomAccess(db, ana, 'doc_a', household)
+  })
+
+  it('repoints the registration and keeps the room', async () => {
+    await moveDocument(db, ana, 'doc_a', work)
+    expect(await locateDocument(db, ana, 'doc_a')).toBe(work)
+    expect(await roomsToDelete(db, ana, household)).toEqual([])
+  })
+
+  it('hands access to the members of the new collection', async () => {
+    await addMember(db, household, ben, 'editor')
+    expect(await resolveRoomAccess(db, ben, 'doc_a', null)).not.toBeNull()
+    await moveDocument(db, ana, 'doc_a', work)
+    expect(await resolveRoomAccess(db, ben, 'doc_a', null)).toBeNull()
+    // Naming the old collection again does not bring the document back to it.
+    expect(await resolveRoomAccess(db, ben, 'doc_a', household)).toBeNull()
+  })
+
+  it('needs write access at both ends', async () => {
+    await addMember(db, household, ben, 'reader')
+    const bens = (await listCollections(db, ben))[0]!.id
+    expect(await status(moveDocument(db, ben, 'doc_a', bens))).toBe(403)
+    const cy = await addUser(db, 'cy')
+    await addMember(db, household, cy, 'editor')
+    await addMember(db, work, cy, 'reader')
+    expect(await status(moveDocument(db, cy, 'doc_a', work))).toBe(403)
+    expect(await locateDocument(db, ana, 'doc_a')).toBe(household)
+  })
+
+  it('answers the same for a document or a collection the account cannot see', async () => {
+    const bens = (await listCollections(db, ben))[0]!.id
+    expect(await status(moveDocument(db, ben, 'doc_a', bens))).toBe(404)
+    expect(await status(moveDocument(db, ana, 'doc_a', bens))).toBe(404)
+    expect(await status(moveDocument(db, ana, 'doc_missing', work))).toBe(404)
+    expect(await status(moveDocument(db, ana, indexRoomOf(household), work))).toBe(404)
   })
 })

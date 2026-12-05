@@ -83,6 +83,16 @@ export function createItem(
   return item
 }
 
+/** List a document that already exists, as a move from another collection does. It keeps its id and goes last. */
+export function adoptItem(doc: Y.Doc, item: CollectionItem): void {
+  const last = listItems(doc).filter((other) => other.id !== item.id).at(-1)?.order ?? null
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    for (const [key, value] of Object.entries({ ...item, order: keyBetween(last, null) })) entry.set(key, value)
+    itemsMap(doc).set(item.id, entry)
+  })
+}
+
 export function updateItem(doc: Y.Doc, id: string, patch: Partial<CollectionItem>): void {
   const entry = itemsMap(doc).get(id)
   if (!entry) return
