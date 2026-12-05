@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CollectionError, createCollection, deleteCollection, resolveRoomAccess, unregisterDocument } from '../src/collections'
 import type { Env } from '../src/env'
-import { CAPS, documentFull, RATES, withinRate } from '../src/limits'
+import {
+  CAPS,
+  creatorOverStorage,
+  documentFull,
+  RATES,
+  recordDocumentBytes,
+  storageUsed,
+  withinRate,
+} from '../src/limits'
 import { addPerson } from '../src/members'
 import { assertSignupOpen, guardAuthAttempt, GuardError, type AuthAttempt } from '../src/signup-guard'
 import { addUser, migratedDatabase } from './d1'
@@ -204,7 +212,7 @@ describe('per-account caps', () => {
     await createCollection(db, ana, 'mine')
   })
 
-  it('stops an account registering documents past its cap, until one is deleted', async () => {
+  it('adds up what an account stores across every document it created', async () => {
     const ana = await addUser(db, 'ana')
     const ben = await addUser(db, 'ben')
     const collection = await createCollection(db, ana, 'shared')
@@ -212,19 +220,49 @@ describe('per-account caps', () => {
       .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'editor')`)
       .bind(collection.id, ben)
       .run()
-    for (let index = 0; index < CAPS.documentsPerAccount; index += 1) {
-      await db
-        .prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, ?)`)
-        .bind(`doc_${index}`, collection.id, ana)
-        .run()
-    }
-    expect(await resolveRoomAccess(db, ana, 'doc_more', collection.id)).toBeNull()
-    // The cap is each account's own, and never closes a document that exists.
-    expect(await resolveRoomAccess(db, ben, 'doc_bens', collection.id)).not.toBeNull()
-    expect(await resolveRoomAccess(db, ana, 'doc_0', null)).not.toBeNull()
+    await resolveRoomAccess(db, ana, 'doc_a', collection.id)
+    await resolveRoomAccess(db, ana, 'doc_b', collection.id)
+    await resolveRoomAccess(db, ben, 'doc_bens', collection.id)
+    await recordDocumentBytes(db, 'doc_a', 3_000_000)
+    await recordDocumentBytes(db, 'doc_bens', 5_000_000)
 
-    await unregisterDocument(db, ana, 'doc_0')
+    // An empty document still counts at the floor.
+    expect(await storageUsed(db, ana)).toBe(3_000_000 + CAPS.documentFloorBytes)
+    expect(await storageUsed(db, ben)).toBe(5_000_000)
+  })
+
+  it('closes every document an account created once it stores too much, and reopens them when one is deleted', async () => {
+    const ana = await addUser(db, 'ana')
+    const ben = await addUser(db, 'ben')
+    const collection = await createCollection(db, ana, 'shared')
+    await db
+      .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'editor')`)
+      .bind(collection.id, ben)
+      .run()
+    await resolveRoomAccess(db, ana, 'doc_a', collection.id)
+    await resolveRoomAccess(db, ana, 'doc_b', collection.id)
+    await resolveRoomAccess(db, ben, 'doc_bens', collection.id)
+
+    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerAccount - CAPS.documentFloorBytes)
+    expect(await creatorOverStorage(db, 'doc_b')).toBe(false)
+
+    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerAccount)
+    expect(await creatorOverStorage(db, 'doc_a')).toBe(true)
+    expect(await creatorOverStorage(db, 'doc_b')).toBe(true)
+    // Someone else's document in the same collection is theirs to fill.
+    expect(await creatorOverStorage(db, 'doc_bens')).toBe(false)
+    // A full account registers nothing new, and still opens what exists.
+    expect(await resolveRoomAccess(db, ana, 'doc_more', collection.id)).toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'doc_a', null)).not.toBeNull()
+
+    await unregisterDocument(db, ana, 'doc_a')
+    expect(await creatorOverStorage(db, 'doc_b')).toBe(false)
     expect(await resolveRoomAccess(db, ana, 'doc_more', collection.id)).not.toBeNull()
+  })
+
+  it('charges nobody for a room with no recorded creator, such as a collection index', async () => {
+    expect(await creatorOverStorage(db, 'index_anything')).toBe(false)
+    await recordDocumentBytes(db, 'index_anything', 1)
   })
 
   it('limits how many people an account adds in a day', async () => {
@@ -237,17 +275,17 @@ describe('per-account caps', () => {
   })
 })
 
-describe('document size cap', () => {
-  it('closes a document once its saved size passes the cap', () => {
+describe('what one room holds', () => {
+  it('closes a document once its saved size passes the ceiling', () => {
     expect(documentFull(CAPS.documentBytes, 0)).toBe(false)
     expect(documentFull(CAPS.documentBytes + 1, 0)).toBe(true)
   })
 
-  it('closes a document mid-burst at twice the cap, before the next save measures it', () => {
+  it('closes a document mid-burst at twice the ceiling, before the next save measures it', () => {
     expect(documentFull(100, CAPS.documentBytes)).toBe(false)
     expect(documentFull(100, 2 * CAPS.documentBytes)).toBe(true)
   })
 
-  it.todo('tells the people who have a full document open that their edits are no longer saved')
-  it.todo('tells someone at their document cap why a new document does not sync')
+  it.todo('tells the people who have a closed document open that their edits are no longer saved')
+  it.todo('tells someone with no storage left why a new document does not sync')
 })

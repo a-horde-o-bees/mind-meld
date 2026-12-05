@@ -4,7 +4,7 @@ import { YServer } from 'y-partyserver'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
-import { documentFull } from './limits'
+import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
 
 export const USER_HEADERS = {
@@ -21,6 +21,9 @@ export const ACCESS_HEADERS = {
 const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
 
 const DEFAULT_REVOCATION_INTERVAL_MS = 5 * 60 * 1000
+
+const REPORT_INTERVAL_MS = 60 * 1000
+const REPORT_BYTES = 64 * 1024
 
 function revocationIntervalMs(env: Env): number {
   const configured = Number.parseInt(env.MIND_MELD_SESSION_RECHECK_MS ?? '', 10)
@@ -55,6 +58,9 @@ export class DocRoom extends YServer<Env> {
 
   private savedBytes = 0
   private receivedSinceSave = 0
+  private reportedBytes: number | null = null
+  private reportedAt = 0
+  private overStorage = false
 
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<Y.Doc | void> {
@@ -71,6 +77,30 @@ export class DocRoom extends YServer<Env> {
     this.savedBytes = update.byteLength
     this.receivedSinceSave = 0
     await this.writeSnapshot(update)
+    // A save follows every pause in typing; the database hears of a size at
+    // most once a minute unless it moved a lot, and the alarm settles the rest.
+    const moved = Math.abs(this.savedBytes - (this.reportedBytes ?? 0))
+    if (this.reportedBytes === null || moved >= REPORT_BYTES || Date.now() - this.reportedAt >= REPORT_INTERVAL_MS) {
+      await this.accountForStorage()
+    }
+  }
+
+  /**
+   * Tell the database this document's size, and learn whether its creator has
+   * stored more than an account may. A failure leaves the last answer standing:
+   * the document itself is already saved.
+   */
+  private async accountForStorage(): Promise<void> {
+    try {
+      if (this.reportedBytes !== this.savedBytes) {
+        await recordDocumentBytes(this.env.DB, this.name, this.savedBytes)
+        this.reportedBytes = this.savedBytes
+        this.reportedAt = Date.now()
+      }
+      this.overStorage = await creatorOverStorage(this.env.DB, this.name)
+    } catch (err) {
+      console.error(`[room ${this.name}] storage accounting failed:`, err)
+    }
   }
 
   override onMessage(connection: Connection<ConnState>, message: WSMessage): void {
@@ -108,18 +138,22 @@ export class DocRoom extends YServer<Env> {
     }
 
     connection.setState({ user, cookie: sessionCookies(ctx.request.headers.get('cookie') ?? ''), role })
+    // Nothing is saved while a room is closed for storage, so a save cannot be
+    // what reopens it after its creator deletes something elsewhere.
+    await this.accountForStorage()
     await this.scheduleRevocationCheck()
     await super.onConnect(connection, ctx)
   }
 
   /**
    * A CRDT client can write anything to its own copy, so a reader's updates are
-   * dropped here; nothing stored inside the document could stop them. A
-   * document over its size cap drops everyone's.
+   * dropped here; nothing stored inside the document could stop them.
+   * Everyone's are dropped while the document is larger than a room holds or
+   * its creator's account is over its storage.
    */
   override isReadOnly(connection: Connection<ConnState>): boolean {
     const role = connection.state?.role
-    return !role || !canWrite(role) || documentFull(this.savedBytes, this.receivedSinceSave)
+    return !role || !canWrite(role) || this.overStorage || documentFull(this.savedBytes, this.receivedSinceSave)
   }
 
   /**
@@ -132,6 +166,7 @@ export class DocRoom extends YServer<Env> {
    */
   override async onAlarm(): Promise<void> {
     if ((await this.recheckConnections()) === 0) return
+    await this.accountForStorage()
     await this.scheduleRevocationCheck()
   }
 

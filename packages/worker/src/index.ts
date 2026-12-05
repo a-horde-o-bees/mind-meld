@@ -13,6 +13,7 @@ import {
   unregisterDocument,
 } from './collections'
 import { listVar, type Env } from './env'
+import { CAPS, storageUsed } from './limits'
 import { inviteEmail, sendMail } from './mailer'
 import { addPerson, cancelInvite, listPeople, removeMember, roomsOf, setRole } from './members'
 import { ACCESS_HEADERS, USER_HEADERS } from './room'
@@ -48,6 +49,12 @@ export default {
     if (url.pathname === '/api/me') {
       const user = await getSessionUser(env, request)
       return user ? json({ user }) : json({ user: null }, 401)
+    }
+
+    if (url.pathname === '/api/usage') {
+      const user = await getSessionUser(env, request)
+      if (!user) return json({ error: 'sign in required' }, 401)
+      return json({ storage: { used: await storageUsed(env.DB, user.id), limit: CAPS.storageBytesPerAccount } })
     }
 
     if (url.pathname.startsWith('/api/rooms/')) {
