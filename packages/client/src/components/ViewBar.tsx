@@ -142,6 +142,17 @@ export function ViewBar({
             </span>
           ))}
 
+          {settings.totals.map((id) => (
+            <span key={`total-${id}`} className="views__rule">
+              Total of <strong>{byId.has(id) ? name(id) : 'Deleted field'}</strong>
+              {!readOnly && (
+                <button type="button" title="Remove total" onClick={() => change({ totals: settings.totals.filter((each) => each !== id) })}>
+                  ✕
+                </button>
+              )}
+            </span>
+          ))}
+
           {settings.group !== null && (
             <span className="views__rule">
               Grouped by <strong>{byId.has(settings.group) ? name(settings.group) : 'Deleted field'}</strong>
@@ -165,6 +176,29 @@ export function ViewBar({
                 fields={usable.filter((field) => !settings.sorts.some((sort) => sort.field === field.id))}
                 onPick={(field) => change({ sorts: [...settings.sorts, { field: field.id, descending: false }] })}
               />
+              <Picker
+                label="+ Total"
+                fields={fields.filter((field) => NUMERIC.includes(field.kind) && !settings.totals.includes(field.id))}
+                onPick={(field) => change({ totals: [...settings.totals, field.id] })}
+              />
+              <Menu label={settings.hide.length > 0 ? `Fields (${settings.hide.length} hidden)` : 'Fields'} className="views__add">
+                {() => (
+                  <>
+                    {fields.map((field) => (
+                      <label key={field.id} className="views__field">
+                        <input
+                          type="checkbox"
+                          checked={!settings.hide.includes(field.id)}
+                          onChange={(event) =>
+                            change({ hide: event.target.checked ? settings.hide.filter((id) => id !== field.id) : [...settings.hide, field.id] })
+                          }
+                        />
+                        {field.name || 'Untitled'}
+                      </label>
+                    ))}
+                  </>
+                )}
+              </Menu>
               <Picker label="Group" fields={usable.filter((field) => GROUPABLE.includes(field.kind))} onPick={(field) => change({ group: field.id })} />
               <button
                 type="button"

@@ -2092,3 +2092,19 @@ a.records__chip:hover {
   padding: 4px 8px;
   max-width: 220px;
 }
+
+.records__totals {
+  margin-left: 12px;
+  font-weight: 500;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.views__field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}

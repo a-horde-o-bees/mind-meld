@@ -48,7 +48,7 @@ import { TEMPLATES, applyTemplate } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import type { CollectionItem, Person } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
-import { filtered, grouped, sorter, type ViewSettings } from '../lib/view'
+import { filtered, grouped, sorter, total, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
 import { DocumentLinkCell } from './DocumentLinkCell'
@@ -216,13 +216,16 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
 
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
-  const fields = every.filter((field) => !field.hidden)
   const hidden = every.filter((field) => field.hidden)
   const records = listRecords(doc, parent)
   const views = parent === null ? listViews(doc) : []
   const [viewId, setViewId] = useState<string | null>(null)
   const view = views.find((each) => each.id === viewId) ?? null
   const settings: ViewSettings | null = view?.settings ?? null
+  const fields = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id))
+  const totalled = (settings?.totals ?? []).flatMap((id) => every.filter((field) => field.id === id))
+  const totals = (rows: OutlineRow[]) =>
+    totalled.map((field) => `${field.name || 'Untitled'} ${total(rows.map((row) => row.record), field.id)}`).join(' · ')
   const choiceOrder = Object.fromEntries(
     every.filter((field) => field.kind === 'choice').map((field) => [field.id, listChoices(doc, field.id).map((choice) => choice.id)]),
   )
@@ -342,6 +345,7 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
               <tr className="table__group">
                 <th colSpan={fields.length + 1}>
                   {section.label} <span className="records__count">{section.rows.length}</span>
+                  {totalled.length > 0 && <span className="records__totals">{totals(section.rows)}</span>}
                 </th>
               </tr>
             )}
@@ -503,6 +507,13 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
         ))}
           </Fragment>
         ))}
+        {totalled.length > 0 && (
+          <tr className="table__group">
+            <th colSpan={fields.length + 1}>
+              Total <span className="records__totals">{totals(rows)}</span>
+            </th>
+          </tr>
+        )}
         {!readOnly && (
           <tr>
             <td colSpan={fields.length + 1}>
