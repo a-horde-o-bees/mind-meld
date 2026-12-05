@@ -8,13 +8,12 @@ import type { Command } from 'prosemirror-state'
 import { redo, undo, yUndoPluginKey } from 'y-prosemirror'
 
 /**
- * Rich-text schema: the basic nodes plus lists and a strikethrough mark.
- *
- * The same schema serves notes and task descriptions so both feel identical and
- * one editor component covers both.
+ * The text schema holds exactly what Markdown can express, so every text
+ * converts to Markdown and back without loss. Anything added here must have a
+ * Markdown form. Images are left out: the app stores no files or images.
  */
 export const schema = new Schema({
-  nodes: addListNodes(basicSchema.spec.nodes, 'paragraph block*', 'block'),
+  nodes: addListNodes(basicSchema.spec.nodes.remove('image'), 'paragraph block*', 'block'),
   marks: basicSchema.spec.marks.addToEnd('strike', {
     parseDOM: [{ tag: 's' }, { tag: 'del' }, { style: 'text-decoration=line-through' }],
     toDOM: () => ['s', 0],
