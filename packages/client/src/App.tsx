@@ -147,7 +147,7 @@ function Workspace({ self }: { self: Person }) {
                 <p>Opening document…</p>
               </div>
             ) : (
-              <RecordsView item={item} handle={handle} indexDoc={indexDoc} self={self} />
+              <RecordsView collectionId={collectionId!} item={item} handle={handle} indexDoc={indexDoc} self={self} />
             )}
           </ReadOnlyProvider>
         </div>

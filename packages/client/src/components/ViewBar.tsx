@@ -13,9 +13,9 @@ import type { Filter, FilterTest, ViewSettings } from '../lib/view'
 import { InlineText, Menu } from './ui'
 
 /** Kinds whose values a view can test, order and gather by. */
-const FILTERABLE: FieldKind[] = ['text', 'number', 'counter', 'calculated', 'checkbox', 'date', 'choice', 'link']
+const FILTERABLE: FieldKind[] = ['text', 'number', 'counter', 'calculated', 'checkbox', 'date', 'choice', 'link', 'person']
 const NUMERIC: FieldKind[] = ['number', 'counter', 'calculated']
-const GROUPABLE: FieldKind[] = ['choice', 'checkbox', 'date', 'text']
+const GROUPABLE: FieldKind[] = ['choice', 'checkbox', 'date', 'text', 'person']
 
 type Test = FilterTest['test']
 
@@ -30,6 +30,7 @@ const TESTS: Record<string, [Test, string][]> = {
   date: [['below', 'is before'], ['above', 'is after'], ['filled', 'is filled'], ['empty', 'is empty']],
   choice: [['is', 'is'], ['isNot', 'is not'], ['filled', 'is filled'], ['empty', 'is empty']],
   checkbox: [['filled', 'is ticked'], ['empty', 'is not ticked']],
+  person: [['filled', 'is filled'], ['empty', 'is empty']],
 }
 
 function blank(field: Field, test: Test, doc: Y.Doc): Filter {

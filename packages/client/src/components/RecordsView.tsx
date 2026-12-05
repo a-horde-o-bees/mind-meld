@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, useSyncExternalStore } from 'react'
+import { Fragment, createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
@@ -25,6 +25,7 @@ import {
   moveField,
   moveRecord,
   moveUnder,
+  rememberedName,
   removeLink,
   renameChoice,
   renameField,
@@ -34,6 +35,7 @@ import {
   setFieldNoLoops,
   setFieldUnique,
   setOutcome,
+  setPerson,
   setValue,
   type Choice,
   type Field,
@@ -43,6 +45,7 @@ import {
   type Value,
 } from '../collab/records'
 import { TEMPLATES, applyTemplate } from '../collab/templates'
+import { listPeople, type Member } from '../lib/collections'
 import type { CollectionItem, Person } from '../lib/types'
 import { addDays, localToday, parseSchedule, upcoming } from '../lib/schedule'
 import { filtered, grouped, sorter, type ViewSettings } from '../lib/view'
@@ -55,6 +58,7 @@ import { InlineText, Menu } from './ui'
 import { ViewBar } from './ViewBar'
 
 interface Props {
+  collectionId: string
   item: CollectionItem
   handle: DocHandle
   indexDoc: Y.Doc
@@ -75,9 +79,33 @@ const KIND_LABELS: Record<FieldKind, string> = {
   list: 'List',
   counter: 'Counter',
   calculated: 'Calculated',
+  person: 'Person',
 }
 
-export function RecordsView({ item, handle, indexDoc, self }: Props) {
+/** Who can open the collection this document is in: the people a person field picks from. */
+const Members = createContext<Member[]>([])
+
+function personName(doc: Y.Doc, members: Member[], id: string): string {
+  return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
+}
+
+export function RecordsView({ collectionId, item, handle, indexDoc, self }: Props) {
+  const [members, setMembers] = useState<Member[]>([])
+  useEffect(() => {
+    let current = true
+    setMembers([])
+    // Offline the list stays empty and a person field shows remembered names.
+    listPeople(collectionId).then(
+      (people) => {
+        if (current) setMembers(people.members)
+      },
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [collectionId])
+
   // The start screen offers templates for an empty document, and the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
@@ -102,7 +130,9 @@ export function RecordsView({ item, handle, indexDoc, self }: Props) {
       />
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
-          <RecordsTable handle={handle} parent={null} synced={synced} />
+          <Members.Provider value={members}>
+            <RecordsTable handle={handle} parent={null} synced={synced} />
+          </Members.Provider>
           <UpcomingList doc={handle.doc} />
         </div>
       </div>
@@ -110,9 +140,10 @@ export function RecordsView({ item, handle, indexDoc, self }: Props) {
   )
 }
 
-function groupLabel(doc: Y.Doc, field: Field, value: Value): string {
+function groupLabel(doc: Y.Doc, field: Field, value: Value, members: Member[]): string {
   if (value === null) return field.kind === 'checkbox' ? 'Not ticked' : 'None'
   if (field.kind === 'checkbox') return 'Ticked'
+  if (field.kind === 'person') return personName(doc, members, String(value))
   if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name || 'Untitled'
   return String(value)
 }
@@ -180,6 +211,7 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
+  const members = useContext(Members)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 
   const fieldParent = parent?.field ?? null
@@ -199,7 +231,7 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
   const groupField = settings?.group ? every.find((field) => field.id === settings.group) : undefined
   const sections = groupField
     ? grouped(shown, groupField.id, choiceOrder[groupField.id]).map((group) => ({
-        label: groupLabel(doc, groupField, group.value),
+        label: groupLabel(doc, groupField, group.value, members),
         rows: outline(group.records, compare),
       }))
     : [{ label: null, rows: outline(shown, compare) }]
@@ -364,6 +396,14 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                       readOnly={readOnly}
                       onAdd={(to) => addLink(doc, field.id, record.id, to)}
                       onRemove={(to) => removeLink(doc, field.id, record.id, to)}
+                    />
+                  ) : field.kind === 'person' ? (
+                    <PersonCell
+                      doc={doc}
+                      name={field.name}
+                      value={(record.values[field.id] as string | undefined) ?? null}
+                      readOnly={readOnly}
+                      onChange={(person) => setPerson(doc, record.id, field.id, person)}
                     />
                   ) : field.kind === 'counter' ? (
                     <CounterCell
@@ -726,6 +766,42 @@ function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
         </select>
       )}
     </div>
+  )
+}
+
+function PersonCell({
+  doc,
+  name,
+  value,
+  readOnly,
+  onChange,
+}: {
+  doc: Y.Doc
+  name: string
+  value: string | null
+  readOnly: boolean
+  onChange: (person: { id: string; name: string } | null) => void
+}) {
+  const members = useContext(Members)
+  const gone = value !== null && !members.some((member) => member.userId === value)
+  return (
+    <select
+      value={value ?? ''}
+      disabled={readOnly}
+      aria-label={name}
+      onChange={(event) => {
+        const member = members.find((each) => each.userId === event.target.value)
+        onChange(member ? { id: member.userId, name: member.name } : null)
+      }}
+    >
+      <option value="">—</option>
+      {gone && <option value={value}>{personName(doc, members, value)}</option>}
+      {members.map((member) => (
+        <option key={member.userId} value={member.userId}>
+          {member.name}
+        </option>
+      ))}
+    </select>
   )
 }
 

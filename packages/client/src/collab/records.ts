@@ -18,7 +18,7 @@ import { makeId } from './docs'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list', 'counter', 'calculated'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list', 'counter', 'calculated', 'person'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -114,6 +114,10 @@ function emptyRichText(doc: Y.Doc, matches: (field: string, record: string) => b
 // devices adding to one stored number would each write their own total and the
 // merge would keep one of them; each writing only its own subtotal keeps both.
 const countsMap = (doc: Y.Doc) => doc.getMap<unknown>('counts')
+
+// The name each picked person had when they were picked, so a record still
+// says who it names after that person can no longer open the collection.
+const peopleMap = (doc: Y.Doc) => doc.getMap<unknown>('people')
 
 const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
 
@@ -329,6 +333,10 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
       return isDocumentLink(value)
     case 'schedule':
       return typeof value === 'string' && parseSchedule(value) !== null
+    case 'person':
+      // An account id. Who may open the collection changes outside the
+      // document, so membership is not something a stored value can be held to.
+      return typeof value === 'string' && value !== '' && value.length <= 200
     case 'richtext':
     case 'relation':
     case 'list':
@@ -565,6 +573,21 @@ export function moveUnder(doc: Y.Doc, id: string, under: string | null): void {
   } else {
     entry.set(UNDER, under)
   }
+}
+
+/** Name a person in a person field, or clear it with null, remembering what they were called. */
+export function setPerson(doc: Y.Doc, recordId: string, fieldId: string, person: { id: string; name: string } | null): void {
+  if (requireField(doc, fieldId).kind !== 'person') throw new SchemaError(`field ${fieldId} does not hold a person`)
+  doc.transact(() => {
+    setValue(doc, recordId, fieldId, person?.id ?? null)
+    if (person) peopleMap(doc).set(person.id, person.name)
+  })
+}
+
+/** What a person was called when last picked in this document, or null if they never were. */
+export function rememberedName(doc: Y.Doc, personId: string): string | null {
+  const name = peopleMap(doc).get(personId)
+  return typeof name === 'string' ? name : null
 }
 
 /**
