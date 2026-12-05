@@ -11,6 +11,7 @@ import {
 import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { usePresence } from '../collab/presence'
+import { useReadOnlyGuard } from '../collab/read-only'
 import { signOutEverywhere, signOut } from '../lib/auth-client'
 import {
   canWrite,
@@ -161,6 +162,7 @@ function CollectionSection({
   const [showingPeople, setShowingPeople] = useState(false)
 
   const writable = canWrite(collection)
+  useReadOnlyGuard(indexDoc, !writable)
   const manageable = collection.role === 'owner' && !collection.personal
 
   const visible = useMemo(() => {

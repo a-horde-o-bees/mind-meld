@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { DocHandle } from '../collab/docs'
 import { useConnectionStatus } from '../collab/hooks'
 import { usePresence } from '../collab/presence'
+import { useReadOnly } from '../collab/read-only'
 import { relativeTime } from '../lib/format'
 import type { Person, CollectionItem } from '../lib/types'
 import { Avatar, InlineText } from './ui'
@@ -21,6 +22,7 @@ export function DocHeader({
 }) {
   const status = useConnectionStatus(handle)
   const others = usePresence(handle, self)
+  const readOnly = useReadOnly()
 
   return (
     <header className="doc__header">
@@ -28,13 +30,22 @@ export function DocHeader({
         <span className="doc__icon" aria-hidden="true">
           {item.icon}
         </span>
-        <InlineText
-          value={item.title}
-          onChange={onRename}
-          placeholder="Untitled"
-          className="doc__title-text"
-          ariaLabel="Document title"
-        />
+        {readOnly ? (
+          <span className="doc__title-text">{item.title || 'Untitled'}</span>
+        ) : (
+          <InlineText
+            value={item.title}
+            onChange={onRename}
+            placeholder="Untitled"
+            className="doc__title-text"
+            ariaLabel="Document title"
+          />
+        )}
+        {readOnly && (
+          <span className="doc__read-only" title="You are a reader in this collection. Changes you make here are not kept.">
+            Read only
+          </span>
+        )}
       </div>
 
       <div className="doc__meta">

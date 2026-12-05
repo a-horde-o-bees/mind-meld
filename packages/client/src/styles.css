@@ -354,6 +354,16 @@ button:focus-visible {
   border-bottom: 1px solid var(--border);
 }
 
+.doc__read-only {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .doc__title {
   display: flex;
   gap: 8px;
