@@ -16,6 +16,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Items in more than one collection | Not supported. A different group of people means a different collection | Keeps each document under exactly one set of permissions |
 | Roles | Owner, editor, reader on each collection. The creator is the first owner, and an owner can make others owners | A familiar model that covers private, read-only sharing and full collaboration |
 | Where permissions are enforced | In the room, on every incoming update: updates from readers are dropped, and sockets without membership are refused | A CRDT client can write anything to its local copy, so rules stored inside the document protect nothing |
+| Existing data in the `workspace` room | Not migrated. Collections start empty, the old rooms are left unreachable, and no migration code is written | Chosen by the user: the current data is not worth the migration code |
 | What replaces the `workspace` room | One index document per collection, listing that collection's documents | Today's single index is the single shared space the collections are replacing |
 | Links between documents | By id, and every interface tolerates a target that is briefly missing | Changes across two documents are never atomic |
 | How agents and custom interfaces reach data | A typed operations layer (create task, set recurrence, move, share…) in a shared package, exposed to agents through an MCP server. Nothing writes to raw Yjs structures directly | Yjs enforces no schema. One contract keeps every interface writing data that the others can read |
@@ -32,7 +33,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 
 ## Open questions
 
-- How existing data in the single `workspace` moves into a first collection, and who owns it.
 - How room names encode the collection (today `note_<id>`, `tasks_<id>`, `table_<id>`), and where membership is stored: D1 beside the auth tables, or a Durable Object per collection.
 - Invitations: by email, by link, or both.
 - Version history, so that a buggy view's edits can be undone.
