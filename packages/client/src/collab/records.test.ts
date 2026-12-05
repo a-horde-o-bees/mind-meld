@@ -27,12 +27,14 @@ import {
   moveLink,
   moveRecord,
   moveUnder,
+  rememberedName,
   removeLink,
   renameField,
   richText,
   setFieldHidden,
   setFieldNoLoops,
   setOutcome,
+  setPerson,
   setValue,
   setViewSettings,
 } from './records'
@@ -760,5 +762,47 @@ describe('calculated fields', () => {
     const { lines, count } = seed(doc)
     deleteField(doc, lines.id)
     expect(count.id in listRecords(doc)[0]!.values).toBe(false)
+  })
+})
+
+describe('person fields', () => {
+  it('stores the account id and remembers the name the person had', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Owner', kind: 'person' })
+    const record = addRecord(doc)
+    setPerson(doc, record.id, field.id, { id: 'user-1', name: 'Ada' })
+    expect(listRecords(doc)[0]!.values[field.id]).toBe('user-1')
+    expect(rememberedName(doc, 'user-1')).toBe('Ada')
+    setPerson(doc, record.id, field.id, null)
+    expect(field.id in listRecords(doc)[0]!.values).toBe(false)
+    // The name outlives the value: another record may still name the person.
+    expect(rememberedName(doc, 'user-1')).toBe('Ada')
+    expect(rememberedName(doc, 'user-2')).toBeNull()
+  })
+
+  it('refuses anything that is not an id, and any other kind of field', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Owner', kind: 'person' })
+    const text = addField(doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setValue(doc, record.id, field.id, '')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, field.id, 3)).toThrow(SchemaError)
+    expect(() => setPerson(doc, record.id, text.id, { id: 'user-1', name: 'Ada' })).toThrow(SchemaError)
+  })
+
+  it('keeps one of two people picked for the same record at once', () => {
+    let field = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Owner', kind: 'person' }).id
+      record = addRecord(doc).id
+    })
+    setPerson(a, record, field, { id: 'user-1', name: 'Ada' })
+    setPerson(b, record, field, { id: 'user-2', name: 'Bo' })
+    sync(a, b)
+    const kept = listRecords(a)[0]!.values[field]
+    expect(['user-1', 'user-2']).toContain(kept)
+    expect(listRecords(b)[0]!.values[field]).toBe(kept)
+    expect(rememberedName(a, 'user-2')).toBe('Bo')
   })
 })

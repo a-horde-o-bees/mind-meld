@@ -43,6 +43,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Files and images | Never stored in the app. A link field holds a web address | Decided by the user |
 | Links | Two kinds. An external link is a web address, and the app does not vouch for its destination. An internal link stores only the id of a document or a record, in any collection. The reader's own permissions decide whether it opens: the title is fetched as the reader, never stored in the link, and a target the reader cannot reach shows as unavailable whether it is private, deleted or not yet synced | Decided by the user. Storing only the id means a link leaks nothing, survives a move between collections, and never needs fixing when permissions change |
 | Calculated fields | Counts and sums over a nested list are built. A total over a view's group is computed the same way, when viewed and never stored. Free-form formulas are out of scope | Agreed by the user. A value that is never stored cannot conflict |
+| People fields | Pick from the people who can open the collection. Free-typed names are not accepted; a short text field holds those | Proposed, asked of the user |
 | How agents and custom interfaces reach data | One operations layer in a shared package, driven by each document's schema: read the schema, change fields, create views, edit records. It is exposed to agents through an MCP server. Nothing writes to raw Yjs structures directly | Yjs enforces no schema, and the server checks who may write, not what. One layer keeps every interface writing data the others can read |
 | Where custom views live | Per account, as documents in a personal collection, so they follow the user to every device | Views sync the same way data does, and need no separate storage |
 | How views run | Sandboxed, for example in an iframe, reaching data only through the typed layer | Server-side permissions still apply, whatever an agent wrote |
@@ -52,7 +53,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 ## Order of work
 
 1. Collections, membership and roles, enforced in the room. Built. Moving and copying documents and hibernation remain.
-2. Schema-based documents, templates and schema editing by hand. Built. Per-view fields and layouts, people fields, group totals, timed schedules and type changes remain.
+2. Schema-based documents, templates and schema editing by hand. Built. Per-view fields and layouts, group totals, timed schedules and type changes remain.
 3. Schedules and the upcoming list. Built for all-day dates.
 4. Signup protection, then removal of the allowlist.
 5. The MCP server over the operations layer.
