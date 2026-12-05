@@ -4,6 +4,7 @@ import {
   SchemaError,
   addChoice,
   addField,
+  addLink,
   addRecord,
   deleteChoice,
   deleteField,
@@ -11,12 +12,15 @@ import {
   getRecord,
   listChoices,
   listFields,
+  listLinks,
   listRecords,
   moveField,
   moveRecord,
   moveUnder,
+  removeLink,
   renameField,
   setFieldHidden,
+  setFieldNoLoops,
   setValue,
 } from './records'
 
@@ -330,5 +334,87 @@ describe('trees', () => {
     moveRecord(doc, second.id, 0)
     const under = listRecords(doc).filter((record) => record.under === a.id).map((record) => record.id)
     expect(under).toEqual([second.id, first.id])
+  })
+})
+
+describe('relations', () => {
+  const edges = (doc: Y.Doc, field: string) => listLinks(doc, field).map((link) => `${link.from}>${link.to}`).sort()
+
+  function graph(noLoops = false) {
+    const ids = { field: '', a: '', b: '', c: '' }
+    const docs = pair((doc) => {
+      ids.field = addField(doc, { name: 'Depends on', kind: 'relation' }).id
+      if (noLoops) setFieldNoLoops(doc, ids.field, true)
+      ids.a = addRecord(doc).id
+      ids.b = addRecord(doc).id
+      ids.c = addRecord(doc).id
+    })
+    return { ids, docs }
+  }
+
+  it('allows loops and several links into one record', () => {
+    const { ids, docs: [doc] } = graph()
+    addLink(doc, ids.field, ids.a, ids.c)
+    addLink(doc, ids.field, ids.b, ids.c)
+    addLink(doc, ids.field, ids.c, ids.a)
+    addLink(doc, ids.field, ids.a, ids.a)
+    expect(listLinks(doc, ids.field)).toHaveLength(4)
+    expect(listLinks(doc, ids.field).some((link) => link.looped)).toBe(false)
+  })
+
+  it('keeps links added offline on two devices, and merges the same link into one', () => {
+    const { ids, docs: [a, b] } = graph()
+    addLink(a, ids.field, ids.a, ids.b)
+    addLink(b, ids.field, ids.a, ids.c)
+    addLink(b, ids.field, ids.a, ids.b)
+    sync(a, b)
+    expect(edges(a, ids.field)).toEqual([`${ids.a}>${ids.b}`, `${ids.a}>${ids.c}`].sort())
+    removeLink(a, ids.field, ids.a, ids.b)
+    sync(a, b)
+    expect(edges(b, ids.field)).toEqual([`${ids.a}>${ids.c}`])
+  })
+
+  it('refuses a link that would close a loop when the field allows none', () => {
+    const { ids, docs: [doc] } = graph(true)
+    addLink(doc, ids.field, ids.a, ids.b)
+    addLink(doc, ids.field, ids.b, ids.c)
+    expect(() => addLink(doc, ids.field, ids.c, ids.a)).toThrow(SchemaError)
+    expect(() => addLink(doc, ids.field, ids.a, ids.a)).toThrow(SchemaError)
+  })
+
+  it('marks every link of a loop two offline devices made, and clears when one is removed', () => {
+    const { ids, docs: [a, b] } = graph(true)
+    addLink(a, ids.field, ids.c, ids.a)
+    addLink(a, ids.field, ids.a, ids.b)
+    addLink(b, ids.field, ids.b, ids.a)
+    sync(a, b)
+    const looped = (doc: Y.Doc) =>
+      listLinks(doc, ids.field).filter((link) => link.looped).map((link) => `${link.from}>${link.to}`).sort()
+    expect(looped(a)).toEqual([`${ids.a}>${ids.b}`, `${ids.b}>${ids.a}`].sort())
+    expect(looped(b)).toEqual(looped(a))
+    removeLink(b, ids.field, ids.b, ids.a)
+    sync(a, b)
+    expect(looped(a)).toEqual([])
+  })
+
+  it('drops the links of a deleted record, and hides one linked offline to a record deleted meanwhile', () => {
+    const { ids, docs: [a, b] } = graph()
+    addLink(a, ids.field, ids.a, ids.b)
+    sync(a, b)
+    deleteRecord(a, ids.b)
+    addLink(b, ids.field, ids.c, ids.b)
+    sync(a, b)
+    expect(a.getMap('links').size).toBe(1)
+    expect(listLinks(a, ids.field)).toEqual([])
+  })
+
+  it('links only records of the list the field belongs to', () => {
+    const doc = new Y.Doc()
+    const relation = addField(doc, { name: 'Related', kind: 'relation' })
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const task = addRecord(doc)
+    const step = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    expect(() => addLink(doc, relation.id, task.id, step.id)).toThrow(SchemaError)
+    expect(() => addLink(doc, steps.id, task.id, task.id)).toThrow(SchemaError)
   })
 })

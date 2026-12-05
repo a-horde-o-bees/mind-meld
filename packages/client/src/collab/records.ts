@@ -15,7 +15,7 @@ import { makeId } from './docs'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'link', 'list'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'link', 'relation', 'list'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -28,6 +28,17 @@ export interface Field {
   hidden: boolean
   /** The list field this field describes the items of, or null at the top level. */
   parent: string | null
+  /** On a relation field: links that close a loop are refused, and flagged when a merge makes one. */
+  noLoops: boolean
+}
+
+/** One edge of the graph a relation field draws between the records of a list. */
+export interface Link {
+  field: string
+  from: string
+  to: string
+  /** True when the field allows no loops and this link is part of one. */
+  looped: boolean
 }
 
 export interface Choice {
@@ -60,6 +71,10 @@ type Entry = Y.Map<unknown>
 const fieldsMap = (doc: Y.Doc) => doc.getMap<Entry>('fields')
 const choicesMap = (doc: Y.Doc) => doc.getMap<Entry>('choices')
 const recordsMap = (doc: Y.Doc) => doc.getMap<Entry>('records')
+// One key per link, so the same link made on two devices merges into one and
+// different links never overwrite each other, as values in one array would.
+const linksMap = (doc: Y.Doc) => doc.getMap<true>('links')
+const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
 
 // Record entries hold their own bookkeeping beside the values, so the
 // bookkeeping keys carry a prefix no field id can have.
@@ -95,6 +110,7 @@ function readField(id: string, entry: Entry): Field | null {
     name: typeof name === 'string' ? name : '',
     hidden: entry.get('hidden') === true,
     parent: typeof parent === 'string' ? parent : null,
+    noLoops: entry.get('noLoops') === true,
   }
 }
 
@@ -152,7 +168,7 @@ export function addField(
     if (parent !== null) entry.set('parent', parent)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false }
 }
 
 export function renameField(doc: Y.Doc, id: string, name: string): void {
@@ -191,6 +207,7 @@ export function deleteField(doc: Y.Doc, id: string): void {
 
   doc.transact(() => {
     for (const fieldId of doomed) fieldsMap(doc).delete(fieldId)
+    for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
     for (const [choiceId, entry] of choicesMap(doc)) {
       if (doomed.has(entry.get('field') as string)) choicesMap(doc).delete(choiceId)
     }
@@ -260,8 +277,9 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
       return typeof value === 'string' && choicesMap(doc).get(value)?.get('field') === field.id
     case 'link':
       return typeof value === 'string' && isWebAddress(value)
+    case 'relation':
     case 'list':
-      // A list's items are records pointing at it, not a stored value.
+      // Links and a list's items are stored beside the record, not in it.
       return false
   }
 }
@@ -280,7 +298,7 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, id: string, entry: E
   if (typeof order !== 'string' || parent === undefined) return null
   const values: Record<string, Value> = {}
   for (const field of fields.values()) {
-    if (field.parent !== (parent?.field ?? null) || field.kind === 'list') continue
+    if (field.parent !== (parent?.field ?? null) || field.kind === 'list' || field.kind === 'relation') continue
     const value = entry.get(field.id)
     if (value !== undefined && value !== null && fits(doc, field, value)) values[field.id] = value
   }
@@ -458,5 +476,75 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
   collect(id)
   doc.transact(() => {
     for (const recordId of doomed) recordsMap(doc).delete(recordId)
+    for (const key of linksMap(doc).keys()) {
+      const [, from, to] = key.split('|')
+      if (doomed.has(from!) || doomed.has(to!)) linksMap(doc).delete(key)
+    }
   })
+}
+
+function requireRelation(doc: Y.Doc, fieldId: string): Field {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'relation') throw new SchemaError(`field ${fieldId} is not a relation`)
+  return field
+}
+
+/** Whether `to` can be reached from `from` by following links. */
+function reaches(edges: Map<string, string[]>, from: string, to: string): boolean {
+  const seen = new Set<string>()
+  const queue = [from]
+  while (queue.length > 0) {
+    const at = queue.pop()!
+    if (at === to) return true
+    if (seen.has(at)) continue
+    seen.add(at)
+    queue.push(...(edges.get(at) ?? []))
+  }
+  return false
+}
+
+/**
+ * The links of a relation field: a graph over the records of one list, where
+ * loops and several links into one record are allowed. A link whose record is
+ * gone is not listed. When the field allows no loops, every link that is part
+ * of a loop a merge produced is marked, so a person can pick which to remove.
+ */
+export function listLinks(doc: Y.Doc, fieldId: string): Link[] {
+  const field = getField(doc, fieldId)
+  if (!field || field.kind !== 'relation') return []
+  const links: Link[] = []
+  const edges = new Map<string, string[]>()
+  for (const key of [...linksMap(doc).keys()].sort()) {
+    const [owner, from, to] = key.split('|')
+    if (owner !== fieldId || !from || !to || !recordsMap(doc).has(from) || !recordsMap(doc).has(to)) continue
+    links.push({ field: fieldId, from, to, looped: false })
+    edges.set(from, [...(edges.get(from) ?? []), to])
+  }
+  if (field.noLoops) for (const link of links) link.looped = reaches(edges, link.to, link.from)
+  return links
+}
+
+export function addLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
+  const field = requireRelation(doc, fieldId)
+  const source = requireRecord(doc, from)
+  const target = requireRecord(doc, to)
+  const list = field.parent
+  if ((source.parent?.field ?? null) !== list || (target.parent?.field ?? null) !== list) {
+    throw new SchemaError('a relation links records of the list its field belongs to')
+  }
+  if (field.noLoops) {
+    const edges = new Map<string, string[]>()
+    for (const link of listLinks(doc, fieldId)) edges.set(link.from, [...(edges.get(link.from) ?? []), link.to])
+    if (reaches(edges, to, from)) throw new SchemaError('That link would close a loop, and this field allows none.')
+  }
+  linksMap(doc).set(linkKey(fieldId, from, to), true)
+}
+
+export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
+  linksMap(doc).delete(linkKey(fieldId, from, to))
+}
+
+export function setFieldNoLoops(doc: Y.Doc, fieldId: string, noLoops: boolean): void {
+  requireRelation(doc, fieldId)
+  fieldsMap(doc).get(fieldId)!.set('noLoops', noLoops)
 }

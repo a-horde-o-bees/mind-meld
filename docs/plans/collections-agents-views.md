@@ -31,6 +31,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 | What a field can hold | Shapes nest from four kinds: a single value, rich text, a record, and a list of any of these. A field can itself be a list or a text | Requested by the user: a field is a shape of its own, not only a cell |
 | How nested items are stored | Every record sits in one flat map keyed by id and points at its parent. Each rich text is its own named top-level fragment | Two devices that both create the first item of a nested list offline would otherwise each create the container, and one side's items would be lost |
 | Trees | Every list is a tree of any depth with no per-depth names: a record points at the record it sits under, and a move is one write. A move under a record's own descendant is refused. What only a merge can produce is ruled on when read, the same on every device, and flagged until someone moves the record: in a loop made by concurrent moves the record with the lowest id is shown at the top of its list, and so is a record whose target was deleted meanwhile | Decided by the user: depth is not limited, and a merge that goes wrong is corrected and flagged, never hidden |
+| Graphs | A relation field links records of one list to each other: records are nodes and links are edges, with loops and several links into one record allowed. Each link is stored under its own key. A field can forbid loops: a link that would close one is refused, and every link of a loop that a merge produced is flagged until one is removed. A link that carries data of its own is modelled as a record. No graph view yet | Decided by the user. One key per link means links made offline on two devices all survive |
 | Ordering | A list is ordered by adding an order field holding a fractional key. A reorder writes one item's key | Already the app's pattern. A move in a Yjs array is a delete and an insert, which duplicates or loses items under concurrent moves |
 | Permissions inside a document | None. A field or record that needs a different audience lives in a different collection | The server grants access to a document, not to part of one |
 | Dates and times | An all-day value is a calendar date with no zone. A timed value is an instant plus the zone it was entered in | A birthday must not shift when its reader travels, and a meeting must |
@@ -60,7 +61,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 - The call on each shape that fits this model badly. Proposed:
   - Counters and tallies: a field kind added later, stored so that concurrent increments add up. Until then a number field keeps the last write.
   - Unique values and limits ("one owner", "at most five"): not enforced. Views flag duplicates.
-  - Links between records: in scope, by id, within a collection.
+  - Links to records in another document: in scope, by id, within a collection. Relation fields link within one list today.
   - Calculated fields: computed when viewed, never stored. Simple sums and counts later, formulas out of scope.
   - Data that only grows, such as logs: out of scope beyond the document size cap and a warning.
 - Whether the order of work above is right, in particular schema-based documents ahead of signup protection.
