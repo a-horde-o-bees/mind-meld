@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { describeRepeat, formatSchedule, nextDue, parseSchedule, upcoming, type Outcome, type Schedule } from './schedule'
+import {
+  dateInZone,
+  describeRepeat,
+  formatSchedule,
+  momentOf,
+  nextDue,
+  occurrenceMoment,
+  parseSchedule,
+  todayFor,
+  type Outcome,
+  type Schedule,
+  upcoming,
+} from './schedule'
 
 const dates = (schedule: Schedule, outcomes: Outcome[], today: string, to: string) =>
   upcoming(schedule, outcomes, today, to).map((item) => item.date)
@@ -133,5 +145,55 @@ describe('stored schedules', () => {
     expect(describeRepeat({ kind: 'weekly', every: 2, days: [1, 4] })).toBe('Every 2 weeks on Mon, Thu')
     expect(describeRepeat({ kind: 'daily', every: 1 })).toBe('Every day')
     expect(describeRepeat({ kind: 'after', every: 10, unit: 'day' })).toBe('10 days after completion')
+  })
+})
+
+describe('a schedule with a time', () => {
+  const iso = (instant: number) => new Date(instant).toISOString()
+
+  it('names one moment for every reader', () => {
+    expect(iso(momentOf('2026-01-15', '15:00', 'America/Chicago'))).toBe('2026-01-15T21:00:00.000Z')
+    expect(iso(momentOf('2026-07-15', '15:00', 'America/Chicago'))).toBe('2026-07-15T20:00:00.000Z')
+    expect(iso(momentOf('2026-07-15', '09:30', 'Asia/Kolkata'))).toBe('2026-07-15T04:00:00.000Z')
+  })
+
+  it('keeps its hour in its own zone when the clocks change there', () => {
+    const schedule = parseSchedule(
+      formatSchedule({ start: '2026-03-01', repeat: { kind: 'weekly', every: 1, days: [] }, time: '09:00', zone: 'America/Chicago' }),
+    )!
+    const dates = upcoming(schedule, [], '2026-03-01', '2026-03-15').map((item) => item.scheduled)
+    expect(dates).toEqual(['2026-03-01', '2026-03-08', '2026-03-15'])
+    expect(dates.map((date) => iso(occurrenceMoment(schedule, date)!))).toEqual([
+      '2026-03-01T15:00:00.000Z',
+      '2026-03-08T14:00:00.000Z',
+      '2026-03-15T14:00:00.000Z',
+    ])
+  })
+
+  it('moves a time the clocks skip an hour later, and takes the first of a repeated one', () => {
+    expect(iso(momentOf('2026-03-08', '02:30', 'America/Chicago'))).toBe('2026-03-08T08:30:00.000Z')
+    expect(iso(momentOf('2026-11-01', '01:30', 'America/Chicago'))).toBe('2026-11-01T06:30:00.000Z')
+  })
+
+  it('dates its occurrences in its own zone, whatever the reader\'s date is', () => {
+    const schedule = { start: '2026-05-05', repeat: { kind: 'daily', every: 1 } as const, time: '23:00', zone: 'America/Chicago' }
+    // 03:30 UTC on the 6th is still the evening of the 5th in Chicago.
+    const now = new Date('2026-05-06T03:30:00Z')
+    expect(dateInZone(now.getTime(), 'America/Chicago')).toBe('2026-05-05')
+    expect(todayFor(schedule, now)).toBe('2026-05-05')
+    expect(nextDue(schedule, [{ scheduled: '2026-05-05', state: 'done', on: todayFor(schedule, now) }])).toBe('2026-05-06')
+  })
+
+  it('has no moment without a time', () => {
+    expect(occurrenceMoment({ start: '2026-05-05', repeat: { kind: 'none' } }, '2026-05-05')).toBeNull()
+  })
+
+  it('is read only with both a real time and a real zone', () => {
+    const base = { start: '2026-05-05', repeat: { kind: 'none' } }
+    expect(parseSchedule(JSON.stringify({ ...base, time: '15:00', zone: 'Europe/Paris' }))).toEqual({ ...base, time: '15:00', zone: 'Europe/Paris' })
+    expect(parseSchedule(JSON.stringify({ ...base, time: '15:00' }))).toBeNull()
+    expect(parseSchedule(JSON.stringify({ ...base, zone: 'Europe/Paris' }))).toBeNull()
+    expect(parseSchedule(JSON.stringify({ ...base, time: '25:00', zone: 'Europe/Paris' }))).toBeNull()
+    expect(parseSchedule(JSON.stringify({ ...base, time: '15:00', zone: 'Mars/Olympus' }))).toBeNull()
   })
 })

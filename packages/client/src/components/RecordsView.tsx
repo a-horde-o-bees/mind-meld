@@ -47,13 +47,13 @@ import {
 import { TEMPLATES, applyTemplate } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import type { CollectionItem, Person } from '../lib/types'
-import { addDays, localToday, parseSchedule, upcoming } from '../lib/schedule'
+import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
 import { filtered, grouped, sorter, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
-import { ScheduleCell, shortDate } from './ScheduleCell'
+import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
 import { ViewBar } from './ViewBar'
 
@@ -535,7 +535,6 @@ function UpcomingList({ doc }: { doc: Y.Doc }) {
   const schedules = fields.filter((field) => field.kind === 'schedule')
   if (schedules.length === 0) return null
 
-  const today = localToday()
   const title = fields.find((field) => field.kind === 'text')
   const items = listRecords(doc).flatMap((record) =>
     schedules.flatMap((field) => {
@@ -543,12 +542,21 @@ function UpcomingList({ doc }: { doc: Y.Doc }) {
       const schedule = typeof value === 'string' ? parseSchedule(value) : null
       if (!schedule) return []
       const label = title && typeof record.values[title.id] === 'string' ? (record.values[title.id] as string) : ''
+      const today = todayFor(schedule)
       return upcoming(schedule, listOutcomes(doc, field.id, record.id), today, addDays(today, UPCOMING_DAYS)).map(
-        (item, index) => ({ ...item, record: record.id, field: field.id, label: label || 'Untitled', first: index === 0 }),
+        (item, index) => ({
+          ...item,
+          ...whenLabel(schedule, item.date),
+          today,
+          record: record.id,
+          field: field.id,
+          label: label || 'Untitled',
+          first: index === 0,
+        }),
       )
     }),
   )
-  items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+  items.sort((a, b) => a.at - b.at)
 
   return (
     <section className="upcoming">
@@ -557,7 +565,7 @@ function UpcomingList({ doc }: { doc: Y.Doc }) {
       <ul>
         {items.map((item) => (
           <li key={`${item.field}:${item.record}:${item.scheduled}`} className={item.overdue ? 'is-overdue' : ''}>
-            <span className="upcoming__date">{shortDate(item.date, today)}</span>
+            <span className="upcoming__date">{item.text}</span>
             <span className="upcoming__label">{item.label}</span>
             {item.overdue && <span className="upcoming__note">overdue</span>}
             {item.projected && <span className="upcoming__note" title="Assumes the earlier ones are completed on time">estimated</span>}
@@ -565,7 +573,7 @@ function UpcomingList({ doc }: { doc: Y.Doc }) {
               <button
                 type="button"
                 title="Mark done"
-                onClick={() => setOutcome(doc, item.field, item.record, { scheduled: item.scheduled, state: 'done', on: today })}
+                onClick={() => setOutcome(doc, item.field, item.record, { scheduled: item.scheduled, state: 'done', on: item.today })}
               >
                 ✓
               </button>

@@ -7,7 +7,10 @@
  * from the pattern and those stored outcomes.
  *
  * Dates are all-day calendar dates, `YYYY-MM-DD`, with no time zone: the 5th
- * is the 5th wherever it is read.
+ * is the 5th wherever it is read. A schedule may also carry a time of day and
+ * the zone it was set in. Its pattern still runs on calendar dates, read in
+ * that zone, and each occurrence is then one moment for every reader: a
+ * repeat keeps its hour in its own zone when the clocks there change.
  */
 
 export type Repeat =
@@ -28,6 +31,10 @@ export interface Schedule {
   repeat: Repeat
   /** The last date the pattern may yield. */
   until?: string
+  /** `HH:MM` on a 24-hour clock in `zone`. Set together with `zone`, or not at all. */
+  time?: string
+  /** The IANA time zone the dates and the time are read in, such as `America/Chicago`. */
+  zone?: string
 }
 
 /** What is stored about one occurrence, keyed by the date the pattern gave it. */
@@ -205,9 +212,11 @@ export function parseSchedule(text: string): Schedule | null {
     return null
   }
   if (typeof raw !== 'object' || raw === null) return null
-  const { start, repeat, until } = raw as { start?: unknown; repeat?: unknown; until?: unknown }
+  const { start, repeat, until, time, zone } = raw as { start?: unknown; repeat?: unknown; until?: unknown; time?: unknown; zone?: unknown }
   if (!isCalendarDate(start) || typeof repeat !== 'object' || repeat === null) return null
   if (until !== undefined && !isCalendarDate(until)) return null
+  if ((time === undefined) !== (zone === undefined)) return null
+  if (time !== undefined && (!isTimeOfDay(time) || !isZone(zone))) return null
   const { kind, every, days, unit } = repeat as { kind?: unknown; every?: unknown; days?: unknown; unit?: unknown }
   let parsed: Repeat
   if (kind === 'none') parsed = { kind }
@@ -216,7 +225,12 @@ export function parseSchedule(text: string): Schedule | null {
     parsed = { kind, every, days: [...new Set(days as number[])].sort() }
   } else if (kind === 'after' && isCount(every) && UNITS.includes(unit as Unit)) parsed = { kind, every, unit: unit as Unit }
   else return null
-  return until === undefined ? { start, repeat: parsed } : { start, repeat: parsed, until }
+  return {
+    start,
+    repeat: parsed,
+    ...(until === undefined ? {} : { until }),
+    ...(time === undefined ? {} : { time: time as string, zone: zone as string }),
+  }
 }
 
 export function formatSchedule(schedule: Schedule): string {
@@ -227,6 +241,70 @@ export function formatSchedule(schedule: Schedule): string {
 export function localToday(now = new Date()): string {
   const month = String(now.getMonth() + 1).padStart(2, '0')
   return `${now.getFullYear()}-${month}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+export function isTimeOfDay(value: unknown): value is string {
+  return typeof value === 'string' && TIME.test(value)
+}
+
+/** A time zone this device knows by its IANA name. */
+export function isZone(value: unknown): value is string {
+  if (typeof value !== 'string' || value === '') return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function wallClock(instant: number, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(instant)
+  const part = (type: string) => Number(parts.find((each) => each.type === type)!.value)
+  return Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'))
+}
+
+/**
+ * The moment a calendar date and time of day name in a zone, in milliseconds.
+ * A time the clocks skip in spring lands an hour later, and one they repeat in
+ * autumn is its first occurrence.
+ */
+export function momentOf(date: string, time: string, zone: string): number {
+  const [, hours, minutes] = TIME.exec(time)!.map(Number) as [number, number, number]
+  const wall = toDays(date) * DAY_MS + hours * 3_600_000 + minutes * 60_000
+  const offsetAt = (instant: number) => wallClock(instant, zone) - instant
+  const first = wall - offsetAt(wall)
+  const second = wall - offsetAt(first)
+  return wallClock(second, zone) === wall ? second : first
+}
+
+/** The calendar date a moment falls on in a zone. */
+export function dateInZone(instant: number, zone: string): string {
+  return new Date(wallClock(instant, zone)).toISOString().slice(0, 10)
+}
+
+/** The moment of the occurrence a timed schedule puts on `date`, or null for an all-day schedule. */
+export function occurrenceMoment(schedule: Schedule, date: string): number | null {
+  return schedule.time !== undefined && schedule.zone !== undefined ? momentOf(date, schedule.time, schedule.zone) : null
+}
+
+/**
+ * The date that is "today" for a schedule: the device's own for an all-day
+ * one, and the date in the schedule's zone for a timed one, whose pattern and
+ * outcomes are all dated there.
+ */
+export function todayFor(schedule: Schedule, now = new Date()): string {
+  return schedule.zone !== undefined ? dateInZone(now.getTime(), schedule.zone) : localToday(now)
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
