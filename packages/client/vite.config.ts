@@ -14,7 +14,9 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/parties\//, /^\/\.well-known\//],
+        // The legal pages are files of their own; without the last entry an
+        // installed app would answer their addresses with the app shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/parties\//, /^\/\.well-known\//, /^\/(?:privacy|terms)(?:\.html)?$/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.gstatic\.com\//,
