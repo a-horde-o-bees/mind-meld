@@ -60,6 +60,10 @@ export class DocRoom extends YServer<Env> {
   }
 
   override async onRequest(request: Request): Promise<Response> {
+    if (request.method === 'POST') {
+      await this.recheckConnections()
+      return new Response(null, { status: 204 })
+    }
     if (request.method !== 'DELETE') {
       return new Response('method not allowed', { status: 405 })
     }
@@ -103,8 +107,13 @@ export class DocRoom extends YServer<Env> {
    * connected.
    */
   override async onAlarm(): Promise<void> {
+    if ((await this.recheckConnections()) === 0) return
+    await this.scheduleRevocationCheck()
+  }
+
+  private async recheckConnections(): Promise<number> {
     const connections = [...this.getConnections<ConnState>()]
-    if (connections.length === 0) return
+    if (connections.length === 0) return 0
 
     const auth = getAuth(this.env)
     await Promise.all(
@@ -130,8 +139,7 @@ export class DocRoom extends YServer<Env> {
         }
       }),
     )
-
-    await this.scheduleRevocationCheck()
+    return connections.length
   }
 
   private async scheduleRevocationCheck(): Promise<void> {

@@ -1,5 +1,5 @@
 import { routePartykitRequest } from 'partyserver'
-import { getAuth, getSessionUser, serverConfig } from './auth'
+import { getAuth, getSessionUser, serverConfig, type SessionUser } from './auth'
 import {
   CollectionError,
   createCollection,
@@ -11,6 +11,8 @@ import {
   unregisterDocument,
 } from './collections'
 import { listVar, type Env } from './env'
+import { inviteEmail, sendMail } from './mailer'
+import { addPerson, cancelInvite, listPeople, removeMember, roomsOf, setRole } from './members'
 import { ACCESS_HEADERS, USER_HEADERS } from './room'
 import { indexRoomOf, isValidRoom } from './routing'
 
@@ -23,7 +25,7 @@ const json = (body: unknown, status = 200) =>
   })
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
 
     if (url.pathname === '/.well-known/assetlinks.json') {
@@ -51,7 +53,7 @@ export default {
     }
 
     if (url.pathname === '/api/collections' || url.pathname.startsWith('/api/collections/')) {
-      return answering(() => handleCollectionRequest(request, env, url))
+      return answering(() => handleCollectionRequest(request, env, url, ctx))
     }
 
     const synced = await routePartykitRequest(request, env, {
@@ -119,12 +121,41 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
   return json({ ok: true })
 }
 
-async function handleCollectionRequest(request: Request, env: Env, url: URL): Promise<Response> {
+/**
+ * Have a collection's rooms re-check their open sockets now, so a removal or a
+ * change of role does not wait for each room's next alarm. Best effort: a room
+ * this misses still catches up on its alarm.
+ */
+async function recheckRooms(env: Env, collectionId: string): Promise<void> {
+  const rooms = [...(await roomsOf(env.DB, collectionId)), indexRoomOf(collectionId)]
+  await Promise.allSettled(
+    rooms.map((room) =>
+      env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+        new Request('https://room.internal/', { method: 'POST' }),
+      ),
+    ),
+  )
+}
+
+async function handleCollectionRequest(
+  request: Request,
+  env: Env,
+  url: URL,
+  ctx: ExecutionContext,
+): Promise<Response> {
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
 
-  const id = decodeURIComponent(url.pathname.slice('/api/collections'.length).replace(/^\//, ''))
-  const body = async () => ((await request.json().catch(() => null)) ?? {}) as { name?: unknown }
+  const [id = '', resource, target, ...rest] = url.pathname
+    .slice('/api/collections'.length)
+    .split('/')
+    .filter(Boolean)
+    .map(decodeURIComponent)
+  const body = async () =>
+    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown }
+  const notAllowed = () => json({ error: 'method not allowed' }, 405)
+
+  if (rest.length > 0) return json({ error: 'not found' }, 404)
 
   if (id === '') {
     if (request.method === 'GET') {
@@ -133,22 +164,74 @@ async function handleCollectionRequest(request: Request, env: Env, url: URL): Pr
     if (request.method === 'POST') {
       return json({ collection: await createCollection(env.DB, user.id, (await body()).name) }, 201)
     }
-    return json({ error: 'method not allowed' }, 405)
+    return notAllowed()
   }
 
-  if (request.method === 'PATCH') {
-    await renameCollection(env.DB, user.id, id, (await body()).name)
+  if (resource === undefined) {
+    if (request.method === 'PATCH') {
+      await renameCollection(env.DB, user.id, id, (await body()).name)
+      return json({ ok: true })
+    }
+    if (request.method === 'DELETE') {
+      // Storage goes before the rows that name it: a failure part-way leaves a
+      // collection the owner can delete again, not rooms nothing points to.
+      const rooms = await roomsToDelete(env.DB, user.id, id)
+      await Promise.all([...rooms, indexRoomOf(id)].map((room) => wipeRoom(env, room)))
+      await deleteCollection(env.DB, user.id, id)
+      return json({ ok: true })
+    }
+    return notAllowed()
+  }
+
+  if (resource === 'members' && target === undefined) {
+    if (request.method === 'GET') return json(await listPeople(env.DB, user.id, id))
+    if (request.method === 'POST') {
+      const { email, role } = await body()
+      const added = await addPerson(env.DB, user.id, id, email, role)
+      ctx.waitUntil(announce(env, user, id, added))
+      return json(added, 201)
+    }
+    return notAllowed()
+  }
+
+  if (resource === 'members' && target !== undefined) {
+    if (request.method === 'PATCH') {
+      await setRole(env.DB, user.id, id, target, (await body()).role)
+    } else if (request.method === 'DELETE') {
+      await removeMember(env.DB, user.id, id, target)
+    } else {
+      return notAllowed()
+    }
+    ctx.waitUntil(recheckRooms(env, id))
     return json({ ok: true })
   }
-  if (request.method === 'DELETE') {
-    // Storage goes before the rows that name it: a failure part-way leaves a
-    // collection the owner can delete again, not rooms nothing points to.
-    const rooms = await roomsToDelete(env.DB, user.id, id)
-    await Promise.all([...rooms, indexRoomOf(id)].map((room) => wipeRoom(env, room)))
-    await deleteCollection(env.DB, user.id, id)
+
+  if (resource === 'invites' && target !== undefined) {
+    if (request.method !== 'DELETE') return notAllowed()
+    await cancelInvite(env.DB, user.id, id, target)
     return json({ ok: true })
   }
-  return json({ error: 'method not allowed' }, 405)
+
+  return json({ error: 'not found' }, 404)
+}
+
+async function announce(
+  env: Env,
+  inviter: SessionUser,
+  collectionId: string,
+  added: { email: string; joined: boolean },
+): Promise<void> {
+  try {
+    const collection = (await listCollections(env.DB, inviter.id)).find((each) => each.id === collectionId)
+    if (!collection) return
+    await sendMail(env, {
+      to: added.email,
+      ...inviteEmail(inviter.name, collection.name, env.APP_URL, added.joined),
+    })
+  } catch (err) {
+    // The person is already added; a failed notice must not undo or hide that.
+    console.error('[invite] notice not sent:', err)
+  }
 }
 
 /**

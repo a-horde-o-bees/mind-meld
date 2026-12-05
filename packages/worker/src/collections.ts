@@ -1,3 +1,4 @@
+import { claimInvites } from './members'
 import { collectionOfIndexRoom } from './routing'
 
 /**
@@ -58,12 +59,15 @@ async function readCollections(db: D1Database, userId: string): Promise<Collecti
 }
 
 /**
- * Every collection the user belongs to, personal one first.
+ * Every collection the user belongs to, personal one first. Invitations
+ * waiting for the account's address become memberships here, so an invited
+ * person finds the collection the first time the app loads.
  *
  * The personal collection is created here rather than at signup, so accounts
  * that predate collections get one too.
  */
 export async function listCollections(db: D1Database, userId: string): Promise<CollectionSummary[]> {
+  await claimInvites(db, userId)
   const existing = await readCollections(db, userId)
   if (existing.some((collection) => collection.personal)) return existing
 
@@ -104,7 +108,7 @@ export async function createCollection(
   return { id, name: cleaned, role: 'owner', personal: false }
 }
 
-async function membership(
+export async function membership(
   db: D1Database,
   userId: string,
   collectionId: string,
