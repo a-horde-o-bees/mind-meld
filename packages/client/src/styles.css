@@ -371,12 +371,6 @@ button:focus-visible {
   cursor: pointer;
 }
 
-.sidebar__group-count {
-  margin-left: auto;
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
 .sidebar__item {
   display: flex;
   align-items: center;
@@ -2107,4 +2101,10 @@ a.records__chip:hover {
   padding: 4px 10px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
 }

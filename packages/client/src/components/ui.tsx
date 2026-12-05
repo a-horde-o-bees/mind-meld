@@ -172,3 +172,31 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
     </div>
   )
 }
+
+/**
+ * The field a name turns into while it is being renamed in place. Enter or
+ * leaving the field keeps the new name, Escape keeps the old one, and an empty
+ * name is never kept.
+ */
+export function RenameInput({ value, label, onDone }: { value: string; label: string; onDone: (next: string | null) => void }) {
+  const [draft, setDraft] = useState(value)
+  const finish = (keep: boolean) => {
+    const next = draft.trim()
+    onDone(keep && next !== '' && next !== value ? next : null)
+  }
+  return (
+    <input
+      autoFocus
+      className="inline-text__input rename-input"
+      value={draft}
+      aria-label={label}
+      onFocus={(event) => event.target.select()}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') finish(true)
+        if (event.key === 'Escape') finish(false)
+      }}
+    />
+  )
+}
