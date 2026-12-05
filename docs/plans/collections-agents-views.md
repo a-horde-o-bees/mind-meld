@@ -35,6 +35,8 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Dates and times | An all-day value is a calendar date with no zone. A timed value is an instant plus the zone it was entered in | A birthday must not shift when its reader travels, and a meeting must |
 | Repeating items | A **Schedule** field holds a pattern and creates nothing. An **occurrence** is stored only when something happens to it: completed, skipped, moved or annotated. It is keyed by item and scheduled date. The next occurrence and the upcoming view are computed from the pattern and the stored occurrences. "N days after completion" counts from the last completed occurrence. A changed pattern affects only the future | Requested by the user, for tasks, appointments and meetings alike. Completing the same occurrence on two offline devices merges into one, and nothing has to be spawned |
 | Schedule patterns | The iCalendar repeat vocabulary (every nth day, weekly on chosen days, monthly, yearly, an end date or count), plus "after completion" | An established vocabulary that calendar apps and agents already speak |
+| Field types | A fixed vocabulary built into the platform. Shapes are composed from it freely; an agent cannot define a new type with its own behaviour | Chosen by the user. Every interface can read every document, and merge behaviour is tested once per type |
+| Files and images | Never stored in the app. A link field holds a web address | Decided by the user |
 | Links between documents | By id, and every interface tolerates a target that is briefly missing | Changes across two documents are never atomic |
 | How agents and custom interfaces reach data | One operations layer in a shared package, driven by each document's schema: read the schema, change fields, create views, edit records. It is exposed to agents through an MCP server. Nothing writes to raw Yjs structures directly | Yjs enforces no schema, and the server checks who may write, not what. One layer keeps every interface writing data the others can read |
 | Where custom views live | Per account, as documents in a personal collection, so they follow the user to every device | Views sync the same way data does, and need no separate storage |
@@ -53,14 +55,12 @@ Any group of people shares structured data that merges without conflicts. Each p
 
 ## Open questions
 
-- Whether field types are a built-in vocabulary that shapes are composed from, or agents can define new ones with their own behaviour.
 - How a field's type changes. Proposed: never in place. A conversion adds a new field with a recorded rule, from a built-in set, for deriving it from the old one. The old field is hidden and kept, readers follow the chain of rules, a value set in the new field wins over a late edit to the old one, and that late edit is kept and flagged. Every schema change is appended to a log in the document.
 - The call on each shape that fits this model badly. Proposed:
   - Counters and tallies: a field kind added later, stored so that concurrent increments add up. Until then a number field keeps the last write.
   - Trees whose items change parent: fixed nesting now. Free depth later, with a rule that breaks a loop made by two concurrent moves.
   - Unique values and limits ("one owner", "at most five"): not enforced. Views flag duplicates.
   - Links between records: in scope, by id, within a collection.
-  - Files and images: out of scope for now.
   - Calculated fields: computed when viewed, never stored. Simple sums and counts later, formulas out of scope.
   - Data that only grows, such as logs: out of scope beyond the document size cap and a warning.
 - Whether the order of work above is right, in particular schema-based documents ahead of signup protection.
