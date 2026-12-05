@@ -7,22 +7,27 @@ import {
   FIELD_KINDS,
   addChoice,
   addField,
+  addLink,
   addRecord,
   deleteChoice,
   deleteField,
   deleteRecord,
   listChoices,
   listFields,
+  listLinks,
   listRecords,
   moveField,
   moveRecord,
   moveUnder,
+  removeLink,
   renameChoice,
   renameField,
   setFieldHidden,
+  setFieldNoLoops,
   setValue,
   type Choice,
   type Field,
+  type Link,
   type FieldKind,
   type RecordItem,
   type Value,
@@ -46,6 +51,7 @@ const KIND_LABELS: Record<FieldKind, string> = {
   date: 'Date',
   choice: 'Choice',
   link: 'Link',
+  relation: 'Relation',
   list: 'List',
 }
 
@@ -124,7 +130,13 @@ function RecordsTable({ doc, parent }: { doc: Y.Doc; parent: RecordItem['parent'
   const every = listFields(doc, fieldParent, { includeHidden: true })
   const fields = every.filter((field) => !field.hidden)
   const hidden = every.filter((field) => field.hidden)
-  const rows = outline(listRecords(doc, parent))
+  const records = listRecords(doc, parent)
+  const rows = outline(records)
+  const title = fields.find((field) => field.kind === 'text')
+  const labelOf = (id: string) => {
+    const value = title && records.find((record) => record.id === id)?.values[title.id]
+    return typeof value === 'string' && value !== '' ? value : 'Untitled'
+  }
 
   const toggle = (key: string) =>
     setExpanded((current) => {
@@ -208,7 +220,16 @@ function RecordsTable({ doc, parent }: { doc: Y.Doc; parent: RecordItem['parent'
                       ⚠
                     </span>
                   )}
-                  {field.kind === 'list' ? (
+                  {field.kind === 'relation' ? (
+                    <RelationCell
+                      links={listLinks(doc, field.id).filter((link) => link.from === record.id)}
+                      records={records}
+                      labelOf={labelOf}
+                      readOnly={readOnly}
+                      onAdd={(to) => addLink(doc, field.id, record.id, to)}
+                      onRemove={(to) => removeLink(doc, field.id, record.id, to)}
+                    />
+                  ) : field.kind === 'list' ? (
                     <ListCell
                       count={listRecords(doc, { record: record.id, field: field.id }).length}
                       open={expanded.has(`${record.id}:${field.id}`)}
@@ -318,6 +339,11 @@ function FieldHeader({ doc, field, index, readOnly }: { doc: Y.Doc; field: Field
         {(close) => (
           <>
             {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
+            {field.kind === 'relation' && (
+              <button type="button" onClick={() => { setFieldNoLoops(doc, field.id, !field.noLoops); close() }}>
+                {field.noLoops ? 'Allow loops' : 'Forbid loops'}
+              </button>
+            )}
             <button type="button" onClick={() => { moveField(doc, field.id, index - 1); close() }}>
               Move left
             </button>
@@ -378,6 +404,67 @@ function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
         onBlur={add}
       />
     </div>
+  )
+}
+
+function RelationCell({
+  links,
+  records,
+  labelOf,
+  readOnly,
+  onAdd,
+  onRemove,
+}: {
+  links: Link[]
+  records: RecordItem[]
+  labelOf: (id: string) => string
+  readOnly: boolean
+  onAdd: (to: string) => void
+  onRemove: (to: string) => void
+}) {
+  const linked = new Set(links.map((link) => link.to))
+  return (
+    <span className="records__links">
+      {links.map((link) => (
+        <span
+          key={link.to}
+          className={`records__chip ${link.looped ? 'is-looped' : ''}`}
+          title={link.looped ? 'This link is part of a loop, and this field allows none. Remove one of the links in the loop.' : undefined}
+        >
+          {link.looped && '⚠ '}
+          {labelOf(link.to)}
+          {!readOnly && (
+            <button type="button" title="Remove link" onClick={() => onRemove(link.to)}>
+              ✕
+            </button>
+          )}
+        </span>
+      ))}
+      {!readOnly && (
+        <select
+          value=""
+          aria-label="Add a link"
+          onChange={(event) => {
+            if (event.target.value === '') return
+            try {
+              onAdd(event.target.value)
+            } catch (error) {
+              // The layer refuses a link that would close a loop on a field that allows none.
+              window.alert(error instanceof Error ? error.message : String(error))
+            }
+          }}
+        >
+          <option value="">+</option>
+          {records
+            .filter((record) => !linked.has(record.id))
+            .map((record) => (
+              <option key={record.id} value={record.id}>
+                {labelOf(record.id)}
+              </option>
+            ))}
+        </select>
+      )}
+    </span>
   )
 }
 
