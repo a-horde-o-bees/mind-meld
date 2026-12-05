@@ -25,6 +25,8 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Copying a document | A new document with a new id is seeded from the source's current state, in the target collection. The two never sync again | A copy shares no id with its source, so the two cannot be merged by accident |
 | Moving or copying part of a document | An operation in the typed layer: write the items into the target document, then for a move delete them from the source | Yjs cannot move content between documents, so it is two writes that are not atomic. A failure between them leaves a duplicate, never a loss |
 | Invitations | By email only: an owner names an address and a role, and that person sees the collection once signed in with that address | Sign-in is already by email, and the owner always knows exactly who gets in |
+| Who can sign up | Anyone. The allowlist is removed once its replacements are live: a Turnstile check and rate limits on signup and password reset, and per-account caps on collections, documents and document size | The allowlist was a stopgap against spam. These layers bound abuse without the user maintaining a list |
+| Inviting someone with no account | The invitation waits for that address. The person signs up normally and sees the collection once the address is confirmed | Signup is open, so an invitation needs no special path |
 | Version history | Not part of this work. A document holds only its current state | Set aside by the user |
 | Deleting a document | Permanent, as today: the room's storage is wiped | With no version history there is nothing to recover from |
 | Account settings | A settings page where a person changes their display name and other account settings | Requested by the user |
@@ -38,9 +40,10 @@ Any group of people shares structured data that merges without conflicts. Each p
 ## Order of work
 
 1. Collections, membership and roles, enforced in the room, with hibernation.
-2. The typed operations layer, then the MCP server on top of it.
-3. Personal views: storage, sandboxing, sharing.
+2. Signup protection, then removal of the allowlist.
+3. The typed operations layer, then the MCP server on top of it.
+4. Personal views: storage, sandboxing, sharing.
 
 ## Open questions
 
-- Whether an invitation lets an address that is not on the signup allowlist create an account.
+- The values of the per-account caps and the rate limits.
