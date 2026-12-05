@@ -111,7 +111,7 @@
       "vars": {
         "APP_URL": "https://mind-meld-prod.a-horde-o-bees.workers.dev",
         "MIND_MELD_ALLOW_ANY_SIGNUP": "0",
-        "MAIL_FROM": "Mind Meld <onboarding@resend.dev>",
+        "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
         "ANDROID_PACKAGE": "",
         "ANDROID_FINGERPRINTS": ""
       }
