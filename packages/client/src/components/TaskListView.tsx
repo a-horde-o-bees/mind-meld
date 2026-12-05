@@ -11,25 +11,25 @@ import {
   tasksMap,
   updateTask,
 } from '../collab/tasks'
-import { updateItem } from '../collab/workspace'
+import { updateItem } from '../collab/collection-index'
 import { dueState, formatDate } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
-import type { Person, Task, WorkspaceItem } from '../lib/types'
+import type { Person, Task, CollectionItem } from '../lib/types'
 import { DocHeader } from './DocHeader'
 import { TaskDetail } from './TaskDetail'
 import { STATUS_LABELS, STATUS_TONE } from './task-labels'
 import { Avatar, Chip, EmptyState, Menu } from './ui'
 
 interface Props {
-  item: WorkspaceItem
+  item: CollectionItem
   handle: DocHandle
-  workspaceDoc: Y.Doc
+  indexDoc: Y.Doc
   self: Person
   openTaskId: string | null
   onOpenTask: (taskId: string | null) => void
 }
 
-export function TaskListView({ item, handle, workspaceDoc, self, openTaskId, onOpenTask }: Props) {
+export function TaskListView({ item, handle, indexDoc, self, openTaskId, onOpenTask }: Props) {
   const doc = handle.doc
   const tasks = useYValue(tasksMap(doc), () => listTasks(doc), [doc])
   const [search, setSearch] = useState('')
@@ -67,7 +67,7 @@ export function TaskListView({ item, handle, workspaceDoc, self, openTaskId, onO
         item={item}
         handle={handle}
         self={self}
-        onRename={(title) => updateItem(workspaceDoc, item.id, { title })}
+        onRename={(title) => updateItem(indexDoc, item.id, { title })}
       >
         <span className="doc__count">
           {remaining} open · {tasks.length} total

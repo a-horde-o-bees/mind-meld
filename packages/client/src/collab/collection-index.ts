@@ -1,13 +1,13 @@
 import * as Y from 'yjs'
 import { byOrder, keyBetween } from '../lib/fractional'
-import type { ItemType, WorkspaceItem } from '../lib/types'
+import type { ItemType, CollectionItem } from '../lib/types'
 import { makeId } from './docs'
 
 /**
- * The workspace index: one small document listing everything in the space.
+ * A collection's index: one small document listing everything in it.
  *
  * Item content lives in its own document, so this stays tiny and loads
- * instantly even when the space holds large tables nobody has opened.
+ * instantly even when the collection holds large tables nobody has opened.
  */
 
 export const DEFAULT_ICONS: Record<ItemType, string> = {
@@ -26,7 +26,7 @@ export function itemsMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>('items')
 }
 
-function toItem(entry: Y.Map<unknown>): WorkspaceItem | null {
+function toItem(entry: Y.Map<unknown>): CollectionItem | null {
   const id = entry.get('id')
   const type = entry.get('type')
   if (typeof id !== 'string' || typeof type !== 'string') return null
@@ -42,8 +42,8 @@ function toItem(entry: Y.Map<unknown>): WorkspaceItem | null {
   }
 }
 
-export function listItems(doc: Y.Doc): WorkspaceItem[] {
-  const items: WorkspaceItem[] = []
+export function listItems(doc: Y.Doc): CollectionItem[] {
+  const items: CollectionItem[] = []
   for (const entry of itemsMap(doc).values()) {
     const item = toItem(entry)
     // Skip half-written entries rather than rendering placeholders: a peer may
@@ -53,7 +53,7 @@ export function listItems(doc: Y.Doc): WorkspaceItem[] {
   return items.sort(byOrder)
 }
 
-export function getItem(doc: Y.Doc, id: string): WorkspaceItem | null {
+export function getItem(doc: Y.Doc, id: string): CollectionItem | null {
   const entry = itemsMap(doc).get(id)
   return entry ? toItem(entry) : null
 }
@@ -63,11 +63,11 @@ export function createItem(
   type: ItemType,
   title: string,
   authorId: string,
-): WorkspaceItem {
+): CollectionItem {
   const items = listItems(doc)
   const last = items.at(-1)?.order ?? null
   const now = Date.now()
-  const item: WorkspaceItem = {
+  const item: CollectionItem = {
     id: makeId(),
     type,
     title,
@@ -87,7 +87,7 @@ export function createItem(
   return item
 }
 
-export function updateItem(doc: Y.Doc, id: string, patch: Partial<WorkspaceItem>): void {
+export function updateItem(doc: Y.Doc, id: string, patch: Partial<CollectionItem>): void {
   const entry = itemsMap(doc).get(id)
   if (!entry) return
   doc.transact(() => {

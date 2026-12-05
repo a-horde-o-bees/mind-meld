@@ -1,0 +1,205 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  CollectionError,
+  createCollection,
+  deleteCollection,
+  listCollections,
+  renameCollection,
+  resolveRoomAccess,
+  roomsToDelete,
+  unregisterDocument,
+} from '../src/collections'
+import { indexRoomOf } from '../src/routing'
+import { addMember, addUser, migratedDatabase } from './d1'
+
+let db: D1Database
+let ana: string
+let ben: string
+
+beforeEach(async () => {
+  db = migratedDatabase()
+  ana = await addUser(db, 'ana')
+  ben = await addUser(db, 'ben')
+})
+
+const status = async (attempt: Promise<unknown>) => {
+  const error = await attempt.then(
+    () => null,
+    (err: unknown) => err,
+  )
+  expect(error).toBeInstanceOf(CollectionError)
+  return (error as CollectionError).status
+}
+
+describe('personal collection', () => {
+  it('exists for every account from its first listing, and only once', async () => {
+    const [first, second] = await Promise.all([listCollections(db, ana), listCollections(db, ana)])
+    expect(first).toEqual(second)
+    expect(first).toHaveLength(1)
+    expect(first[0]).toMatchObject({ personal: true, role: 'owner' })
+  })
+
+  it('is listed first', async () => {
+    await createCollection(db, ana, 'Household')
+    const listed = await listCollections(db, ana)
+    expect(listed.map((collection) => collection.personal)).toEqual([true, false])
+  })
+
+  it('cannot be renamed or deleted, even by its owner', async () => {
+    const [personal] = await listCollections(db, ana)
+    expect(await status(renameCollection(db, ana, personal!.id, 'Mine'))).toBe(403)
+    expect(await status(deleteCollection(db, ana, personal!.id))).toBe(403)
+  })
+
+  it('is invisible to everyone else', async () => {
+    const [personal] = await listCollections(db, ana)
+    expect(await resolveRoomAccess(db, ben, indexRoomOf(personal!.id), null)).toBeNull()
+  })
+})
+
+describe('collections', () => {
+  it('makes the creator the first owner', async () => {
+    const created = await createCollection(db, ana, '  Household ')
+    expect(created).toMatchObject({ name: 'Household', role: 'owner', personal: false })
+    expect(await listCollections(db, ben)).not.toContainEqual(expect.objectContaining({ id: created.id }))
+  })
+
+  it('allows two collections with the same members and different purposes', async () => {
+    const one = await createCollection(db, ana, 'Household')
+    const two = await createCollection(db, ana, 'Holiday')
+    await addMember(db, one.id, ben, 'editor')
+    await addMember(db, two.id, ben, 'editor')
+    const shared = (await listCollections(db, ben)).filter((collection) => !collection.personal)
+    expect(shared.map((collection) => collection.name).sort()).toEqual(['Holiday', 'Household'])
+  })
+
+  it('refuses an empty or oversized name', async () => {
+    expect(await status(createCollection(db, ana, '   '))).toBe(400)
+    expect(await status(createCollection(db, ana, 'x'.repeat(81)))).toBe(400)
+    expect(await status(createCollection(db, ana, undefined))).toBe(400)
+  })
+
+  it('lets only an owner rename or delete', async () => {
+    const { id } = await createCollection(db, ana, 'Household')
+    await addMember(db, id, ben, 'editor')
+    expect(await status(renameCollection(db, ben, id, 'Ours'))).toBe(403)
+    expect(await status(roomsToDelete(db, ben, id))).toBe(403)
+    expect(await status(deleteCollection(db, ben, id))).toBe(403)
+
+    await renameCollection(db, ana, id, 'Ours')
+    expect(await listCollections(db, ben)).toContainEqual(expect.objectContaining({ id, name: 'Ours' }))
+  })
+
+  it('answers a non-member as if the collection did not exist', async () => {
+    const { id } = await createCollection(db, ana, 'Household')
+    expect(await status(renameCollection(db, ben, id, 'Ours'))).toBe(404)
+    expect(await status(deleteCollection(db, ben, id))).toBe(404)
+  })
+
+  it('takes its documents and memberships with it when deleted', async () => {
+    const { id } = await createCollection(db, ana, 'Household')
+    await addMember(db, id, ben, 'reader')
+    await resolveRoomAccess(db, ana, 'note_a', id)
+    expect(await roomsToDelete(db, ana, id)).toEqual(['note_a'])
+
+    await deleteCollection(db, ana, id)
+    expect(await listCollections(db, ben)).not.toContainEqual(expect.objectContaining({ id }))
+    expect(await resolveRoomAccess(db, ana, 'note_a', null)).toBeNull()
+  })
+})
+
+describe('room access', () => {
+  let household: string
+
+  beforeEach(async () => {
+    household = (await createCollection(db, ana, 'Household')).id
+  })
+
+  it('opens a collection index to its members with their role', async () => {
+    await addMember(db, household, ben, 'reader')
+    expect(await resolveRoomAccess(db, ana, indexRoomOf(household), null)).toEqual({
+      collectionId: household,
+      role: 'owner',
+    })
+    expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toMatchObject({ role: 'reader' })
+  })
+
+  it('refuses a socket without membership', async () => {
+    await resolveRoomAccess(db, ana, 'note_a', household)
+    expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, 'note_a', null)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, 'note_a', household)).toBeNull()
+  })
+
+  it('registers a new document to the collection its creator names', async () => {
+    await addMember(db, household, ben, 'editor')
+    expect(await resolveRoomAccess(db, ben, 'tasks_t', household)).toEqual({
+      collectionId: household,
+      role: 'editor',
+    })
+    expect(await resolveRoomAccess(db, ana, 'tasks_t', null)).toMatchObject({ role: 'owner' })
+  })
+
+  it('refuses an unregistered document when no collection is named', async () => {
+    expect(await resolveRoomAccess(db, ana, 'note_new', null)).toBeNull()
+  })
+
+  it('does not let a reader register a document', async () => {
+    await addMember(db, household, ben, 'reader')
+    expect(await resolveRoomAccess(db, ben, 'note_new', household)).toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'note_new', null)).toBeNull()
+  })
+
+  it('keeps a document in one collection, whatever a later opener claims', async () => {
+    const [bensOwn] = await listCollections(db, ben)
+    await resolveRoomAccess(db, ana, 'note_a', household)
+
+    expect(await resolveRoomAccess(db, ben, 'note_a', bensOwn!.id)).toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'note_a', null)).toMatchObject({ collectionId: household })
+  })
+
+  it('follows a change of role and a removal', async () => {
+    await addMember(db, household, ben, 'editor')
+    await resolveRoomAccess(db, ana, 'note_a', household)
+
+    await db.prepare(`update "collection_member" set "role" = 'reader' where "userId" = ?`).bind(ben).run()
+    expect(await resolveRoomAccess(db, ben, 'note_a', null)).toMatchObject({ role: 'reader' })
+
+    await db.prepare(`delete from "collection_member" where "userId" = ? and "collectionId" = ?`).bind(ben, household).run()
+    expect(await resolveRoomAccess(db, ben, 'note_a', null)).toBeNull()
+  })
+})
+
+describe('the room', () => {
+  it.todo('drops updates from a reader and keeps syncing to them')
+  it.todo('closes an open socket once its membership is removed')
+})
+
+describe('deleting a document', () => {
+  let household: string
+
+  beforeEach(async () => {
+    household = (await createCollection(db, ana, 'Household')).id
+    await resolveRoomAccess(db, ana, 'note_a', household)
+  })
+
+  it('is open to editors and removes the registration', async () => {
+    await addMember(db, household, ben, 'editor')
+    await unregisterDocument(db, ben, 'note_a')
+    expect(await resolveRoomAccess(db, ana, 'note_a', null)).toBeNull()
+  })
+
+  it('is refused to readers', async () => {
+    await addMember(db, household, ben, 'reader')
+    expect(await status(unregisterDocument(db, ben, 'note_a'))).toBe(403)
+  })
+
+  it('answers a non-member as if the document did not exist', async () => {
+    expect(await status(unregisterDocument(db, ben, 'note_a'))).toBe(404)
+    expect(await resolveRoomAccess(db, ana, 'note_a', null)).not.toBeNull()
+  })
+
+  it('never removes a collection index', async () => {
+    expect(await status(unregisterDocument(db, ana, indexRoomOf(household)))).toBe(404)
+  })
+})

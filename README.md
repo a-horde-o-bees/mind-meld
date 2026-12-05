@@ -1,6 +1,6 @@
 # Mind Meld
 
-A shared team space where notes, task lists and tables update live as everyone types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
+Collections of notes, task lists and tables that update live as everyone in them types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
 
 - **📝 Notes** — rich text (no markup on screen), edited concurrently with each person's cursor visible and labelled.
 - **✅ Task lists** — reorder by dragging or with `Alt+↑` / `Alt+↓`; open any task for status, assignee, due date, priority, tags, a full description, a checklist and comments.
@@ -23,7 +23,7 @@ One build serves three places:
 ```bash
 npm install
 cp packages/worker/.env.example packages/worker/.env   # then edit it
-npm run db:migrate:local                                # create the auth tables
+npm run db:migrate:local                                # create the tables
 npm run build                                           # build the client
 npm run dev                                             # http://localhost:8787
 ```
@@ -138,7 +138,7 @@ Pull requests target `dev`, the default branch. `main` receives only releases, m
 ## Not built yet
 
 - iOS packaging, and any native shell (Capacitor)
-- Per-document permissions — every member sees the whole space
+- Adding other people to a collection
 - File attachments
 - Document history and restore
 - Server-side search across documents

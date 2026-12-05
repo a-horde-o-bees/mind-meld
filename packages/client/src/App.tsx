@@ -1,9 +1,8 @@
 import { useEffect, useMemo } from 'react'
-import { roomFor, WORKSPACE_ROOM } from './collab/docs'
+import { indexRoomFor, roomFor } from './collab/docs'
 import { useDoc, useYValue } from './collab/hooks'
-import { usePresence } from './collab/presence'
 import { seedTable } from './collab/table'
-import { getItem, itemsMap, TYPE_LABELS } from './collab/workspace'
+import { getItem, itemsMap, TYPE_LABELS } from './collab/collection-index'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
 import { NoteView } from './components/NoteView'
@@ -12,8 +11,9 @@ import { TableView } from './components/TableView'
 import { TaskListView } from './components/TaskListView'
 import { EmptyState } from './components/ui'
 import { useSession } from './lib/auth-client'
+import { useCollections, type Collection } from './lib/collections'
 import { useRoute } from './lib/router'
-import type { Person, WorkspaceItem } from './lib/types'
+import type { Person, CollectionItem } from './lib/types'
 
 export function App() {
   const originStatus = useOriginStatus()
@@ -28,7 +28,7 @@ export function App() {
     return (
       <div className="boot">
         <span className="boot__spinner" aria-hidden="true" />
-        <p>Opening your team space…</p>
+        <p>Opening Mind Meld…</p>
       </div>
     )
   }
@@ -47,19 +47,21 @@ export function App() {
 
 function Workspace({ self }: { self: Person }) {
   const [route, navigate] = useRoute()
-  const workspace = useDoc(WORKSPACE_ROOM)
-  const workspaceDoc = workspace?.doc ?? null
+  const { collections, refresh } = useCollections(self.id)
+  const collection = collections?.find((candidate) => candidate.id === route.collectionId) ?? null
+  const collectionId = collection?.id ?? null
+
+  const index = useDoc(collectionId ? indexRoomFor(collectionId) : null, collectionId)
+  const indexDoc = index?.doc ?? null
 
   const item = useYValue(
-    workspaceDoc ? itemsMap(workspaceDoc) : null,
-    () => (workspaceDoc && route.id ? getItem(workspaceDoc, route.id) : null),
-    [workspaceDoc, route.id],
+    indexDoc ? itemsMap(indexDoc) : null,
+    () => (indexDoc && route.id ? getItem(indexDoc, route.id) : null),
+    [indexDoc, route.id],
   )
 
-  const presence = usePresence(workspace, self)
-
   const room = item ? roomFor(item.type, item.id) : null
-  const handle = useDoc(room)
+  const handle = useDoc(room, collectionId)
 
   useEffect(() => {
     if (item?.type === 'table' && handle) {
@@ -73,13 +75,14 @@ function Workspace({ self }: { self: Person }) {
     }
   }, [item?.type, handle])
 
-  const open = (next: WorkspaceItem) => navigate({ type: next.type, id: next.id })
+  const open = (target: Collection, next: CollectionItem) =>
+    navigate({ collectionId: target.id, type: next.type, id: next.id })
 
-  if (!workspaceDoc) {
+  if (!collections) {
     return (
       <div className="boot">
         <span className="boot__spinner" aria-hidden="true" />
-        <p>Loading the space…</p>
+        <p>Loading your collections…</p>
       </div>
     )
   }
@@ -87,15 +90,18 @@ function Workspace({ self }: { self: Person }) {
   return (
     <div className="shell">
       <Sidebar
-        workspaceDoc={workspaceDoc}
+        collections={collections}
         self={self}
         activeId={item?.id ?? null}
         onOpen={open}
-        presence={presence}
+        onChanged={refresh}
+        onClosed={(closed) => {
+          if (closed === collectionId) navigate({})
+        }}
       />
 
       <main className="shell__main">
-        {!item ? (
+        {!item || !indexDoc ? (
           <Overview />
         ) : !handle ? (
           <div className="boot">
@@ -103,18 +109,20 @@ function Workspace({ self }: { self: Person }) {
             <p>Opening {TYPE_LABELS[item.type].toLowerCase()}…</p>
           </div>
         ) : item.type === 'note' ? (
-          <NoteView item={item} handle={handle} workspaceDoc={workspaceDoc} self={self} />
+          <NoteView item={item} handle={handle} indexDoc={indexDoc} self={self} />
         ) : item.type === 'tasks' ? (
           <TaskListView
             item={item}
             handle={handle}
-            workspaceDoc={workspaceDoc}
+            indexDoc={indexDoc}
             self={self}
             openTaskId={route.taskId}
-            onOpenTask={(taskId) => navigate({ type: item.type, id: item.id, taskId: taskId ?? null })}
+            onOpenTask={(taskId) =>
+              navigate({ collectionId, type: item.type, id: item.id, taskId: taskId ?? null })
+            }
           />
         ) : (
-          <TableView item={item} handle={handle} workspaceDoc={workspaceDoc} self={self} />
+          <TableView item={item} handle={handle} indexDoc={indexDoc} self={self} />
         )}
       </main>
     </div>

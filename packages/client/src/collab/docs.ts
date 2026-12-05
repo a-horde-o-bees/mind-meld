@@ -10,7 +10,7 @@ import type { ItemType } from '../lib/types'
  * lazily. Handles are reference counted so two views of the same document share
  * one socket, and a document that nobody is looking at is dropped.
  *
- * Each document is also mirrored into IndexedDB, so the space is readable and
+ * Each document is also mirrored into IndexedDB, so the app is readable and
  * editable offline and re-syncs on reconnect. That local copy is what makes the
  * installed app usable on a phone with no signal.
  */
@@ -18,7 +18,9 @@ import type { ItemType } from '../lib/types'
 /** The Durable Object class name, which is also the URL segment. */
 const PARTY = 'doc-room'
 
-export const WORKSPACE_ROOM = 'workspace'
+export function indexRoomFor(collectionId: string): string {
+  return `index_${collectionId}`
+}
 
 export function roomFor(type: ItemType, id: string): string {
   return `${type}_${id}`
@@ -51,7 +53,7 @@ const entries = new Map<string, Entry>()
 
 const REAP_DELAY_MS = 30_000
 
-export function acquireDoc(room: string): DocHandle {
+export function acquireDoc(room: string, collectionId: string): DocHandle {
   const existing = entries.get(room)
   if (existing) {
     if (existing.reaper) {
@@ -66,8 +68,10 @@ export function acquireDoc(room: string): DocHandle {
   const persistence = new IndexeddbPersistence(`mind-meld:${room}`, doc)
   const provider = new YProvider(location.host, room, doc, {
     party: PARTY,
-    // The session cookie authorises the upgrade; the Worker rejects it
-    // otherwise, so there is nothing to send in the URL.
+    // The session cookie authorises the upgrade. The collection is not a
+    // credential: it tells the server where a document it has never seen was
+    // created, and the server checks the account's role there itself.
+    params: { collection: collectionId },
     connect: true,
   })
 

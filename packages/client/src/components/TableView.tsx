@@ -25,24 +25,24 @@ import {
   updateColumn,
   viewMap,
 } from '../collab/table'
-import { updateItem } from '../collab/workspace'
+import { updateItem } from '../collab/collection-index'
 import { exportCsv, importCsv } from '../lib/csv'
 import { matchesQuery, parseQuery } from '../lib/query'
 import { allGroupPaths, buildTree, countRows, flattenTree, type GroupNode, type TreeNode } from '../lib/tree'
-import type { CellValue, Column, ColumnType, Person, Row, WorkspaceItem } from '../lib/types'
+import type { CellValue, Column, ColumnType, Person, Row, CollectionItem } from '../lib/types'
 import { DocHeader } from './DocHeader'
 import { EmptyState, Menu } from './ui'
 
 const COLUMN_TYPES: ColumnType[] = ['text', 'number', 'date', 'select', 'bool']
 
 interface Props {
-  item: WorkspaceItem
+  item: CollectionItem
   handle: DocHandle
-  workspaceDoc: Y.Doc
+  indexDoc: Y.Doc
   self: Person
 }
 
-export function TableView({ item, handle, workspaceDoc, self }: Props) {
+export function TableView({ item, handle, indexDoc, self }: Props) {
   const doc = handle.doc
   const columns = useYValue(columnsArray(doc), () => listColumns(doc), [doc])
   const rows = useYValue(rowsMap(doc), () => listRows(doc), [doc])
@@ -71,7 +71,7 @@ export function TableView({ item, handle, workspaceDoc, self }: Props) {
         item={item}
         handle={handle}
         self={self}
-        onRename={(title) => updateItem(workspaceDoc, item.id, { title })}
+        onRename={(title) => updateItem(indexDoc, item.id, { title })}
       >
         <span className="doc__count">
           {countRows(tree)}

@@ -3,7 +3,7 @@ import type { DocHandle } from '../collab/docs'
 import { useConnectionStatus } from '../collab/hooks'
 import { usePresence } from '../collab/presence'
 import { relativeTime } from '../lib/format'
-import type { Person, WorkspaceItem } from '../lib/types'
+import type { Person, CollectionItem } from '../lib/types'
 import { Avatar, InlineText } from './ui'
 
 export function DocHeader({
@@ -13,7 +13,7 @@ export function DocHeader({
   onRename,
   children,
 }: {
-  item: WorkspaceItem
+  item: CollectionItem
   handle: DocHandle
   self: Person
   onRename: (title: string) => void

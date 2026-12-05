@@ -1,6 +1,6 @@
 export type ItemType = 'note' | 'tasks' | 'table'
 
-export interface WorkspaceItem {
+export interface CollectionItem {
   id: string
   type: ItemType
   title: string
