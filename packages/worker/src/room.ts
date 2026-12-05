@@ -1,7 +1,7 @@
 import type { Connection, ConnectionContext } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
-import { getAuth, type SessionUser } from './auth'
+import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
@@ -41,6 +41,12 @@ interface ConnState {
  * gate, and session revocation for sockets that are already open.
  */
 export class DocRoom extends YServer<Env> {
+  // An open document is otherwise billed for as long as a tab shows it. The
+  // room sleeps between messages and wakes with its sockets and their state
+  // but none of its memory, so the document is reloaded from storage and the
+  // clients keep the list of who is present correct themselves.
+  static override options = { hibernate: true }
+
   static override callbackOptions = {
     debounceWait: 2000,
     debounceMaxWait: 15000,
@@ -84,7 +90,7 @@ export class DocRoom extends YServer<Env> {
       return
     }
 
-    connection.setState({ user, cookie: ctx.request.headers.get('cookie') ?? '', role })
+    connection.setState({ user, cookie: sessionCookies(ctx.request.headers.get('cookie') ?? ''), role })
     await this.scheduleRevocationCheck()
     await super.onConnect(connection, ctx)
   }
