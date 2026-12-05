@@ -8,13 +8,25 @@ const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
+const KB = 1024
+const MB = 1024 * KB
+
 export const CAPS = {
   /** Shared collections one account may have created. The personal one is extra. */
   collectionsPerAccount: 20,
-  /** Documents one account may have created, across every collection. */
-  documentsPerAccount: 200,
-  /** Stored size of one document, as its encoded Yjs state. */
-  documentBytes: 2 * 1024 * 1024,
+  /** Stored size of every document one account created, added together. */
+  storageBytesPerAccount: 100 * MB,
+  /**
+   * The least a document counts towards its creator's storage, however little
+   * it holds. It is what bounds how many documents an account can register.
+   */
+  documentFloorBytes: 10 * KB,
+  /**
+   * What one room will hold. A room loads its whole document into memory and
+   * encodes all of it on every save, so this is a ceiling on that work and not
+   * an allowance: the account's storage is the limit people are meant to meet.
+   */
+  documentBytes: 10 * MB,
 } as const
 
 export interface Rate {
@@ -52,10 +64,37 @@ export async function withinRate(db: D1Database, key: string, rate: Rate, now = 
 }
 
 /**
- * Whether a document has outgrown its cap, from the size last saved and the
- * sync bytes received since. Saves are debounced, so the second test bounds
- * what a burst can add before the next one measures the document exactly.
+ * Whether a document has outgrown what one room will hold, from the size last
+ * saved and the sync bytes received since. Saves are debounced, so the second
+ * test bounds what a burst can add before the next one measures the document
+ * exactly.
  */
 export function documentFull(savedBytes: number, receivedSinceSave: number): boolean {
   return savedBytes > CAPS.documentBytes || savedBytes + receivedSinceSave > 2 * CAPS.documentBytes
+}
+
+const USED_BY = `select coalesce(sum(max("bytes", ?)), 0) as "used" from "document" where "createdBy" = ?`
+
+/** Bytes stored by the documents an account created, each counted at the floor or more. */
+export async function storageUsed(db: D1Database, userId: string): Promise<number> {
+  const row = await db.prepare(USED_BY).bind(CAPS.documentFloorBytes, userId).first<{ used: number }>()
+  return row?.used ?? 0
+}
+
+/** Record a document's saved size against whoever created it. */
+export async function recordDocumentBytes(db: D1Database, room: string, bytes: number): Promise<void> {
+  await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(bytes, room).run()
+}
+
+/**
+ * Whether the account that created a document has stored more than it may.
+ * A document nobody is recorded as creating counts against no one.
+ */
+export async function creatorOverStorage(db: D1Database, room: string): Promise<boolean> {
+  const row = await db
+    .prepare(`select "createdBy" from "document" where "room" = ?`)
+    .bind(room)
+    .first<{ createdBy: string | null }>()
+  if (!row?.createdBy) return false
+  return (await storageUsed(db, row.createdBy)) > CAPS.storageBytesPerAccount
 }
