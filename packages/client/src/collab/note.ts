@@ -10,7 +10,7 @@ export function noteText(doc: Y.Doc, limit = 200): string {
   return text.length > limit ? `${text.slice(0, limit)}…` : text
 }
 
-function fragmentText(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook): string {
+export function fragmentText(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook): string {
   if (node instanceof Y.XmlText) return node.toString()
   if (node instanceof Y.XmlHook) return ''
 

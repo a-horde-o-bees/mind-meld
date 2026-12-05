@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
+import { fragmentText } from '../collab/note'
 import type { DocHandle } from '../collab/docs'
 import { useReadOnly } from '../collab/read-only'
 import {
@@ -23,6 +24,7 @@ import {
   removeLink,
   renameChoice,
   renameField,
+  richText,
   setFieldHidden,
   setFieldNoLoops,
   setOutcome,
@@ -39,6 +41,7 @@ import type { CollectionItem, Person } from '../lib/types'
 import { addDays, localToday, parseSchedule, upcoming } from '../lib/schedule'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
+import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, shortDate } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
 
@@ -55,6 +58,7 @@ const KIND_LABELS: Record<FieldKind, string> = {
   checkbox: 'Checkbox',
   date: 'Date',
   choice: 'Choice',
+  richtext: 'Rich text',
   link: 'Link',
   schedule: 'Schedule',
   relation: 'Relation',
@@ -86,12 +90,17 @@ export function RecordsView({ item, handle, indexDoc, self }: Props) {
       />
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
-          <RecordsTable doc={handle.doc} parent={null} synced={synced} />
+          <RecordsTable handle={handle} parent={null} synced={synced} />
           <UpcomingList doc={handle.doc} />
         </div>
       </div>
     </div>
   )
+}
+
+function preview(fragment: Y.XmlFragment): string {
+  const text = fragmentText(fragment).replace(/\s+/g, ' ').trim()
+  return text.length > 60 ? `${text.slice(0, 60)}…` : text
 }
 
 const FLAG_TITLES = {
@@ -142,7 +151,8 @@ function useDocVersion(doc: Y.Doc): number {
   return useSyncExternalStore(store.subscribe, store.read, store.read)
 }
 
-function RecordsTable({ doc, parent, synced = true }: { doc: Y.Doc; parent: RecordItem['parent']; synced?: boolean }) {
+function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; parent: RecordItem['parent']; synced?: boolean }) {
+  const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
@@ -262,7 +272,17 @@ function RecordsTable({ doc, parent, synced = true }: { doc: Y.Doc; parent: Reco
                       ⚠
                     </span>
                   )}
-                  {field.kind === 'schedule' ? (
+                  {field.kind === 'richtext' ? (
+                    <button
+                      type="button"
+                      className="records__list-toggle records__preview"
+                      aria-expanded={expanded.has(`${record.id}:${field.id}`)}
+                      onClick={() => toggle(`${record.id}:${field.id}`)}
+                    >
+                      {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
+                      {preview(richText(doc, record.id, field.id)) || 'Empty'}
+                    </button>
+                  ) : field.kind === 'schedule' ? (
                     <ScheduleCell
                       value={(record.values[field.id] as string | undefined) ?? null}
                       outcomes={listOutcomes(doc, field.id, record.id)}
@@ -342,12 +362,23 @@ function RecordsTable({ doc, parent, synced = true }: { doc: Y.Doc; parent: Reco
               </td>
             </tr>
             {fields
-              .filter((field) => field.kind === 'list' && expanded.has(`${record.id}:${field.id}`))
+              .filter((field) => ['list', 'richtext'].includes(field.kind) && expanded.has(`${record.id}:${field.id}`))
               .map((field) => (
                 <tr key={field.id} className="records__nested-row">
                   <td colSpan={fields.length + 1}>
                     <div className="records__nested-label">{field.name || 'Untitled'}</div>
-                    <RecordsTable doc={doc} parent={{ record: record.id, field: field.id }} />
+                    {field.kind === 'richtext' ? (
+                      <div className="records__rich">
+                        <RichTextEditor
+                          fragment={richText(doc, record.id, field.id)}
+                          handle={handle}
+                          placeholder={field.name || 'Write here'}
+                          compact
+                        />
+                      </div>
+                    ) : (
+                      <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} />
+                    )}
                   </td>
                 </tr>
               ))}
