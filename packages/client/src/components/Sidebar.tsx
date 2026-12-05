@@ -1,10 +1,12 @@
 import { Fragment, useMemo, useState } from 'react'
 import {
+  createFolder,
   createItem,
+  deleteFolder,
   deleteItem,
+  listFolders,
   itemsMap,
   listItems,
-  moveItem,
   TYPE_LABELS,
   updateItem,
 } from '../collab/collection-index'
@@ -24,6 +26,7 @@ import {
 import { relativeTime } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
 import type { CollectionItem, Person } from '../lib/types'
+import { CollectionTree } from './CollectionTree'
 import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu, RenameInput } from './ui'
 
@@ -161,16 +164,16 @@ function CollectionSection({
     indexDoc,
   ])
   const presence = usePresence(handle, self)
-  const [dragging, setDragging] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(false)
   const [showingPeople, setShowingPeople] = useState(false)
-  /** What is being renamed in place: a document's id, or the collection itself. */
-  const [renaming, setRenaming] = useState<string | 'collection' | null>(null)
+  const [renaming, setRenaming] = useState<'collection' | null>(null)
 
   const writable = canWrite(collection)
   useReadOnlyGuard(indexDoc, !writable)
   const manageable = collection.role === 'owner' && !collection.personal
 
+  const searching = search.trim() !== ''
+  const folderCount = indexDoc ? listFolders(indexDoc).length : 0
   const visible = useMemo(() => {
     const query = parseQuery(search)
     return items.filter((item) => matchesText(query, `${item.title} ${TYPE_LABELS[item.type]}`))
@@ -271,13 +274,20 @@ function CollectionSection({
           </button>
         )}
 
-        {!collection.personal && (
+        {(writable || !collection.personal) && (
           <Menu label="⋯" title={`${collection.name} actions`} align="right">
             {(close) => (
               <>
-                <button type="button" onClick={() => { setShowingPeople(true); close() }}>
-                  Share
-                </button>
+                {writable && indexDoc && (
+                  <button type="button" onClick={() => { createFolder(indexDoc, 'New folder'); setCollapsed(false); close() }}>
+                    New folder
+                  </button>
+                )}
+                {!collection.personal && (
+                  <button type="button" onClick={() => { setShowingPeople(true); close() }}>
+                    Share
+                  </button>
+                )}
                 {manageable && (
                   <>
                     <button type="button" onClick={() => { setRenaming('collection'); close() }}>
@@ -307,50 +317,25 @@ function CollectionSection({
         />
       )}
 
-      {!collapsed &&
+      {!collapsed && indexDoc && searching && (
         visible.map((item) => (
-          <div
-            key={item.id}
-            className={`sidebar__item ${item.id === activeId ? 'is-active' : ''}`}
-            draggable={writable}
-            onDragStart={(event) => {
-              event.dataTransfer.setData('text/plain', item.id)
-              setDragging(item.id)
-            }}
-            onDragEnd={() => setDragging(null)}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => {
-              event.preventDefault()
-              if (!indexDoc || !dragging || dragging === item.id) return
-              const target = items.findIndex((candidate) => candidate.id === item.id)
-              moveItem(indexDoc, dragging, target)
-              setDragging(null)
-            }}
-          >
-            {renaming === item.id && indexDoc ? (
-              <RenameInput
-                value={item.title}
-                label="Document name"
-                onDone={(title) => {
-                  setRenaming(null)
-                  if (title !== null) updateItem(indexDoc, item.id, { title })
-                }}
-              />
-            ) : (
-              <button
-                type="button"
-                className="sidebar__open"
-                title={writable ? 'Double-click to rename' : undefined}
-                onClick={() => onOpen(collection, item)}
-                onDoubleClick={() => {
-                  if (writable) setRenaming(item.id)
-                }}
-              >
-                <span aria-hidden="true">{item.icon}</span>
-                <span className="sidebar__item-title">{item.title || 'Untitled'}</span>
-              </button>
-            )}
-            {writable && indexDoc && (
+          <div key={item.id} className={`sidebar__item ${item.id === activeId ? 'is-active' : ''}`}>
+            <button type="button" className="sidebar__open" onClick={() => onOpen(collection, item)}>
+              <span aria-hidden="true">{item.icon}</span>
+              <span className="sidebar__item-title">{item.title || 'Untitled'}</span>
+            </button>
+          </div>
+        ))
+      )}
+
+      {!collapsed && indexDoc && !searching && (
+        <CollectionTree
+          doc={indexDoc}
+          label={`Documents in ${collection.name}`}
+          writable={writable}
+          activeId={activeId}
+          onOpen={(item) => onOpen(collection, item)}
+          itemMenu={(item, rename) => (
               <Menu label="⋯" title={`${item.title} actions`} align="right">
                 {(close) => (
                   <>
@@ -358,7 +343,7 @@ function CollectionSection({
                     <button
                       type="button"
                       onClick={() => {
-                        setRenaming(item.id)
+                        rename()
                         close()
                       }}
                     >
@@ -395,11 +380,31 @@ function CollectionSection({
                   </>
                 )}
               </Menu>
-            )}
-          </div>
-        ))}
+          )}
+          folderMenu={(folder, rename) => (
+            <Menu label="⋯" title={`${folder.title} actions`} align="right">
+              {(close) => (
+                <>
+                  <button type="button" onClick={() => { rename(); close() }}>
+                    Rename
+                  </button>
+                  <button type="button" onClick={() => { onOpen(collection, createItem(indexDoc, 'doc', 'New document', self.id, folder.id)); close() }}>
+                    New document here
+                  </button>
+                  <button type="button" onClick={() => { createFolder(indexDoc, 'New folder', folder.id); close() }}>
+                    New folder here
+                  </button>
+                  <button type="button" className="is-danger" title="What is inside moves up a level" onClick={() => { deleteFolder(indexDoc, folder.id); close() }}>
+                    Delete folder
+                  </button>
+                </>
+              )}
+            </Menu>
+          )}
+        />
+      )}
 
-      {!collapsed && visible.length === 0 && (
+      {!collapsed && (searching ? visible.length === 0 : items.length === 0 && folderCount === 0) && (
         <p className="sidebar__empty">{items.length === 0 ? 'Nothing here yet' : 'No matches'}</p>
       )}
     </section>

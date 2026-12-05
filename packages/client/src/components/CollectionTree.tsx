@@ -1,0 +1,182 @@
+import {
+  dragAndDropFeature,
+  hotkeysCoreFeature,
+  keyboardDragAndDropFeature,
+  renamingFeature,
+  syncDataLoaderFeature,
+} from '@headless-tree/core'
+import { useTree } from '@headless-tree/react'
+import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react'
+import type * as Y from 'yjs'
+import {
+  listChildren,
+  listFolders,
+  moveFolder,
+  moveItem,
+  renameFolder,
+  updateItem,
+  type Child,
+  type Folder,
+} from '../collab/collection-index'
+import type { CollectionItem } from '../lib/types'
+
+const ROOT = 'root'
+const INDENT = 16
+
+/** `gone` stands in for an id the tree still remembers after its entry was deleted. */
+type Node = Child | { kind: 'root' } | { kind: 'gone' }
+
+const FLAG_TITLES = {
+  loop: 'Two people moved folders into each other. This one is shown here until someone moves it.',
+  orphan: 'The folder this was in has been deleted. It is shown here until someone moves it.',
+}
+
+/** Everything the tree asks about, read once for each change to the index. */
+function snapshot(doc: Y.Doc) {
+  const nodes = new Map<string, Node>([[ROOT, { kind: 'root' }]])
+  const children = new Map<string, string[]>()
+  for (const parent of [null, ...listFolders(doc).map((folder) => folder.id)]) {
+    const listed = listChildren(doc, parent)
+    children.set(parent ?? ROOT, listed.map((child) => child.id))
+    for (const child of listed) nodes.set(child.id, child)
+  }
+  return { nodes, children }
+}
+
+function useVersion(doc: Y.Doc): number {
+  const [version, bump] = useReducer((count: number) => count + 1, 0)
+  useEffect(() => {
+    doc.on('update', bump)
+    return () => doc.off('update', bump)
+  }, [doc])
+  return version
+}
+
+const nameOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : node.kind === 'doc' ? node.item.title : '')
+
+/**
+ * The folders and documents of one collection as a tree: click to open, drag
+ * to reorder or file into a folder, double-click or F2 to rename.
+ */
+export function CollectionTree({
+  doc,
+  label,
+  writable,
+  activeId,
+  onOpen,
+  itemMenu,
+  folderMenu,
+}: {
+  doc: Y.Doc
+  label: string
+  writable: boolean
+  activeId: string | null
+  onOpen: (item: CollectionItem) => void
+  itemMenu: (item: CollectionItem, rename: () => void) => ReactNode
+  folderMenu: (folder: Folder, rename: () => void) => ReactNode
+}) {
+  const version = useVersion(doc)
+  const data = useMemo(() => snapshot(doc), [doc, version])
+
+  // Folders are open unless closed here. Remembering the open ones would show
+  // every folder closed until the index has arrived from the server.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
+  const folderIds = useMemo(() => [...data.nodes].filter(([, node]) => node.kind === 'folder').map(([id]) => id), [data])
+  const expandedItems = useMemo(() => folderIds.filter((id) => !closed.has(id)), [folderIds, closed])
+
+  const tree = useTree<Node>({
+    rootItemId: ROOT,
+    state: { expandedItems },
+    setExpandedItems: (next) => {
+      const open = new Set(typeof next === 'function' ? next(expandedItems) : next)
+      setClosed(new Set(folderIds.filter((id) => !open.has(id))))
+    },
+    getItemName: (item) => nameOf(item.getItemData()),
+    isItemFolder: (item) => item.getItemData().kind === 'folder' || item.getItemData().kind === 'root',
+    dataLoader: {
+      getItem: (id) => data.nodes.get(id) ?? { kind: 'gone' },
+      getChildren: (id) => data.children.get(id) ?? [],
+    },
+    indent: INDENT,
+    canReorder: true,
+    canDrag: () => writable,
+    canDrop: (_items, target) => target.item.isFolder(),
+    onDrop: (items, target) => {
+      const parent = target.item.getId() === ROOT ? null : target.item.getId()
+      // Dropped onto a folder rather than between two rows, an entry goes last.
+      const start = 'insertionIndex' in target ? target.insertionIndex : Number.MAX_SAFE_INTEGER
+      items.forEach((item, offset) => {
+        const node = item.getItemData()
+        if (node.kind === 'doc') moveItem(doc, node.id, start + offset, parent)
+        if (node.kind === 'folder') moveFolder(doc, node.id, parent, start + offset)
+      })
+      if (parent !== null) target.item.expand()
+    },
+    canRename: () => writable,
+    onRename: (item, value) => {
+      const node = item.getItemData()
+      const name = value.trim()
+      if (name === '' || name === nameOf(node)) return
+      if (node.kind === 'doc') updateItem(doc, node.id, { title: name })
+      if (node.kind === 'folder') renameFolder(doc, node.id, name)
+    },
+    onPrimaryAction: (item) => {
+      const node = item.getItemData()
+      if (node.kind === 'doc') onOpen(node.item)
+    },
+    features: [syncDataLoaderFeature, hotkeysCoreFeature, dragAndDropFeature, keyboardDragAndDropFeature, renamingFeature],
+  })
+
+  useEffect(() => {
+    tree.rebuildTree()
+  }, [data, expandedItems])
+
+  return (
+    <div {...tree.getContainerProps(label)} className="tree">
+      {tree.getItems().map((row) => {
+        const node = row.getItemData()
+        if (node.kind === 'root' || node.kind === 'gone') return null
+        const rename = () => row.startRenaming()
+        return (
+          <div
+            key={row.getId()}
+            className={[
+              'sidebar__item',
+              node.kind === 'doc' && node.id === activeId ? 'is-active' : '',
+              row.isUnorderedDragTarget() ? 'is-drop-target' : '',
+            ].join(' ')}
+            style={{ paddingLeft: row.getItemMeta().level * INDENT }}
+          >
+            {row.isRenaming() ? (
+              <input
+                {...row.getRenameInputProps()}
+                className="inline-text__input rename-input"
+                aria-label={node.kind === 'doc' ? 'Document name' : 'Folder name'}
+                // Clicking away keeps the name, as it does everywhere else a name is edited in place.
+                onBlur={() => tree.completeRenaming()}
+              />
+            ) : (
+              <button
+                {...row.getProps()}
+                type="button"
+                className="sidebar__open"
+                title={writable ? 'Double-click to rename, drag to move' : undefined}
+                onDoubleClick={rename}
+              >
+                <span aria-hidden="true">{node.kind === 'doc' ? node.item.icon : row.isExpanded() ? '▾' : '▸'}</span>
+                {node.kind === 'folder' && node.folder.flag && (
+                  <span className="records__flag" title={FLAG_TITLES[node.folder.flag]}>
+                    ⚠
+                  </span>
+                )}
+                <span className="sidebar__item-title">{nameOf(node) || 'Untitled'}</span>
+              </button>
+            )}
+            {writable && (node.kind === 'doc' ? itemMenu(node.item, rename) : folderMenu(node.folder, rename))}
+          </div>
+        )
+      })}
+      <div style={tree.getDragLineStyle()} className="tree__drag-line" />
+    </div>
+  )
+}
