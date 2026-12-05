@@ -1,6 +1,6 @@
 # Collections, agent access and personal views
 
-The plan for the work in progress: from one shared space to many permissioned collections, with a typed contract that agents build personal interfaces on. It records what was decided and what is still open. Each part is clarified with the user, then built and tested through the workflow in [CLAUDE.md](../../CLAUDE.md). A decision leaves this file when a test or the code carries it, and the file is deleted when the work lands.
+The plan for the work in progress: from one shared space to many permissioned collections, with documents whose shapes and views people define themselves, by hand or with an agent. It records what was decided and what is still open. Each part is clarified with the user, then built and tested through the workflow in [CLAUDE.md](../../CLAUDE.md). A decision leaves this file when a test or the code carries it, and the file is deleted when the work lands.
 
 ## Goal
 
@@ -22,8 +22,14 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Version history | Not part of this work. A document holds only its current state | Set aside by the user |
 | Deleting a document | Permanent, as today: the room's storage is wiped | With no version history there is nothing to recover from |
 | Account settings | A settings page where a person changes their display name and other account settings | Requested by the user |
+| What a document is | A set of records with fields. Its schema is stored inside the document, so it syncs, merges and is permissioned like the data | People are not limited to shapes the platform ships. The platform's job is storing and sharing the data safely |
+| Default shapes | Templates: a starting schema plus default views, chosen when a document is created and freely reshaped afterwards. The first are task list (with a recurrence field), list, table and text | A default is a starting point, not a special kind of document |
+| Views | Saved settings over a document's records: which fields, sorted, filtered and grouped how, in which layout. An edit made in a view is written to the underlying records | The way data is stored need not be the way it is looked at |
+| Who can change a schema | Anyone who can edit the document, by hand in the app. An agent working through MCP is a faster way to do the same things, never the only way | Shaping data must not depend on having an agent |
+| Existing notes, task lists and tables | Replaced outright by the schema-based format. No migration | The user confirmed neither environment holds data of value |
+| Field identity | Every field and every choice has a permanent id. Renaming, reordering, adding and hiding never touch stored values | An edit made offline against an older schema still lands in the right field |
 | Links between documents | By id, and every interface tolerates a target that is briefly missing | Changes across two documents are never atomic |
-| How agents and custom interfaces reach data | A typed operations layer (create task, set recurrence, move, share…) in a shared package, exposed to agents through an MCP server. Nothing writes to raw Yjs structures directly | Yjs enforces no schema. One contract keeps every interface writing data that the others can read |
+| How agents and custom interfaces reach data | One operations layer in a shared package, driven by each document's schema: read the schema, change fields, create views, edit records. It is exposed to agents through an MCP server. Nothing writes to raw Yjs structures directly | Yjs enforces no schema, and the server checks who may write, not what. One layer keeps every interface writing data the others can read |
 | Where custom views live | Per account, as documents in a personal collection, so they follow the user to every device | Views sync the same way data does, and need no separate storage |
 | How views run | Sandboxed, for example in an iframe, reaching data only through the typed layer | Server-side permissions still apply, whatever an agent wrote |
 | Shared views | Can be shared through a collection. They are read-only by default, and the user must grant write access | A shared view is someone else's code acting with your permissions |
@@ -31,11 +37,17 @@ Any group of people shares structured data that merges without conflicts. Each p
 
 ## Order of work
 
-1. Collections, membership and roles, enforced in the room, with hibernation.
-2. Signup protection, then removal of the allowlist.
-3. The typed operations layer, then the MCP server on top of it.
-4. Personal views: storage, sandboxing, sharing.
+1. Collections, membership and roles, enforced in the room. Built. Moving and copying documents and hibernation remain.
+2. Schema-based documents, with the task list as the first template and schema editing by hand.
+3. Recurrence and the upcoming view.
+4. Signup protection, then removal of the allowlist.
+5. The MCP server over the operations layer.
+6. Custom view code: storage, sandboxing, sharing.
 
 ## Open questions
 
+- Whether field types are a built-in vocabulary that shapes are composed from, or agents can define new ones with their own behaviour.
+- How a field's type changes. Proposed: never in place. A conversion adds a new field with a recorded rule, from a built-in set, for deriving it from the old one. The old field is hidden and kept, readers follow the chain of rules, a value set in the new field wins over a late edit to the old one, and that late edit is kept and flagged. Every schema change is appended to a log in the document.
+- Whether the order of work above is right, in particular schema-based documents ahead of signup protection.
+- Whether content snapshots return once agents can write, since nothing else undoes a bad write.
 - The values of the per-account caps and the rate limits.
