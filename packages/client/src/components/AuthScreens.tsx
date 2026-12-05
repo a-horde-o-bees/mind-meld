@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { authClient, signIn, signInWithGoogle, signUp } from '../lib/auth-client'
 import { probeServer } from '../lib/server-config'
+import { Turnstile, TURNSTILE_HEADER } from './Turnstile'
 
 type Mode = 'sign-in' | 'sign-up' | 'forgot'
 
@@ -15,16 +16,27 @@ export function AuthScreens() {
   // False until /api/config says otherwise, so a worker without Google
   // credentials never shows a button that would dead-end.
   const [googleAvailable, setGoogleAvailable] = useState(false)
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null)
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
+  const [turnstileRound, setTurnstileRound] = useState(0)
+  // Sign-up and reset send email to an address the visitor only typed, so the
+  // server asks for a human check on those two and not on sign-in.
+  const challenged = turnstileSiteKey !== null && mode !== 'sign-in'
 
   useEffect(() => {
     let cancelled = false
     void probeServer().then((probe) => {
-      if (!cancelled && probe.status === 'ok') setGoogleAvailable(probe.config.providers.google)
+      if (cancelled || probe.status !== 'ok') return
+      setGoogleAvailable(probe.config.providers.google)
+      setTurnstileSiteKey(probe.config.turnstileSiteKey)
     })
     return () => {
       cancelled = true
     }
   }, [])
+
+  // A token belongs to the widget that issued it, and each form shows its own.
+  useEffect(() => setTurnstileToken(null), [mode])
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -32,9 +44,10 @@ export function AuthScreens() {
     setError(null)
     setNotice(null)
 
+    const checked = turnstileToken ? { headers: { [TURNSTILE_HEADER]: turnstileToken } } : undefined
     try {
       if (mode === 'sign-up') {
-        const { error: signUpError } = await signUp.email({ email, password, name: name || email })
+        const { error: signUpError } = await signUp.email({ email, password, name: name || email }, checked)
         if (signUpError) throw new Error(signUpError.message ?? 'Could not create that account')
         setNotice('Check your email to confirm your address, then sign in.')
         setMode('sign-in')
@@ -42,10 +55,7 @@ export function AuthScreens() {
         const { error: signInError } = await signIn.email({ email, password })
         if (signInError) throw new Error(signInError.message ?? 'Those details did not work')
       } else {
-        const { error: resetError } = await authClient.requestPasswordReset({
-          email,
-          redirectTo: '/',
-        })
+        const { error: resetError } = await authClient.requestPasswordReset({ email, redirectTo: '/' }, checked)
         if (resetError) throw new Error(resetError.message ?? 'Could not send a reset link')
         setNotice('If that address has an account, a reset link is on its way.')
         setMode('sign-in')
@@ -54,6 +64,10 @@ export function AuthScreens() {
       setError(caught instanceof Error ? caught.message : 'Something went wrong')
     } finally {
       setBusy(false)
+      if (challenged) {
+        setTurnstileToken(null)
+        setTurnstileRound((round) => round + 1)
+      }
     }
   }
 
@@ -127,10 +141,14 @@ export function AuthScreens() {
             </label>
           )}
 
+          {challenged && (
+            <Turnstile key={`${mode}-${turnstileRound}`} siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+          )}
+
           {error && <p className="auth__error">{error}</p>}
           {notice && <p className="auth__notice">{notice}</p>}
 
-          <button type="submit" className="button button--primary" disabled={busy}>
+          <button type="submit" className="button button--primary" disabled={busy || (challenged && !turnstileToken)}>
             {busy ? 'Working…' : SUBMIT_LABELS[mode]}
           </button>
         </form>

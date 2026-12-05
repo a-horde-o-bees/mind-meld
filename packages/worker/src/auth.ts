@@ -1,8 +1,8 @@
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { listVar, type Env } from './env'
-import { assertAllowed, MembershipError } from './membership'
 import { actionEmail, sendMail } from './mailer'
+import { assertSignupOpen, guardAuthAttempt, GuardError, TURNSTILE_HEADER, turnstileConfigured } from './signup-guard'
 
 const DAY = 60 * 60 * 24
 
@@ -48,8 +48,14 @@ export function googleConfigured(env: Env): boolean {
 export function serverConfig(env: Env): {
   app: 'mind-meld'
   providers: { google: boolean }
+  turnstileSiteKey: string | null
 } {
-  return { app: 'mind-meld', providers: { google: googleConfigured(env) } }
+  return {
+    app: 'mind-meld',
+    providers: { google: googleConfigured(env) },
+    // Null hides the sign-up form's check, and the server refuses sign-up to match.
+    turnstileSiteKey: turnstileConfigured(env) ? env.TURNSTILE_SITE_KEY! : null,
+  }
 }
 
 function build(env: Env) {
@@ -128,24 +134,26 @@ function build(env: Env) {
     },
 
     hooks: {
-      // Reject a disallowed address while it is still a request, so the caller
-      // gets a 403 that says why. The database hook below also refuses to
-      // create the row, but on its own it answers 200 with an unsaved user —
-      // which reads to the client as a successful signup.
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== '/sign-up/email') return
-        const email = (ctx.body as { email?: unknown } | undefined)?.email
-        if (typeof email === 'string') enforceMembership(env, email)
+        const headers = ctx.headers ?? ctx.request?.headers
+        await guarded(() =>
+          guardAuthAttempt(env, {
+            path: ctx.path,
+            email: (ctx.body as { email?: unknown } | undefined)?.email,
+            token: headers?.get(TURNSTILE_HEADER) ?? null,
+            ip: headers?.get('cf-connecting-ip') ?? null,
+          }),
+        )
       }),
     },
 
     databaseHooks: {
       user: {
         create: {
-          // Defence in depth, and the only gate on the Google path: the address
-          // is not known until the provider hands it back.
+          // The only gate on the Google path, which never passes through the
+          // sign-up endpoint the hook above guards.
           before: async (user) => {
-            enforceMembership(env, user.email)
+            await guarded(async () => assertSignupOpen(env))
             return { data: user }
           },
         },
@@ -154,17 +162,12 @@ function build(env: Env) {
   })
 }
 
-/**
- * Apply the membership policy, reporting a refusal in the shape Better Auth
- * turns into a 403 with a readable message.
- */
-function enforceMembership(env: Env, email: string): void {
+/** Report a refusal in the shape Better Auth turns into a response with a readable message. */
+async function guarded(check: () => Promise<void>): Promise<void> {
   try {
-    assertAllowed(env, email)
+    await check()
   } catch (err) {
-    if (err instanceof MembershipError) {
-      throw new APIError('FORBIDDEN', { message: err.message })
-    }
+    if (err instanceof GuardError) throw new APIError(err.status, { message: err.message })
     throw err
   }
 }

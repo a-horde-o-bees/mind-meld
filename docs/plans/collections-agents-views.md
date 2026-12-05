@@ -15,7 +15,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Items in more than one collection | Not supported. A different group of people means a different collection | Keeps each document under exactly one set of permissions |
 | Where permissions are enforced | In the room, on every incoming update: updates from readers are dropped, and sockets without membership are refused | A CRDT client can write anything to its local copy, so rules stored inside the document protect nothing |
 | Moving or copying part of a document | An operation in the typed layer: write the items into the target document, then for a move delete them from the source | Yjs cannot move content between documents, so it is two writes that are not atomic. A failure between them leaves a duplicate, never a loss |
-| Who can sign up | Anyone. The allowlist is removed once its replacements are live: a Turnstile check and rate limits on signup and password reset, and per-account caps on collections, documents and document size | The allowlist was a stopgap against spam. These layers bound abuse without the user maintaining a list |
 | Version history | Not part of this work. A document holds only its current state | Set aside by the user |
 | Deleting a document | Permanent, as today: the room's storage is wiped | With no version history there is nothing to recover from |
 | Account settings | A settings page where a person changes their display name and other account settings | Requested by the user |
@@ -49,7 +48,7 @@ Any group of people shares structured data that merges without conflicts. Each p
 1. Collections, membership and roles, enforced in the room. Built.
 2. Schema-based documents, templates and schema editing by hand. Built. View layouts other than the table, and type changes, remain.
 3. Schedules and the upcoming list. Built.
-4. Signup protection, then removal of the allowlist.
+4. Signup protection and removal of the allowlist. Built. Telling the client that a document is full or an account is at its document cap remains.
 5. The MCP server over the operations layer.
 6. Custom view code: storage, sandboxing, sharing.
 
@@ -58,6 +57,5 @@ Any group of people shares structured data that merges without conflicts. Each p
 - How a field's type changes. Proposed: never in place. A conversion adds a new field with a recorded rule, from a built-in set, for deriving it from the old one. The old field is hidden and kept, readers follow the chain of rules, a value set in the new field wins over a late edit to the old one, and that late edit is kept and flagged. Every schema change is appended to a log in the document.
 - How an agent's Markdown write is applied. Proposed: as a diff against the stored text, block by block, so it does not overwrite what someone is typing.
 - Data that only grows, such as logs. Proposed: out of scope beyond the document size cap and a warning. A counter keeps one subtotal per editing session, so a heavily used one grows too.
-- Whether the order of work above is right, in particular schema-based documents ahead of signup protection.
 - Whether content snapshots return once agents can write, since nothing else undoes a bad write.
-- The values of the per-account caps and the rate limits.
+- The values of the per-account caps and the rate limits. Proposed values are live in `packages/worker/src/limits.ts`, awaiting the user's word.

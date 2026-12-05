@@ -1,9 +1,10 @@
-import type { Connection, ConnectionContext } from 'partyserver'
+import type { Connection, ConnectionContext, WSMessage } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
+import { documentFull } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
 
 export const USER_HEADERS = {
@@ -52,17 +53,33 @@ export class DocRoom extends YServer<Env> {
     debounceMaxWait: 15000,
   }
 
+  private savedBytes = 0
+  private receivedSinceSave = 0
+
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<Y.Doc | void> {
     const stored = await this.readSnapshot()
     if (!stored) return
+    this.savedBytes = stored.byteLength
     const doc = new Y.Doc()
     Y.applyUpdate(doc, stored)
     return doc
   }
 
   override async onSave(): Promise<void> {
-    await this.writeSnapshot(Y.encodeStateAsUpdate(this.document))
+    const update = Y.encodeStateAsUpdate(this.document)
+    this.savedBytes = update.byteLength
+    this.receivedSinceSave = 0
+    await this.writeSnapshot(update)
+  }
+
+  override onMessage(connection: Connection<ConnState>, message: WSMessage): void {
+    // Sync messages only (type 0): presence arrives every 30 seconds whether or
+    // not anything is saved, and would otherwise count towards a full document.
+    if (typeof message !== 'string' && firstByte(message) === 0) {
+      this.receivedSinceSave += message.byteLength
+    }
+    super.onMessage(connection, message)
   }
 
   override async onRequest(request: Request): Promise<Response> {
@@ -97,11 +114,12 @@ export class DocRoom extends YServer<Env> {
 
   /**
    * A CRDT client can write anything to its own copy, so a reader's updates are
-   * dropped here; nothing stored inside the document could stop them.
+   * dropped here; nothing stored inside the document could stop them. A
+   * document over its size cap drops everyone's.
    */
   override isReadOnly(connection: Connection<ConnState>): boolean {
     const role = connection.state?.role
-    return !role || !canWrite(role)
+    return !role || !canWrite(role) || documentFull(this.savedBytes, this.receivedSinceSave)
   }
 
   /**
@@ -190,6 +208,12 @@ export class DocRoom extends YServer<Env> {
     const stale = staleKeys(previous, parts.length)
     if (stale.length > 0) await this.ctx.storage.delete(stale)
   }
+}
+
+function firstByte(message: ArrayBuffer | ArrayBufferView): number | undefined {
+  return message instanceof ArrayBuffer
+    ? new Uint8Array(message, 0, Math.min(1, message.byteLength))[0]
+    : new Uint8Array(message.buffer, message.byteOffset, Math.min(1, message.byteLength))[0]
 }
 
 function readUser(request: Request): SessionUser | null {
