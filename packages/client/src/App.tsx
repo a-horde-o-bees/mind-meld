@@ -2,16 +2,12 @@ import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type Poi
 import { indexRoomFor, roomFor } from './collab/docs'
 import { useDoc, useYValue } from './collab/hooks'
 import { ReadOnlyProvider, useReadOnlyGuard } from './collab/read-only'
-import { seedTable } from './collab/table'
 import { RecordsView } from './components/RecordsView'
-import { getItem, itemsMap, TYPE_LABELS } from './collab/collection-index'
+import { getItem, itemsMap } from './collab/collection-index'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
-import { NoteView } from './components/NoteView'
 import { Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
-import { TableView } from './components/TableView'
-import { TaskListView } from './components/TaskListView'
 import { EmptyState } from './components/ui'
 import { useSession } from './lib/auth-client'
 import { canWrite, useCollections, type Collection } from './lib/collections'
@@ -69,18 +65,6 @@ function Workspace({ self }: { self: Person }) {
   const handle = useDoc(room, collectionId)
   const readOnly = collection !== null && !canWrite(collection)
   useReadOnlyGuard(handle?.doc ?? null, readOnly)
-
-  useEffect(() => {
-    if (item?.type === 'table' && handle && !readOnly) {
-      // Only seed once the server's state has arrived. Seeding on the local
-      // cache alone would give a second person opening the table a duplicate
-      // set of columns, because their cache starts empty.
-      void handle.whenSynced.then(() => {
-        if (handle.doc.isDestroyed) return
-        seedTable(handle.doc)
-      })
-    }
-  }, [item?.type, handle, readOnly])
 
   const open = (target: Collection, next: CollectionItem) =>
     navigate({ collectionId: target.id, type: next.type, id: next.id })
@@ -160,25 +144,10 @@ function Workspace({ self }: { self: Person }) {
             ) : !handle ? (
               <div className="boot">
                 <span className="boot__spinner" aria-hidden="true" />
-                <p>Opening {TYPE_LABELS[item.type].toLowerCase()}…</p>
+                <p>Opening document…</p>
               </div>
-            ) : item.type === 'note' ? (
-              <NoteView item={item} handle={handle} indexDoc={indexDoc} self={self} />
-            ) : item.type === 'tasks' ? (
-              <TaskListView
-                item={item}
-                handle={handle}
-                indexDoc={indexDoc}
-                self={self}
-                openTaskId={route.taskId}
-                onOpenTask={(taskId) =>
-                  navigate({ collectionId, type: item.type, id: item.id, taskId: taskId ?? null })
-                }
-              />
-            ) : item.type === 'doc' ? (
-              <RecordsView item={item} handle={handle} indexDoc={indexDoc} self={self} />
             ) : (
-              <TableView item={item} handle={handle} indexDoc={indexDoc} self={self} />
+              <RecordsView item={item} handle={handle} indexDoc={indexDoc} self={self} />
             )}
           </ReadOnlyProvider>
         </div>
@@ -217,20 +186,17 @@ function useSidebarWidth() {
 }
 
 function Overview() {
-  const tips = useMemo(
-    () => [
-      ['📝 Notes', 'Rich text that several people can edit at once, with everyone’s cursor visible.'],
-      ['✅ Task lists', 'Drag to reorder, or Alt+↑ / Alt+↓. Open a task for description, checklist and comments.'],
-      ['🌳 Tables', 'Group rows by any column to turn the table into a searchable tree.'],
-    ],
-    [],
-  )
+  const tips = [
+    ['🗂️ Documents', 'Start from a task list, a list, a table or notes, then add, rename and reorder fields to make it yours.'],
+    ['↻ Schedules', 'A schedule field repeats on a pattern. Tick an occurrence off and the next one appears under Upcoming.'],
+    ['🔗 Links', 'Relate records to each other, or paste another document’s address to link to it.'],
+  ]
 
   return (
     <div className="overview">
       <EmptyState
         title="Pick something from the sidebar"
-        hint="Or create a note, task list or table to get started."
+        hint="Or press + beside a collection to create a document."
       />
       <ul className="overview__tips">
         {tips.map(([title, body]) => (

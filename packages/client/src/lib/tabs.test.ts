@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { groupTabs, inCollections, readTabs, withTab, withoutTab, type Tab } from './tabs'
 
-const tab = (collectionId: string, id: string): Tab => ({ collectionId, type: 'note', id })
+const tab = (collectionId: string, id: string): Tab => ({ collectionId, type: 'doc', id })
 const a1 = tab('a', '1')
 const a2 = tab('a', '2')
 const b1 = tab('b', '1')

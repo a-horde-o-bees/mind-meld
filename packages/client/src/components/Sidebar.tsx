@@ -22,11 +22,10 @@ import {
 } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
-import type { CollectionItem, ItemType, Person } from '../lib/types'
+import type { CollectionItem, Person } from '../lib/types'
 import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu } from './ui'
 
-const ORDER: ItemType[] = ['note', 'tasks', 'table', 'doc']
 
 async function reporting(action: () => Promise<void>): Promise<void> {
   try {
@@ -170,9 +169,9 @@ function CollectionSection({
     return items.filter((item) => matchesText(query, `${item.title} ${TYPE_LABELS[item.type]}`))
   }, [items, search])
 
-  const create = (type: ItemType) => {
+  const create = () => {
     if (!indexDoc) return
-    onOpen(collection, createItem(indexDoc, type, defaultTitle(type), self.id))
+    onOpen(collection, createItem(indexDoc, 'doc', 'New document', self.id))
   }
 
   const remove = async (item: CollectionItem) => {
@@ -228,17 +227,15 @@ function CollectionSection({
         )}
 
         {writable && (
-          <Menu label="+" title={`Add to ${collection.name}`} align="right">
-            {(close) => (
-              <>
-                {ORDER.map((type) => (
-                  <button key={type} type="button" onClick={() => { create(type); close() }}>
-                    {TYPE_LABELS[type]}
-                  </button>
-                ))}
-              </>
-            )}
-          </Menu>
+          <button
+            type="button"
+            className="menu__trigger"
+            title={`New document in ${collection.name}`}
+            aria-label={`New document in ${collection.name}`}
+            onClick={create}
+          >
+            +
+          </button>
         )}
 
         {!collection.personal && (
@@ -343,10 +340,4 @@ function CollectionSection({
       )}
     </section>
   )
-}
-
-function defaultTitle(type: ItemType): string {
-  if (type === 'note') return 'New note'
-  if (type === 'doc') return 'New document'
-  return type === 'tasks' ? 'New task list' : 'New table'
 }

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState, useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
-import { fragmentText } from '../collab/note'
+import { fragmentText } from '../collab/rich-text'
 import type { DocHandle } from '../collab/docs'
 import { useReadOnly } from '../collab/read-only'
 import {

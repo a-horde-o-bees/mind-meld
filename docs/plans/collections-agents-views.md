@@ -26,7 +26,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Default shapes | Templates: a starting schema plus default views, chosen when a document is created and freely reshaped afterwards. The first are task list (with a recurrence field), list, table and text | A default is a starting point, not a special kind of document |
 | Views | Saved settings over a document's records: which fields, sorted, filtered and grouped how, in which layout. An edit made in a view is written to the underlying records | The way data is stored need not be the way it is looked at |
 | Who can change a schema | Anyone who can edit the document, by hand in the app. An agent working through MCP is a faster way to do the same things, never the only way | Shaping data must not depend on having an agent |
-| Existing notes, task lists and tables | Replaced outright by the schema-based format. No migration | The user confirmed neither environment holds data of value |
 | Field identity | Every field and every choice has a permanent id. Renaming, reordering, adding and hiding never touch stored values | An edit made offline against an older schema still lands in the right field |
 | What a field can hold | Shapes nest from four kinds: a single value, rich text, a record, and a list of any of these. A field can itself be a list or a text | Requested by the user: a field is a shape of its own, not only a cell |
 | How nested items are stored | Every record sits in one flat map keyed by id and points at its parent. Each rich text is its own named top-level fragment | Two devices that both create the first item of a nested list offline would otherwise each create the container, and one side's items would be lost |
@@ -53,8 +52,8 @@ Any group of people shares structured data that merges without conflicts. Each p
 ## Order of work
 
 1. Collections, membership and roles, enforced in the room. Built. Moving and copying documents and hibernation remain.
-2. Schema-based documents, with the task list as the first template and schema editing by hand.
-3. Recurrence and the upcoming view.
+2. Schema-based documents, templates and schema editing by hand. Built. Views (saved sort, filter and grouping), people fields, counters, calculated fields, timed schedules and type changes remain.
+3. Schedules and the upcoming list. Built for all-day dates.
 4. Signup protection, then removal of the allowlist.
 5. The MCP server over the operations layer.
 6. Custom view code: storage, sandboxing, sharing.

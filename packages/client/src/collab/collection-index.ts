@@ -11,16 +11,10 @@ import { makeId } from './docs'
  */
 
 export const DEFAULT_ICONS: Record<ItemType, string> = {
-  note: '📝',
-  tasks: '✅',
-  table: '🌳',
   doc: '🗂️',
 }
 
 export const TYPE_LABELS: Record<ItemType, string> = {
-  note: 'Note',
-  tasks: 'Task list',
-  table: 'Table',
   doc: 'Document',
 }
 
@@ -31,12 +25,12 @@ export function itemsMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
 function toItem(entry: Y.Map<unknown>): CollectionItem | null {
   const id = entry.get('id')
   const type = entry.get('type')
-  if (typeof id !== 'string' || typeof type !== 'string') return null
+  if (typeof id !== 'string' || type !== 'doc') return null
   return {
     id,
-    type: type as ItemType,
+    type,
     title: (entry.get('title') as string) ?? 'Untitled',
-    icon: (entry.get('icon') as string) ?? DEFAULT_ICONS[type as ItemType] ?? '📄',
+    icon: (entry.get('icon') as string) ?? DEFAULT_ICONS[type],
     order: (entry.get('order') as string) ?? '',
     createdAt: (entry.get('createdAt') as number) ?? 0,
     createdBy: (entry.get('createdBy') as string) ?? '',

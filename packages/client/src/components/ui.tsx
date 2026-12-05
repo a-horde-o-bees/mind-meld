@@ -33,50 +33,6 @@ export function Avatar({ person, size = 26, title }: { person: Person; size?: nu
   )
 }
 
-export function Chip({
-  children,
-  tone = 'neutral',
-  onRemove,
-  onClick,
-  title,
-}: {
-  children: ReactNode
-  tone?: 'neutral' | 'accent' | 'warn' | 'danger' | 'ok'
-  onRemove?: () => void
-  onClick?: () => void
-  title?: string
-}) {
-  const className = `chip chip--${tone}${onClick ? ' chip--button' : ''}`
-  const content = (
-    <>
-      {children}
-      {onRemove && (
-        <button
-          type="button"
-          className="chip__remove"
-          onClick={(event) => {
-            event.stopPropagation()
-            onRemove()
-          }}
-          aria-label="Remove"
-        >
-          ×
-        </button>
-      )}
-    </>
-  )
-
-  return onClick ? (
-    <button type="button" className={className} onClick={onClick} title={title}>
-      {content}
-    </button>
-  ) : (
-    <span className={className} title={title}>
-      {content}
-    </span>
-  )
-}
-
 export function Menu({
   label,
   children,

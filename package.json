@@ -2,7 +2,7 @@
   "name": "mind-meld",
   "version": "0.1.0",
   "private": true,
-  "description": "Real-time collaborative team space for notes, task lists and tree-organized tabular data, built on Yjs and Cloudflare Durable Objects",
+  "description": "Real-time collaborative documents with user-defined shapes, built on Yjs and Cloudflare Durable Objects",
   "workspaces": [
     "packages/client",
     "packages/worker"

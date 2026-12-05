@@ -4,7 +4,7 @@ import { documentLinkFromAddress, isDocumentLink, linkedDocument } from './docum
 describe('document links', () => {
   it('reads the link out of a copied address', () => {
     expect(documentLinkFromAddress('https://example.com/#/col-1/doc/abc123')).toBe('doc_abc123')
-    expect(documentLinkFromAddress('#/col-1/tasks/t1?task=x')).toBe('tasks_t1')
+    expect(documentLinkFromAddress('#/col-1/tasks/t1')).toBeNull()
   })
 
   it('refuses an address that names no document', () => {

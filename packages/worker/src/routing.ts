@@ -5,7 +5,7 @@
  * A room name is a Durable Object name and a URL path segment, so it is
  * restricted to exactly the shapes this app creates.
  */
-const ROOM_PATTERN = /^(?:index|note|tasks|table|doc)_[A-Za-z0-9_-]{1,48}$/
+const ROOM_PATTERN = /^(?:index|doc)_[A-Za-z0-9_-]{1,48}$/
 
 const INDEX_PREFIX = 'index_'
 

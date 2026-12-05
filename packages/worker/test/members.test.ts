@@ -140,13 +140,13 @@ describe('roles', () => {
 describe('removing people', () => {
   beforeEach(async () => {
     await addMember(db, household, ben, 'editor')
-    await resolveRoomAccess(db, ana, 'note_a', household)
+    await resolveRoomAccess(db, ana, 'doc_a', household)
   })
 
   it('lets an owner remove a member, who then loses every room', async () => {
     await removeMember(db, ana, household, ben)
     expect(await roleOf(ben)).toBeNull()
-    expect(await resolveRoomAccess(db, ben, 'note_a', null)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, 'doc_a', null)).toBeNull()
     expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toBeNull()
   })
 
