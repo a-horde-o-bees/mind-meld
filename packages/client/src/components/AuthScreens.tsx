@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { authClient, signIn, signInWithGoogle, signUp } from '../lib/auth-client'
-import { probeServer } from '../lib/server-config'
+import { probeServer, signInElsewhere } from '../lib/server-config'
 import { Turnstile, TURNSTILE_HEADER } from './Turnstile'
 
 type Mode = 'sign-in' | 'sign-up' | 'forgot'
@@ -27,6 +27,11 @@ export function AuthScreens() {
     let cancelled = false
     void probeServer().then((probe) => {
       if (cancelled || probe.status !== 'ok') return
+      const elsewhere = signInElsewhere(probe.config, location)
+      if (elsewhere) {
+        location.replace(elsewhere + location.pathname + location.search + location.hash)
+        return
+      }
       setGoogleAvailable(probe.config.providers.google)
       setTurnstileSiteKey(probe.config.turnstileSiteKey)
     })

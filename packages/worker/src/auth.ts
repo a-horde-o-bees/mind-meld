@@ -50,11 +50,15 @@ export function googleConfigured(env: Env): boolean {
  */
 export function serverConfig(env: Env): {
   app: 'mind-meld'
+  origin: string
   providers: { google: boolean }
   turnstileSiteKey: string | null
 } {
   return {
     app: 'mind-meld',
+    // Google sign-in and email links come back to this address only, so a
+    // client served from any other one sends people here to sign in.
+    origin: env.APP_URL,
     providers: { google: googleConfigured(env) },
     // Null hides the sign-up form's check, and the server refuses sign-up to match.
     turnstileSiteKey: turnstileConfigured(env) ? env.TURNSTILE_SITE_KEY! : null,

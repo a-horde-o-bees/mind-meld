@@ -19,6 +19,8 @@
  */
 
 export type ServerConfig = {
+  /** The address the server signs people in at, or null if it names none. */
+  origin: string | null
   providers: { google: boolean }
   /** Null when the server asks for no human check, and accepts no sign-up. */
   turnstileSiteKey: string | null
@@ -57,15 +59,39 @@ export async function probeServer(
   } catch {
     return { status: 'defunct' }
   }
-  const record = body as { app?: unknown; providers?: { google?: unknown }; turnstileSiteKey?: unknown } | null
+  const record = body as {
+    app?: unknown
+    origin?: unknown
+    providers?: { google?: unknown }
+    turnstileSiteKey?: unknown
+  } | null
   if (record?.app !== APP_IDENTITY) return { status: 'defunct' }
 
   return {
     status: 'ok',
     config: {
+      origin: typeof record.origin === 'string' && record.origin !== '' ? record.origin : null,
       providers: { google: record.providers?.google === true },
       turnstileSiteKey:
         typeof record.turnstileSiteKey === 'string' && record.turnstileSiteKey !== '' ? record.turnstileSiteKey : null,
     },
   }
+}
+
+/**
+ * Where to send someone who is about to sign in, or null to sign them in here.
+ * A Worker answers on more than one address, but Google hands the sign-in back
+ * to `config.origin` alone, and a sign-in begun on another host fails there.
+ * Hosts are compared without their ports, so a development server proxying to
+ * the Worker on the same machine stays where it is.
+ */
+export function signInElsewhere(config: ServerConfig, here: { origin: string; hostname: string }): string | null {
+  if (!config.origin) return null
+  let home: URL
+  try {
+    home = new URL(config.origin)
+  } catch {
+    return null
+  }
+  return home.hostname === here.hostname ? null : home.origin
 }
