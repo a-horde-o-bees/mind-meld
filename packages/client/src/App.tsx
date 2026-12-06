@@ -1,19 +1,14 @@
-import { useEffect, useMemo } from 'react'
-import { roomFor, WORKSPACE_ROOM } from './collab/docs'
-import { useDoc, useYValue } from './collab/hooks'
-import { usePresence } from './collab/presence'
-import { seedTable } from './collab/table'
-import { getItem, itemsMap, TYPE_LABELS } from './collab/workspace'
+import { useCallback, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
-import { NoteView } from './components/NoteView'
 import { Sidebar } from './components/Sidebar'
-import { TableView } from './components/TableView'
-import { TaskListView } from './components/TaskListView'
-import { EmptyState } from './components/ui'
+import { Workbench } from './components/Workbench'
 import { useSession } from './lib/auth-client'
+import { useCollections, type Collection } from './lib/collections'
 import { useRoute } from './lib/router'
-import type { Person, WorkspaceItem } from './lib/types'
+import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
+import type { Tab } from './lib/workbench'
+import type { Person, CollectionItem } from './lib/types'
 
 export function App() {
   const originStatus = useOriginStatus()
@@ -28,7 +23,7 @@ export function App() {
     return (
       <div className="boot">
         <span className="boot__spinner" aria-hidden="true" />
-        <p>Opening your team space…</p>
+        <p>Opening Mind Meld…</p>
       </div>
     )
   }
@@ -47,104 +42,85 @@ export function App() {
 
 function Workspace({ self }: { self: Person }) {
   const [route, navigate] = useRoute()
-  const workspace = useDoc(WORKSPACE_ROOM)
-  const workspaceDoc = workspace?.doc ?? null
+  const { collections, refresh } = useCollections(self.id)
+  const collection = collections?.find((candidate) => candidate.id === route.collectionId) ?? null
+  const collectionId = collection?.id ?? null
 
-  const item = useYValue(
-    workspaceDoc ? itemsMap(workspaceDoc) : null,
-    () => (workspaceDoc && route.id ? getItem(workspaceDoc, route.id) : null),
-    [workspaceDoc, route.id],
+  const open = (target: Collection, next: CollectionItem) =>
+    navigate({ collectionId: target.id, type: next.type, id: next.id })
+
+  const active = useMemo<Tab | null>(
+    () => (collectionId && route.type && route.id ? { collectionId, type: route.type, id: route.id } : null),
+    [collectionId, route.type, route.id],
   )
 
-  const presence = usePresence(workspace, self)
+  const sidebar = useSidebarWidth()
 
-  const room = item ? roomFor(item.type, item.id) : null
-  const handle = useDoc(room)
-
-  useEffect(() => {
-    if (item?.type === 'table' && handle) {
-      // Only seed once the server's state has arrived. Seeding on the local
-      // cache alone would give a second person opening the table a duplicate
-      // set of columns, because their cache starts empty.
-      void handle.whenSynced.then(() => {
-        if (handle.doc.isDestroyed) return
-        seedTable(handle.doc)
-      })
-    }
-  }, [item?.type, handle])
-
-  const open = (next: WorkspaceItem) => navigate({ type: next.type, id: next.id })
-
-  if (!workspaceDoc) {
+  if (!collections) {
     return (
       <div className="boot">
         <span className="boot__spinner" aria-hidden="true" />
-        <p>Loading the space…</p>
+        <p>Loading your collections…</p>
       </div>
     )
   }
 
   return (
-    <div className="shell">
+    <div className="shell" style={{ '--sidebar-width': `${sidebar.width}px` } as React.CSSProperties}>
       <Sidebar
-        workspaceDoc={workspaceDoc}
+        collections={collections}
         self={self}
-        activeId={item?.id ?? null}
+        activeId={active?.id ?? null}
         onOpen={open}
-        presence={presence}
+        onChanged={refresh}
+        onClosed={(closed) => {
+          if (closed === collectionId) navigate({})
+        }}
+      />
+
+      <div
+        className="shell__resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the sidebar"
+        aria-valuenow={sidebar.width}
+        tabIndex={0}
+        title="Drag to resize. Double-click to reset."
+        {...sidebar.handle}
       />
 
       <main className="shell__main">
-        {!item ? (
-          <Overview />
-        ) : !handle ? (
-          <div className="boot">
-            <span className="boot__spinner" aria-hidden="true" />
-            <p>Opening {TYPE_LABELS[item.type].toLowerCase()}…</p>
-          </div>
-        ) : item.type === 'note' ? (
-          <NoteView item={item} handle={handle} workspaceDoc={workspaceDoc} self={self} />
-        ) : item.type === 'tasks' ? (
-          <TaskListView
-            item={item}
-            handle={handle}
-            workspaceDoc={workspaceDoc}
-            self={self}
-            openTaskId={route.taskId}
-            onOpenTask={(taskId) => navigate({ type: item.type, id: item.id, taskId: taskId ?? null })}
-          />
-        ) : (
-          <TableView item={item} handle={handle} workspaceDoc={workspaceDoc} self={self} />
-        )}
+        <Workbench self={self} collections={collections} active={active} onActive={(tab) => navigate(tab ?? {})} />
       </main>
     </div>
   )
 }
 
-function Overview() {
-  const tips = useMemo(
-    () => [
-      ['📝 Notes', 'Rich text that several people can edit at once, with everyone’s cursor visible.'],
-      ['✅ Task lists', 'Drag to reorder, or Alt+↑ / Alt+↓. Open a task for description, checklist and comments.'],
-      ['🌳 Tables', 'Group rows by any column to turn the table into a searchable tree.'],
-    ],
-    [],
+const SIDEBAR_WIDTH_KEY = 'mind-meld:sidebar-width'
+
+function useSidebarWidth() {
+  const [width, setWidth] = useState(() =>
+    clampSidebarWidth(Number(localStorage.getItem(SIDEBAR_WIDTH_KEY) ?? SIDEBAR_DEFAULT), window.innerWidth),
   )
 
-  return (
-    <div className="overview">
-      <EmptyState
-        title="Pick something from the sidebar"
-        hint="Or create a note, task list or table to get started."
-      />
-      <ul className="overview__tips">
-        {tips.map(([title, body]) => (
-          <li key={title}>
-            <strong>{title}</strong>
-            <span>{body}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
+  const set = useCallback((next: number) => {
+    const clamped = clampSidebarWidth(next, window.innerWidth)
+    setWidth(clamped)
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped))
+  }, [])
+
+  return {
+    width,
+    handle: {
+      onPointerDown: (event: PointerEvent<HTMLDivElement>) => event.currentTarget.setPointerCapture(event.pointerId),
+      onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) set(event.clientX)
+      },
+      onDoubleClick: () => set(SIDEBAR_DEFAULT),
+      onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key === 'ArrowLeft') set(width - 16)
+        if (event.key === 'ArrowRight') set(width + 16)
+      },
+    },
+  }
 }

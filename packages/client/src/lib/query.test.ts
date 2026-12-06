@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { matchesQuery, matchesText, parseQuery, tokenize } from './query'
-import type { Column, Row } from './types'
+import type { CellValue, Column } from './query'
+
+interface Row {
+  id: string
+  order: string
+  cells: Record<string, CellValue>
+}
 
 const columns: Column[] = [
   { id: 'c_name', name: 'Name', type: 'text' },

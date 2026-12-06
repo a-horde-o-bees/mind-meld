@@ -1,0 +1,874 @@
+import * as Y from 'yjs'
+import { isDocumentLink } from '../lib/document-ref'
+import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
+import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
+import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
+import { makeId } from '../lib/id'
+
+/**
+ * Schema-based document: a schema of fields and the records that fill them,
+ * both stored in the document so they sync and merge together.
+ *
+ * Everything lives in three flat top-level maps keyed by id (fields, choices,
+ * records) and nesting is a parent pointer, never a nested container. Two
+ * devices that each add the first item of a nested list while offline would
+ * otherwise each create the container, and the merge would keep only one.
+ *
+ * Yjs enforces no schema, so every write goes through this module and every
+ * read tolerates what another client may have written anyway.
+ */
+
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list', 'counter', 'calculated', 'person'] as const
+export type FieldKind = (typeof FIELD_KINDS)[number]
+
+export type Value = string | number | boolean | null
+
+export interface Field {
+  id: string
+  name: string
+  kind: FieldKind
+  order: string
+  hidden: boolean
+  /** The list field this field describes the items of, or null at the top level. */
+  parent: string | null
+  /** On a relation field: links that close a loop are refused, and flagged when a merge makes one. */
+  noLoops: boolean
+  /** Values are expected to differ between the records of a list. Never enforced: duplicates are flagged when read. */
+  unique: boolean
+  /** On a calculated field: the list it counts, and the number field of that list it adds up instead when one is named. */
+  calc: Calculation | null
+}
+
+export interface Calculation {
+  over: string
+  sum: string | null
+}
+
+/** One edge of the graph a relation field draws between the records of a list. */
+export interface Link {
+  field: string
+  from: string
+  to: string
+  /** Where this link sorts among the links from the same record. */
+  order: string
+  /** True when the field allows no loops and this link is part of one. */
+  looped: boolean
+}
+
+export interface Choice {
+  id: string
+  field: string
+  name: string
+  order: string
+}
+
+export interface RecordItem {
+  id: string
+  order: string
+  /** The record this one is nested under, with the list field it sits in. */
+  parent: { record: string; field: string } | null
+  /** The record in the same list this one sits under, at any depth, or null at the list's top. */
+  under: string | null
+  /**
+   * Set when the stored position could not be honoured and the record is shown
+   * at the top of its list instead: `loop` when concurrent moves put records
+   * under each other, `orphan` when the record it sat under is gone.
+   */
+  flag: 'loop' | 'orphan' | null
+  values: Record<string, Value>
+}
+
+export class SchemaError extends Error {}
+
+type Entry = Y.Map<unknown>
+
+const fieldsMap = (doc: Y.Doc) => doc.getMap<Entry>('fields')
+const choicesMap = (doc: Y.Doc) => doc.getMap<Entry>('choices')
+const recordsMap = (doc: Y.Doc) => doc.getMap<Entry>('records')
+// One key per link, so the same link made on two devices merges into one and
+// different links never overwrite each other, as values in one array would.
+// The value is the link's order key among the links from the same record.
+const linksMap = (doc: Y.Doc) => doc.getMap<unknown>('links')
+// One key per occurrence that something happened to. Completing the same
+// occurrence on two offline devices writes the same key, so it merges into
+// one outcome instead of two completions.
+const outcomesMap = (doc: Y.Doc) => doc.getMap<Entry>('outcomes')
+// Each formatted text is a top-level fragment of its own, named for its field
+// and record. Nested inside the record it would be created by whichever device
+// typed first, and a second device typing first too would replace it.
+const RICH_PREFIX = 'rt|'
+const richKey = (field: string, record: string) => `${RICH_PREFIX}${field}|${record}`
+
+/** A top-level type cannot be removed from a document, so its content is emptied. */
+function emptyRichText(doc: Y.Doc, matches: (field: string, record: string) => boolean): void {
+  for (const key of [...doc.share.keys()]) {
+    if (!key.startsWith(RICH_PREFIX)) continue
+    const [, field, record] = key.split('|')
+    if (!field || !record || !matches(field, record)) continue
+    const fragment = doc.getXmlFragment(key)
+    if (fragment.length > 0) fragment.delete(0, fragment.length)
+  }
+}
+
+// A counter is one subtotal per device session and reads as their sum. Two
+// devices adding to one stored number would each write their own total and the
+// merge would keep one of them; each writing only its own subtotal keeps both.
+const countsMap = (doc: Y.Doc) => doc.getMap<unknown>('counts')
+
+// The name each picked person had when they were picked, so a record still
+// says who it names after that person can no longer open the collection.
+const peopleMap = (doc: Y.Doc) => doc.getMap<unknown>('people')
+
+const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
+
+// Record entries hold their own bookkeeping beside the values, so the
+// bookkeeping keys carry a prefix no field id can have.
+const PARENT_RECORD = '$parent'
+const PARENT_FIELD = '$field'
+const ORDER = '$order'
+const UNDER = '$under'
+
+
+function isWebAddress(value: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(value).protocol)
+  } catch {
+    return false
+  }
+}
+
+function isKind(value: unknown): value is FieldKind {
+  return FIELD_KINDS.includes(value as FieldKind)
+}
+
+function readField(id: string, entry: Entry): Field | null {
+  const kind = entry.get('kind')
+  const order = entry.get('order')
+  if (!isKind(kind) || typeof order !== 'string') return null
+  const name = entry.get('name')
+  const parent = entry.get('parent')
+  const over = entry.get('over')
+  const sum = entry.get('sum')
+  return {
+    id,
+    kind,
+    order,
+    name: typeof name === 'string' ? name : '',
+    hidden: entry.get('hidden') === true,
+    parent: typeof parent === 'string' ? parent : null,
+    noLoops: entry.get('noLoops') === true,
+    unique: entry.get('unique') === true,
+    calc: kind === 'calculated' && typeof over === 'string' ? { over, sum: typeof sum === 'string' ? sum : null } : null,
+  }
+}
+
+function allFields(doc: Y.Doc): Map<string, Field> {
+  const fields = new Map<string, Field>()
+  for (const [id, entry] of fieldsMap(doc)) {
+    const field = readField(id, entry)
+    if (field) fields.set(id, field)
+  }
+  return fields
+}
+
+export function getField(doc: Y.Doc, id: string): Field | null {
+  const entry = fieldsMap(doc).get(id)
+  return entry ? readField(id, entry) : null
+}
+
+/** The fields of the top level, or of one list field's items, in order. */
+export function listFields(
+  doc: Y.Doc,
+  parent: string | null = null,
+  options: { includeHidden?: boolean } = {},
+): Field[] {
+  return [...allFields(doc).values()]
+    .filter((field) => field.parent === parent && (options.includeHidden || !field.hidden))
+    .sort(byOrder)
+}
+
+function requireField(doc: Y.Doc, id: string): Field {
+  const field = getField(doc, id)
+  if (!field) throw new SchemaError(`no field ${id}`)
+  return field
+}
+
+function lastOrder(items: { order: string }[]): string | null {
+  return items.length > 0 ? items[items.length - 1]!.order : null
+}
+
+export function addField(
+  doc: Y.Doc,
+  // A template passes its own id, so applying it twice merges into one field.
+  input: { name: string; kind: FieldKind; parent?: string | null; id?: string },
+): Field {
+  if (!isKind(input.kind)) throw new SchemaError(`unknown field kind ${String(input.kind)}`)
+  const parent = input.parent ?? null
+  if (parent !== null && requireField(doc, parent).kind !== 'list') {
+    throw new SchemaError('only a list field has fields of its own')
+  }
+  const id = input.id ?? makeId()
+  const order = keyBetween(lastOrder(listFields(doc, parent, { includeHidden: true })), null)
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    entry.set('name', input.name)
+    entry.set('kind', input.kind)
+    entry.set('order', order)
+    if (parent !== null) entry.set('parent', parent)
+    fieldsMap(doc).set(id, entry)
+  })
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null }
+}
+
+export function renameField(doc: Y.Doc, id: string, name: string): void {
+  requireField(doc, id)
+  fieldsMap(doc).get(id)!.set('name', name)
+}
+
+/** Hiding keeps every stored value; it only takes the field out of view. */
+export function setFieldHidden(doc: Y.Doc, id: string, hidden: boolean): void {
+  requireField(doc, id)
+  fieldsMap(doc).get(id)!.set('hidden', hidden)
+}
+
+/** Move a field to `index` among its siblings, hidden ones included. */
+export function moveField(doc: Y.Doc, id: string, index: number): void {
+  const field = requireField(doc, id)
+  const siblings = listFields(doc, field.parent, { includeHidden: true }).filter((other) => other.id !== id)
+  fieldsMap(doc)
+    .get(id)!
+    .set('order', orderForIndex(siblings.map((other) => other.order), clamp(index, siblings.length)))
+}
+
+function clamp(index: number, max: number): number {
+  return Math.max(0, Math.min(index, max))
+}
+
+/** Remove a field, the fields nested under it, their choices and their values. */
+export function deleteField(doc: Y.Doc, id: string): void {
+  const fields = allFields(doc)
+  const doomed = new Set<string>()
+  const collect = (fieldId: string) => {
+    doomed.add(fieldId)
+    for (const field of fields.values()) if (field.parent === fieldId && !doomed.has(field.id)) collect(field.id)
+  }
+  collect(id)
+
+  doc.transact(() => {
+    for (const fieldId of doomed) fieldsMap(doc).delete(fieldId)
+    for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
+    for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) outcomesMap(doc).delete(key)
+    for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) countsMap(doc).delete(key)
+    emptyRichText(doc, (field) => doomed.has(field))
+    for (const [choiceId, entry] of choicesMap(doc)) {
+      if (doomed.has(entry.get('field') as string)) choicesMap(doc).delete(choiceId)
+    }
+    for (const [recordId, entry] of recordsMap(doc)) {
+      if (doomed.has(entry.get(PARENT_FIELD) as string)) {
+        recordsMap(doc).delete(recordId)
+        continue
+      }
+      for (const fieldId of doomed) if (entry.has(fieldId)) entry.delete(fieldId)
+    }
+  })
+}
+
+export function listChoices(doc: Y.Doc, fieldId: string): Choice[] {
+  const choices: Choice[] = []
+  for (const [id, entry] of choicesMap(doc)) {
+    const order = entry.get('order')
+    if (entry.get('field') !== fieldId || typeof order !== 'string') continue
+    const name = entry.get('name')
+    choices.push({ id, field: fieldId, order, name: typeof name === 'string' ? name : '' })
+  }
+  return choices.sort(byOrder)
+}
+
+export function addChoice(doc: Y.Doc, fieldId: string, name: string, givenId?: string): Choice {
+  if (requireField(doc, fieldId).kind !== 'choice') throw new SchemaError('only a choice field has choices')
+  const id = givenId ?? makeId()
+  const order = keyBetween(lastOrder(listChoices(doc, fieldId)), null)
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    entry.set('field', fieldId)
+    entry.set('name', name)
+    entry.set('order', order)
+    choicesMap(doc).set(id, entry)
+  })
+  return { id, field: fieldId, name, order }
+}
+
+export function renameChoice(doc: Y.Doc, id: string, name: string): void {
+  const entry = choicesMap(doc).get(id)
+  if (!entry) throw new SchemaError(`no choice ${id}`)
+  entry.set('name', name)
+}
+
+/** Records that held the choice read as empty afterwards. */
+export function deleteChoice(doc: Y.Doc, id: string): void {
+  choicesMap(doc).delete(id)
+}
+
+/**
+ * Whether `value` is one the field's kind can hold. A choice is checked
+ * against the choices that exist now, so a value pointing at a deleted choice
+ * stops being valid.
+ */
+function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
+  if (value === null) return true
+  switch (field.kind) {
+    case 'text':
+      return typeof value === 'string'
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value)
+    case 'checkbox':
+      return typeof value === 'boolean'
+    case 'date':
+      return isCalendarDate(value)
+    case 'choice':
+      return typeof value === 'string' && choicesMap(doc).get(value)?.get('field') === field.id
+    case 'link':
+      return typeof value === 'string' && isWebAddress(value)
+    case 'document':
+      return isDocumentLink(value)
+    case 'schedule':
+      return typeof value === 'string' && parseSchedule(value) !== null
+    case 'person':
+      // An account id. Who may open the collection changes outside the
+      // document, so membership is not something a stored value can be held to.
+      return typeof value === 'string' && value !== '' && value.length <= 200
+    case 'richtext':
+    case 'relation':
+    case 'list':
+    case 'counter':
+    case 'calculated':
+      // Formatted text, links, a list's items and a counter's subtotals are
+      // stored beside the record, and a calculated value is stored nowhere.
+      return false
+  }
+}
+
+function readParent(entry: Entry): RecordItem['parent'] | undefined {
+  const record = entry.get(PARENT_RECORD)
+  const field = entry.get(PARENT_FIELD)
+  if (record === undefined && field === undefined) return null
+  if (typeof record !== 'string' || typeof field !== 'string') return undefined
+  return { record, field }
+}
+
+type Derive = (field: Field, record: string) => number | undefined
+
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/**
+ * The values that are worked out when read: a counter's subtotals added up,
+ * and a calculated field's count or sum over a nested list. A counter nobody
+ * has counted on has no value; a calculation always has one.
+ */
+function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
+  const tallies = new Map<string, number>()
+  for (const [key, value] of countsMap(doc)) {
+    if (!isNumber(value)) continue
+    const [field, record] = key.split('|')
+    tallies.set(`${field}|${record}`, (tallies.get(`${field}|${record}`) ?? 0) + value)
+  }
+  const calculations = [...fields.values()].filter((field) => {
+    if (field.kind !== 'calculated' || !field.calc) return false
+    const over = fields.get(field.calc.over)
+    if (over?.kind !== 'list' || over.parent !== field.parent) return false
+    if (field.calc.sum === null) return true
+    const sum = fields.get(field.calc.sum)
+    return sum?.parent === over.id && (sum.kind === 'number' || sum.kind === 'counter')
+  })
+  const results = new Map<string, number>()
+  if (calculations.length > 0) {
+    for (const [id, entry] of recordsMap(doc)) {
+      const owner = entry.get(PARENT_RECORD)
+      const list = entry.get(PARENT_FIELD)
+      if (typeof owner !== 'string') continue
+      for (const field of calculations) {
+        if (field.calc!.over !== list) continue
+        const sum = field.calc!.sum
+        const stored = sum === null ? 1 : fields.get(sum)!.kind === 'counter' ? tallies.get(`${sum}|${id}`) : entry.get(sum)
+        const key = `${field.id}|${owner}`
+        results.set(key, (results.get(key) ?? 0) + (isNumber(stored) ? stored : 0))
+      }
+    }
+  }
+  return (field, record) => {
+    if (field.kind === 'counter') return tallies.get(`${field.id}|${record}`)
+    if (calculations.includes(field)) return results.get(`${field.id}|${record}`) ?? 0
+    return undefined
+  }
+}
+
+function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, id: string, entry: Entry): RecordItem | null {
+  const order = entry.get(ORDER)
+  const parent = readParent(entry)
+  if (typeof order !== 'string' || parent === undefined) return null
+  const values: Record<string, Value> = {}
+  for (const field of fields.values()) {
+    if (field.parent !== (parent?.field ?? null) || ['list', 'relation', 'richtext'].includes(field.kind)) continue
+    if (field.kind === 'counter' || field.kind === 'calculated') {
+      const derived = derive(field, id)
+      if (derived !== undefined) values[field.id] = derived
+      continue
+    }
+    const value = entry.get(field.id)
+    if (value !== undefined && value !== null && fits(doc, field, value)) values[field.id] = value
+  }
+  const under = entry.get(UNDER)
+  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values }
+}
+
+/**
+ * Turn stored `under` pointers into a tree every device agrees on. Yjs merges
+ * two valid moves into a loop, or keeps a record under one deleted meanwhile,
+ * so the stored pointers are a request and this is the ruling: the record
+ * with the lowest id in a loop, and any record whose target is missing, is
+ * shown at the top of the list and flagged until someone moves it.
+ */
+function settleTree(records: RecordItem[]): void {
+  const byId = new Map(records.map((record) => [record.id, record]))
+  for (const record of records) {
+    if (record.under !== null && !byId.has(record.under)) {
+      record.under = null
+      record.flag = 'orphan'
+    }
+  }
+  const settled = new Set<string>()
+  for (const start of records) {
+    const path: string[] = []
+    let current: RecordItem | undefined = start
+    while (current && !settled.has(current.id) && !path.includes(current.id)) {
+      path.push(current.id)
+      current = current.under === null ? undefined : byId.get(current.under)
+    }
+    if (current && !settled.has(current.id)) {
+      const loop = path.slice(path.indexOf(current.id))
+      const lifted = byId.get(loop.reduce((lowest, id) => (id < lowest ? id : lowest)))!
+      lifted.under = null
+      lifted.flag = 'loop'
+    }
+    for (const id of path) settled.add(id)
+  }
+}
+
+/**
+ * Every record of the top level, or of one record's list field, in order. A
+ * list is a tree of any depth: each record's `under` names the one above it.
+ * An item whose owning record or list field is gone is not listed.
+ */
+export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): RecordItem[] {
+  const fields = allFields(doc)
+  if (parent && (!recordsMap(doc).has(parent.record) || fields.get(parent.field)?.kind !== 'list')) return []
+  const records: RecordItem[] = []
+  const derive = deriver(doc, fields)
+  for (const [id, entry] of recordsMap(doc)) {
+    const record = readRecord(doc, fields, derive, id, entry)
+    if (!record) continue
+    if (parent === null ? record.parent === null : sameParent(record.parent, parent)) records.push(record)
+  }
+  settleTree(records)
+  return records.sort(byOrder)
+}
+
+function sameParent(a: RecordItem['parent'], b: { record: string; field: string }): boolean {
+  return a !== null && a.record === b.record && a.field === b.field
+}
+
+export function getRecord(doc: Y.Doc, id: string): RecordItem | null {
+  const entry = recordsMap(doc).get(id)
+  const raw = entry ? readRecord(doc, allFields(doc), () => undefined, id, entry) : null
+  if (!raw) return null
+  return listRecords(doc, raw.parent).find((record) => record.id === id) ?? null
+}
+
+function requireRecord(doc: Y.Doc, id: string): RecordItem {
+  const record = getRecord(doc, id)
+  if (!record) throw new SchemaError(`no record ${id}`)
+  return record
+}
+
+function checkValue(doc: Y.Doc, record: { parent: RecordItem['parent'] }, fieldId: string, value: unknown): void {
+  const field = requireField(doc, fieldId)
+  if (field.parent !== (record.parent?.field ?? null)) {
+    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+  }
+  if (!fits(doc, field, value)) throw new SchemaError(`value does not fit ${field.kind} field ${fieldId}`)
+}
+
+export function addRecord(
+  doc: Y.Doc,
+  input: { parent?: RecordItem['parent']; under?: string | null; values?: Record<string, Value> } = {},
+): RecordItem {
+  const parent = input.parent ?? null
+  const under = input.under ?? null
+  if (parent) {
+    const owner = requireRecord(doc, parent.record)
+    const list = requireField(doc, parent.field)
+    if (list.kind !== 'list' || list.parent !== (owner.parent?.field ?? null)) {
+      throw new SchemaError(`field ${parent.field} is not a list of record ${parent.record}`)
+    }
+  }
+  const values = input.values ?? {}
+  for (const [fieldId, value] of Object.entries(values)) checkValue(doc, { parent }, fieldId, value)
+
+  const siblings = listRecords(doc, parent)
+  if (under !== null && !siblings.some((record) => record.id === under)) {
+    throw new SchemaError(`record ${under} is not in this list`)
+  }
+  const id = makeId()
+  const order = keyBetween(lastOrder(siblings), null)
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    entry.set(ORDER, order)
+    if (under !== null) entry.set(UNDER, under)
+    if (parent) {
+      entry.set(PARENT_RECORD, parent.record)
+      entry.set(PARENT_FIELD, parent.field)
+    }
+    for (const [fieldId, value] of Object.entries(values)) if (value !== null) entry.set(fieldId, value)
+    recordsMap(doc).set(id, entry)
+  })
+  return { id, order, parent, under, flag: null, values: { ...values } }
+}
+
+export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: Value): void {
+  checkValue(doc, requireRecord(doc, recordId), fieldId, value)
+  const entry = recordsMap(doc).get(recordId)!
+  if (value === null) entry.delete(fieldId)
+  else entry.set(fieldId, value)
+}
+
+/** Move a record to `index` among the records under the same one. */
+export function moveRecord(doc: Y.Doc, id: string, index: number): void {
+  const record = requireRecord(doc, id)
+  const siblings = listRecords(doc, record.parent).filter(
+    (other) => other.id !== id && other.under === record.under,
+  )
+  recordsMap(doc)
+    .get(id)!
+    .set(ORDER, orderForIndex(siblings.map((other) => other.order), clamp(index, siblings.length)))
+}
+
+/**
+ * Put a record under another in the same list, or at the list's top with
+ * null. Writing the position also settles a flagged record.
+ */
+export function moveUnder(doc: Y.Doc, id: string, under: string | null): void {
+  const record = requireRecord(doc, id)
+  if (under !== null) {
+    const list = new Map(listRecords(doc, record.parent).map((other) => [other.id, other]))
+    if (!list.has(under)) throw new SchemaError(`record ${under} is not in this list`)
+    for (let at: string | null = under; at !== null; at = list.get(at)?.under ?? null) {
+      if (at === id) throw new SchemaError('a record cannot sit under itself')
+    }
+  }
+  const entry = recordsMap(doc).get(id)!
+  if (under === null) {
+    // An explicit null, not a delete: it must win over the stale pointer of a
+    // flagged record on every device.
+    entry.set(UNDER, null)
+  } else {
+    entry.set(UNDER, under)
+  }
+}
+
+/** Name a person in a person field, or clear it with null, remembering what they were called. */
+export function setPerson(doc: Y.Doc, recordId: string, fieldId: string, person: { id: string; name: string } | null): void {
+  if (requireField(doc, fieldId).kind !== 'person') throw new SchemaError(`field ${fieldId} does not hold a person`)
+  doc.transact(() => {
+    setValue(doc, recordId, fieldId, person?.id ?? null)
+    if (person) peopleMap(doc).set(person.id, person.name)
+  })
+}
+
+/** What a person was called when last picked in this document, or null if they never were. */
+export function rememberedName(doc: Y.Doc, personId: string): string | null {
+  const name = peopleMap(doc).get(personId)
+  return typeof name === 'string' ? name : null
+}
+
+/**
+ * Add `by` to a counter, or take away with a negative number. Counts made on
+ * devices that could not see each other all survive the merge.
+ */
+export function countBy(doc: Y.Doc, recordId: string, fieldId: string, by: number): void {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'counter') throw new SchemaError(`field ${fieldId} is not a counter`)
+  if (field.parent !== (requireRecord(doc, recordId).parent?.field ?? null)) {
+    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+  }
+  if (!isNumber(by)) throw new SchemaError('a counter counts by a number')
+  const key = `${fieldId}|${recordId}|${doc.clientID}`
+  const mine = countsMap(doc).get(key)
+  countsMap(doc).set(key, (isNumber(mine) ? mine : 0) + by)
+}
+
+/** Remove a record and everything nested under it. */
+export function deleteRecord(doc: Y.Doc, id: string): void {
+  const children = new Map<string, string[]>()
+  for (const [recordId, entry] of recordsMap(doc)) {
+    for (const owner of [entry.get(PARENT_RECORD), entry.get(UNDER)]) {
+      if (typeof owner === 'string') children.set(owner, [...(children.get(owner) ?? []), recordId])
+    }
+  }
+  const doomed = new Set<string>()
+  const collect = (recordId: string) => {
+    if (doomed.has(recordId)) return
+    doomed.add(recordId)
+    for (const child of children.get(recordId) ?? []) collect(child)
+  }
+  collect(id)
+  doc.transact(() => {
+    for (const recordId of doomed) recordsMap(doc).delete(recordId)
+    for (const key of linksMap(doc).keys()) {
+      const [, from, to] = key.split('|')
+      if (doomed.has(from!) || doomed.has(to!)) linksMap(doc).delete(key)
+    }
+    for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) outcomesMap(doc).delete(key)
+    for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) countsMap(doc).delete(key)
+    emptyRichText(doc, (_field, record) => doomed.has(record))
+  })
+}
+
+function requireRelation(doc: Y.Doc, fieldId: string): Field {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'relation') throw new SchemaError(`field ${fieldId} is not a relation`)
+  return field
+}
+
+/** Whether `to` can be reached from `from` by following links. */
+function reaches(edges: Map<string, string[]>, from: string, to: string): boolean {
+  const seen = new Set<string>()
+  const queue = [from]
+  while (queue.length > 0) {
+    const at = queue.pop()!
+    if (at === to) return true
+    if (seen.has(at)) continue
+    seen.add(at)
+    queue.push(...(edges.get(at) ?? []))
+  }
+  return false
+}
+
+/**
+ * The links of a relation field: a graph over the records of one list, where
+ * loops and several links into one record are allowed. A link whose record is
+ * gone is not listed. Links are ordered within the record they lead from, so
+ * what a record points at can be arranged by hand. When the field allows no loops, every link that is part
+ * of a loop a merge produced is marked, so a person can pick which to remove.
+ */
+export function listLinks(doc: Y.Doc, fieldId: string): Link[] {
+  const field = getField(doc, fieldId)
+  if (!field || field.kind !== 'relation') return []
+  const links: Link[] = []
+  const edges = new Map<string, string[]>()
+  for (const [key, value] of linksMap(doc)) {
+    const [owner, from, to] = key.split('|')
+    if (owner !== fieldId || !from || !to || !recordsMap(doc).has(from) || !recordsMap(doc).has(to)) continue
+    links.push({ field: fieldId, from, to, order: typeof value === 'string' ? value : FIRST_KEY, looped: false })
+    edges.set(from, [...(edges.get(from) ?? []), to])
+  }
+  links.sort((a, b) =>
+    a.from !== b.from ? (a.from < b.from ? -1 : 1) : byOrder({ id: a.to, order: a.order }, { id: b.to, order: b.order }),
+  )
+  if (field.noLoops) for (const link of links) link.looped = reaches(edges, link.to, link.from)
+  return links
+}
+
+export function addLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
+  const field = requireRelation(doc, fieldId)
+  const source = requireRecord(doc, from)
+  const target = requireRecord(doc, to)
+  const list = field.parent
+  if ((source.parent?.field ?? null) !== list || (target.parent?.field ?? null) !== list) {
+    throw new SchemaError('a relation links records of the list its field belongs to')
+  }
+  if (field.noLoops) {
+    const edges = new Map<string, string[]>()
+    for (const link of listLinks(doc, fieldId)) edges.set(link.from, [...(edges.get(link.from) ?? []), link.to])
+    if (reaches(edges, to, from)) throw new SchemaError('That link would close a loop, and this field allows none.')
+  }
+  if (linksMap(doc).has(linkKey(fieldId, from, to))) return
+  const siblings = listLinks(doc, fieldId).filter((link) => link.from === from)
+  linksMap(doc).set(linkKey(fieldId, from, to), keyBetween(lastOrder(siblings), null))
+}
+
+/** Move a link to `index` among the links from the same record. */
+export function moveLink(doc: Y.Doc, fieldId: string, from: string, to: string, index: number): void {
+  const key = linkKey(fieldId, from, to)
+  if (!linksMap(doc).has(key)) throw new SchemaError('no such link')
+  const siblings = listLinks(doc, fieldId).filter((link) => link.from === from && link.to !== to)
+  linksMap(doc).set(key, orderForIndex(siblings.map((link) => link.order), clamp(index, siblings.length)))
+}
+
+export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
+  linksMap(doc).delete(linkKey(fieldId, from, to))
+}
+
+export function setFieldNoLoops(doc: Y.Doc, fieldId: string, noLoops: boolean): void {
+  requireRelation(doc, fieldId)
+  fieldsMap(doc).get(fieldId)!.set('noLoops', noLoops)
+}
+
+const UNIQUE_KINDS: FieldKind[] = ['text', 'number', 'date', 'link', 'document']
+
+/** Mark a field as expected to hold a different value on every record of a list. */
+export function setFieldUnique(doc: Y.Doc, fieldId: string, unique: boolean): void {
+  if (!UNIQUE_KINDS.includes(requireField(doc, fieldId).kind)) throw new SchemaError(`field ${fieldId} cannot be marked unique`)
+  fieldsMap(doc).get(fieldId)!.set('unique', unique)
+}
+
+export function canBeUnique(field: Field): boolean {
+  return UNIQUE_KINDS.includes(field.kind)
+}
+
+/**
+ * The records of one list that share their value of `fieldId` with another.
+ * Text is compared without regard to case or surrounding spaces.
+ */
+export function duplicates(records: RecordItem[], fieldId: string): Set<string> {
+  const holders = new Map<string, string[]>()
+  for (const record of records) {
+    const value = record.values[fieldId]
+    if (value === undefined || value === null || value === '') continue
+    const key = typeof value === 'string' ? `s:${value.trim().toLowerCase()}` : `${typeof value}:${String(value)}`
+    holders.set(key, [...(holders.get(key) ?? []), record.id])
+  }
+  return new Set([...holders.values()].filter((ids) => ids.length > 1).flat())
+}
+
+/**
+ * Point a calculated field at a list beside it: it counts the list's items, or
+ * adds up one of the list's number or counter fields when `sum` names one.
+ */
+export function setCalculation(doc: Y.Doc, fieldId: string, calc: Calculation): void {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'calculated') throw new SchemaError(`field ${fieldId} is not calculated`)
+  const over = requireField(doc, calc.over)
+  if (over.kind !== 'list' || over.parent !== field.parent) throw new SchemaError(`field ${calc.over} is not a list beside this field`)
+  if (calc.sum !== null) {
+    const sum = requireField(doc, calc.sum)
+    if (sum.parent !== over.id || (sum.kind !== 'number' && sum.kind !== 'counter')) {
+      throw new SchemaError(`field ${calc.sum} is not a number in that list`)
+    }
+  }
+  doc.transact(() => {
+    const entry = fieldsMap(doc).get(fieldId)!
+    entry.set('over', calc.over)
+    if (calc.sum === null) entry.delete('sum')
+    else entry.set('sum', calc.sum)
+  })
+}
+
+const DATE_ONLY = isCalendarDate
+
+/** What has happened to the occurrences of one record's schedule. */
+export function listOutcomes(doc: Y.Doc, fieldId: string, recordId: string): Outcome[] {
+  const outcomes: Outcome[] = []
+  const prefix = `${fieldId}|${recordId}|`
+  for (const [key, entry] of outcomesMap(doc)) {
+    if (!key.startsWith(prefix)) continue
+    const scheduled = key.slice(prefix.length)
+    const state = entry.get('state')
+    if (!DATE_ONLY(scheduled) || (state !== 'done' && state !== 'skipped' && state !== 'open')) continue
+    const outcome: Outcome = { scheduled, state }
+    const on = entry.get('on')
+    const movedTo = entry.get('movedTo')
+    if (DATE_ONLY(on)) outcome.on = on
+    if (DATE_ONLY(movedTo)) outcome.movedTo = movedTo
+    outcomes.push(outcome)
+  }
+  return outcomes.sort((a, b) => (a.scheduled < b.scheduled ? -1 : 1))
+}
+
+/** Record what happened to one occurrence, named by the date its pattern gave it. */
+export function setOutcome(doc: Y.Doc, fieldId: string, recordId: string, outcome: Outcome): void {
+  if (requireField(doc, fieldId).kind !== 'schedule') throw new SchemaError(`field ${fieldId} is not a schedule`)
+  requireRecord(doc, recordId)
+  for (const date of [outcome.scheduled, outcome.on, outcome.movedTo]) {
+    if (date !== undefined && !DATE_ONLY(date)) throw new SchemaError(`not a date: ${String(date)}`)
+  }
+  const entry = new Y.Map<unknown>()
+  entry.set('state', outcome.state)
+  if (outcome.on) entry.set('on', outcome.on)
+  if (outcome.movedTo) entry.set('movedTo', outcome.movedTo)
+  outcomesMap(doc).set(`${fieldId}|${recordId}|${outcome.scheduled}`, entry)
+}
+
+/** Forget what happened to an occurrence, which makes it due again. */
+export function clearOutcome(doc: Y.Doc, fieldId: string, recordId: string, scheduled: string): void {
+  outcomesMap(doc).delete(`${fieldId}|${recordId}|${scheduled}`)
+}
+
+/** The formatted text one record holds in a rich text field, for an editor to bind to. */
+export function richText(doc: Y.Doc, recordId: string, fieldId: string): Y.XmlFragment {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'richtext') throw new SchemaError(`field ${fieldId} is not rich text`)
+  const record = requireRecord(doc, recordId)
+  if (field.parent !== (record.parent?.field ?? null)) {
+    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+  }
+  return doc.getXmlFragment(richKey(fieldId, recordId))
+}
+
+/** A named arrangement of the document's top-level records, shared by everyone who opens it. */
+export interface SavedView {
+  id: string
+  name: string
+  order: string
+  settings: ViewSettings
+}
+
+const viewsMap = (doc: Y.Doc) => doc.getMap<Entry>('views')
+
+export function listViews(doc: Y.Doc): SavedView[] {
+  const views: SavedView[] = []
+  for (const [id, entry] of viewsMap(doc)) {
+    const order = entry.get('order')
+    if (typeof order !== 'string') continue
+    const name = entry.get('name')
+    views.push({ id, order, name: typeof name === 'string' ? name : '', settings: parseSettings(entry.get('settings')) })
+  }
+  return views.sort(byOrder)
+}
+
+export function addView(doc: Y.Doc, name: string): SavedView {
+  const id = makeId()
+  const order = keyBetween(lastOrder(listViews(doc)), null)
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    entry.set('name', name)
+    entry.set('order', order)
+    viewsMap(doc).set(id, entry)
+  })
+  return { id, name, order, settings: NO_SETTINGS }
+}
+
+function requireView(doc: Y.Doc, id: string): Entry {
+  const entry = viewsMap(doc).get(id)
+  if (!entry) throw new SchemaError(`no view ${id}`)
+  return entry
+}
+
+export function renameView(doc: Y.Doc, id: string, name: string): void {
+  requireView(doc, id).set('name', name)
+}
+
+// The settings are one value, so two people changing the same view at once
+// keep one person's settings whole instead of a blend neither chose.
+export function setViewSettings(doc: Y.Doc, id: string, settings: ViewSettings): void {
+  requireView(doc, id).set('settings', JSON.stringify(settings))
+}
+
+export function moveView(doc: Y.Doc, id: string, index: number): void {
+  const entry = requireView(doc, id)
+  const others = listViews(doc).filter((view) => view.id !== id)
+  entry.set('order', orderForIndex(others.map((view) => view.order), clamp(index, others.length)))
+}
+
+export function deleteView(doc: Y.Doc, id: string): void {
+  viewsMap(doc).delete(id)
+}

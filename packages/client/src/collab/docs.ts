@@ -2,6 +2,7 @@ import { clearDocument, IndexeddbPersistence } from 'y-indexeddb'
 import YProvider from 'y-partyserver/provider'
 import * as Y from 'yjs'
 import type { ItemType } from '../lib/types'
+import { keepPresence } from './presence-keeper'
 
 /**
  * Document manager.
@@ -10,7 +11,7 @@ import type { ItemType } from '../lib/types'
  * lazily. Handles are reference counted so two views of the same document share
  * one socket, and a document that nobody is looking at is dropped.
  *
- * Each document is also mirrored into IndexedDB, so the space is readable and
+ * Each document is also mirrored into IndexedDB, so the app is readable and
  * editable offline and re-syncs on reconnect. That local copy is what makes the
  * installed app usable on a phone with no signal.
  */
@@ -18,7 +19,9 @@ import type { ItemType } from '../lib/types'
 /** The Durable Object class name, which is also the URL segment. */
 const PARTY = 'doc-room'
 
-export const WORKSPACE_ROOM = 'workspace'
+export function indexRoomFor(collectionId: string): string {
+  return `index_${collectionId}`
+}
 
 export function roomFor(type: ItemType, id: string): string {
   return `${type}_${id}`
@@ -42,6 +45,7 @@ export interface DocHandle {
 
 interface Entry {
   handle: DocHandle
+  stopPresence: () => void
   refs: number
   /** Set when refs hit zero, so a quick remount reuses the live socket. */
   reaper: ReturnType<typeof setTimeout> | null
@@ -51,7 +55,7 @@ const entries = new Map<string, Entry>()
 
 const REAP_DELAY_MS = 30_000
 
-export function acquireDoc(room: string): DocHandle {
+export function acquireDoc(room: string, collectionId: string): DocHandle {
   const existing = entries.get(room)
   if (existing) {
     if (existing.reaper) {
@@ -66,8 +70,10 @@ export function acquireDoc(room: string): DocHandle {
   const persistence = new IndexeddbPersistence(`mind-meld:${room}`, doc)
   const provider = new YProvider(location.host, room, doc, {
     party: PARTY,
-    // The session cookie authorises the upgrade; the Worker rejects it
-    // otherwise, so there is nothing to send in the URL.
+    // The session cookie authorises the upgrade. The collection is not a
+    // credential: it tells the server where a document it has never seen was
+    // created, and the server checks the account's role there itself.
+    params: { collection: collectionId },
     connect: true,
   })
 
@@ -88,7 +94,10 @@ export function acquireDoc(room: string): DocHandle {
     }),
   }
 
-  entries.set(room, { handle, refs: 1, reaper: null })
+  const stopPresence = keepPresence(provider.awareness, (message) => {
+    if (provider.ws?.readyState === WebSocket.OPEN) provider.ws.send(message)
+  })
+  entries.set(room, { handle, stopPresence, refs: 1, reaper: null })
   return handle
 }
 
@@ -102,6 +111,7 @@ export function releaseDoc(room: string): void {
     const current = entries.get(room)
     if (!current || current.refs > 0) return
     entries.delete(room)
+    current.stopPresence()
     current.handle.provider.destroy()
     void current.handle.persistence.destroy()
     current.handle.doc.destroy()
@@ -113,6 +123,7 @@ export async function forgetDoc(room: string): Promise<void> {
   if (entry) {
     entries.delete(room)
     if (entry.reaper) clearTimeout(entry.reaper)
+    entry.stopPresence()
     entry.handle.provider.destroy()
     await entry.handle.persistence.destroy()
     entry.handle.doc.destroy()
@@ -127,8 +138,4 @@ export function statusOf(handle: DocHandle): ConnectionStatus {
   return handle.provider.wsconnecting ? 'connecting' : 'offline'
 }
 
-export function makeId(): string {
-  const bytes = new Uint8Array(9)
-  crypto.getRandomValues(bytes)
-  return Array.from(bytes, (byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 12)
-}
+export { makeId } from '../lib/id'

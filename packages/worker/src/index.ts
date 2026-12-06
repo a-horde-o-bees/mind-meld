@@ -1,8 +1,29 @@
+import { requireMcpAuth } from '@better-auth/mcp'
+import { createMcpHandler } from '@modelcontextprotocol/server'
 import { routePartykitRequest } from 'partyserver'
-import { getAuth, getSessionUser, serverConfig } from './auth'
+import { accountFootprint, agentApproved, deleteAccount, listAgentApps, revokeAgentApp } from './account'
+import type { RoomCall } from './agent'
+import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
+import {
+  CollectionError,
+  createCollection,
+  deleteCollection,
+  listCollections,
+  orderCollections,
+  renameCollection,
+  resolveRoomAccess,
+  roomsToDelete,
+  locateDocument,
+  moveDocument,
+  unregisterDocument,
+} from './collections'
 import { listVar, type Env } from './env'
-import { USER_HEADERS } from './room'
-import { isValidRoom } from './routing'
+import { CAPS, storageUsed } from './limits'
+import { inviteEmail, sendMail } from './mailer'
+import { addPerson, cancelInvite, listPeople, removeMember, roomsOf, setRole } from './members'
+import { agentServer, ToolError } from './mcp'
+import { ACCESS_HEADERS, AGENT_PATH, USER_HEADERS } from './room'
+import { indexRoomOf, isValidRoom } from './routing'
 
 export { DocRoom } from './room'
 
@@ -13,15 +34,21 @@ const json = (body: unknown, status = 200) =>
   })
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
 
     if (url.pathname === '/.well-known/assetlinks.json') {
       return assetLinks(env)
     }
 
-    if (url.pathname.startsWith('/api/auth/')) {
+    // The second pattern is what an agent app fetches to learn where and how
+    // to sign in; the sign-in plugins answer it from the same handler.
+    if (url.pathname.startsWith('/api/auth/') || OAUTH_DISCOVERY.test(url.pathname)) {
       return getAuth(env).handler(request)
+    }
+
+    if (url.pathname === '/mcp') {
+      return serveAgents(request, env)
     }
 
     // Which optional sign-in methods are live, so the client only renders
@@ -36,11 +63,29 @@ export default {
       return user ? json({ user }) : json({ user: null }, 401)
     }
 
+    if (url.pathname === '/api/usage') {
+      const user = await getSessionUser(env, request)
+      if (!user) return json({ error: 'sign in required' }, 401)
+      return json({ storage: { used: await storageUsed(env.DB, user.id), limit: CAPS.storageBytesPerAccount } })
+    }
+
+    if (url.pathname === '/api/account' || url.pathname === '/api/account/agents') {
+      return answering(() => handleAccountRequest(request, env, url, ctx))
+    }
+
     if (url.pathname.startsWith('/api/rooms/')) {
-      return handleRoomRequest(request, env, url)
+      return answering(() => handleRoomRequest(request, env, url))
+    }
+
+    if (url.pathname === '/api/collections' || url.pathname.startsWith('/api/collections/')) {
+      return answering(() => handleCollectionRequest(request, env, url, ctx))
     }
 
     const synced = await routePartykitRequest(request, env, {
+      // A room takes plain requests only from this Worker, which asks it to
+      // wipe itself or re-check its sockets. Passed through from outside, the
+      // same request would let anyone who knows a room's name do that.
+      onBeforeRequest: () => new Response('not found', { status: 404 }),
       onBeforeConnect: async (req, lobby) => {
         if (!isValidRoom(lobby.name)) {
           return new Response('unknown room', { status: 404 })
@@ -49,6 +94,11 @@ export default {
         if (!user) {
           return new Response('sign in required', { status: 401 })
         }
+        const claimed = new URL(req.url).searchParams.get('collection')
+        const access = await resolveRoomAccess(env.DB, user.id, lobby.name, claimed)
+        if (!access) {
+          return new Response('no access to this room', { status: 403 })
+        }
         // Hand the resolved identity to the room. The room never trusts the
         // client for this, and never has to re-derive it on every message.
         const headers = new Headers(req.headers)
@@ -56,6 +106,7 @@ export default {
         headers.set(USER_HEADERS.name, user.name)
         headers.set(USER_HEADERS.email, user.email)
         if (user.image) headers.set(USER_HEADERS.image, user.image)
+        headers.set(ACCESS_HEADERS.role, access.role)
         return new Request(req.url, {
           method: req.method,
           headers,
@@ -69,20 +120,259 @@ export default {
   },
 } satisfies ExportedHandler<Env>
 
+const OAUTH_DISCOVERY = /^\/\.well-known\/(?:oauth-authorization-server|oauth-protected-resource|openid-configuration)(?:\/|$)/
+
+/**
+ * The MCP endpoint. A request gets in only with an access token this Worker
+ * issued for this address, after a person signed in and approved the agent;
+ * without one it is told where to send the person to do that.
+ */
+function serveAgents(request: Request, env: Env): Promise<Response> {
+  const protect = requireMcpAuth(
+    getAuth(env),
+    async (authorised, claims) => {
+      const userId = claims.sub
+      if (!userId) return json({ error: 'the token names no account' }, 401)
+      if (typeof claims.azp !== 'string' || !(await agentApproved(env.DB, userId, claims.azp))) {
+        return json({ error: 'this app is no longer approved for the account' }, 401)
+      }
+      const access = { db: env.DB, userId, rooms: (room: string, call: RoomCall) => askRoom(env, room, call) }
+      // Nothing is kept between requests, so there is nothing to stream:
+      // every answer is one JSON body.
+      return createMcpHandler(() => agentServer(access), { responseMode: 'json' }).fetch(authorised)
+    },
+    { resource: mcpResource(env) },
+  )
+  return protect(request)
+}
+
+async function askRoom(env: Env, room: string, call: RoomCall): Promise<unknown> {
+  const response = await env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+    new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call) }),
+  )
+  if (response.status === 400) {
+    throw new ToolError(((await response.json()) as { error: string }).error)
+  }
+  if (!response.ok) throw new Error(`room ${room} answered ${response.status}`)
+  return ((await response.json()) as { result: unknown }).result
+}
+
+async function answering(handle: () => Promise<Response>): Promise<Response> {
+  try {
+    return await handle()
+  } catch (err) {
+    if (err instanceof CollectionError) return json({ error: err.message }, err.status)
+    throw err
+  }
+}
+
+async function wipeRoom(env: Env, name: string): Promise<void> {
+  const stub = env.DocRoom.get(env.DocRoom.idFromName(name))
+  await stub.fetch(new Request('https://room.internal/', { method: 'DELETE' }))
+}
+
+/**
+ * The signed-in person's own account: the agent apps they approved, and the
+ * account itself.
+ */
+async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
+  const user = await getSessionUser(env, request)
+  if (!user) return json({ error: 'sign in required' }, 401)
+  const body = async () => ((await request.json().catch(() => null)) ?? {}) as { clientId?: unknown; email?: unknown }
+
+  if (url.pathname === '/api/account/agents') {
+    if (request.method === 'GET') return json({ apps: await listAgentApps(env.DB, user.id) })
+    if (request.method === 'DELETE') {
+      await revokeAgentApp(env.DB, user.id, (await body()).clientId)
+      return json({ ok: true })
+    }
+    return json({ error: 'method not allowed' }, 405)
+  }
+
+  if (request.method !== 'DELETE') return json({ error: 'method not allowed' }, 405)
+  const { email } = await body()
+  // Checked here as well as in the delete, so a wrong address wipes nothing.
+  if (typeof email !== 'string' || email.trim().toLowerCase() !== user.email.toLowerCase()) {
+    return json({ error: 'Type the email address of this account to delete it.' }, 400)
+  }
+  const footprint = await accountFootprint(env.DB, user.id)
+  // Storage goes before the rows that name it, as when a collection is deleted.
+  await Promise.all(footprint.rooms.map((room) => wipeRoom(env, room)))
+  await deleteAccount(env.DB, user, email)
+  // The session went with the account; this is for the cookies that clear it from the browser.
+  const signedOut = await getAuth(env)
+    .api.signOut({ headers: request.headers, returnHeaders: true })
+    .catch(() => null)
+  ctx.waitUntil(
+    Promise.allSettled([
+      ...footprint.staying.map((collectionId) => recheckRooms(env, collectionId)),
+      ...footprint.googleTokens.map(forgetGoogleGrant),
+    ]),
+  )
+  const response = json({ ok: true })
+  for (const cookie of signedOut?.headers.getSetCookie() ?? []) response.headers.append('set-cookie', cookie)
+  return response
+}
+
+/**
+ * Have Google drop what it granted this app for an account, so signing in with
+ * Google again starts from nothing. Best effort: the person can do the same
+ * from their Google account.
+ */
+async function forgetGoogleGrant(token: string): Promise<void> {
+  await fetch('https://oauth2.googleapis.com/revoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token }),
+  })
+}
+
 async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const name = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
-  if (!isValidRoom(name) || name === 'workspace') {
+  if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  if (request.method !== 'DELETE') {
+  if (!['DELETE', 'GET', 'PATCH'].includes(request.method)) {
     return json({ error: 'method not allowed' }, 405)
   }
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
 
-  const stub = env.DocRoom.get(env.DocRoom.idFromName(name))
-  await stub.fetch(new Request('https://room.internal/', { method: 'DELETE' }))
+  if (request.method === 'GET') {
+    const collectionId = await locateDocument(env.DB, user.id, name)
+    return collectionId ? json({ collectionId }) : json({ error: 'unknown room' }, 404)
+  }
+
+  if (request.method === 'PATCH') {
+    const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown }
+    await moveDocument(env.DB, user.id, name, body.collectionId)
+    // Whoever has the document open is checked against the new collection now.
+    await env.DocRoom.get(env.DocRoom.idFromName(name))
+      .fetch(new Request('https://room.internal/', { method: 'POST' }))
+      .catch(() => {})
+    return json({ ok: true })
+  }
+
+  await unregisterDocument(env.DB, user.id, name)
+  await wipeRoom(env, name)
   return json({ ok: true })
+}
+
+/**
+ * Have a collection's rooms re-check their open sockets now, so a removal or a
+ * change of role does not wait for each room's next alarm. Best effort: a room
+ * this misses still catches up on its alarm.
+ */
+async function recheckRooms(env: Env, collectionId: string): Promise<void> {
+  const rooms = [...(await roomsOf(env.DB, collectionId)), indexRoomOf(collectionId)]
+  await Promise.allSettled(
+    rooms.map((room) =>
+      env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+        new Request('https://room.internal/', { method: 'POST' }),
+      ),
+    ),
+  )
+}
+
+async function handleCollectionRequest(
+  request: Request,
+  env: Env,
+  url: URL,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const user = await getSessionUser(env, request)
+  if (!user) return json({ error: 'sign in required' }, 401)
+
+  const [id = '', resource, target, ...rest] = url.pathname
+    .slice('/api/collections'.length)
+    .split('/')
+    .filter(Boolean)
+    .map(decodeURIComponent)
+  const body = async () =>
+    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown; order?: unknown }
+  const notAllowed = () => json({ error: 'method not allowed' }, 405)
+
+  if (rest.length > 0) return json({ error: 'not found' }, 404)
+
+  if (id === '') {
+    if (request.method === 'GET') {
+      return json({ collections: await listCollections(env.DB, user.id) })
+    }
+    if (request.method === 'POST') {
+      return json({ collection: await createCollection(env.DB, user.id, (await body()).name) }, 201)
+    }
+    if (request.method === 'PATCH') {
+      await orderCollections(env.DB, user.id, (await body()).order)
+      return json({ ok: true })
+    }
+    return notAllowed()
+  }
+
+  if (resource === undefined) {
+    if (request.method === 'PATCH') {
+      await renameCollection(env.DB, user.id, id, (await body()).name)
+      return json({ ok: true })
+    }
+    if (request.method === 'DELETE') {
+      // Storage goes before the rows that name it: a failure part-way leaves a
+      // collection the owner can delete again, not rooms nothing points to.
+      const rooms = await roomsToDelete(env.DB, user.id, id)
+      await Promise.all([...rooms, indexRoomOf(id)].map((room) => wipeRoom(env, room)))
+      await deleteCollection(env.DB, user.id, id)
+      return json({ ok: true })
+    }
+    return notAllowed()
+  }
+
+  if (resource === 'members' && target === undefined) {
+    if (request.method === 'GET') return json(await listPeople(env.DB, user.id, id))
+    if (request.method === 'POST') {
+      const { email, role } = await body()
+      const added = await addPerson(env.DB, user.id, id, email, role)
+      ctx.waitUntil(announce(env, user, id, added))
+      return json(added, 201)
+    }
+    return notAllowed()
+  }
+
+  if (resource === 'members' && target !== undefined) {
+    if (request.method === 'PATCH') {
+      await setRole(env.DB, user.id, id, target, (await body()).role)
+    } else if (request.method === 'DELETE') {
+      await removeMember(env.DB, user.id, id, target)
+    } else {
+      return notAllowed()
+    }
+    ctx.waitUntil(recheckRooms(env, id))
+    return json({ ok: true })
+  }
+
+  if (resource === 'invites' && target !== undefined) {
+    if (request.method !== 'DELETE') return notAllowed()
+    await cancelInvite(env.DB, user.id, id, target)
+    return json({ ok: true })
+  }
+
+  return json({ error: 'not found' }, 404)
+}
+
+async function announce(
+  env: Env,
+  inviter: SessionUser,
+  collectionId: string,
+  added: { email: string; joined: boolean },
+): Promise<void> {
+  try {
+    const collection = (await listCollections(env.DB, inviter.id)).find((each) => each.id === collectionId)
+    if (!collection) return
+    await sendMail(env, {
+      to: added.email,
+      ...inviteEmail(inviter.name, collection.name, env.APP_URL, added.joined),
+    })
+  } catch (err) {
+    // The person is already added; a failed notice must not undo or hide that.
+    console.error('[invite] notice not sent:', err)
+  }
 }
 
 /**

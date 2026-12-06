@@ -1,19 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { getAuth, googleConfigured, serverConfig } from '../src/auth'
+import { getAuth, googleConfigured, serverConfig, sessionCookies } from '../src/auth'
 import { sendMail } from '../src/mailer'
-import { assertAllowed } from '../src/membership'
-import { isTruthy, listVar, type Env } from '../src/env'
+import { listVar, type Env } from '../src/env'
 import { isValidRoom } from '../src/routing'
 import { joinSnapshot, snapshotKey, splitSnapshot, staleKeys } from '../src/snapshot'
 
 const env = (overrides: Partial<Env> = {}): Env =>
   ({
     APP_URL: 'https://planner.example.com',
-    MIND_MELD_ALLOWED_DOMAINS: '',
-    MIND_MELD_ALLOWED_EMAILS: '',
-    MIND_MELD_ALLOW_ANY_SIGNUP: '0',
     MAIL_FROM: 'Mind Meld <planner@example.com>',
     ANDROID_PACKAGE: '',
     ANDROID_FINGERPRINTS: '',
@@ -22,21 +18,22 @@ const env = (overrides: Partial<Env> = {}): Env =>
 
 describe('room names', () => {
   it('accepts the shapes this app creates', () => {
-    expect(isValidRoom('workspace')).toBe(true)
-    expect(isValidRoom('note_a1b2c3')).toBe(true)
-    expect(isValidRoom('tasks_ABC-123_x')).toBe(true)
-    expect(isValidRoom('table_0000')).toBe(true)
+    expect(isValidRoom('index_0b9f6c1e-7a52-4c1d-9a55-2f6f1f7f0c11')).toBe(true)
+    expect(isValidRoom('doc_ABC-123_x')).toBe(true)
+    expect(isValidRoom('doc_a1b2c3')).toBe(true)
   })
 
   it('rejects anything else', () => {
     // Room names become storage names and appear in URLs, so traversal,
     // separators and unknown prefixes all have to be refused.
     expect(isValidRoom('../etc/passwd')).toBe(false)
-    expect(isValidRoom('note_a/b')).toBe(false)
+    expect(isValidRoom('doc_a/b')).toBe(false)
     expect(isValidRoom('other_abc')).toBe(false)
-    expect(isValidRoom('note_')).toBe(false)
+    expect(isValidRoom('note_a1b2c3')).toBe(false)
+    expect(isValidRoom('workspace')).toBe(false)
+    expect(isValidRoom('doc_')).toBe(false)
     expect(isValidRoom('')).toBe(false)
-    expect(isValidRoom(`note_${'x'.repeat(49)}`)).toBe(false)
+    expect(isValidRoom(`doc_${'x'.repeat(49)}`)).toBe(false)
   })
 })
 
@@ -49,15 +46,6 @@ describe('config parsing', () => {
     ])
     expect(listVar('')).toEqual([])
     expect(listVar(undefined)).toEqual([])
-  })
-
-  it('reads booleans conservatively', () => {
-    expect(isTruthy('1')).toBe(true)
-    expect(isTruthy('true')).toBe(true)
-    expect(isTruthy('TRUE')).toBe(true)
-    expect(isTruthy('0')).toBe(false)
-    expect(isTruthy('yes')).toBe(false)
-    expect(isTruthy(undefined)).toBe(false)
   })
 })
 
@@ -89,7 +77,11 @@ describe('google provider detection', () => {
 
 describe('server config', () => {
   it('identifies the app so a cached client can tell a live origin from a dead one', () => {
-    expect(serverConfig(env())).toEqual({ app: 'mind-meld', providers: { google: false } })
+    expect(serverConfig(env())).toEqual({
+      app: 'mind-meld',
+      providers: { google: false },
+      turnstileSiteKey: null,
+    })
     expect(
       serverConfig(env({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' })).providers
         .google,
@@ -97,39 +89,12 @@ describe('server config', () => {
   })
 })
 
-describe('membership allowlist', () => {
-  it('admits an allowed domain, whatever the casing', () => {
-    const config = env({ MIND_MELD_ALLOWED_DOMAINS: 'example.com' })
-    expect(() => assertAllowed(config, 'ana@example.com')).not.toThrow()
-    expect(() => assertAllowed(config, 'Ana@Example.COM')).not.toThrow()
-  })
-
-  it('admits a specifically allowed address', () => {
-    const config = env({ MIND_MELD_ALLOWED_EMAILS: 'ana@elsewhere.net' })
-    expect(() => assertAllowed(config, 'ana@elsewhere.net')).not.toThrow()
-    expect(() => assertAllowed(config, 'ben@elsewhere.net')).toThrow()
-  })
-
-  it('refuses an address outside the list', () => {
-    const config = env({ MIND_MELD_ALLOWED_DOMAINS: 'example.com' })
-    expect(() => assertAllowed(config, 'stranger@elsewhere.net')).toThrow()
-  })
-
-  it('is not fooled by a lookalike domain', () => {
-    const config = env({ MIND_MELD_ALLOWED_DOMAINS: 'example.com' })
-    expect(() => assertAllowed(config, 'attacker@notexample.com')).toThrow()
-    expect(() => assertAllowed(config, 'attacker@example.com.evil.net')).toThrow()
-    // An address whose local part merely mentions the domain is not a member.
-    expect(() => assertAllowed(config, 'ana@example.com@evil.net')).toThrow()
-  })
-
-  it('refuses everyone when no allowlist is configured', () => {
-    expect(() => assertAllowed(env(), 'anyone@anywhere.net')).toThrow()
-  })
-
-  it('admits everyone only when explicitly told to', () => {
-    const config = env({ MIND_MELD_ALLOW_ANY_SIGNUP: '1' })
-    expect(() => assertAllowed(config, 'anyone@anywhere.net')).not.toThrow()
+describe('the Turnstile site key the client is given', () => {
+  it('is published only when the secret that verifies its tokens is set too', () => {
+    expect(serverConfig(env({ TURNSTILE_SITE_KEY: 'site' })).turnstileSiteKey).toBeNull()
+    expect(
+      serverConfig(env({ TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET_KEY: 'secret' })).turnstileSiteKey,
+    ).toBe('site')
   })
 })
 
@@ -227,5 +192,13 @@ describe('outgoing mail', () => {
 
   it('sends no reply-to header without one', async () => {
     expect(await sent({})).not.toHaveProperty('reply_to')
+  })
+})
+
+describe('the cookies kept with an open socket', () => {
+  it('are the session ones only, whatever prefix the browser was given', () => {
+    const header = 'theme=dark; better-auth.session_token=abc.def; other=1; __Secure-better-auth.session_token=xyz=='
+    expect(sessionCookies(header)).toBe('better-auth.session_token=abc.def; __Secure-better-auth.session_token=xyz==')
+    expect(sessionCookies('')).toBe('')
   })
 })

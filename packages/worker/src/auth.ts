@@ -1,8 +1,11 @@
+import { cimd } from '@better-auth/cimd'
+import { mcp } from '@better-auth/mcp'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
+import { jwt } from 'better-auth/plugins'
 import { listVar, type Env } from './env'
-import { assertAllowed, MembershipError } from './membership'
 import { actionEmail, sendMail } from './mailer'
+import { assertSignupOpen, guardAuthAttempt, GuardError, TURNSTILE_HEADER, turnstileConfigured } from './signup-guard'
 
 const DAY = 60 * 60 * 24
 
@@ -48,9 +51,23 @@ export function googleConfigured(env: Env): boolean {
 export function serverConfig(env: Env): {
   app: 'mind-meld'
   providers: { google: boolean }
+  turnstileSiteKey: string | null
 } {
-  return { app: 'mind-meld', providers: { google: googleConfigured(env) } }
+  return {
+    app: 'mind-meld',
+    providers: { google: googleConfigured(env) },
+    // Null hides the sign-up form's check, and the server refuses sign-up to match.
+    turnstileSiteKey: turnstileConfigured(env) ? env.TURNSTILE_SITE_KEY! : null,
+  }
 }
+
+/** The address agents connect to, which is also what their access tokens are issued for. */
+export function mcpResource(env: Env): string {
+  return `${env.APP_URL}/mcp`
+}
+
+/** Where a person approves an agent's request to connect. A page of the client app. */
+export const AUTHORIZE_PAGE = '/authorize'
 
 function build(env: Env) {
   if (!env.BETTER_AUTH_SECRET) throw new Error('BETTER_AUTH_SECRET is not set')
@@ -110,6 +127,43 @@ function build(env: Env) {
 
     socialProviders: google,
 
+    // Agents get their tokens from the OAuth endpoints below, so the session
+    // JWT route that the jwt plugin would add is switched off: nothing here
+    // needs it, and it would sign browser sessions with the same key.
+    disabledPaths: ['/token'],
+
+    plugins: [
+      jwt({ disableSettingJwtHeader: true }),
+      // Lets an agent act as a person who signs in and approves it. The token
+      // it gets names only that person; what they may touch is looked up in
+      // the collections on every call, so a change of role applies at once.
+      mcp({
+        resource: mcpResource(env),
+        loginPage: AUTHORIZE_PAGE,
+        consentPage: AUTHORIZE_PAGE,
+        // Agent apps introduce themselves in one of two ways: by a metadata
+        // document at an address they own (below), or, for apps that predate
+        // that, by registering themselves here. Neither grants anything until
+        // a signed-in person approves the app.
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        // Desktop and command-line agents take the sign-in back on a local
+        // port, which a registration read as a website's would be refused.
+        clientRegistrationDefaultApplicationType: 'infer',
+        // No app acts on its own behalf here: every token stands for a person.
+        grantTypes: ['authorization_code', 'refresh_token'],
+        // Auth is rebuilt for each request, and without this the plugin
+        // would read its resource table on every one of them.
+        resourceSeedScope: 'process',
+      }),
+      cimd({
+        metadataProfile: 'mcp-2026-07-28',
+        // A Worker's fetch leaves from Cloudflare's network and cannot reach
+        // a private address, which is what the plugin asks of its transport.
+        fetchClientMetadataResource: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
+      }),
+    ],
+
     session: {
       // Sliding window: an active teammate is never signed out, while a device
       // left idle for two months stops being a way in.
@@ -128,24 +182,26 @@ function build(env: Env) {
     },
 
     hooks: {
-      // Reject a disallowed address while it is still a request, so the caller
-      // gets a 403 that says why. The database hook below also refuses to
-      // create the row, but on its own it answers 200 with an unsaved user —
-      // which reads to the client as a successful signup.
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== '/sign-up/email') return
-        const email = (ctx.body as { email?: unknown } | undefined)?.email
-        if (typeof email === 'string') enforceMembership(env, email)
+        const headers = ctx.headers ?? ctx.request?.headers
+        await guarded(() =>
+          guardAuthAttempt(env, {
+            path: ctx.path,
+            email: (ctx.body as { email?: unknown } | undefined)?.email,
+            token: headers?.get(TURNSTILE_HEADER) ?? null,
+            ip: headers?.get('cf-connecting-ip') ?? null,
+          }),
+        )
       }),
     },
 
     databaseHooks: {
       user: {
         create: {
-          // Defence in depth, and the only gate on the Google path: the address
-          // is not known until the provider hands it back.
+          // The only gate on the Google path, which never passes through the
+          // sign-up endpoint the hook above guards.
           before: async (user) => {
-            enforceMembership(env, user.email)
+            await guarded(async () => assertSignupOpen(env))
             return { data: user }
           },
         },
@@ -154,17 +210,12 @@ function build(env: Env) {
   })
 }
 
-/**
- * Apply the membership policy, reporting a refusal in the shape Better Auth
- * turns into a 403 with a readable message.
- */
-function enforceMembership(env: Env, email: string): void {
+/** Report a refusal in the shape Better Auth turns into a response with a readable message. */
+async function guarded(check: () => Promise<void>): Promise<void> {
   try {
-    assertAllowed(env, email)
+    await check()
   } catch (err) {
-    if (err instanceof MembershipError) {
-      throw new APIError('FORBIDDEN', { message: err.message })
-    }
+    if (err instanceof GuardError) throw new APIError(err.status, { message: err.message })
     throw err
   }
 }
@@ -178,4 +229,17 @@ export async function getSessionUser(env: Env, request: Request): Promise<Sessio
     email: session.user.email,
     image: session.user.image ?? null,
   }
+}
+
+/**
+ * The part of a cookie header that proves the session. A socket's state is
+ * kept with the socket while the room sleeps, in at most 16 KB, and a browser
+ * may send far more than that in cookies that are nobody's session.
+ */
+export function sessionCookies(header: string): string {
+  return header
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.slice(0, pair.indexOf('=')).endsWith('session_token'))
+    .join('; ')
 }

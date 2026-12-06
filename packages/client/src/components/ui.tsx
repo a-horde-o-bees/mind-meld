@@ -33,62 +33,20 @@ export function Avatar({ person, size = 26, title }: { person: Person; size?: nu
   )
 }
 
-export function Chip({
-  children,
-  tone = 'neutral',
-  onRemove,
-  onClick,
-  title,
-}: {
-  children: ReactNode
-  tone?: 'neutral' | 'accent' | 'warn' | 'danger' | 'ok'
-  onRemove?: () => void
-  onClick?: () => void
-  title?: string
-}) {
-  const className = `chip chip--${tone}${onClick ? ' chip--button' : ''}`
-  const content = (
-    <>
-      {children}
-      {onRemove && (
-        <button
-          type="button"
-          className="chip__remove"
-          onClick={(event) => {
-            event.stopPropagation()
-            onRemove()
-          }}
-          aria-label="Remove"
-        >
-          ×
-        </button>
-      )}
-    </>
-  )
-
-  return onClick ? (
-    <button type="button" className={className} onClick={onClick} title={title}>
-      {content}
-    </button>
-  ) : (
-    <span className={className} title={title}>
-      {content}
-    </span>
-  )
-}
-
 export function Menu({
   label,
   children,
   title,
   className = '',
   align = 'left',
+  opens = 'down',
 }: {
   label: ReactNode
   children: (close: () => void) => ReactNode
   title?: string
   className?: string
   align?: 'left' | 'right'
+  opens?: 'down' | 'up'
 }) {
   const [open, setOpen] = useState(false)
   const container = useRef<HTMLDivElement>(null)
@@ -122,7 +80,7 @@ export function Menu({
         {label}
       </button>
       {open && (
-        <div className={`menu__popover menu__popover--${align}`} role="menu">
+        <div className={`menu__popover menu__popover--${align} menu__popover--${opens}`} role="menu">
           {children(() => setOpen(false))}
         </div>
       )}
@@ -212,5 +170,33 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
       {hint && <p className="empty__hint">{hint}</p>}
       {action}
     </div>
+  )
+}
+
+/**
+ * The field a name turns into while it is being renamed in place. Enter or
+ * leaving the field keeps the new name, Escape keeps the old one, and an empty
+ * name is never kept.
+ */
+export function RenameInput({ value, label, onDone }: { value: string; label: string; onDone: (next: string | null) => void }) {
+  const [draft, setDraft] = useState(value)
+  const finish = (keep: boolean) => {
+    const next = draft.trim()
+    onDone(keep && next !== '' && next !== value ? next : null)
+  }
+  return (
+    <input
+      autoFocus
+      className="inline-text__input rename-input"
+      value={draft}
+      aria-label={label}
+      onFocus={(event) => event.target.select()}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') finish(true)
+        if (event.key === 'Escape') finish(false)
+      }}
+    />
   )
 }

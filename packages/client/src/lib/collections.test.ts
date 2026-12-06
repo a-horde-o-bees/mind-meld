@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest'
+import { canWrite, ordersForMove, readCachedCollections, type Collection } from './collections'
+
+const household: Collection = { id: 'c1', name: 'Household', role: 'editor', personal: false, order: null }
+const storage = (value: string | null) => ({ getItem: () => value })
+
+describe('cached collections', () => {
+  it('returns the list last saved for this account', () => {
+    expect(readCachedCollections(storage(JSON.stringify([household])), 'ana')).toEqual([household])
+  })
+
+  it('reads each account under its own key', () => {
+    const keys: string[] = []
+    readCachedCollections({ getItem: (key) => (keys.push(key), null) }, 'ana')
+    readCachedCollections({ getItem: (key) => (keys.push(key), null) }, 'ben')
+    expect(new Set(keys).size).toBe(2)
+  })
+
+  it('treats a missing or damaged cache as no answer yet', () => {
+    expect(readCachedCollections(storage(null), 'ana')).toBeNull()
+    expect(readCachedCollections(storage('{not json'), 'ana')).toBeNull()
+    expect(readCachedCollections(storage('{"id":"c1"}'), 'ana')).toBeNull()
+  })
+})
+
+describe('canWrite', () => {
+  it('is false only for readers', () => {
+    expect(canWrite({ ...household, role: 'owner' })).toBe(true)
+    expect(canWrite({ ...household, role: 'editor' })).toBe(true)
+    expect(canWrite({ ...household, role: 'reader' })).toBe(false)
+  })
+})
+
+describe('moving a collection in the sidebar', () => {
+  const list = (...orders: (string | null)[]): Collection[] =>
+    orders.map((order, index) => ({ id: `c${index}`, name: `C${index}`, role: 'owner', personal: false, order }))
+  const after = (listed: Collection[], from: number, to: number) => {
+    const orders = ordersForMove(listed, from, to)
+    const merged = listed.map((collection) => ({ ...collection, order: orders[collection.id] ?? collection.order }))
+    // The server's rule: placed ones by key, then the unplaced in their old order.
+    const sorted = [...merged].sort((a, b) =>
+      a.order === null || b.order === null ? Number(a.order === null) - Number(b.order === null) : a.order < b.order ? -1 : 1,
+    )
+    return { ids: sorted.map((collection) => collection.id), written: Object.keys(orders).length }
+  }
+
+  it('writes one key when every other collection is already placed', () => {
+    expect(after(list('A', 'B', 'C'), 2, 0)).toEqual({ ids: ['c2', 'c0', 'c1'], written: 1 })
+    expect(after(list('A', 'B', 'C'), 0, 1)).toEqual({ ids: ['c1', 'c0', 'c2'], written: 1 })
+  })
+
+  it('places every collection when one of the others has never been placed', () => {
+    expect(after(list(null, null, null), 0, 2)).toEqual({ ids: ['c1', 'c2', 'c0'], written: 3 })
+    expect(after(list('A', null, null), 2, 1)).toEqual({ ids: ['c0', 'c2', 'c1'], written: 3 })
+  })
+
+  it('places every collection when two neighbours share a key', () => {
+    expect(after(list('A', 'A', 'B'), 2, 1).ids).toEqual(['c0', 'c2', 'c1'])
+  })
+
+  it('writes nothing when the collection is dropped where it was', () => {
+    expect(ordersForMove(list('A', 'B'), 1, 1)).toEqual({})
+  })
+})

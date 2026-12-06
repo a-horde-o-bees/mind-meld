@@ -1,7 +1,8 @@
 // Cloudflare deploy config for Mind Meld.
 //
 // One Worker owns everything at a single origin: the static client (via
-// `assets`), the auth endpoints, and the Yjs sync sockets. Same-origin means
+// `assets`), the auth endpoints, the Yjs sync sockets, and the MCP endpoint
+// agents connect to. Same-origin means
 // the session cookie is sent on the websocket upgrade with no CORS work.
 //
 // Every deployable environment is a named block under `env`, selected with
@@ -17,10 +18,12 @@
 // and never committed. `secrets.required` is not used: with it, `wrangler dev`
 // loads only the listed names from .env and drops the optional ones.
 //   BETTER_AUTH_SECRET   - random 32+ byte string signing sessions
-//   MIND_MELD_ALLOWED_DOMAINS / MIND_MELD_ALLOWED_EMAILS - who may hold an
-//                          account; secrets so personal addresses stay out of
-//                          this public file. With neither set the Worker refuses
-//                          every signup unless MIND_MELD_ALLOW_ANY_SIGNUP=1.
+//   TURNSTILE_SITE_KEY   - the two keys of a Cloudflare Turnstile widget whose
+//   TURNSTILE_SECRET_KEY   hostnames include this Worker's. Sign-up and password
+//                          reset are checked against it, and without both keys
+//                          the Worker creates no new accounts. The site key is
+//                          public; it is a secret only so it is set beside the
+//                          other one.
 //   GOOGLE_CLIENT_ID     - Google Cloud OAuth web client (optional)
 //   GOOGLE_CLIENT_SECRET
 //   RESEND_API_KEY       - omit to log emails instead of sending them
@@ -30,7 +33,7 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "mind-meld",
-  "compatibility_date": "2025-04-01",
+  "compatibility_date": "2026-08-20",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
@@ -64,19 +67,26 @@
 
       // Built client. Files that exist are served directly; anything else
       // falls through to index.html so client-side routing works.
-      // `run_worker_first` keeps the API and sync paths away from that fallback.
+      // `run_worker_first` keeps the API, sync and agent paths away from that fallback.
       "assets": {
         "directory": "../client/dist",
         "binding": "ASSETS",
         "not_found_handling": "single-page-application",
-        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*"]
+        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*", "/mcp"]
       },
 
 
+      // The address people use. A Custom Domain gets its own DNS record and
+      // certificate from Cloudflare, which is what lets one sit two levels
+      // below the zone, where the zone's own certificate does not reach.
+      "routes": [{ "pattern": "dev.mindmeld.ahordeobees.com", "custom_domain": true }],
+
       "vars": {
         // Public origin of the deployment. Used for OAuth callbacks and email links.
-        "APP_URL": "https://mind-meld-dev.a-horde-o-bees.workers.dev",
-        "MIND_MELD_ALLOW_ANY_SIGNUP": "0",
+        "APP_URL": "https://dev.mindmeld.ahordeobees.com",
+        // The Worker still answers on its workers.dev address, and a sign-in
+        // sent from there is refused unless that origin is trusted too.
+        "MIND_MELD_EXTRA_ORIGINS": "https://mind-meld-dev.a-horde-o-bees.workers.dev",
         // The domain must be verified in Resend for the account whose API key
         // this Worker holds; Resend rejects any other sender.
         "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
@@ -88,7 +98,7 @@
       }
     },
 
-    // Same shape as dev; only the database and public origin differ.
+    // Same shape as dev; only the database and the addresses differ.
     "prod": {
       "main": "src/index.ts",
       "durable_objects": {
@@ -106,11 +116,12 @@
         "directory": "../client/dist",
         "binding": "ASSETS",
         "not_found_handling": "single-page-application",
-        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*"]
+        "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*", "/mcp"]
       },
+      "routes": [{ "pattern": "mindmeld.ahordeobees.com", "custom_domain": true }],
       "vars": {
-        "APP_URL": "https://mind-meld-prod.a-horde-o-bees.workers.dev",
-        "MIND_MELD_ALLOW_ANY_SIGNUP": "0",
+        "APP_URL": "https://mindmeld.ahordeobees.com",
+        "MIND_MELD_EXTRA_ORIGINS": "https://mind-meld-prod.a-horde-o-bees.workers.dev",
         "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
         "ANDROID_PACKAGE": "",
         "ANDROID_FINGERPRINTS": ""

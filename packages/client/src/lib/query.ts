@@ -1,4 +1,12 @@
-import type { CellValue, Column } from './types'
+export type CellValue = string | number | boolean | null
+
+/** A column a search term can name, with the type that decides how it compares. */
+export interface Column {
+  id: string
+  name: string
+  type: 'text' | 'number' | 'date' | 'select' | 'bool'
+  options?: string[]
+}
 
 /**
  * The search language used by the table view and the sidebar.

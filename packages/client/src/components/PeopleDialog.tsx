@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import {
+  addPerson,
+  cancelInvite,
+  listPeople,
+  removeMember,
+  ROLE_LABELS,
+  setRole,
+  type Collection,
+  type Invite,
+  type Member,
+  type Role,
+} from '../lib/collections'
+import type { Person } from '../lib/types'
+import { Avatar } from './ui'
+
+const ROLES = Object.keys(ROLE_LABELS) as Role[]
+
+export function PeopleDialog({
+  collection,
+  self,
+  onClose,
+  onLeft,
+}: {
+  collection: Collection
+  self: Person
+  onClose: () => void
+  onLeft: () => void
+}) {
+  const [people, setPeople] = useState<{ members: Member[]; invites: Invite[] } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [email, setEmail] = useState('')
+  const [role, setNewRole] = useState<Role>('editor')
+  const owner = collection.role === 'owner'
+
+  const load = useCallback(async () => {
+    setPeople(await listPeople(collection.id))
+  }, [collection.id])
+
+  const attempt = useCallback(
+    async (action: () => Promise<void>) => {
+      setError(null)
+      setNotice(null)
+      try {
+        await action()
+        await load()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'That did not work.')
+      }
+    },
+    [load],
+  )
+
+  useEffect(() => {
+    void attempt(async () => {})
+  }, [attempt])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const add = (event: FormEvent) => {
+    event.preventDefault()
+    void attempt(async () => {
+      const added = await addPerson(collection.id, email, role)
+      setEmail('')
+      setNotice(
+        added.joined
+          ? `${added.email} now has access.`
+          : `${added.email} has no account yet. They get access once they sign up with that address.`,
+      )
+    })
+  }
+
+  const remove = (member: Member) => {
+    const leaving = member.userId === self.id
+    const question = leaving ? `Leave “${collection.name}”?` : `Remove ${member.name} from “${collection.name}”?`
+    if (!window.confirm(question)) return
+    void attempt(async () => {
+      await removeMember(collection.id, member.userId)
+      if (leaving) onLeft()
+    })
+  }
+
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label={`People in ${collection.name}`}>
+      <div className="modal__panel">
+        <h2>People in “{collection.name}”</h2>
+
+        {!people && !error && <p className="detail__hint">Loading…</p>}
+
+        {people && (
+          <ul className="people">
+            {people.members.map((member) => (
+              <li key={member.userId} className="people__row">
+                <Avatar person={{ ...member, id: member.userId }} size={24} />
+                <span className="people__who">
+                  <span>{member.name}</span>
+                  <span className="people__email">{member.email}</span>
+                </span>
+                {owner ? (
+                  <select
+                    value={member.role}
+                    aria-label={`Role of ${member.name}`}
+                    onChange={(event) =>
+                      void attempt(() => setRole(collection.id, member.userId, event.target.value as Role))
+                    }
+                  >
+                    {ROLES.map((option) => (
+                      <option key={option} value={option}>
+                        {ROLE_LABELS[option]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="people__role">{ROLE_LABELS[member.role]}</span>
+                )}
+                {(owner || member.userId === self.id) && (
+                  <button type="button" className="button button--ghost" onClick={() => remove(member)}>
+                    {member.userId === self.id ? 'Leave' : 'Remove'}
+                  </button>
+                )}
+              </li>
+            ))}
+
+            {people.invites.map((invite) => (
+              <li key={invite.email} className="people__row">
+                <span className="people__who">
+                  <span>{invite.email}</span>
+                  <span className="people__email">Invited, no account yet</span>
+                </span>
+                <span className="people__role">{ROLE_LABELS[invite.role]}</span>
+                {owner && (
+                  <button
+                    type="button"
+                    className="button button--ghost"
+                    onClick={() => void attempt(() => cancelInvite(collection.id, invite.email))}
+                  >
+                    Withdraw
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {owner && (
+          <form className="people__add" onSubmit={add}>
+            <input
+              type="email"
+              required
+              value={email}
+              placeholder="Email address"
+              aria-label="Email address to add"
+              onChange={(event) => setEmail(event.target.value)}
+            />
+            <select value={role} aria-label="Role" onChange={(event) => setNewRole(event.target.value as Role)}>
+              {ROLES.map((option) => (
+                <option key={option} value={option}>
+                  {ROLE_LABELS[option]}
+                </option>
+              ))}
+            </select>
+            <button type="submit" className="button button--primary">
+              Add
+            </button>
+          </form>
+        )}
+
+        {notice && <p className="detail__hint">{notice}</p>}
+        {error && (
+          <p className="people__error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <div className="modal__actions">
+          <button type="button" className="button" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

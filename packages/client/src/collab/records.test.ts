@@ -1,0 +1,831 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import {
+  SchemaError,
+  addChoice,
+  addField,
+  addLink,
+  addRecord,
+  addView,
+  clearOutcome,
+  countBy,
+  duplicates,
+  setCalculation,
+  setFieldUnique,
+  deleteChoice,
+  deleteField,
+  deleteRecord,
+  deleteView,
+  getRecord,
+  listChoices,
+  listFields,
+  listLinks,
+  listOutcomes,
+  listRecords,
+  listViews,
+  moveField,
+  moveView,
+  moveLink,
+  moveRecord,
+  moveUnder,
+  rememberedName,
+  removeLink,
+  renameField,
+  richText,
+  setFieldHidden,
+  setFieldNoLoops,
+  setOutcome,
+  setPerson,
+  setValue,
+  setViewSettings,
+} from './records'
+
+/** Two devices that start from the same state and then work offline. */
+function pair(seed: (doc: Y.Doc) => void = () => {}): [Y.Doc, Y.Doc] {
+  const a = new Y.Doc()
+  seed(a)
+  const b = new Y.Doc()
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+  return [a, b]
+}
+
+function sync(a: Y.Doc, b: Y.Doc): void {
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+}
+
+const names = (doc: Y.Doc, parent: string | null = null) => listFields(doc, parent).map((field) => field.name)
+
+describe('fields', () => {
+  it('lists fields in the order they were added', () => {
+    const doc = new Y.Doc()
+    addField(doc, { name: 'Title', kind: 'text' })
+    addField(doc, { name: 'Done', kind: 'checkbox' })
+    addField(doc, { name: 'Due', kind: 'date' })
+    expect(names(doc)).toEqual(['Title', 'Done', 'Due'])
+  })
+
+  it('keeps both fields when two devices add one offline', () => {
+    const [a, b] = pair((doc) => addField(doc, { name: 'Title', kind: 'text' }))
+    addField(a, { name: 'Cost', kind: 'number' })
+    addField(b, { name: 'Due', kind: 'date' })
+    sync(a, b)
+    expect(names(a)).toEqual(names(b))
+    expect(new Set(names(a))).toEqual(new Set(['Title', 'Cost', 'Due']))
+  })
+
+  it('lands an offline edit in the right field after a rename and a move', () => {
+    let title = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      title = addField(doc, { name: 'Title', kind: 'text' }).id
+      addField(doc, { name: 'Notes', kind: 'text' })
+      record = addRecord(doc).id
+    })
+    renameField(a, title, 'Name')
+    moveField(a, title, 1)
+    setValue(b, record, title, 'written offline')
+    sync(a, b)
+    expect(names(a)).toEqual(['Notes', 'Name'])
+    expect(getRecord(a, record)!.values[title]).toBe('written offline')
+  })
+
+  it('keeps the values of a hidden field', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Cost', kind: 'number' })
+    const record = addRecord(doc, { values: { [field.id]: 4 } })
+    setFieldHidden(doc, field.id, true)
+    expect(listFields(doc)).toEqual([])
+    expect(listFields(doc, null, { includeHidden: true })).toHaveLength(1)
+    setFieldHidden(doc, field.id, false)
+    expect(getRecord(doc, record.id)!.values[field.id]).toBe(4)
+  })
+
+  it('deletes a field with its values, its choices and what is nested under it', () => {
+    const doc = new Y.Doc()
+    const status = addField(doc, { name: 'Status', kind: 'choice' })
+    const open = addChoice(doc, status.id, 'Open')
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    addField(doc, { name: 'Step', kind: 'text', parent: steps.id })
+    const record = addRecord(doc, { values: { [status.id]: open.id } })
+    addRecord(doc, { parent: { record: record.id, field: steps.id } })
+
+    deleteField(doc, status.id)
+    deleteField(doc, steps.id)
+
+    expect(listFields(doc, null, { includeHidden: true })).toEqual([])
+    expect(listFields(doc, steps.id)).toEqual([])
+    expect(listChoices(doc, status.id)).toEqual([])
+    expect(doc.getMap('records').size).toBe(1)
+    expect(getRecord(doc, record.id)!.values).toEqual({})
+  })
+
+  it('refuses fields under anything but a list', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    expect(() => addField(doc, { name: 'Inner', kind: 'text', parent: title.id })).toThrow(SchemaError)
+  })
+})
+
+describe('values', () => {
+  it('refuses a value that does not fit the field', () => {
+    const doc = new Y.Doc()
+    const cost = addField(doc, { name: 'Cost', kind: 'number' })
+    const due = addField(doc, { name: 'Due', kind: 'date' })
+    const status = addField(doc, { name: 'Status', kind: 'choice' })
+    const record = addRecord(doc)
+    expect(() => setValue(doc, record.id, cost.id, 'four')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, cost.id, Number.NaN)).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, due.id, '2026-13-40')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, due.id, '2026-02-30')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, due.id, 'tomorrow')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, status.id, 'not-a-choice')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, 'missing', 'x')).toThrow(SchemaError)
+    const linked = addField(doc, { name: 'See also', kind: 'document' })
+    expect(() => setValue(doc, record.id, linked.id, 'https://example.com/#/c/doc/abc')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, linked.id, 'index_abc')).toThrow(SchemaError)
+    setValue(doc, record.id, linked.id, 'doc_abc')
+    setValue(doc, record.id, linked.id, null)
+    const site = addField(doc, { name: 'Site', kind: 'link' })
+    expect(() => setValue(doc, record.id, site.id, 'javascript:alert(1)')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, site.id, 'not a link')).toThrow(SchemaError)
+    setValue(doc, record.id, site.id, 'https://example.com/page')
+    setValue(doc, record.id, due.id, '2026-12-05')
+    expect(getRecord(doc, record.id)!.values).toEqual({
+      [due.id]: '2026-12-05',
+      [site.id]: 'https://example.com/page',
+    })
+  })
+
+  it('reads a value another client wrote in the wrong shape as empty', () => {
+    const doc = new Y.Doc()
+    const cost = addField(doc, { name: 'Cost', kind: 'number' })
+    const record = addRecord(doc)
+    doc.getMap<Y.Map<unknown>>('records').get(record.id)!.set(cost.id, 'four')
+    expect(getRecord(doc, record.id)!.values).toEqual({})
+  })
+
+  it('stores nothing on a record for a field it has no value in', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc, { values: { [title.id]: 'x' } })
+    const stored = () => [...doc.getMap<Y.Map<unknown>>('records').get(record.id)!.keys()].filter((key) => !key.startsWith('$'))
+
+    const done = addField(doc, { name: 'Done', kind: 'checkbox' })
+    addField(doc, { name: 'Cost', kind: 'number' })
+    expect(stored()).toEqual([title.id])
+
+    setValue(doc, record.id, done.id, true)
+    setValue(doc, record.id, done.id, null)
+    setValue(doc, record.id, title.id, null)
+    expect(stored()).toEqual([])
+    expect(addRecord(doc, { values: { [title.id]: null } }).values).toEqual({ [title.id]: null })
+    expect([...doc.getMap<Y.Map<unknown>>('records').values()].every((entry) => !entry.has(title.id))).toBe(true)
+  })
+
+  it('clears a value set to null', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc, { values: { [title.id]: 'x' } })
+    setValue(doc, record.id, title.id, null)
+    expect(getRecord(doc, record.id)!.values).toEqual({})
+  })
+
+  it('reads a deleted choice as empty, even when it was picked offline', () => {
+    let status = ''
+    let open = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      status = addField(doc, { name: 'Status', kind: 'choice' }).id
+      open = addChoice(doc, status, 'Open').id
+      record = addRecord(doc).id
+    })
+    deleteChoice(a, open)
+    setValue(b, record, status, open)
+    sync(a, b)
+    expect(getRecord(a, record)!.values).toEqual({})
+    expect(getRecord(b, record)!.values).toEqual({})
+  })
+})
+
+describe('records', () => {
+  it('keeps every record when two devices reorder offline', () => {
+    const ids: string[] = []
+    const [a, b] = pair((doc) => {
+      for (let i = 0; i < 4; i += 1) ids.push(addRecord(doc).id)
+    })
+    moveRecord(a, ids[0]!, 3)
+    moveRecord(b, ids[3]!, 0)
+    sync(a, b)
+    const merged = listRecords(a).map((record) => record.id)
+    expect(merged).toEqual(listRecords(b).map((record) => record.id))
+    expect(merged).toEqual([ids[3], ids[1], ids[2], ids[0]])
+  })
+
+  it('keeps both first items of a nested list added offline', () => {
+    let steps = ''
+    let step = ''
+    let task = ''
+    const [a, b] = pair((doc) => {
+      steps = addField(doc, { name: 'Steps', kind: 'list' }).id
+      step = addField(doc, { name: 'Step', kind: 'text', parent: steps }).id
+      task = addRecord(doc).id
+    })
+    const parent = { record: task, field: steps }
+    addRecord(a, { parent, values: { [step]: 'from a' } })
+    addRecord(b, { parent, values: { [step]: 'from b' } })
+    sync(a, b)
+    const merged = listRecords(a, parent).map((record) => record.values[step])
+    expect(new Set(merged)).toEqual(new Set(['from a', 'from b']))
+    expect(listRecords(a)).toHaveLength(1)
+  })
+
+  it('refuses a top-level field on a nested record and the reverse', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const step = addField(doc, { name: 'Step', kind: 'text', parent: steps.id })
+    const task = addRecord(doc)
+    const item = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    expect(() => setValue(doc, item.id, title.id, 'x')).toThrow(SchemaError)
+    expect(() => setValue(doc, task.id, step.id, 'x')).toThrow(SchemaError)
+    expect(() => addRecord(doc, { parent: { record: task.id, field: title.id } })).toThrow(SchemaError)
+  })
+
+  it('deletes a record with everything nested under it', () => {
+    const doc = new Y.Doc()
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const parts = addField(doc, { name: 'Parts', kind: 'list', parent: steps.id })
+    const task = addRecord(doc)
+    const item = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    addRecord(doc, { parent: { record: item.id, field: parts.id } })
+    const other = addRecord(doc)
+    deleteRecord(doc, task.id)
+    expect(doc.getMap('records').size).toBe(1)
+    expect(listRecords(doc).map((record) => record.id)).toEqual([other.id])
+  })
+
+  it('does not list an item added offline under a record deleted meanwhile', () => {
+    let steps = ''
+    let task = ''
+    const [a, b] = pair((doc) => {
+      steps = addField(doc, { name: 'Steps', kind: 'list' }).id
+      task = addRecord(doc).id
+    })
+    deleteRecord(a, task)
+    addRecord(b, { parent: { record: task, field: steps } })
+    sync(a, b)
+    expect(listRecords(a)).toEqual([])
+    expect(listRecords(a, { record: task, field: steps })).toEqual([])
+  })
+})
+
+describe('trees', () => {
+  const shape = (doc: Y.Doc) =>
+    Object.fromEntries(listRecords(doc).map((record) => [record.id, [record.under, record.flag]]))
+
+  it('nests to any depth with one write per move', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const b = addRecord(doc, { under: a.id })
+    const c = addRecord(doc, { under: b.id })
+    const d = addRecord(doc)
+    moveUnder(doc, d.id, c.id)
+    expect(shape(doc)).toEqual({
+      [a.id]: [null, null],
+      [b.id]: [a.id, null],
+      [c.id]: [b.id, null],
+      [d.id]: [c.id, null],
+    })
+  })
+
+  it('refuses to put a record under itself or its own descendant', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const b = addRecord(doc, { under: a.id })
+    const c = addRecord(doc, { under: b.id })
+    expect(() => moveUnder(doc, a.id, a.id)).toThrow(SchemaError)
+    expect(() => moveUnder(doc, a.id, c.id)).toThrow(SchemaError)
+  })
+
+  it('refuses to put a record under one from another list', () => {
+    const doc = new Y.Doc()
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const task = addRecord(doc)
+    const step = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    expect(() => moveUnder(doc, step.id, task.id)).toThrow(SchemaError)
+  })
+
+  it('breaks a loop made by two offline moves the same way on both devices, and flags it', () => {
+    let x = ''
+    let y = ''
+    let child = ''
+    const [a, b] = pair((doc) => {
+      x = addRecord(doc).id
+      y = addRecord(doc).id
+      child = addRecord(doc, { under: x }).id
+    })
+    moveUnder(a, x, y)
+    moveUnder(b, y, x)
+    sync(a, b)
+    const lifted = x < y ? x : y
+    const other = x < y ? y : x
+    expect(shape(a)).toEqual(shape(b))
+    expect(shape(a)).toEqual({
+      [lifted]: [null, 'loop'],
+      [other]: [lifted, null],
+      [child]: [x, null],
+    })
+    moveUnder(a, lifted, null)
+    sync(a, b)
+    expect(shape(b)[lifted]).toEqual([null, null])
+  })
+
+  it('surfaces and flags a record moved offline under one deleted meanwhile', () => {
+    let target = ''
+    let moved = ''
+    const [a, b] = pair((doc) => {
+      target = addRecord(doc).id
+      moved = addRecord(doc).id
+    })
+    deleteRecord(a, target)
+    moveUnder(b, moved, target)
+    sync(a, b)
+    expect(shape(a)).toEqual({ [moved]: [null, 'orphan'] })
+    expect(shape(b)).toEqual(shape(a))
+  })
+
+  it('deletes a record with everything under it', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const b = addRecord(doc, { under: a.id })
+    addRecord(doc, { under: b.id })
+    const kept = addRecord(doc)
+    deleteRecord(doc, a.id)
+    expect(listRecords(doc).map((record) => record.id)).toEqual([kept.id])
+  })
+
+  it('orders a record among the records under the same one', () => {
+    const doc = new Y.Doc()
+    const a = addRecord(doc)
+    const first = addRecord(doc, { under: a.id })
+    addRecord(doc)
+    const second = addRecord(doc, { under: a.id })
+    moveRecord(doc, second.id, 0)
+    const under = listRecords(doc).filter((record) => record.under === a.id).map((record) => record.id)
+    expect(under).toEqual([second.id, first.id])
+  })
+})
+
+describe('relations', () => {
+  const edges = (doc: Y.Doc, field: string) => listLinks(doc, field).map((link) => `${link.from}>${link.to}`).sort()
+
+  function graph(noLoops = false) {
+    const ids = { field: '', a: '', b: '', c: '' }
+    const docs = pair((doc) => {
+      ids.field = addField(doc, { name: 'Depends on', kind: 'relation' }).id
+      if (noLoops) setFieldNoLoops(doc, ids.field, true)
+      ids.a = addRecord(doc).id
+      ids.b = addRecord(doc).id
+      ids.c = addRecord(doc).id
+    })
+    return { ids, docs }
+  }
+
+  it('allows loops and several links into one record', () => {
+    const { ids, docs: [doc] } = graph()
+    addLink(doc, ids.field, ids.a, ids.c)
+    addLink(doc, ids.field, ids.b, ids.c)
+    addLink(doc, ids.field, ids.c, ids.a)
+    addLink(doc, ids.field, ids.a, ids.a)
+    expect(listLinks(doc, ids.field)).toHaveLength(4)
+    expect(listLinks(doc, ids.field).some((link) => link.looped)).toBe(false)
+  })
+
+  it('keeps links added offline on two devices, and merges the same link into one', () => {
+    const { ids, docs: [a, b] } = graph()
+    addLink(a, ids.field, ids.a, ids.b)
+    addLink(b, ids.field, ids.a, ids.c)
+    addLink(b, ids.field, ids.a, ids.b)
+    sync(a, b)
+    expect(edges(a, ids.field)).toEqual([`${ids.a}>${ids.b}`, `${ids.a}>${ids.c}`].sort())
+    removeLink(a, ids.field, ids.a, ids.b)
+    sync(a, b)
+    expect(edges(b, ids.field)).toEqual([`${ids.a}>${ids.c}`])
+  })
+
+  it('refuses a link that would close a loop when the field allows none', () => {
+    const { ids, docs: [doc] } = graph(true)
+    addLink(doc, ids.field, ids.a, ids.b)
+    addLink(doc, ids.field, ids.b, ids.c)
+    expect(() => addLink(doc, ids.field, ids.c, ids.a)).toThrow(SchemaError)
+    expect(() => addLink(doc, ids.field, ids.a, ids.a)).toThrow(SchemaError)
+  })
+
+  it('marks every link of a loop two offline devices made, and clears when one is removed', () => {
+    const { ids, docs: [a, b] } = graph(true)
+    addLink(a, ids.field, ids.c, ids.a)
+    addLink(a, ids.field, ids.a, ids.b)
+    addLink(b, ids.field, ids.b, ids.a)
+    sync(a, b)
+    const looped = (doc: Y.Doc) =>
+      listLinks(doc, ids.field).filter((link) => link.looped).map((link) => `${link.from}>${link.to}`).sort()
+    expect(looped(a)).toEqual([`${ids.a}>${ids.b}`, `${ids.b}>${ids.a}`].sort())
+    expect(looped(b)).toEqual(looped(a))
+    removeLink(b, ids.field, ids.b, ids.a)
+    sync(a, b)
+    expect(looped(a)).toEqual([])
+  })
+
+  it('drops the links of a deleted record, and hides one linked offline to a record deleted meanwhile', () => {
+    const { ids, docs: [a, b] } = graph()
+    addLink(a, ids.field, ids.a, ids.b)
+    sync(a, b)
+    deleteRecord(a, ids.b)
+    addLink(b, ids.field, ids.c, ids.b)
+    sync(a, b)
+    expect(a.getMap('links').size).toBe(1)
+    expect(listLinks(a, ids.field)).toEqual([])
+  })
+
+  it('orders the links from one record, and keeps the order through a concurrent add', () => {
+    const { ids, docs: [a, b] } = graph()
+    const extra = addRecord(a).id
+    sync(a, b)
+    addLink(a, ids.field, ids.a, ids.b)
+    addLink(a, ids.field, ids.a, ids.c)
+    sync(a, b)
+    moveLink(a, ids.field, ids.a, ids.c, 0)
+    addLink(b, ids.field, ids.a, extra)
+    sync(a, b)
+    const targets = (doc: Y.Doc) => listLinks(doc, ids.field).map((link) => link.to)
+    expect(targets(a)).toEqual([ids.c, ids.b, extra])
+    expect(targets(b)).toEqual(targets(a))
+  })
+
+  it.todo('orders the links arriving at one record, with a second key owned by the target')
+
+  it('links only records of the list the field belongs to', () => {
+    const doc = new Y.Doc()
+    const relation = addField(doc, { name: 'Related', kind: 'relation' })
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const task = addRecord(doc)
+    const step = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    expect(() => addLink(doc, relation.id, task.id, step.id)).toThrow(SchemaError)
+    expect(() => addLink(doc, steps.id, task.id, task.id)).toThrow(SchemaError)
+  })
+})
+
+describe('schedules', () => {
+  const pattern = '{"start":"2026-01-01","repeat":{"kind":"daily","every":1}}'
+
+  function scheduled() {
+    const ids = { field: '', record: '' }
+    const docs = pair((doc) => {
+      ids.field = addField(doc, { name: 'When', kind: 'schedule' }).id
+      ids.record = addRecord(doc, { values: { [ids.field]: pattern } }).id
+    })
+    return { ids, docs }
+  }
+
+  it('stores a schedule and refuses what is not one', () => {
+    const { ids, docs: [doc] } = scheduled()
+    expect(getRecord(doc, ids.record)!.values[ids.field]).toBe(pattern)
+    expect(() => setValue(doc, ids.record, ids.field, '{"start":"someday"}')).toThrow(SchemaError)
+  })
+
+  it('merges the same occurrence completed on two offline devices into one', () => {
+    const { ids, docs: [a, b] } = scheduled()
+    setOutcome(a, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done', on: '2026-01-01' })
+    setOutcome(b, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done', on: '2026-01-02' })
+    sync(a, b)
+    expect(listOutcomes(a, ids.field, ids.record)).toHaveLength(1)
+    expect(listOutcomes(a, ids.field, ids.record)).toEqual(listOutcomes(b, ids.field, ids.record))
+  })
+
+  it('keeps different occurrences completed on two offline devices', () => {
+    const { ids, docs: [a, b] } = scheduled()
+    setOutcome(a, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done' })
+    setOutcome(b, ids.field, ids.record, { scheduled: '2026-01-02', state: 'skipped' })
+    sync(a, b)
+    expect(listOutcomes(a, ids.field, ids.record).map((outcome) => outcome.state)).toEqual(['done', 'skipped'])
+  })
+
+  it('makes an occurrence due again when its outcome is cleared', () => {
+    const { ids, docs: [doc] } = scheduled()
+    setOutcome(doc, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done' })
+    clearOutcome(doc, ids.field, ids.record, '2026-01-01')
+    expect(listOutcomes(doc, ids.field, ids.record)).toEqual([])
+  })
+
+  it('drops outcomes with their record or field', () => {
+    const { ids, docs: [doc] } = scheduled()
+    const other = addRecord(doc, { values: { [ids.field]: pattern } })
+    setOutcome(doc, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done' })
+    setOutcome(doc, ids.field, other.id, { scheduled: '2026-01-01', state: 'done' })
+    deleteRecord(doc, ids.record)
+    expect(doc.getMap('outcomes').size).toBe(1)
+    deleteField(doc, ids.field)
+    expect(doc.getMap('outcomes').size).toBe(0)
+  })
+
+  it('records outcomes only against a schedule field', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setOutcome(doc, title.id, record.id, { scheduled: '2026-01-01', state: 'done' })).toThrow(SchemaError)
+  })
+})
+
+describe('rich text', () => {
+  const write = (fragment: Y.XmlFragment, text: string) => {
+    const paragraph = new Y.XmlElement('paragraph')
+    paragraph.insert(0, [new Y.XmlText(text)])
+    fragment.insert(fragment.length, [paragraph])
+  }
+
+  it('keeps what two devices each typed first while offline', () => {
+    let field = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Notes', kind: 'richtext' }).id
+      record = addRecord(doc).id
+    })
+    write(richText(a, record, field), 'from a')
+    write(richText(b, record, field), 'from b')
+    sync(a, b)
+    const text = richText(a, record, field).toString()
+    expect(text).toContain('from a')
+    expect(text).toContain('from b')
+    expect(richText(b, record, field).toString()).toBe(text)
+  })
+
+  it('empties the text with its record or its field', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Notes', kind: 'richtext' })
+    const gone = addRecord(doc)
+    const kept = addRecord(doc)
+    write(richText(doc, gone.id, field.id), 'gone')
+    write(richText(doc, kept.id, field.id), 'kept')
+    deleteRecord(doc, gone.id)
+    expect(doc.getXmlFragment(`rt|${field.id}|${gone.id}`).length).toBe(0)
+    expect(richText(doc, kept.id, field.id).length).toBe(1)
+    deleteField(doc, field.id)
+    expect(doc.getXmlFragment(`rt|${field.id}|${kept.id}`).length).toBe(0)
+  })
+
+  it('is not a stored value and belongs to rich text fields only', () => {
+    const doc = new Y.Doc()
+    const notes = addField(doc, { name: 'Notes', kind: 'richtext' })
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setValue(doc, record.id, notes.id, 'plain')).toThrow(SchemaError)
+    expect(() => richText(doc, record.id, title.id)).toThrow(SchemaError)
+  })
+})
+
+describe('views', () => {
+  it('moves a view to a new place among the others', () => {
+    const doc = new Y.Doc()
+    const [open, mine, done] = ['Open', 'Mine', 'Done'].map((name) => addView(doc, name))
+    moveView(doc, done!.id, 0)
+    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Open', 'Mine'])
+    moveView(doc, open!.id, 99)
+    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Mine', 'Open'])
+    moveView(doc, mine!.id, 1)
+    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Mine', 'Open'])
+  })
+
+  it('keeps every view when two devices move different ones at once', () => {
+    const [a, b] = pair()
+    const views = ['Open', 'Mine', 'Done'].map((name) => addView(a, name))
+    sync(a, b)
+    moveView(a, views[2]!.id, 0)
+    moveView(b, views[0]!.id, 2)
+    sync(a, b)
+    expect(listViews(a).map((view) => view.name).sort()).toEqual(['Done', 'Mine', 'Open'])
+    expect(listViews(b)).toEqual(listViews(a))
+  })
+
+  it('keeps both views added offline on two devices', () => {
+    const [a, b] = pair()
+    addView(a, 'Open')
+    addView(b, 'By status')
+    sync(a, b)
+    expect(new Set(listViews(a).map((view) => view.name))).toEqual(new Set(['Open', 'By status']))
+    expect(listViews(b)).toEqual(listViews(a))
+  })
+
+  it('keeps one whole set of settings when two devices change the same view', () => {
+    let view = ''
+    const [a, b] = pair((doc) => {
+      view = addView(doc, 'Mine').id
+    })
+    const fromA = { filters: [{ field: 'f', test: 'filled' as const }], sorts: [], group: null, hide: [], totals: [] }
+    const fromB = { filters: [], sorts: [{ field: 'g', descending: true }], group: 'g', hide: [], totals: [] }
+    setViewSettings(a, view, fromA)
+    setViewSettings(b, view, fromB)
+    sync(a, b)
+    const merged = listViews(a)[0]!.settings
+    expect([fromA, fromB]).toContainEqual(merged)
+    expect(listViews(b)[0]!.settings).toEqual(merged)
+  })
+
+  it('reads a view with unreadable settings as unfiltered', () => {
+    const doc = new Y.Doc()
+    const view = addView(doc, 'Odd')
+    doc.getMap<Y.Map<unknown>>('views').get(view.id)!.set('settings', '{broken')
+    expect(listViews(doc)[0]!.settings).toEqual({ filters: [], sorts: [], group: null, hide: [], totals: [] })
+    deleteView(doc, view.id)
+    expect(listViews(doc)).toEqual([])
+  })
+})
+
+describe('counters', () => {
+  it('has no value until someone counts', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Votes', kind: 'counter' })
+    const record = addRecord(doc)
+    expect(field.id in listRecords(doc)[0]!.values).toBe(false)
+    countBy(doc, record.id, field.id, 2)
+    countBy(doc, record.id, field.id, -1)
+    expect(listRecords(doc)[0]!.values[field.id]).toBe(1)
+  })
+
+  it('adds up counts made on two devices that could not see each other', () => {
+    let field = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Votes', kind: 'counter' }).id
+      record = addRecord(doc).id
+      countBy(doc, record, field, 1)
+    })
+    countBy(a, record, field, 2)
+    countBy(b, record, field, 3)
+    countBy(b, record, field, -1)
+    sync(a, b)
+    expect(listRecords(a)[0]!.values[field]).toBe(5)
+    expect(listRecords(b)[0]!.values[field]).toBe(5)
+  })
+
+  it('cannot be set like a stored value, and counts only by a number', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Votes', kind: 'counter' })
+    const text = addField(doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setValue(doc, record.id, field.id, 4)).toThrow(SchemaError)
+    expect(() => countBy(doc, record.id, field.id, Number.NaN)).toThrow(SchemaError)
+    expect(() => countBy(doc, record.id, text.id, 1)).toThrow(SchemaError)
+  })
+
+  it('forgets the counts of a deleted record or field', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Votes', kind: 'counter' })
+    const other = addField(doc, { name: 'Likes', kind: 'counter' })
+    const record = addRecord(doc)
+    const kept = addRecord(doc)
+    countBy(doc, record.id, field.id, 1)
+    countBy(doc, kept.id, field.id, 1)
+    countBy(doc, kept.id, other.id, 1)
+    deleteRecord(doc, record.id)
+    expect(doc.getMap('counts').size).toBe(2)
+    deleteField(doc, field.id)
+    expect(doc.getMap('counts').size).toBe(1)
+  })
+})
+
+describe('unique fields', () => {
+  it('flags the records that share a value instead of refusing the write', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Code', kind: 'text' })
+    setFieldUnique(doc, field.id, true)
+    expect(listFields(doc)[0]!.unique).toBe(true)
+    const one = addRecord(doc, { values: { [field.id]: 'A1' } })
+    const two = addRecord(doc, { values: { [field.id]: ' a1 ' } })
+    addRecord(doc, { values: { [field.id]: 'B2' } })
+    addRecord(doc)
+    expect(duplicates(listRecords(doc), field.id)).toEqual(new Set([one.id, two.id]))
+  })
+
+  it('flags the same value written on two devices at once', () => {
+    let field = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Code', kind: 'number' }).id
+      setFieldUnique(doc, field, true)
+    })
+    addRecord(a, { values: { [field]: 7 } })
+    addRecord(b, { values: { [field]: 7 } })
+    sync(a, b)
+    expect(duplicates(listRecords(a), field).size).toBe(2)
+  })
+
+  it('applies only to kinds that hold one comparable value', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Done', kind: 'checkbox' })
+    expect(() => setFieldUnique(doc, field.id, true)).toThrow(SchemaError)
+  })
+})
+
+describe('calculated fields', () => {
+  function seed(doc: Y.Doc) {
+    const lines = addField(doc, { name: 'Lines', kind: 'list' })
+    const amount = addField(doc, { name: 'Amount', kind: 'number', parent: lines.id })
+    const votes = addField(doc, { name: 'Votes', kind: 'counter', parent: lines.id })
+    const count = addField(doc, { name: 'Line count', kind: 'calculated' })
+    const total = addField(doc, { name: 'Total', kind: 'calculated' })
+    setCalculation(doc, count.id, { over: lines.id, sum: null })
+    setCalculation(doc, total.id, { over: lines.id, sum: amount.id })
+    const order = addRecord(doc)
+    return { lines, amount, votes, count, total, order }
+  }
+
+  it('counts and adds up a nested list when read, storing nothing', () => {
+    const doc = new Y.Doc()
+    const { lines, amount, count, total, order } = seed(doc)
+    const empty = addRecord(doc)
+    const parent = { record: order.id, field: lines.id }
+    addRecord(doc, { parent, values: { [amount.id]: 2.5 } })
+    addRecord(doc, { parent, values: { [amount.id]: 4 } })
+    addRecord(doc, { parent })
+    const [first, second] = listRecords(doc)
+    expect(first!.values).toMatchObject({ [count.id]: 3, [total.id]: 6.5 })
+    expect(second!.id).toBe(empty.id)
+    expect(second!.values).toMatchObject({ [count.id]: 0, [total.id]: 0 })
+    expect(doc.getMap<Y.Map<unknown>>('records').get(order.id)!.has(total.id)).toBe(false)
+    expect(() => setValue(doc, order.id, total.id, 9)).toThrow(SchemaError)
+  })
+
+  it('adds up a counter, and includes items added on another device', () => {
+    let ids!: ReturnType<typeof seed>
+    const [a, b] = pair((doc) => {
+      ids = seed(doc)
+    })
+    const sumVotes = addField(a, { name: 'All votes', kind: 'calculated' })
+    setCalculation(a, sumVotes.id, { over: ids.lines.id, sum: ids.votes.id })
+    const parent = { record: ids.order.id, field: ids.lines.id }
+    const line = addRecord(a, { parent, values: { [ids.amount.id]: 1 } })
+    countBy(a, line.id, ids.votes.id, 2)
+    addRecord(b, { parent, values: { [ids.amount.id]: 10 } })
+    sync(a, b)
+    expect(listRecords(b)[0]!.values).toMatchObject({ [ids.count.id]: 2, [ids.total.id]: 11, [sumVotes.id]: 2 })
+  })
+
+  it('accepts only a list beside it and a number inside that list', () => {
+    const doc = new Y.Doc()
+    const { lines, count } = seed(doc)
+    const name = addField(doc, { name: 'Name', kind: 'text' })
+    const label = addField(doc, { name: 'Label', kind: 'text', parent: lines.id })
+    expect(() => setCalculation(doc, count.id, { over: name.id, sum: null })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, count.id, { over: lines.id, sum: label.id })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, name.id, { over: lines.id, sum: null })).toThrow(SchemaError)
+  })
+
+  it('has no value once the list it reads is deleted', () => {
+    const doc = new Y.Doc()
+    const { lines, count } = seed(doc)
+    deleteField(doc, lines.id)
+    expect(count.id in listRecords(doc)[0]!.values).toBe(false)
+  })
+})
+
+describe('person fields', () => {
+  it('stores the account id and remembers the name the person had', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Owner', kind: 'person' })
+    const record = addRecord(doc)
+    setPerson(doc, record.id, field.id, { id: 'user-1', name: 'Ada' })
+    expect(listRecords(doc)[0]!.values[field.id]).toBe('user-1')
+    expect(rememberedName(doc, 'user-1')).toBe('Ada')
+    setPerson(doc, record.id, field.id, null)
+    expect(field.id in listRecords(doc)[0]!.values).toBe(false)
+    // The name outlives the value: another record may still name the person.
+    expect(rememberedName(doc, 'user-1')).toBe('Ada')
+    expect(rememberedName(doc, 'user-2')).toBeNull()
+  })
+
+  it('refuses anything that is not an id, and any other kind of field', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Owner', kind: 'person' })
+    const text = addField(doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(doc)
+    expect(() => setValue(doc, record.id, field.id, '')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, field.id, 3)).toThrow(SchemaError)
+    expect(() => setPerson(doc, record.id, text.id, { id: 'user-1', name: 'Ada' })).toThrow(SchemaError)
+  })
+
+  it('keeps one of two people picked for the same record at once', () => {
+    let field = ''
+    let record = ''
+    const [a, b] = pair((doc) => {
+      field = addField(doc, { name: 'Owner', kind: 'person' }).id
+      record = addRecord(doc).id
+    })
+    setPerson(a, record, field, { id: 'user-1', name: 'Ada' })
+    setPerson(b, record, field, { id: 'user-2', name: 'Bo' })
+    sync(a, b)
+    const kept = listRecords(a)[0]!.values[field]
+    expect(['user-1', 'user-2']).toContain(kept)
+    expect(listRecords(b)[0]!.values[field]).toBe(kept)
+    expect(rememberedName(a, 'user-2')).toBe('Bo')
+  })
+})

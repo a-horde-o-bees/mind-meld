@@ -1,10 +1,14 @@
 # Mind Meld
 
-A shared team space where notes, task lists and tables update live as everyone types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
+Collections of documents whose shape you define, updating live as everyone in them types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
 
-- **📝 Notes** — rich text (no markup on screen), edited concurrently with each person's cursor visible and labelled.
-- **✅ Task lists** — reorder by dragging or with `Alt+↑` / `Alt+↓`; open any task for status, assignee, due date, priority, tags, a full description, a checklist and comments.
-- **🌳 Tables** — typed columns, and grouping by any column turns the table into a searchable tree with per-branch counts and totals. CSV in and out.
+- **🗂️ Documents** — records with fields you add, rename, reorder and hide by hand. Start from a task list, a list, a table or notes, then reshape it.
+- **Field kinds** — short text, Markdown text, number, checkbox, date, choice, web link, document link, schedule, relation, nested list, collection member, counter and calculated (a count or sum over a nested list). A field can be marked to flag duplicate values.
+- **↻ Schedules** — a repeat pattern per record, with occurrences ticked off as they happen and an upcoming forecast. A schedule with a time is one moment for everyone, shown in each reader's own time zone.
+- **Views** — saved with the document for everyone: filters, sorts, groups, which fields show, and totals per group.
+- **Move and copy** — a document moves to another collection keeping its address, or is copied into a separate document.
+- **Trees and graphs** — records nest to any depth, and relation fields link them to each other.
+- **Agents** — an [MCP](https://modelcontextprotocol.io) server at `/mcp`. An agent app signs in as you and reads and changes your documents through the same typed operations the app uses, with the role you have in each collection.
 
 Everything works offline and re-syncs on reconnect, so the installable app is usable on a phone with no signal.
 
@@ -23,7 +27,7 @@ One build serves three places:
 ```bash
 npm install
 cp packages/worker/.env.example packages/worker/.env   # then edit it
-npm run db:migrate:local                                # create the auth tables
+npm run db:migrate:local                                # create the tables
 npm run build                                           # build the client
 npm run dev                                             # http://localhost:8787
 ```
@@ -39,18 +43,28 @@ npm run dev:client     # terminal two: Vite on :5173, proxying /api and /parties
 
 That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sign-in request from the Vite origin is trusted.
 
+## Connecting an agent
+
+Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's schema and records, and change fields, views, records and text. It cannot delete a document, create a collection or change who is in one.
+
+Nothing is configured per environment: the address agents use and the sign-in endpoints all derive from `APP_URL`. An app introduces itself either with a Client ID Metadata Document or by registering itself, and neither grants anything until a signed-in person approves it.
+
+Observed working on a local Worker with a scripted client: discovery, registration, sign-in, approval, token exchange and refresh, and every tool. Not yet observed with an agent app against a deployed environment.
+
 ## Configuration
 
-Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.jsonc`](packages/worker/wrangler.jsonc) for each deployed environment. Membership is an allowlist: with neither allowlist variable set, the Worker refuses every signup.
+Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.jsonc`](packages/worker/wrangler.jsonc) for each deployed environment. Anyone can sign up once the environment has its Turnstile keys; without them the Worker creates no new accounts. The rate limits and per-account caps are constants in [`packages/worker/src/limits.ts`](packages/worker/src/limits.ts).
 
 ## Environments
 
 One `packages/worker/wrangler.jsonc` defines two Workers. Nothing is shared between them: each has its own Durable Objects, D1 database and secrets.
 
-| Environment | Worker | Deployed from | D1 database |
-|---|---|---|---|
-| `dev` | `mind-meld-dev` | `dev` branch | `mind-meld-dev` |
-| `prod` | `mind-meld-prod` | `main` branch | `mind-meld-prod` |
+| Environment | Worker | Address | Deployed from | D1 database |
+|---|---|---|---|---|
+| `dev` | `mind-meld-dev` | `dev.mindmeld.ahordeobees.com` | `dev` branch | `mind-meld-dev` |
+| `prod` | `mind-meld-prod` | `mindmeld.ahordeobees.com` | `main` branch | `mind-meld-prod` |
+
+Each address is a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) named in the environment's `routes`, on a zone in the same Cloudflare account. The deploy creates its DNS record and certificate. Each Worker also still answers on `mind-meld-<name>.a-horde-o-bees.workers.dev`, which `MIND_MELD_EXTRA_ORIGINS` trusts for sign-in; Google sign-in, email links and agents use only the address in `APP_URL`.
 
 Every wrangler command names its environment with `--env <name>`, and Wrangler names each Worker `mind-meld-<name>`. The config's top level has no entry point, so a deploy without the flag fails.
 
@@ -72,16 +86,19 @@ The commands use `dev`; `prod` is the same with `prod` and `main` in place of `d
    npx wrangler d1 create mind-meld-dev
    ```
 
-3. In `env.dev.vars`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender. The membership allowlist is not in this file: it is a secret, set in the next step.
+3. In `env.dev`, set `routes` to the Custom Domain, and in `env.dev.vars` set `APP_URL` to that origin, `MIND_MELD_EXTRA_ORIGINS` to the Worker's workers.dev origin and `MAIL_FROM` to the sender.
 
-4. Migrate, set secrets and deploy, from the repo root.
+4. Create a Turnstile widget for the environment: Cloudflare dashboard, **Turnstile**, **Add widget**, with the Worker's hostnames (the host of `APP_URL` and the workers.dev one) and the **Managed** mode. It shows a site key and a secret key, used in the next step. Each environment has its own widget.
+
+5. Migrate, set secrets and deploy, from the repo root.
 
    ```bash
    npm install
    npm run db:migrate:dev
    cd packages/worker
    openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET --env dev
-   echo "ana@example.com" | npx wrangler secret put MIND_MELD_ALLOWED_EMAILS --env dev
+   npx wrangler secret put TURNSTILE_SITE_KEY --env dev      # paste the widget's site key
+   npx wrangler secret put TURNSTILE_SECRET_KEY --env dev    # paste its secret key
    cd ../..
    npm run deploy:dev
    ```
@@ -123,7 +140,7 @@ Each is set per environment.
 
 ### Cost
 
-SQLite-backed Durable Objects run on the Workers Free plan, and websocket messages bill as requests. WebSocket hibernation is off, so a document's Durable Object is billed for duration for as long as anyone has it open: about 11,000 GB-s a day for one document left open, against a free allowance of 13,000 GB-s a day. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
+SQLite-backed Durable Objects run on the Workers Free plan, and websocket messages bill as requests. WebSocket hibernation is on, so a document's Durable Object should be billed for duration only while it handles a message, not for as long as a tab shows it; each open tab sends a presence message every 30 seconds. Sleeping and waking has been observed on a local Worker, and the effect on the bill has not yet been observed on Cloudflare. Without hibernation one document left open cost about 11,000 GB-s a day, against a free allowance of 13,000 GB-s a day. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
 
 ## Development
 
@@ -138,7 +155,7 @@ Pull requests target `dev`, the default branch. `main` receives only releases, m
 ## Not built yet
 
 - iOS packaging, and any native shell (Capacitor)
-- Per-document permissions — every member sees the whole space
 - File attachments
 - Document history and restore
+- Seeing and revoking the agent apps you approved, and approving one for only some collections or for reading only
 - Server-side search across documents

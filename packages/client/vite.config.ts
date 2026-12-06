@@ -14,7 +14,9 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/parties\//, /^\/\.well-known\//],
+        // The legal pages are files of their own; without the last entry an
+        // installed app would answer their addresses with the app shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/parties\//, /^\/\.well-known\//, /^\/(?:privacy|terms)(?:\.html)?$/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.gstatic\.com\//,
@@ -27,7 +29,7 @@ export default defineConfig({
         id: '/',
         name: 'Mind Meld',
         short_name: 'Planner',
-        description: 'Shared notes, task lists and tables for a team, updating live as you type.',
+        description: 'Shared documents a team shapes for itself, updating live as you type.',
         start_url: '/',
         scope: '/',
         display: 'standalone',
@@ -55,6 +57,7 @@ export default defineConfig({
       '/api': { target: WORKER_ORIGIN, changeOrigin: true },
       '/parties': { target: WORKER_ORIGIN, changeOrigin: true, ws: true },
       '/.well-known': { target: WORKER_ORIGIN, changeOrigin: true },
+      '/mcp': { target: WORKER_ORIGIN, changeOrigin: true },
     },
   },
   build: {

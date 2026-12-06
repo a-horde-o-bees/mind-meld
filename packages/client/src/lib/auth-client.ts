@@ -1,3 +1,4 @@
+import { oauthProviderClient } from '@better-auth/oauth-provider/client'
 import { createAuthClient } from 'better-auth/react'
 
 /**
@@ -7,6 +8,9 @@ import { createAuthClient } from 'better-auth/react'
  */
 export const authClient = createAuthClient({
   basePath: '/api/auth',
+  // When an agent app sent the person here to sign in and approve it, this
+  // passes that request along with the sign-in so the server can resume it.
+  plugins: [oauthProviderClient()],
 })
 
 export const { useSession, signIn, signUp, signOut } = authClient
