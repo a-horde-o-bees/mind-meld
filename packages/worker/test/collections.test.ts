@@ -49,9 +49,15 @@ describe('personal collection', () => {
     expect(listed.map((collection) => collection.personal)).toEqual([true, false])
   })
 
-  it('cannot be renamed or deleted, even by its owner', async () => {
+  it('can be renamed by its owner and stays the personal one', async () => {
     const [personal] = await listCollections(db, ana)
-    expect(await status(renameCollection(db, ana, personal!.id, 'Mine'))).toBe(403)
+    await renameCollection(db, ana, personal!.id, 'Mine')
+    expect(await listCollections(db, ana)).toEqual([expect.objectContaining({ id: personal!.id, name: 'Mine', personal: true })])
+  })
+
+  it('cannot be deleted, even by its owner', async () => {
+    const [personal] = await listCollections(db, ana)
+    expect(await status(roomsToDelete(db, ana, personal!.id))).toBe(403)
     expect(await status(deleteCollection(db, ana, personal!.id))).toBe(403)
   })
 
