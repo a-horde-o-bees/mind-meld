@@ -59,10 +59,12 @@ Every variable is documented where it is set: [`packages/worker/.env.example`](p
 
 One `packages/worker/wrangler.jsonc` defines two Workers. Nothing is shared between them: each has its own Durable Objects, D1 database and secrets.
 
-| Environment | Worker | Deployed from | D1 database |
-|---|---|---|---|
-| `dev` | `mind-meld-dev` | `dev` branch | `mind-meld-dev` |
-| `prod` | `mind-meld-prod` | `main` branch | `mind-meld-prod` |
+| Environment | Worker | Address | Deployed from | D1 database |
+|---|---|---|---|---|
+| `dev` | `mind-meld-dev` | `dev.mindmeld.ahordeobees.com` | `dev` branch | `mind-meld-dev` |
+| `prod` | `mind-meld-prod` | `mindmeld.ahordeobees.com` | `main` branch | `mind-meld-prod` |
+
+Each address is a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) named in the environment's `routes`, on a zone in the same Cloudflare account. The deploy creates its DNS record and certificate. Each Worker also still answers on `mind-meld-<name>.a-horde-o-bees.workers.dev`, which `MIND_MELD_EXTRA_ORIGINS` trusts for sign-in; Google sign-in, email links and agents use only the address in `APP_URL`.
 
 Every wrangler command names its environment with `--env <name>`, and Wrangler names each Worker `mind-meld-<name>`. The config's top level has no entry point, so a deploy without the flag fails.
 
@@ -84,9 +86,9 @@ The commands use `dev`; `prod` is the same with `prod` and `main` in place of `d
    npx wrangler d1 create mind-meld-dev
    ```
 
-3. In `env.dev.vars`, set `APP_URL` to the Worker's origin and `MAIL_FROM` to the sender.
+3. In `env.dev`, set `routes` to the Custom Domain, and in `env.dev.vars` set `APP_URL` to that origin, `MIND_MELD_EXTRA_ORIGINS` to the Worker's workers.dev origin and `MAIL_FROM` to the sender.
 
-4. Create a Turnstile widget for the environment: Cloudflare dashboard, **Turnstile**, **Add widget**, with the Worker's hostname (the host of `APP_URL`) as its only hostname and the **Managed** mode. It shows a site key and a secret key, used in the next step. Each environment has its own widget.
+4. Create a Turnstile widget for the environment: Cloudflare dashboard, **Turnstile**, **Add widget**, with the Worker's hostnames (the host of `APP_URL` and the workers.dev one) and the **Managed** mode. It shows a site key and a secret key, used in the next step. Each environment has its own widget.
 
 5. Migrate, set secrets and deploy, from the repo root.
 
