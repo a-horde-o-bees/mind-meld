@@ -122,6 +122,7 @@ export function Sidebar({
           ⬡
         </span>
         <span>Mind Meld</span>
+        <span className="sidebar__version">({__APP_VERSION__})</span>
       </div>
 
       <input

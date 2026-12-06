@@ -253,6 +253,13 @@ button:focus-visible {
   font-size: 18px;
 }
 
+.sidebar__version {
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 .search--sidebar {
   max-width: none;
 }

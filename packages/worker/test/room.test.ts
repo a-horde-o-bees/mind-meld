@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DocRoom } from '../src/room'
-import { authorsMessage, copiesMessage, readClient, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
+import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
 
 describe('what keeps a room billed', () => {
   it('sleeps between messages', () => {
@@ -53,5 +53,11 @@ describe('telling open copies whose changes are whose', () => {
     expect(readClient('https://example.test/parties/doc-room/a?collection=c')).toBeNull()
     expect(readClient('https://example.test/parties/doc-room/a?client=me')).toBeNull()
     expect(readClient('https://example.test/parties/doc-room/a?client=1.5')).toBeNull()
+  })
+})
+
+describe('telling open apps their collections changed', () => {
+  it('uses the message the client reads', () => {
+    expect(COLLECTIONS_MESSAGE).toBe('collections')
   })
 })
