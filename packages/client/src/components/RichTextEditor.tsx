@@ -11,6 +11,7 @@ import { ySyncPlugin, yUndoPlugin } from 'y-prosemirror'
 import type * as Y from 'yjs'
 import type { DocHandle } from '../collab/docs'
 import { useReadOnly } from '../collab/read-only'
+import { glowPlugin } from './editor-glow'
 import { editorKeymap, markdownInputRules, marks, nodes, schema } from './editor-schema'
 
 interface Props {
@@ -35,6 +36,7 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
       plugins: [
         ySyncPlugin(fragment),
         yUndoPlugin(),
+        glowPlugin(handle.highlights),
         markdownInputRules(),
         editorKeymap(),
         keymap(baseKeymap),

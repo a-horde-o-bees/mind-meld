@@ -7,7 +7,7 @@ import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
 import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
-import { copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
+import { authorsMessage, copiesMessage, readClient, recheckDue, type Author, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -23,6 +23,9 @@ export const ACCESS_HEADERS = {
 /** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
 export const AGENT_PATH = '/agent'
 
+/** Who an agent's changes are shown as made by. */
+const AGENT_AUTHOR = 'agent'
+
 /** The first byte of a message that carries document state, as opposed to presence. */
 const SYNC_MESSAGE = 0
 
@@ -35,6 +38,8 @@ interface ConnState {
   user: SessionUser
   cookie: string
   role: Role
+  /** The number this copy writes its changes under, when it said. */
+  client: number | null
 }
 
 /**
@@ -160,6 +165,9 @@ export class DocRoom extends YServer<Env> {
       }
     }
     try {
+      // An agent's change is written by the room itself, under the room's own
+      // number, which is new each time the room wakes.
+      if (writes(call)) this.broadcastCustomMessage(authorsMessage([{ client: this.document.clientID, id: AGENT_AUTHOR, name: 'An agent' }]))
       const result = answerRoomCall(this.document, call)
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
@@ -181,12 +189,18 @@ export class DocRoom extends YServer<Env> {
       return
     }
 
-    connection.setState({ user, cookie: sessionCookies(ctx.request.headers.get('cookie') ?? ''), role })
+    connection.setState({
+      user,
+      cookie: sessionCookies(ctx.request.headers.get('cookie') ?? ''),
+      role,
+      client: readClient(ctx.request.url),
+    })
     // Nothing is saved while a room is closed for storage, so a save cannot be
     // what reopens it after its creator deletes something elsewhere.
     await this.accountForStorage()
     await super.onConnect(connection, ctx)
     this.announceCopies()
+    this.announceAuthors()
   }
 
   override onClose(connection: Connection<ConnState>, code: number, reason: string, wasClean: boolean): void {
@@ -201,6 +215,20 @@ export class DocRoom extends YServer<Env> {
   private announceCopies(leaving?: Connection<ConnState>): void {
     const open = [...this.getConnections<ConnState>()].filter((connection) => connection.id !== leaving?.id)
     this.broadcastCustomMessage(copiesMessage(open.length), leaving)
+  }
+
+  /**
+   * Tell every open copy who is behind each editor here. Sent only as someone
+   * arrives: a copy keeps the names it has heard, so a change that lands just
+   * as its author leaves still shows whose it was.
+   */
+  private announceAuthors(): void {
+    const authors: Author[] = []
+    for (const connection of this.getConnections<ConnState>()) {
+      const state = connection.state
+      if (state && state.client !== null) authors.push({ client: state.client, id: state.user.id, name: state.user.name })
+    }
+    this.broadcastCustomMessage(authorsMessage(authors))
   }
 
   /**

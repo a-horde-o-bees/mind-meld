@@ -33,3 +33,21 @@ export function recheckDue(ledger: Ledger, now: number, env: { MIND_MELD_SESSION
 export function copiesMessage(count: number): string {
   return `copies:${count}`
 }
+
+/** Which editor of a document a person is: the number their copy writes its changes under. */
+export interface Author {
+  client: number
+  id: string
+  name: string
+}
+
+/** The message that tells each open copy whose changes are whose, so a change can show who made it. */
+export function authorsMessage(authors: Author[]): string {
+  return `authors:${JSON.stringify(authors)}`
+}
+
+/** The number a copy says it writes under, from the address it connected with. */
+export function readClient(url: string): number | null {
+  const client = Number(new URL(url).searchParams.get('client') ?? '')
+  return Number.isSafeInteger(client) && client > 0 ? client : null
+}
