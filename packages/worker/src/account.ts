@@ -54,6 +54,15 @@ export async function revokeAgentApp(db: D1Database, userId: string, clientId: u
   if (consent!.meta.changes === 0) throw new CollectionError(404, 'No such app.')
 }
 
+export const NAME_MAX = 80
+
+/** A display name as it is stored: trimmed, on one line, and null when that leaves nothing or too much. */
+export function cleanAccountName(name: unknown): string | null {
+  if (typeof name !== 'string') return null
+  const clean = name.replace(/\s+/g, ' ').trim()
+  return clean !== '' && clean.length <= NAME_MAX ? clean : null
+}
+
 export interface AccountFootprint {
   /** Every room whose storage goes with the account: the documents and indexes of the collections it alone is in. */
   rooms: string[]

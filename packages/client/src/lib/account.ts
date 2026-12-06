@@ -1,3 +1,4 @@
+import { authClient } from './auth-client'
 import { request } from './collections'
 
 /** An agent app this account approved, as the server lists it. */
@@ -19,6 +20,35 @@ export async function revokeAgentApp(clientId: string): Promise<void> {
 /** `email` is the address the person typed to confirm; the server checks it against the account. */
 export async function deleteAccount(email: string): Promise<void> {
   await request('/api/account', 'DELETE', { email })
+}
+
+export const NAME_MAX = 80
+export const PASSWORD_MIN = 8
+
+/** A display name as the server will store it, or null when it would refuse it. */
+export function cleanName(name: string): string | null {
+  const clean = name.replace(/\s+/g, ' ').trim()
+  return clean !== '' && clean.length <= NAME_MAX ? clean : null
+}
+
+function settled<T>(result: { data: T; error: { message?: string } | null }): T {
+  if (result.error) throw new Error(result.error.message || 'That did not work.')
+  return result.data
+}
+
+export async function renameAccount(name: string): Promise<void> {
+  settled(await authClient.updateUser({ name }))
+}
+
+/** Every other session ends with the old password, so a device someone else holds is logged out. */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  settled(await authClient.changePassword({ currentPassword, newPassword, revokeOtherSessions: true }))
+}
+
+/** Whether the account signs in with a password, as opposed to only through Google. */
+export async function hasPassword(): Promise<boolean> {
+  const accounts = settled(await authClient.listAccounts()) ?? []
+  return accounts.some((account) => account.providerId === 'credential')
 }
 
 function hostOf(address: string | null): string | null {

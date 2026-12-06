@@ -1,0 +1,351 @@
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  changePassword,
+  cleanName,
+  deleteAccount,
+  forgetThisDevice,
+  hasPassword,
+  listAgentApps,
+  NAME_MAX,
+  PASSWORD_MIN,
+  renameAccount,
+  revokeAgentApp,
+  siteOf,
+  type AgentApp,
+} from '../lib/account'
+import { signOutEverywhere } from '../lib/auth-client'
+import type { Person } from '../lib/types'
+
+const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+function approvedOn(app: AgentApp): string | null {
+  const when = app.approvedAt == null ? NaN : new Date(app.approvedAt).getTime()
+  return Number.isNaN(when) ? null : `Approved ${DATE.format(when)}`
+}
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'That did not work.')
+
+/** Everything a signed-in person can change about their own account. */
+export function Settings({ self, onClose }: { self: Person; onClose: () => void }) {
+  return (
+    <section className="settings" aria-label="Settings">
+      <div className="settings__page">
+        <header className="settings__header">
+          <h1>Settings</h1>
+          <button type="button" className="button" onClick={onClose}>
+            Done
+          </button>
+        </header>
+
+        <Profile self={self} />
+        <Password />
+        <Devices />
+        <AgentApps />
+        <DeleteAccount self={self} />
+      </div>
+    </section>
+  )
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="settings__section">
+      <h2>{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function Outcome({ error, notice }: { error: string | null; notice?: string | null }) {
+  if (error) {
+    return (
+      <p className="people__error" role="alert">
+        {error}
+      </p>
+    )
+  }
+  return notice ? (
+    <p className="detail__hint" role="status">
+      {notice}
+    </p>
+  ) : null
+}
+
+function Profile({ self }: { self: Person }) {
+  const [name, setName] = useState(self.name)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+
+  const clean = cleanName(name)
+  const changed = clean !== null && clean !== self.name
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!changed || busy) return
+    setBusy(true)
+    setError(null)
+    setSaved(false)
+    try {
+      await renameAccount(clean)
+      setName(clean)
+      setSaved(true)
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section title="Profile">
+      <form className="settings__form" onSubmit={(event) => void save(event)}>
+        <label>
+          Name
+          <input
+            value={name}
+            maxLength={NAME_MAX}
+            autoComplete="name"
+            onChange={(event) => { setName(event.target.value); setSaved(false) }}
+          />
+        </label>
+        <label>
+          Email
+          <input value={self.email} readOnly disabled />
+        </label>
+        <p className="detail__hint">Your name is what other people in your collections see. Your email cannot be changed.</p>
+        <Outcome error={error} notice={saved ? 'Name saved.' : null} />
+        <div>
+          <button type="submit" className="button button--primary" disabled={!changed || busy}>
+            {busy ? 'Saving…' : 'Save name'}
+          </button>
+        </div>
+      </form>
+    </Section>
+  )
+}
+
+function Password() {
+  // Null until the server says whether this account signs in with a password at all.
+  const [has, setHas] = useState<boolean | null>(null)
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [changed, setChanged] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    hasPassword().then(
+      (answer) => { if (!cancelled) setHas(answer) },
+      (err: unknown) => { if (!cancelled) setError(messageOf(err)) },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    setChanged(false)
+    try {
+      await changePassword(current, next)
+      setCurrent('')
+      setNext('')
+      setChanged(true)
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section title="Password">
+      {has === null && !error && <p className="detail__hint">Loading…</p>}
+      {has === false && (
+        <p className="detail__hint">This account signs in with Google and has no password of its own.</p>
+      )}
+      {has && (
+        <form className="settings__form" onSubmit={(event) => void submit(event)}>
+          <label>
+            Current password
+            <input
+              required
+              type="password"
+              value={current}
+              autoComplete="current-password"
+              onChange={(event) => setCurrent(event.target.value)}
+            />
+          </label>
+          <label>
+            New password
+            <input
+              required
+              type="password"
+              value={next}
+              minLength={PASSWORD_MIN}
+              autoComplete="new-password"
+              placeholder={`At least ${PASSWORD_MIN} characters`}
+              onChange={(event) => setNext(event.target.value)}
+            />
+          </label>
+          <p className="detail__hint">Changing your password logs you out on every other device.</p>
+          <Outcome error={error} notice={changed ? 'Password changed.' : null} />
+          <div>
+            <button type="submit" className="button button--primary" disabled={busy || !current || next.length < PASSWORD_MIN}>
+              {busy ? 'Changing…' : 'Change password'}
+            </button>
+          </div>
+        </form>
+      )}
+      {!has && <Outcome error={error} />}
+    </Section>
+  )
+}
+
+function Devices() {
+  const [error, setError] = useState<string | null>(null)
+  const everywhere = () => {
+    if (!window.confirm('Log out on every device, including this one?')) return
+    signOutEverywhere().catch((err: unknown) => setError(messageOf(err)))
+  }
+  return (
+    <Section title="Devices">
+      <p className="detail__hint">
+        You stay logged in on each device for 60 days after you last used it. Logging out everywhere ends every
+        session at once, including this one.
+      </p>
+      <Outcome error={error} />
+      <div>
+        <button type="button" className="button" onClick={everywhere}>
+          Log out everywhere
+        </button>
+      </div>
+    </Section>
+  )
+}
+
+function AgentApps() {
+  const [apps, setApps] = useState<AgentApp[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const attempt = useCallback(async (action: () => Promise<void>) => {
+    setError(null)
+    try {
+      await action()
+      setApps(await listAgentApps())
+    } catch (err) {
+      setError(messageOf(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    void attempt(async () => {})
+  }, [attempt])
+
+  const revoke = (app: AgentApp) => {
+    const name = app.name || 'this app'
+    if (!window.confirm(`Revoke ${name}? It stops being able to read or change anything as you, right away.`)) return
+    void attempt(() => revokeAgentApp(app.clientId))
+  }
+
+  return (
+    <Section title="Connected agent apps">
+      <p className="detail__hint">An agent app you approved acts as you: it can read and change everything you can.</p>
+      {!apps && !error && <p className="detail__hint">Loading…</p>}
+      {apps?.length === 0 && (
+        <p className="detail__hint">No agent app is connected. One appears here after you approve it.</p>
+      )}
+      {apps && apps.length > 0 && (
+        <ul className="people">
+          {apps.map((app) => (
+            <li key={app.clientId} className="people__row">
+              <span className="people__who">
+                <span>{app.name || 'Unnamed app'}</span>
+                <span className="people__email">{[siteOf(app), approvedOn(app)].filter(Boolean).join(' · ')}</span>
+              </span>
+              <button type="button" className="button" onClick={() => revoke(app)}>
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Outcome error={error} />
+    </Section>
+  )
+}
+
+function DeleteAccount({ self }: { self: Person }) {
+  const [deleting, setDeleting] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const matches = typed.trim().toLowerCase() === self.email.toLowerCase()
+
+  const remove = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!matches || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteAccount(typed)
+    } catch (err) {
+      setError(messageOf(err))
+      setBusy(false)
+      return
+    }
+    await forgetThisDevice()
+    // A fresh load, so nothing of the account is left in memory to sync or show.
+    location.assign('/')
+  }
+
+  return (
+    <Section title="Delete account">
+      {!deleting ? (
+        <div>
+          <button type="button" className="button button--danger" onClick={() => setDeleting(true)}>
+            Delete account…
+          </button>
+        </div>
+      ) : (
+        <form className="settings__form" onSubmit={(event) => void remove(event)}>
+          <p>
+            This deletes your account for good: your sign-in (including the link to Google), every session, every
+            agent approval, your personal collection, and any collection that has no other members, with all their
+            documents. It cannot be undone.
+          </p>
+          <p>
+            Collections you share with other people stay with them, including what you wrote there. Where you are the
+            only owner, another member becomes the owner.
+          </p>
+          <label>
+            Type <strong>{self.email}</strong> to confirm
+            <input
+              type="email"
+              autoFocus
+              autoComplete="off"
+              value={typed}
+              aria-label="Your email address, to confirm"
+              onChange={(event) => setTyped(event.target.value)}
+            />
+          </label>
+          <Outcome error={error} />
+          <div className="settings__actions">
+            <button type="button" className="button" disabled={busy} onClick={() => { setDeleting(false); setTyped('') }}>
+              Cancel
+            </button>
+            <button type="submit" className="button button--danger" disabled={!matches || busy}>
+              {busy ? 'Deleting…' : 'Delete my account'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Section>
+  )
+}

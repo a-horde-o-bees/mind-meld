@@ -1,6 +1,14 @@
 import { createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { accountFootprint, agentApproved, deleteAccount, listAgentApps, revokeAgentApp } from '../src/account'
+import {
+  accountFootprint,
+  agentApproved,
+  cleanAccountName,
+  deleteAccount,
+  listAgentApps,
+  NAME_MAX,
+  revokeAgentApp,
+} from '../src/account'
 import { getAuth } from '../src/auth'
 import { createCollection, listCollections, resolveRoomAccess } from '../src/collections'
 import type { Env } from '../src/env'
@@ -213,6 +221,59 @@ describe('the account routes', () => {
     vi.unstubAllGlobals()
   })
 
+  const post = (given: Env, path: string, cookie: string, body: unknown) =>
+    worker.fetch(
+      new Request(`https://planner.example.com/api/auth${path}`, {
+        method: 'POST',
+        headers: { cookie, origin: 'https://planner.example.com', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      given,
+      {} as ExecutionContext,
+    )
+  const nameOf = async (id: string) =>
+    (await db.prepare(`select "name" from "user" where "id" = ?`).bind(id).first<{ name: string }>())!.name
+
+  it('rename the signed-in account, storing the name tidied', async () => {
+    const given = env()
+    const cookie = await signIn(given, 'ana')
+    expect((await post(given, '/update-user', cookie, { name: '  Ana   Lee ' })).status).toBe(200)
+    expect(await nameOf('ana')).toBe('Ana Lee')
+    expect(await nameOf('ben')).toBe('ben')
+  })
+
+  it.each([['an empty name', '   '], ['a name that is too long', 'a'.repeat(NAME_MAX + 1)]])('refuse %s', async (_, name) => {
+    const given = env()
+    const cookie = await signIn(given, 'ana')
+    expect((await post(given, '/update-user', cookie, { name })).status).toBe(400)
+    expect(await nameOf('ana')).toBe('ana')
+  })
+
+  it('change a password only for whoever knows the current one, ending the other sessions', async () => {
+    const given = env()
+    const context = await getAuth(given).$context
+    await context.internalAdapter.linkAccount({
+      userId: 'ana',
+      providerId: 'credential',
+      accountId: 'ana',
+      password: await context.password.hash('the old password'),
+    })
+    const cookie = await signIn(given, 'ana')
+    const elsewhere = await signIn(given, 'ana')
+    const change = (currentPassword: string) =>
+      post(given, '/change-password', cookie, { currentPassword, newPassword: 'the new password', revokeOtherSessions: true })
+
+    expect((await change('a wrong guess')).status).toBe(400)
+    expect((await send(given, 'GET', '/api/me', elsewhere)).status).toBe(200)
+
+    expect((await change('the old password')).status).toBe(200)
+    expect((await send(given, 'GET', '/api/me', elsewhere)).status).toBe(401)
+    const stored = await db
+      .prepare(`select "password" from "account" where "userId" = 'ana' and "providerId" = 'credential'`)
+      .first<{ password: string }>()
+    expect(await context.password.verify({ hash: stored!.password, password: 'the new password' })).toBe(true)
+  })
+
   it.each([
     ['GET', '/api/account/agents'],
     ['DELETE', '/api/account/agents'],
@@ -273,5 +334,18 @@ describe('the account routes', () => {
     // The browser is told to drop the cookie, and it would no longer work anyway.
     expect(response.headers.getSetCookie().some((each) => each.includes('session_token=;'))).toBe(true)
     expect((await send(given, 'GET', '/api/me', cookie)).status).toBe(401)
+  })
+})
+
+describe('a display name', () => {
+  it('is trimmed and kept on one line', () => {
+    expect(cleanAccountName('  Ana \n Lee ')).toBe('Ana Lee')
+  })
+
+  it('is refused when it is not text, is empty or is too long', () => {
+    expect(cleanAccountName(null)).toBeNull()
+    expect(cleanAccountName('  ')).toBeNull()
+    expect(cleanAccountName('a'.repeat(NAME_MAX))).toHaveLength(NAME_MAX)
+    expect(cleanAccountName('a'.repeat(NAME_MAX + 1))).toBeNull()
   })
 })

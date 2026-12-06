@@ -3,6 +3,7 @@ import { mcp } from '@better-auth/mcp'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
+import { cleanAccountName, NAME_MAX } from './account'
 import { listVar, type Env } from './env'
 import { actionEmail, sendMail } from './mailer'
 import { assertSignupOpen, guardAuthAttempt, GuardError, TURNSTILE_HEADER, turnstileConfigured } from './signup-guard'
@@ -207,6 +208,14 @@ function build(env: Env) {
           before: async (user) => {
             await guarded(async () => assertSignupOpen(env))
             return { data: user }
+          },
+        },
+        update: {
+          before: async (user) => {
+            if (!('name' in user)) return { data: user }
+            const name = cleanAccountName(user.name)
+            if (!name) throw new APIError('BAD_REQUEST', { message: `A name is 1 to ${NAME_MAX} characters.` })
+            return { data: { ...user, name } }
           },
         },
       },

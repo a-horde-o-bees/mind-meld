@@ -153,6 +153,7 @@ button:focus-visible {
 }
 
 .shell__main {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1319,23 +1320,63 @@ button:focus-visible {
   color: var(--danger);
 }
 
-.account__heading {
-  margin: 8px 0 0;
-  font-size: 13px;
+.settings {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow-y: auto;
+  background: var(--bg);
 }
 
-.account__delete {
+.settings__page {
   display: grid;
-  gap: 8px;
+  gap: 16px;
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
 }
 
-.account__delete p {
+.settings__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings__header h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.settings__section {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.settings__section h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.settings__section p {
   margin: 0;
 }
 
-.account__delete label {
+.settings__form {
+  display: grid;
+  gap: 10px;
+}
+
+.settings__form label {
   display: grid;
   gap: 4px;
+}
+
+.settings__actions {
+  display: flex;
+  gap: 8px;
 }
 
 .modal__actions {
@@ -1408,7 +1449,7 @@ button:focus-visible {
   font-size: 12px;
 }
 
-.account__delete input,
+.settings__form input,
 .auth__form input {
   padding: 8px 10px;
   border: 1px solid var(--border);

@@ -17,7 +17,6 @@ Any group of people shares structured data that merges without conflicts. Each p
 | Moving or copying part of a document | An operation in the typed layer: write the items into the target document, then for a move delete them from the source | Yjs cannot move content between documents, so it is two writes that are not atomic. A failure between them leaves a duplicate, never a loss |
 | Version history | Not part of this work. A document holds only its current state | Set aside by the user |
 | Deleting a document | Permanent, as today: the room's storage is wiped | With no version history there is nothing to recover from |
-| Account settings | A settings page where a person changes their display name and other account settings | Requested by the user |
 | Sparse records | A record stores only the fields it has a value in. Adding a field writes to no record, and clearing a value removes its key | Confirmed with the user. A schema change costs one entry however many records exist |
 | What a document is | A set of records with fields. Its schema is stored inside the document, so it syncs, merges and is permissioned like the data | People are not limited to shapes the platform ships. The platform's job is storing and sharing the data safely |
 | Default shapes | Templates: a starting schema plus default views, chosen when a document is created and freely reshaped afterwards. The first are task list (with a recurrence field), list, table and text | A default is a starting point, not a special kind of document |
@@ -58,5 +57,5 @@ Any group of people shares structured data that merges without conflicts. Each p
 - Data that only grows, such as logs. Proposed: out of scope beyond the account storage limit and a warning. A counter keeps one subtotal per editing session, so a heavily used one grows too.
 - Whether content snapshots return once agents can write, since nothing else undoes a bad write.
 - Where the typed layer lives. It was decided as a shared package and still sits in the client package, which the Worker imports through one file (`packages/worker/src/typed-layer.ts`). Moving it means moving `collab/records.ts` and the helpers it uses while the views are still being built on them.
-- Whether a person can approve an agent for less than everything they can do: some collections only, or reading only. Today approval is all or nothing, and there is no page listing or revoking what was approved.
+- Whether a person can approve an agent for less than everything they can do: some collections only, or reading only. Today approval is all or nothing.
 - The values of the per-account caps and the rate limits. Proposed values are live in `packages/worker/src/limits.ts`, awaiting the user's word.

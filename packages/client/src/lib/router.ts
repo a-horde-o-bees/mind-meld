@@ -8,12 +8,15 @@ import type { ItemType } from './types'
  *
  *   #/                           the overview
  *   #/<collectionId>/doc/<id>    a document, by collection and type
+ *   #/settings                   the signed-in person's settings
  */
 
 export interface Route {
   collectionId: string | null
   type: ItemType | null
   id: string | null
+  /** A page that is not a document. Absent on every other route. */
+  page?: 'settings'
 }
 
 const TYPES: ItemType[] = ['doc']
@@ -22,6 +25,8 @@ export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '')
   const [path = ''] = raw.split('?')
   const [collectionId, type, id] = path.split('/')
+
+  if (path === 'settings') return { collectionId: null, type: null, id: null, page: 'settings' }
 
   if (!collectionId || !type || !TYPES.includes(type as ItemType) || !id) {
     return { collectionId: null, type: null, id: null }
@@ -34,6 +39,7 @@ export function parseHash(hash: string): Route {
 }
 
 export function buildHash(route: Partial<Route>): string {
+  if (route.page === 'settings') return '#/settings'
   if (!route.collectionId || !route.type || !route.id) return '#/'
   return `#/${encodeURIComponent(route.collectionId)}/${route.type}/${encodeURIComponent(route.id)}`
 }

@@ -178,7 +178,7 @@ export function AuthScreens() {
 
         <p className="auth__footnote">
           Staying signed in is the default — sessions last 60 days and refresh as you use the app. You can
-          end them all from the account menu.
+          end them all from Settings.
         </p>
 
         {/* Plain links: these are pages the server serves by path, outside the app. */}

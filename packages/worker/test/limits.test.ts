@@ -135,6 +135,7 @@ describe('sign-up and reset guard', () => {
     ['/sign-up/email', RATES.signUp],
     ['/request-password-reset', RATES.passwordReset],
     ['/sign-in/email', RATES.signIn],
+    ['/change-password', RATES.changePassword],
   ] as const)('limits %s per network address', async (path, rate) => {
     turnstile(true)
     for (let index = 0; index < rate.ip.max; index += 1) {
