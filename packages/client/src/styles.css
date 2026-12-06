@@ -97,6 +97,11 @@ textarea {
   color: #fff;
 }
 
+.button--danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .button--ghost {
   background: transparent;
   border-color: transparent;
@@ -1327,6 +1332,25 @@ button:focus-visible {
   color: var(--danger);
 }
 
+.account__heading {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.account__delete {
+  display: grid;
+  gap: 8px;
+}
+
+.account__delete p {
+  margin: 0;
+}
+
+.account__delete label {
+  display: grid;
+  gap: 4px;
+}
+
 .modal__actions {
   display: flex;
   gap: 8px;
@@ -1397,6 +1421,7 @@ button:focus-visible {
   font-size: 12px;
 }
 
+.account__delete input,
 .auth__form input {
   padding: 8px 10px;
   border: 1px solid var(--border);

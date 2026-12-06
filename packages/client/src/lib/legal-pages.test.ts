@@ -19,6 +19,17 @@ describe('legal pages', () => {
     expect(page('terms')).toContain('href="/privacy"')
   })
 
+  // What the policy says a person can do themselves has to be where it says it is.
+  it('points at the account dialog for deleting an account and revoking agent apps', () => {
+    const label = 'Account and agent apps'
+    expect(page('privacy')).toContain(label)
+    expect(page('terms')).toContain(label)
+    expect(source('../components/Sidebar.tsx')).toContain(label)
+    const dialog = source('../components/AccountDialog.tsx')
+    expect(dialog).toContain('Delete account')
+    expect(dialog).toContain('Revoke')
+  })
+
   it('is linked from the sign-in page', () => {
     const screens = source('../components/AuthScreens.tsx')
     expect(screens).toContain('href="/privacy"')

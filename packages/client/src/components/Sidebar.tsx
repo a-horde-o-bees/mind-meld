@@ -31,6 +31,7 @@ import { relativeTime } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
 import type { CollectionItem, Person } from '../lib/types'
+import { AccountDialog } from './AccountDialog'
 import { CollectionTree } from './CollectionTree'
 import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu, RenameInput } from './ui'
@@ -60,6 +61,7 @@ export function Sidebar({
   onClosed: (collectionId: string) => void
 }) {
   const [search, setSearch] = useState('')
+  const [showingAccount, setShowingAccount] = useState(false)
   // The order just dropped, shown until the server's list comes back with it.
   const [dropped, setDropped] = useState<string[] | null>(null)
 
@@ -174,9 +176,13 @@ export function Sidebar({
               >
                 Sign out everywhere
               </button>
+              <button type="button" onClick={() => { setShowingAccount(true); close() }}>
+                Account and agent apps…
+              </button>
             </>
           )}
         </Menu>
+        {showingAccount && <AccountDialog self={self} onClose={() => setShowingAccount(false)} />}
       </footer>
     </nav>
   )

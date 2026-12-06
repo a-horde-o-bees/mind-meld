@@ -27,7 +27,7 @@ export function readCachedCollections(storage: Pick<Storage, 'getItem'>, userId:
   }
 }
 
-async function request(path: string, method: string, body?: unknown): Promise<unknown> {
+export async function request(path: string, method: string, body?: unknown): Promise<unknown> {
   const response = await fetch(path, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
