@@ -146,7 +146,7 @@ function serveAgents(request: Request, env: Env): Promise<Response> {
       if (typeof claims.azp !== 'string' || !(await agentApproved(env.DB, userId, claims.azp))) {
         return json({ error: 'this app is no longer approved for the account' }, 401)
       }
-      const access = { db: env.DB, userId, rooms: (room: string, call: RoomCall) => askRoom(env, room, call) }
+      const access = { db: env.DB, userId, rooms: (room: string, call: RoomCall) => askRoom(env, room, call, userId) }
       // Nothing is kept between requests, so there is nothing to stream:
       // every answer is one JSON body.
       return createMcpHandler(() => agentServer(access), { responseMode: 'json' }).fetch(authorised)
@@ -156,9 +156,9 @@ function serveAgents(request: Request, env: Env): Promise<Response> {
   return protect(request)
 }
 
-async function askRoom(env: Env, room: string, call: RoomCall): Promise<unknown> {
+async function askRoom(env: Env, room: string, call: RoomCall, userId: string): Promise<unknown> {
   const response = await env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
-    new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call) }),
+    new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: userId } }),
   )
   if (response.status === 400) {
     throw new ToolError(((await response.json()) as { error: string }).error)

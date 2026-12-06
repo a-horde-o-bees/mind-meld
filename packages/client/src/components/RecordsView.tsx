@@ -1,8 +1,10 @@
-import { Fragment, createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react'
+import { Fragment, createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import type { DocHandle } from '../collab/docs'
+import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
+import { useGlows } from '../collab/hooks'
 import { useReadOnly } from '../collab/read-only'
 import {
   FIELD_KINDS,
@@ -16,6 +18,7 @@ import {
   deleteField,
   deleteRecord,
   duplicates,
+  getRecord,
   listChoices,
   listFields,
   listLinks,
@@ -138,6 +141,21 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   )
 }
 
+/** The fading mark over something another person just changed, in their colour and, where asked, under their name. */
+function Lit({ glow, named = false }: { glow: Glow | undefined; named?: boolean }) {
+  if (!glow) return null
+  return (
+    <span
+      // A further change starts the fade again.
+      key={glow.at}
+      className={glow.author ? 'lit' : 'lit lit--unnamed'}
+      style={{ '--lit-hue': hueOf(glow.author), animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
+    >
+      {named && glow.author && <span className="lit__tag">{glow.author.name}</span>}
+    </span>
+  )
+}
+
 function groupLabel(doc: Y.Doc, field: Field, value: Value, members: Member[]): string {
   if (value === null) return field.kind === 'checkbox' ? 'Not ticked' : 'None'
   if (field.kind === 'checkbox') return 'Ticked'
@@ -244,6 +262,13 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
     return typeof value === 'string' && value !== '' ? value : 'Untitled'
   }
 
+  const lit = showIn(useGlows(handle), {
+    parent,
+    parentOf: (id) => getRecord(doc, id)?.parent ?? null,
+    showsField: (id) => fields.some((field) => field.id === id),
+    isOpen: (record, field) => expanded.has(`${record}:${field}`),
+  })
+
   const toggle = (key: string) =>
     setExpanded((current) => {
       const next = new Set(current)
@@ -280,6 +305,7 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
         <tr>
           {fields.map((field) => (
             <th key={field.id}>
+              <Lit glow={lit.headings.get(field.id)} named />
               <FieldHeader doc={doc} field={field} index={every.indexOf(field)} readOnly={readOnly} />
             </th>
           ))}
@@ -352,13 +378,19 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                 <td
                   key={field.id}
                   className={
-                    [column === 0 && record.flag ? 'is-flagged' : '', repeated.get(field.id)?.has(record.id) ? 'is-duplicate' : '']
+                    [
+                      column === 0 && record.flag ? 'is-flagged' : '',
+                      repeated.get(field.id)?.has(record.id) ? 'is-duplicate' : '',
+                      lit.rows.has(record.id) || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
+                    ]
                       .join(' ')
                       .trim() || undefined
                   }
                   title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
                   style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
                 >
+                  <Lit glow={lit.rows.get(record.id)} named={column === 0} />
+                  <Lit glow={lit.cells.get(`${record.id}:${field.id}`)} named />
                   {column === 0 && record.flag && (
                     <span className="records__flag" title={FLAG_TITLES[record.flag]}>
                       ⚠
@@ -433,7 +465,8 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                   )}
                 </td>
               ))}
-              <td className="records__tools">
+              <td className={lit.rows.has(record.id) ? 'records__tools is-lit' : 'records__tools'}>
+                <Lit glow={lit.rows.get(record.id)} />
                 {!readOnly && (
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (

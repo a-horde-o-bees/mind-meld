@@ -36,3 +36,29 @@ export const COLLECTIONS_MESSAGE = 'collections'
 export function copiesMessage(count: number): string {
   return `copies:${count}`
 }
+
+/** Which editor of a document a person is: the number their copy writes its changes under. */
+export interface Author {
+  client: number
+  id: string
+  name: string
+}
+
+/** The message that tells each open copy whose changes are whose, so a change can show who made it. */
+export function authorsMessage(authors: Author[]): string {
+  return `authors:${JSON.stringify(authors)}`
+}
+
+/**
+ * Who a change an agent made is shown as made by: the person it acts for, so
+ * it takes their colour, or nobody in particular when they cannot be named.
+ */
+export function agentAuthor(client: number, user: { id: string; name: string } | null): Author {
+  return user ? { client, id: user.id, name: `Agent of ${user.name}` } : { client, id: 'agent', name: 'An agent' }
+}
+
+/** The number a copy says it writes under, from the address it connected with. */
+export function readClient(url: string): number | null {
+  const client = Number(new URL(url).searchParams.get('client') ?? '')
+  return Number.isSafeInteger(client) && client > 0 ? client : null
+}

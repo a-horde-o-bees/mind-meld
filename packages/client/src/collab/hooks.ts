@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
+import type { Glow } from './highlights'
 import { acquireDoc, releaseDoc, statusOf, type ConnectionStatus, type DocHandle } from './docs'
 
 export function useDoc(room: string | null, collectionId: string | null): DocHandle | null {
@@ -120,4 +121,13 @@ export function useDebounced<T>(value: T, delay = 150): T {
     return () => clearTimeout(timer)
   }, [value, delay])
   return debounced
+}
+
+const NO_GLOWS: ReadonlyMap<string, Glow> = new Map()
+
+/** What someone else has just changed in a document; re-renders as highlights start and end. */
+export function useGlows(handle: DocHandle | null): ReadonlyMap<string, Glow> {
+  const subscribe = useCallback((onChange: () => void) => handle?.highlights.subscribe(onChange) ?? (() => {}), [handle])
+  const read = useCallback(() => handle?.highlights.glows() ?? NO_GLOWS, [handle])
+  return useSyncExternalStore(subscribe, read, read)
 }

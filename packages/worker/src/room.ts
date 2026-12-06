@@ -7,7 +7,7 @@ import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
 import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
-import { COLLECTIONS_MESSAGE, copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
+import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, recheckDue, type Author, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -38,6 +38,8 @@ interface ConnState {
   user: SessionUser
   cookie: string
   role: Role
+  /** The number this copy writes its changes under, when it said. */
+  client: number | null
 }
 
 /**
@@ -137,7 +139,7 @@ export class DocRoom extends YServer<Env> {
 
   override async onRequest(request: Request): Promise<Response> {
     if (request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
-      return this.answerAgent((await request.json()) as RoomCall)
+      return this.answerAgent((await request.json()) as RoomCall, request.headers.get(USER_HEADERS.id))
     }
     if (request.method === 'POST' && new URL(request.url).pathname === COLLECTIONS_PATH) {
       this.broadcastCustomMessage(COLLECTIONS_MESSAGE)
@@ -157,7 +159,7 @@ export class DocRoom extends YServer<Env> {
     return new Response(null, { status: 204 })
   }
 
-  private async answerAgent(call: RoomCall): Promise<Response> {
+  private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {
     if (writes(call)) {
       // A room woken by this call has not yet asked whether its creator is
       // over their storage; an agent's write is held to that like anyone's.
@@ -167,6 +169,12 @@ export class DocRoom extends YServer<Env> {
       }
     }
     try {
+      // An agent's change is written by the room itself, under the room's own
+      // number, whichever person the agent acts for, so the room says whose
+      // agent it is before each one.
+      if (writes(call)) {
+        this.broadcastCustomMessage(authorsMessage([agentAuthor(this.document.clientID, await this.nameOf(userId))]))
+      }
       const result = answerRoomCall(this.document, call)
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
@@ -175,6 +183,17 @@ export class DocRoom extends YServer<Env> {
     } catch (err) {
       if (err instanceof OperationError) return Response.json({ error: err.message }, { status: 400 })
       throw err
+    }
+  }
+
+  private async nameOf(userId: string | null): Promise<{ id: string; name: string } | null> {
+    if (!userId) return null
+    try {
+      const found = await this.env.DB.prepare('select "name", "email" from "user" where "id" = ?').bind(userId).first<{ name: string | null; email: string }>()
+      return found ? { id: userId, name: found.name || found.email } : null
+    } catch (err) {
+      console.error(`[room ${this.name}] could not name an agent's account:`, err)
+      return null
     }
   }
 
@@ -188,12 +207,18 @@ export class DocRoom extends YServer<Env> {
       return
     }
 
-    connection.setState({ user, cookie: sessionCookies(ctx.request.headers.get('cookie') ?? ''), role })
+    connection.setState({
+      user,
+      cookie: sessionCookies(ctx.request.headers.get('cookie') ?? ''),
+      role,
+      client: readClient(ctx.request.url),
+    })
     // Nothing is saved while a room is closed for storage, so a save cannot be
     // what reopens it after its creator deletes something elsewhere.
     await this.accountForStorage()
     await super.onConnect(connection, ctx)
     this.announceCopies()
+    this.announceAuthors()
   }
 
   override onClose(connection: Connection<ConnState>, code: number, reason: string, wasClean: boolean): void {
@@ -208,6 +233,20 @@ export class DocRoom extends YServer<Env> {
   private announceCopies(leaving?: Connection<ConnState>): void {
     const open = [...this.getConnections<ConnState>()].filter((connection) => connection.id !== leaving?.id)
     this.broadcastCustomMessage(copiesMessage(open.length), leaving)
+  }
+
+  /**
+   * Tell every open copy who is behind each editor here. Sent only as someone
+   * arrives: a copy keeps the names it has heard, so a change that lands just
+   * as its author leaves still shows whose it was.
+   */
+  private announceAuthors(): void {
+    const authors: Author[] = []
+    for (const connection of this.getConnections<ConnState>()) {
+      const state = connection.state
+      if (state && state.client !== null) authors.push({ client: state.client, id: state.user.id, name: state.user.name })
+    }
+    this.broadcastCustomMessage(authorsMessage(authors))
   }
 
   /**

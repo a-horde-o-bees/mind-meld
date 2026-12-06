@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DocRoom } from '../src/room'
-import { COLLECTIONS_MESSAGE, copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
+import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
 
 describe('what keeps a room billed', () => {
   it('sleeps between messages', () => {
@@ -40,6 +40,24 @@ describe('re-checking open sockets when a change arrives', () => {
 describe('telling open copies how many there are', () => {
   it('uses the message the client reads', () => {
     expect(copiesMessage(2)).toBe('copies:2')
+  })
+})
+
+describe('telling open copies whose changes are whose', () => {
+  it('uses the message the client reads', () => {
+    expect(authorsMessage([{ client: 7, id: 'u1', name: 'Ada' }])).toBe('authors:[{"client":7,"id":"u1","name":"Ada"}]')
+  })
+
+  it('shows an agent’s change under the person it acts for', () => {
+    expect(agentAuthor(9, { id: 'u1', name: 'Ada' })).toEqual({ client: 9, id: 'u1', name: 'Agent of Ada' })
+    expect(agentAuthor(9, null)).toEqual({ client: 9, id: 'agent', name: 'An agent' })
+  })
+
+  it('reads the number a copy writes under from its address, and nothing else as one', () => {
+    expect(readClient('https://example.test/parties/doc-room/a?collection=c&client=4021')).toBe(4021)
+    expect(readClient('https://example.test/parties/doc-room/a?collection=c')).toBeNull()
+    expect(readClient('https://example.test/parties/doc-room/a?client=me')).toBeNull()
+    expect(readClient('https://example.test/parties/doc-room/a?client=1.5')).toBeNull()
   })
 })
 

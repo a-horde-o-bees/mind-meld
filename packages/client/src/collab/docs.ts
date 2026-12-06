@@ -5,6 +5,7 @@ import YProvider from 'y-partyserver/provider'
 import { writeUpdate } from 'y-protocols/sync'
 import * as Y from 'yjs'
 import type { ItemType } from '../lib/types'
+import { createHighlights, type Highlights } from './highlights'
 import { hearRoomMessage } from './notices'
 import { createOutbox, readCopies, type Outbox } from './outbox'
 
@@ -36,6 +37,8 @@ export interface DocHandle {
   doc: Y.Doc
   provider: YProvider
   persistence: IndexeddbPersistence
+  /** What someone else has just changed here, and who. */
+  highlights: Highlights
   /** Resolves once the local cache has been read; remote sync may still be in flight. */
   whenLocalReady: Promise<void>
   /**
@@ -77,15 +80,21 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
     // The session cookie authorises the upgrade. The collection is not a
     // credential: it tells the server where a document it has never seen was
     // created, and the server checks the account's role there itself.
-    params: { collection: collectionId },
+    // The number this copy writes its changes under is what lets the server
+    // tell the other copies whose changes those are.
+    params: { collection: collectionId, client: String(doc.clientID) },
     connect: true,
   })
+  // Catching up on what was missed is not someone changing the document now.
+  const highlights = createHighlights(doc, (origin) => origin === provider && provider.synced)
+  provider.on('custom-message', highlights.hearAuthors)
 
   const handle: DocHandle = {
     room,
     doc,
     provider,
     persistence,
+    highlights,
     whenLocalReady: new Promise<void>((resolve) => {
       persistence.once('synced', () => resolve())
     }),
@@ -170,6 +179,7 @@ export function releaseDoc(room: string): void {
     if (!current || current.refs > 0) return
     entries.delete(room)
     current.outbox.flush()
+    current.handle.highlights.destroy()
     current.handle.provider.destroy()
     void current.handle.persistence.destroy()
     current.handle.doc.destroy()
@@ -182,6 +192,7 @@ export async function forgetDoc(room: string): Promise<void> {
     entries.delete(room)
     if (entry.reaper) clearTimeout(entry.reaper)
     entry.outbox.drop()
+    entry.handle.highlights.destroy()
     entry.handle.provider.destroy()
     await entry.handle.persistence.destroy()
     entry.handle.doc.destroy()

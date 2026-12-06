@@ -2110,3 +2110,85 @@ a.records__chip:hover {
   background: var(--bg-sunken);
   color: var(--text);
 }
+
+/* What another person just changed, fading out in their colour. */
+.is-lit {
+  position: relative;
+}
+
+.lit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 3px;
+  background: hsl(var(--lit-hue) 85% 55% / 16%);
+  box-shadow: inset 0 0 0 1.5px hsl(var(--lit-hue) 70% 52% / 75%);
+  pointer-events: none;
+  animation: lit-fade 10s ease-in both;
+}
+
+.lit--unnamed,
+.lit-text--unnamed {
+  --lit-hue: 220;
+  filter: saturate(0.25);
+}
+
+.lit__tag,
+.lit-text__tag {
+  position: absolute;
+  overflow: hidden;
+  max-width: 14em;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: hsl(var(--lit-hue) 65% 40%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.lit__tag {
+  top: 0;
+  right: 0;
+  border-radius: 0 3px;
+}
+
+.lit-text {
+  border-radius: 2px;
+  background: hsl(var(--lit-hue) 85% 55% / 22%);
+  box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% 52% / 80%);
+  animation: lit-text-fade 10s ease-in both;
+}
+
+.lit-text__tag {
+  z-index: 2;
+  margin-top: -13px;
+  animation: lit-fade 10s ease-in both;
+}
+
+@keyframes lit-fade {
+  0%,
+  35% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes lit-text-fade {
+  0%,
+  35% {
+    background-color: hsl(var(--lit-hue) 85% 55% / 22%);
+    box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% 52% / 80%);
+  }
+
+  100% {
+    background-color: hsl(var(--lit-hue) 85% 55% / 0%);
+    box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% 52% / 0%);
+  }
+}
