@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { onCollectionsChanged } from '../collab/notices'
 import { keyBetween, keysBetween } from './fractional'
 
 export type Role = 'owner' | 'editor' | 'reader'
@@ -142,10 +143,13 @@ export function useCollections(userId: string): {
   useEffect(() => {
     void refresh()
     // Someone else can add this account to a collection, or change its role,
-    // at any time; coming back to the app is when that should show.
+    // at any time. The server says so on an open socket; coming back to the
+    // app covers whatever was missed while there was none.
+    const stopListening = onCollectionsChanged(() => void refresh())
     window.addEventListener('online', refresh)
     window.addEventListener('focus', refresh)
     return () => {
+      stopListening()
       window.removeEventListener('online', refresh)
       window.removeEventListener('focus', refresh)
     }

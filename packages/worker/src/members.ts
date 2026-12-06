@@ -200,3 +200,40 @@ export async function roomsOf(db: D1Database, collectionId: string): Promise<str
     .all<{ room: string }>()
   return results.map((row) => row.room)
 }
+
+// An account hears that its collections changed through the index room of its
+// personal collection: the one room every open copy of the app is connected
+// to, whichever collections it is in.
+const PERSONAL_ROOM = `select 'index_' || p."id" as "room" from "collection" p`
+
+async function rooms(statement: D1PreparedStatement): Promise<string[]> {
+  return (await statement.all<{ room: string }>()).results.map((row) => row.room)
+}
+
+/** The room through which one account hears that its collections changed. */
+export function personalRoomOf(db: D1Database, userId: string): Promise<string[]> {
+  return rooms(db.prepare(`${PERSONAL_ROOM} where p."personalOf" = ?`).bind(userId))
+}
+
+/** The same, for the confirmed account at an address. */
+export function personalRoomOfAddress(db: D1Database, email: string): Promise<string[]> {
+  return rooms(
+    db
+      .prepare(
+        `${PERSONAL_ROOM} join "user" u on u."id" = p."personalOf"
+         where lower(u."email") = ? and u."emailVerified" = 1`,
+      )
+      .bind(email.trim().toLowerCase()),
+  )
+}
+
+/** The same, for every member of a collection. */
+export function personalRoomsOfMembers(db: D1Database, collectionId: string): Promise<string[]> {
+  return rooms(
+    db
+      .prepare(
+        `${PERSONAL_ROOM} join "collection_member" m on m."userId" = p."personalOf" where m."collectionId" = ?`,
+      )
+      .bind(collectionId),
+  )
+}

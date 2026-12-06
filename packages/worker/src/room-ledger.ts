@@ -29,6 +29,9 @@ export function recheckDue(ledger: Ledger, now: number, env: { MIND_MELD_SESSION
   return now - ledger.recheckedAt >= recheckIntervalMs(env)
 }
 
+/** The message that tells an open app its list of collections is out of date. */
+export const COLLECTIONS_MESSAGE = 'collections'
+
 /** The message that tells each open copy of a document how many copies are open. */
 export function copiesMessage(count: number): string {
   return `copies:${count}`
