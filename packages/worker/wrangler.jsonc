@@ -76,9 +76,17 @@
       },
 
 
+      // The address people use. A Custom Domain gets its own DNS record and
+      // certificate from Cloudflare, which is what lets one sit two levels
+      // below the zone, where the zone's own certificate does not reach.
+      "routes": [{ "pattern": "dev.mindmeld.ahordeobees.com", "custom_domain": true }],
+
       "vars": {
         // Public origin of the deployment. Used for OAuth callbacks and email links.
-        "APP_URL": "https://mind-meld-dev.a-horde-o-bees.workers.dev",
+        "APP_URL": "https://dev.mindmeld.ahordeobees.com",
+        // The Worker still answers on its workers.dev address, and a sign-in
+        // sent from there is refused unless that origin is trusted too.
+        "MIND_MELD_EXTRA_ORIGINS": "https://mind-meld-dev.a-horde-o-bees.workers.dev",
         // The domain must be verified in Resend for the account whose API key
         // this Worker holds; Resend rejects any other sender.
         "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
@@ -90,7 +98,7 @@
       }
     },
 
-    // Same shape as dev; only the database and public origin differ.
+    // Same shape as dev; only the database and the addresses differ.
     "prod": {
       "main": "src/index.ts",
       "durable_objects": {
@@ -110,8 +118,10 @@
         "not_found_handling": "single-page-application",
         "run_worker_first": ["/api/*", "/parties/*", "/.well-known/*", "/mcp"]
       },
+      "routes": [{ "pattern": "mindmeld.ahordeobees.com", "custom_domain": true }],
       "vars": {
-        "APP_URL": "https://mind-meld-prod.a-horde-o-bees.workers.dev",
+        "APP_URL": "https://mindmeld.ahordeobees.com",
+        "MIND_MELD_EXTRA_ORIGINS": "https://mind-meld-prod.a-horde-o-bees.workers.dev",
         "MAIL_FROM": "Mind Meld <no-reply@mail.ahordeobees.com>",
         "ANDROID_PACKAGE": "",
         "ANDROID_FINGERPRINTS": ""
