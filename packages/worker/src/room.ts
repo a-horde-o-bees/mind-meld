@@ -7,7 +7,7 @@ import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
 import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
-import { copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
+import { COLLECTIONS_MESSAGE, copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -22,6 +22,9 @@ export const ACCESS_HEADERS = {
 
 /** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
 export const AGENT_PATH = '/agent'
+
+/** Where the Worker asks a room to tell its open copies that their account's collections changed. */
+export const COLLECTIONS_PATH = '/collections'
 
 /** The first byte of a message that carries document state, as opposed to presence. */
 const SYNC_MESSAGE = 0
@@ -135,6 +138,10 @@ export class DocRoom extends YServer<Env> {
   override async onRequest(request: Request): Promise<Response> {
     if (request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
       return this.answerAgent((await request.json()) as RoomCall)
+    }
+    if (request.method === 'POST' && new URL(request.url).pathname === COLLECTIONS_PATH) {
+      this.broadcastCustomMessage(COLLECTIONS_MESSAGE)
+      return new Response(null, { status: 204 })
     }
     if (request.method === 'POST') {
       await this.recheckConnections()

@@ -5,6 +5,7 @@ import YProvider from 'y-partyserver/provider'
 import { writeUpdate } from 'y-protocols/sync'
 import * as Y from 'yjs'
 import type { ItemType } from '../lib/types'
+import { hearRoomMessage } from './notices'
 import { createOutbox, readCopies, type Outbox } from './outbox'
 
 /**
@@ -97,6 +98,7 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
     }),
   }
 
+  provider.on('custom-message', hearRoomMessage)
   entries.set(room, { handle, outbox: paceSending(provider, doc), refs: 1, reaper: null })
   return handle
 }

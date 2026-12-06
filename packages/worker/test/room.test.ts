@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DocRoom } from '../src/room'
-import { copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
+import { COLLECTIONS_MESSAGE, copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
 
 describe('what keeps a room billed', () => {
   it('sleeps between messages', () => {
@@ -40,5 +40,11 @@ describe('re-checking open sockets when a change arrives', () => {
 describe('telling open copies how many there are', () => {
   it('uses the message the client reads', () => {
     expect(copiesMessage(2)).toBe('copies:2')
+  })
+})
+
+describe('telling open apps their collections changed', () => {
+  it('uses the message the client reads', () => {
+    expect(COLLECTIONS_MESSAGE).toBe('collections')
   })
 })

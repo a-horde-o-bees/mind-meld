@@ -20,9 +20,19 @@ import {
 import { listVar, type Env } from './env'
 import { CAPS, storageUsed } from './limits'
 import { inviteEmail, sendMail } from './mailer'
-import { addPerson, cancelInvite, listPeople, removeMember, roomsOf, setRole } from './members'
+import {
+  addPerson,
+  cancelInvite,
+  listPeople,
+  personalRoomOf,
+  personalRoomOfAddress,
+  personalRoomsOfMembers,
+  removeMember,
+  roomsOf,
+  setRole,
+} from './members'
 import { agentServer, ToolError } from './mcp'
-import { ACCESS_HEADERS, AGENT_PATH, USER_HEADERS } from './room'
+import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, USER_HEADERS } from './room'
 import { indexRoomOf, isValidRoom } from './routing'
 
 export { DocRoom } from './room'
@@ -274,6 +284,26 @@ async function recheckRooms(env: Env, collectionId: string): Promise<void> {
   )
 }
 
+/**
+ * Tell the open apps behind these rooms to fetch their collections again, so a
+ * share, a removal, a new role or a new name shows without a reload. Sent only
+ * when one of those happens; nothing asks on a timer. Best effort: an app this
+ * misses still asks when it is next brought to the front.
+ */
+async function tellCollectionsChanged(env: Env, rooms: Promise<string[]> | string[]): Promise<void> {
+  try {
+    await Promise.allSettled(
+      (await rooms).map((room) =>
+        env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+          new Request(`https://room.internal${COLLECTIONS_PATH}`, { method: 'POST' }),
+        ),
+      ),
+    )
+  } catch (err) {
+    console.error('[collections] change not announced:', err)
+  }
+}
+
 async function handleCollectionRequest(
   request: Request,
   env: Env,
@@ -311,14 +341,18 @@ async function handleCollectionRequest(
   if (resource === undefined) {
     if (request.method === 'PATCH') {
       await renameCollection(env.DB, user.id, id, (await body()).name)
+      ctx.waitUntil(tellCollectionsChanged(env, personalRoomsOfMembers(env.DB, id)))
       return json({ ok: true })
     }
     if (request.method === 'DELETE') {
       // Storage goes before the rows that name it: a failure part-way leaves a
       // collection the owner can delete again, not rooms nothing points to.
       const rooms = await roomsToDelete(env.DB, user.id, id)
+      // Read before the delete takes the memberships with it.
+      const members = await personalRoomsOfMembers(env.DB, id)
       await Promise.all([...rooms, indexRoomOf(id)].map((room) => wipeRoom(env, room)))
       await deleteCollection(env.DB, user.id, id)
+      ctx.waitUntil(tellCollectionsChanged(env, members))
       return json({ ok: true })
     }
     return notAllowed()
@@ -330,6 +364,7 @@ async function handleCollectionRequest(
       const { email, role } = await body()
       const added = await addPerson(env.DB, user.id, id, email, role)
       ctx.waitUntil(announce(env, user, id, added))
+      if (added.joined) ctx.waitUntil(tellCollectionsChanged(env, personalRoomOfAddress(env.DB, added.email)))
       return json(added, 201)
     }
     return notAllowed()
@@ -344,6 +379,7 @@ async function handleCollectionRequest(
       return notAllowed()
     }
     ctx.waitUntil(recheckRooms(env, id))
+    ctx.waitUntil(tellCollectionsChanged(env, personalRoomOf(env.DB, target)))
     return json({ ok: true })
   }
 
