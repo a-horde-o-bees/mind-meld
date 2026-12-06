@@ -2082,6 +2082,13 @@ a.records__chip:hover {
   --dv-tabs-and-actions-container-font-size: 13px;
 }
 
+/* A collection's name reads the same above its tabs as in the sidebar heading. */
+.workbench .dv-tab-group-chip-label {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .doc-tab {
   display: flex;
   gap: 6px;

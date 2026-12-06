@@ -234,7 +234,8 @@ function CollectionSection({
 
   const writable = canWrite(collection)
   useReadOnlyGuard(indexDoc, !writable)
-  const manageable = collection.role === 'owner' && !collection.personal
+  const renamable = collection.role === 'owner'
+  const deletable = renamable && !collection.personal
 
   const searching = search.trim() !== ''
   const folderCount = indexDoc ? listFolders(indexDoc).length : 0
@@ -316,10 +317,10 @@ function CollectionSection({
             className="sidebar__group"
             ref={handleRef}
             aria-expanded={!collapsed}
-            title={manageable ? 'Double-click to rename' : undefined}
+            title={renamable ? 'Double-click to rename' : undefined}
             onClick={() => setCollapsed((current) => !current)}
             onDoubleClick={() => {
-              if (!manageable) return
+              if (!renamable) return
               // The two clicks of a double-click each toggled the section.
               setRenaming('collection')
             }}
@@ -354,15 +355,15 @@ function CollectionSection({
                     Share
                   </button>
                 )}
-                {manageable && (
-                  <>
-                    <button type="button" onClick={() => { setRenaming('collection'); close() }}>
-                      Rename
-                    </button>
-                    <button type="button" className="is-danger" onClick={() => { removeCollection(); close() }}>
-                      Delete collection
-                    </button>
-                  </>
+                {renamable && (
+                  <button type="button" onClick={() => { setRenaming('collection'); close() }}>
+                    Rename
+                  </button>
+                )}
+                {deletable && (
+                  <button type="button" className="is-danger" onClick={() => { removeCollection(); close() }}>
+                    Delete collection
+                  </button>
                 )}
               </>
             )}

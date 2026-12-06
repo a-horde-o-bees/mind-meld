@@ -174,11 +174,16 @@ export async function membership(
  * The caller's standing in a collection they mean to manage. A collection the
  * caller is not in answers exactly like one that does not exist.
  */
-async function ownedShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
+async function owned(db: D1Database, userId: string, collectionId: string): Promise<{ personal: boolean }> {
   const member = await membership(db, userId, collectionId)
   if (!member) throw new CollectionError(404, 'No such collection.')
   if (member.role !== 'owner') throw new CollectionError(403, 'Only an owner can do that.')
-  if (member.personal) throw new CollectionError(403, 'A personal collection cannot be renamed or deleted.')
+  return member
+}
+
+async function ownedShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
+  const { personal } = await owned(db, userId, collectionId)
+  if (personal) throw new CollectionError(403, 'A personal collection cannot be deleted.')
 }
 
 export async function renameCollection(
@@ -188,7 +193,7 @@ export async function renameCollection(
   name: unknown,
 ): Promise<void> {
   const cleaned = cleanName(name)
-  await ownedShared(db, userId, collectionId)
+  await owned(db, userId, collectionId)
   await db.prepare(`update "collection" set "name" = ? where "id" = ?`).bind(cleaned, collectionId).run()
 }
 
