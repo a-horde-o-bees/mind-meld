@@ -79,6 +79,7 @@ describe('server config', () => {
   it('identifies the app so a cached client can tell a live origin from a dead one', () => {
     expect(serverConfig(env())).toEqual({
       app: 'mind-meld',
+      origin: 'https://planner.example.com',
       providers: { google: false },
       turnstileSiteKey: null,
     })

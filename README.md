@@ -64,7 +64,7 @@ One `packages/worker/wrangler.jsonc` defines two Workers. Nothing is shared betw
 | `dev` | `mind-meld-dev` | `dev.mindmeld.ahordeobees.com` | `dev` branch | `mind-meld-dev` |
 | `prod` | `mind-meld-prod` | `mindmeld.ahordeobees.com` | `main` branch | `mind-meld-prod` |
 
-Each address is a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) named in the environment's `routes`, on a zone in the same Cloudflare account. The deploy creates its DNS record and certificate. Each Worker also still answers on `mind-meld-<name>.a-horde-o-bees.workers.dev`, which `MIND_MELD_EXTRA_ORIGINS` trusts for sign-in; Google sign-in, email links and agents use only the address in `APP_URL`.
+Each address is a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) named in the environment's `routes`, on a zone in the same Cloudflare account. The deploy creates its DNS record and certificate. Each Worker also still answers on `mind-meld-<name>.a-horde-o-bees.workers.dev`, which `MIND_MELD_EXTRA_ORIGINS` trusts so a session that began there keeps working. Signing in happens only at the address in `APP_URL`: the sign-in screen moves there from any other host, and Google sign-in, email links and agents use it alone.
 
 Every wrangler command names its environment with `--env <name>`, and Wrangler names each Worker `mind-meld-<name>`. The config's top level has no entry point, so a deploy without the flag fails.
 

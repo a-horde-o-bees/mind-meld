@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { probeServer } from './server-config'
+import { probeServer, signInElsewhere } from './server-config'
 
 const json = (body: unknown, status = 200) => () =>
   Promise.resolve(
@@ -25,12 +25,12 @@ describe('probeServer', () => {
       }),
     ).toEqual({
       status: 'ok',
-      config: { providers: { google: true }, turnstileSiteKey: null },
+      config: { origin: null, providers: { google: true }, turnstileSiteKey: null },
     })
     expect(probed).toBe('/api/config')
     expect(await probeServer(json({ app: 'mind-meld', providers: { google: false } }))).toEqual({
       status: 'ok',
-      config: { providers: { google: false }, turnstileSiteKey: null },
+      config: { origin: null, providers: { google: false }, turnstileSiteKey: null },
     })
   })
 
@@ -47,10 +47,10 @@ describe('probeServer', () => {
 
   it('treats a provider flag that is not exactly true as off', async () => {
     const probe = await probeServer(json({ app: 'mind-meld', providers: { google: 'yes' } }))
-    expect(probe).toEqual({ status: 'ok', config: { providers: { google: false }, turnstileSiteKey: null } })
+    expect(probe).toEqual({ status: 'ok', config: { origin: null, providers: { google: false }, turnstileSiteKey: null } })
     expect(await probeServer(json({ app: 'mind-meld' }))).toEqual({
       status: 'ok',
-      config: { providers: { google: false }, turnstileSiteKey: null },
+      config: { origin: null, providers: { google: false }, turnstileSiteKey: null },
     })
   })
 
@@ -86,5 +86,31 @@ describe('probeServer', () => {
     const elsewhere = new Response('<html>sign in</html>', { status: 200 })
     Object.defineProperty(elsewhere, 'url', { value: 'https://portal.example/login' })
     expect(await probeServer(() => Promise.resolve(elsewhere))).toEqual({ status: 'offline' })
+  })
+})
+
+describe('where sign-in happens', () => {
+  const config = (origin: string | null) => ({ origin, providers: { google: true }, turnstileSiteKey: null })
+  const at = (url: string) => new URL(url)
+
+  it('reads the address the server signs people in at', async () => {
+    const probe = await probeServer(json({ app: 'mind-meld', origin: 'https://planner.example.com' }))
+    expect(probe.status === 'ok' && probe.config.origin).toBe('https://planner.example.com')
+  })
+
+  it('moves to the server\'s address from any other host', () => {
+    expect(signInElsewhere(config('https://planner.example.com'), at('https://planner.workers.example/doc/1'))).toBe(
+      'https://planner.example.com',
+    )
+  })
+
+  it('stays put on the server\'s own address, and on another port of the same host', () => {
+    expect(signInElsewhere(config('https://planner.example.com'), at('https://planner.example.com/'))).toBeNull()
+    expect(signInElsewhere(config('http://localhost:8787'), at('http://localhost:5173/'))).toBeNull()
+  })
+
+  it('stays put when the server names no usable address', () => {
+    expect(signInElsewhere(config(null), at('https://planner.example.com/'))).toBeNull()
+    expect(signInElsewhere(config('not a url'), at('https://planner.example.com/'))).toBeNull()
   })
 })
