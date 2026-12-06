@@ -7,6 +7,7 @@ import { canWrite, resolveRoomAccess, type Role } from './collections'
 import type { Env } from './env'
 import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
+import { copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -22,18 +23,13 @@ export const ACCESS_HEADERS = {
 /** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
 export const AGENT_PATH = '/agent'
 
-const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
+/** The first byte of a message that carries document state, as opposed to presence. */
+const SYNC_MESSAGE = 0
 
-const DEFAULT_REVOCATION_INTERVAL_MS = 5 * 60 * 1000
+const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
 
 const REPORT_INTERVAL_MS = 60 * 1000
 const REPORT_BYTES = 64 * 1024
-
-function revocationIntervalMs(env: Env): number {
-  const configured = Number.parseInt(env.MIND_MELD_SESSION_RECHECK_MS ?? '', 10)
-  // Anything under a second would spend more time checking than syncing.
-  return Number.isFinite(configured) && configured >= 1000 ? configured : DEFAULT_REVOCATION_INTERVAL_MS
-}
 
 interface ConnState {
   user: SessionUser
@@ -51,40 +47,55 @@ interface ConnState {
 export class DocRoom extends YServer<Env> {
   // An open document is otherwise billed for as long as a tab shows it. The
   // room sleeps between messages and wakes with its sockets and their state
-  // but none of its memory, so the document is reloaded from storage and the
-  // clients keep the list of who is present correct themselves.
+  // but none of its memory, so the document and the ledger are reloaded from
+  // storage on every wake.
   static override options = { hibernate: true }
 
+  // A pending timer keeps a room awake and billed, so a change is saved as it
+  // arrives. The library offers no way to save without a wait, and treats zero
+  // as unset.
   static override callbackOptions = {
-    debounceWait: 2000,
-    debounceMaxWait: 15000,
+    debounceWait: 1,
+    debounceMaxWait: 1,
   }
 
   private savedBytes = 0
   private receivedSinceSave = 0
-  private reportedBytes: number | null = null
-  private reportedAt = 0
-  private overStorage = false
+  private chunkCount = 0
+  private unsaved = false
+  private ledger: Ledger = { ...NEW_LEDGER }
 
   /** Rebuild the document after a cold start. */
-  override async onLoad(): Promise<Y.Doc | void> {
+  override async onLoad(): Promise<void> {
+    this.ledger = { ...NEW_LEDGER, ...(await this.ctx.storage.get<Ledger>(LEDGER_KEY)) }
     const stored = await this.readSnapshot()
-    if (!stored) return
-    this.savedBytes = stored.byteLength
-    const doc = new Y.Doc()
-    Y.applyUpdate(doc, stored)
-    return doc
+    if (stored) {
+      this.savedBytes = stored.byteLength
+      Y.applyUpdate(this.document, stored)
+    }
+    this.document.on('update', () => {
+      this.unsaved = true
+    })
   }
 
   override async onSave(): Promise<void> {
+    // An agent's write saves before it answers, and the save the library then
+    // triggers for the same change has nothing left to write.
+    if (!this.unsaved) return
+    this.unsaved = false
     const update = Y.encodeStateAsUpdate(this.document)
     this.savedBytes = update.byteLength
     this.receivedSinceSave = 0
     await this.writeSnapshot(update)
-    // A save follows every pause in typing; the database hears of a size at
-    // most once a minute unless it moved a lot, and the alarm settles the rest.
-    const moved = Math.abs(this.savedBytes - (this.reportedBytes ?? 0))
-    if (this.reportedBytes === null || moved >= REPORT_BYTES || Date.now() - this.reportedAt >= REPORT_INTERVAL_MS) {
+    // A save follows every change that arrives; the database hears of a size
+    // at most once a minute unless it moved a lot, and the next person to
+    // open the document settles the rest.
+    const moved = Math.abs(this.savedBytes - (this.ledger.reportedBytes ?? 0))
+    if (
+      this.ledger.reportedBytes === null ||
+      moved >= REPORT_BYTES ||
+      Date.now() - this.ledger.reportedAt >= REPORT_INTERVAL_MS
+    ) {
       await this.accountForStorage()
     }
   }
@@ -96,22 +107,27 @@ export class DocRoom extends YServer<Env> {
    */
   private async accountForStorage(): Promise<void> {
     try {
-      if (this.reportedBytes !== this.savedBytes) {
+      if (this.ledger.reportedBytes !== this.savedBytes) {
         await recordDocumentBytes(this.env.DB, this.name, this.savedBytes)
-        this.reportedBytes = this.savedBytes
-        this.reportedAt = Date.now()
+        this.ledger.reportedBytes = this.savedBytes
+        this.ledger.reportedAt = Date.now()
       }
-      this.overStorage = await creatorOverStorage(this.env.DB, this.name)
+      this.ledger.overStorage = await creatorOverStorage(this.env.DB, this.name)
+      await this.ctx.storage.put(LEDGER_KEY, this.ledger)
     } catch (err) {
       console.error(`[room ${this.name}] storage accounting failed:`, err)
     }
   }
 
-  override onMessage(connection: Connection<ConnState>, message: WSMessage): void {
-    // Sync messages only (type 0): presence arrives every 30 seconds whether or
-    // not anything is saved, and would otherwise count towards a full document.
-    if (typeof message !== 'string' && firstByte(message) === 0) {
+  override async onMessage(connection: Connection<ConnState>, message: WSMessage): Promise<void> {
+    if (typeof message !== 'string' && firstByte(message) === SYNC_MESSAGE) {
       this.receivedSinceSave += message.byteLength
+      // Sessions are re-validated when the room is awake for a change anyway,
+      // rather than on a timer that would wake it while nobody is editing.
+      if (recheckDue(this.ledger, Date.now(), this.env)) {
+        const closed = await this.recheckConnections()
+        if (closed.has(connection.id)) return
+      }
     }
     super.onMessage(connection, message)
   }
@@ -139,7 +155,7 @@ export class DocRoom extends YServer<Env> {
       // A room woken by this call has not yet asked whether its creator is
       // over their storage; an agent's write is held to that like anyone's.
       await this.accountForStorage()
-      if (this.overStorage || documentFull(this.savedBytes, this.receivedSinceSave)) {
+      if (this.ledger.overStorage || documentFull(this.savedBytes, this.receivedSinceSave)) {
         return Response.json({ error: 'This document cannot take changes: it is full, or the account that created it is out of storage.' }, { status: 400 })
       }
     }
@@ -169,8 +185,22 @@ export class DocRoom extends YServer<Env> {
     // Nothing is saved while a room is closed for storage, so a save cannot be
     // what reopens it after its creator deletes something elsewhere.
     await this.accountForStorage()
-    await this.scheduleRevocationCheck()
     await super.onConnect(connection, ctx)
+    this.announceCopies()
+  }
+
+  override onClose(connection: Connection<ConnState>, code: number, reason: string, wasClean: boolean): void {
+    super.onClose(connection, code, reason, wasClean)
+    this.announceCopies(connection)
+  }
+
+  /**
+   * Tell every open copy how many there are. A copy that is alone holds its
+   * changes back for longer than one that someone else is watching.
+   */
+  private announceCopies(leaving?: Connection<ConnState>): void {
+    const open = [...this.getConnections<ConnState>()].filter((connection) => connection.id !== leaving?.id)
+    this.broadcastCustomMessage(copiesMessage(open.length), leaving)
   }
 
   /**
@@ -181,7 +211,7 @@ export class DocRoom extends YServer<Env> {
    */
   override isReadOnly(connection: Connection<ConnState>): boolean {
     const role = connection.state?.role
-    return !role || !canWrite(role) || this.overStorage || documentFull(this.savedBytes, this.receivedSinceSave)
+    return !role || !canWrite(role) || this.ledger.overStorage || documentFull(this.savedBytes, this.receivedSinceSave)
   }
 
   /**
@@ -190,17 +220,16 @@ export class DocRoom extends YServer<Env> {
    * Checking only at upgrade time would make "sign out everywhere" and a
    * removal from a collection cosmetic: new connections would be blocked while
    * already-connected clients kept syncing for as long as they stayed
-   * connected.
+   * connected. Returns the ids of the sockets it closed.
    */
-  override async onAlarm(): Promise<void> {
-    if ((await this.recheckConnections()) === 0) return
-    await this.accountForStorage()
-    await this.scheduleRevocationCheck()
-  }
-
-  private async recheckConnections(): Promise<number> {
+  private async recheckConnections(): Promise<Set<string>> {
+    const closed = new Set<string>()
+    // Set before the first await, so changes arriving meanwhile do not each
+    // start a check of their own.
+    this.ledger.recheckedAt = Date.now()
+    await this.ctx.storage.put(LEDGER_KEY, this.ledger)
     const connections = [...this.getConnections<ConnState>()]
-    if (connections.length === 0) return 0
+    if (connections.length === 0) return closed
 
     const auth = getAuth(this.env)
     await Promise.all(
@@ -213,11 +242,13 @@ export class DocRoom extends YServer<Env> {
           })
           if (!session?.user || session.user.id !== state.user.id) {
             connection.close(4401, 'session ended')
+            closed.add(connection.id)
             return
           }
           const access = await resolveRoomAccess(this.env.DB, state.user.id, this.name, null)
           if (!access) {
             connection.close(4403, 'access removed')
+            closed.add(connection.id)
           } else if (access.role !== state.role) {
             connection.setState({ ...state, role: access.role })
           }
@@ -226,18 +257,12 @@ export class DocRoom extends YServer<Env> {
         }
       }),
     )
-    return connections.length
-  }
-
-  private async scheduleRevocationCheck(): Promise<void> {
-    const existing = await this.ctx.storage.getAlarm()
-    if (existing === null) {
-      await this.ctx.storage.setAlarm(Date.now() + revocationIntervalMs(this.env))
-    }
+    return closed
   }
 
   private async readSnapshot(): Promise<Uint8Array | null> {
     const count = (await this.ctx.storage.get<number>(SNAPSHOT_COUNT_KEY)) ?? 0
+    this.chunkCount = count
     if (count === 0) return null
 
     const keys = Array.from({ length: count }, (_, index) => snapshotKey(index))
@@ -263,11 +288,12 @@ export class DocRoom extends YServer<Env> {
       chunks[snapshotKey(index)] = part.buffer as ArrayBuffer
     })
 
-    const previous = (await this.ctx.storage.get<number>(SNAPSHOT_COUNT_KEY)) ?? 0
+    const previous = this.chunkCount
     // Write chunks before the count so a crash mid-write leaves the old, still
     // complete snapshot addressable rather than a half-updated one.
     if (parts.length > 0) await this.ctx.storage.put(chunks)
-    await this.ctx.storage.put(SNAPSHOT_COUNT_KEY, parts.length)
+    if (parts.length !== previous) await this.ctx.storage.put(SNAPSHOT_COUNT_KEY, parts.length)
+    this.chunkCount = parts.length
     const stale = staleKeys(previous, parts.length)
     if (stale.length > 0) await this.ctx.storage.delete(stale)
   }

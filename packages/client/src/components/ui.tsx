@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { colorFor } from '../collab/presence'
 import { initials } from '../lib/format'
 import type { Person } from '../lib/types'
+
+function colorFor(id: string): string {
+  let hash = 0
+  for (let index = 0; index < id.length; index += 1) {
+    hash = (hash * 31 + id.charCodeAt(index)) >>> 0
+  }
+  return `hsl(${hash % 360} 65% 45%)`
+}
 
 export function Avatar({ person, size = 26, title }: { person: Person; size?: number; title?: string }) {
   const [failed, setFailed] = useState(false)

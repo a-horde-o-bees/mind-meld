@@ -46,7 +46,7 @@ import {
 } from '../collab/records'
 import { TEMPLATES, applyTemplate } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
-import type { CollectionItem, Person } from '../lib/types'
+import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
 import { filtered, grouped, sorter, total, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
@@ -62,7 +62,6 @@ interface Props {
   item: CollectionItem
   handle: DocHandle
   indexDoc: Y.Doc
-  self: Person
 }
 
 const KIND_LABELS: Record<FieldKind, string> = {
@@ -89,7 +88,7 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
 }
 
-export function RecordsView({ collectionId, item, handle, indexDoc, self }: Props) {
+export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const [members, setMembers] = useState<Member[]>([])
   useEffect(() => {
     let current = true
@@ -125,7 +124,6 @@ export function RecordsView({ collectionId, item, handle, indexDoc, self }: Prop
       <DocHeader
         item={item}
         handle={handle}
-        self={self}
         onRename={(title) => updateItem(indexDoc, item.id, { title })}
       />
       <div className="doc__body doc__body--table">

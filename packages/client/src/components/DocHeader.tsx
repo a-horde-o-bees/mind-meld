@@ -1,27 +1,23 @@
 import type { ReactNode } from 'react'
 import type { DocHandle } from '../collab/docs'
 import { useConnectionStatus } from '../collab/hooks'
-import { usePresence } from '../collab/presence'
 import { useReadOnly } from '../collab/read-only'
 import { relativeTime } from '../lib/format'
-import type { Person, CollectionItem } from '../lib/types'
-import { Avatar, InlineText } from './ui'
+import type { CollectionItem } from '../lib/types'
+import { InlineText } from './ui'
 
 export function DocHeader({
   item,
   handle,
-  self,
   onRename,
   children,
 }: {
   item: CollectionItem
   handle: DocHandle
-  self: Person
   onRename: (title: string) => void
   children?: ReactNode
 }) {
   const status = useConnectionStatus(handle)
-  const others = usePresence(handle, self)
   const readOnly = useReadOnly()
 
   return (
@@ -50,12 +46,6 @@ export function DocHeader({
 
       <div className="doc__meta">
         {children}
-        <div className="presence" title={others.map((person) => person.name).join(', ')}>
-          {others.slice(0, 5).map((person) => (
-            <Avatar key={person.id} person={person} />
-          ))}
-          {others.length > 5 && <span className="presence__more">+{others.length - 5}</span>}
-        </div>
         <span className={`status status--${status}`} title={statusTitle(status)}>
           <span className="status__dot" aria-hidden="true" />
           {statusLabel(status)}

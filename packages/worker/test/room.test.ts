@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { DocRoom } from '../src/room'
+import { copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
+
+describe('what keeps a room billed', () => {
+  it('sleeps between messages', () => {
+    expect(DocRoom.options.hibernate).toBe(true)
+  })
+
+  it('holds no timer worth billing for between a change and its save', () => {
+    expect(DocRoom.callbackOptions.debounceWait).toBeLessThanOrEqual(10)
+    expect(DocRoom.callbackOptions.debounceMaxWait).toBeLessThanOrEqual(10)
+  })
+
+  it('never wakes itself on a timer', () => {
+    expect(Object.hasOwn(DocRoom.prototype, 'onAlarm')).toBe(false)
+  })
+})
+
+describe('re-checking open sockets when a change arrives', () => {
+  const FIVE_MINUTES = 5 * 60 * 1000
+
+  it('is due for a room that has never checked', () => {
+    expect(recheckDue(NEW_LEDGER, Date.now(), {})).toBe(true)
+  })
+
+  it('waits out the interval after a check', () => {
+    const ledger = { ...NEW_LEDGER, recheckedAt: 1_000_000 }
+    expect(recheckDue(ledger, 1_000_000 + FIVE_MINUTES - 1, {})).toBe(false)
+    expect(recheckDue(ledger, 1_000_000 + FIVE_MINUTES, {})).toBe(true)
+  })
+
+  it('takes its interval from the environment, and ignores one under a second', () => {
+    expect(recheckIntervalMs({ MIND_MELD_SESSION_RECHECK_MS: '2000' })).toBe(2000)
+    expect(recheckIntervalMs({ MIND_MELD_SESSION_RECHECK_MS: '10' })).toBe(FIVE_MINUTES)
+    expect(recheckIntervalMs({ MIND_MELD_SESSION_RECHECK_MS: 'soon' })).toBe(FIVE_MINUTES)
+  })
+})
+
+describe('telling open copies how many there are', () => {
+  it('uses the message the client reads', () => {
+    expect(copiesMessage(2)).toBe('copies:2')
+  })
+})
