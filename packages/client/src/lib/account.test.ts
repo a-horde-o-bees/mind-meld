@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest'
+import { forgetThisDevice, siteOf } from './account'
+
+describe('the site shown beside an agent app', () => {
+  it('is the address the app identifies itself by, when it has one', () => {
+    expect(siteOf({ clientId: 'https://agent.example.com/client.json', uri: 'https://elsewhere.example' })).toBe('agent.example.com')
+  })
+
+  it('falls back to the homepage a self-registered app gave', () => {
+    expect(siteOf({ clientId: 'abc123', uri: 'https://desk.example/app' })).toBe('desk.example')
+  })
+
+  it('is nothing when neither is a web address', () => {
+    expect(siteOf({ clientId: 'abc123', uri: null })).toBeNull()
+    expect(siteOf({ clientId: 'abc123', uri: 'javascript:alert(1)' })).toBeNull()
+  })
+})
+
+describe('forgetting an account on this device', () => {
+  it('removes this app\'s stored settings and document copies and nothing else', async () => {
+    const kept = new Map([
+      ['mind-meld:collections:ana', '[]'],
+      ['mind-meld:sidebar-width', '300'],
+      ['other-app', 'x'],
+    ])
+    const storage = {
+      get length() {
+        return kept.size
+      },
+      key: (index: number) => [...kept.keys()][index] ?? null,
+      removeItem: (key: string) => void kept.delete(key),
+    }
+    const deleted: string[] = []
+    await forgetThisDevice(storage, {
+      databases: async () => [{ name: 'mind-meld:doc_a' }, { name: 'someone-else' }],
+      deleteDatabase: (name: string) => (deleted.push(name), {} as IDBOpenDBRequest),
+    })
+    expect([...kept.keys()]).toEqual(['other-app'])
+    expect(deleted).toEqual(['mind-meld:doc_a'])
+  })
+})

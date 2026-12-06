@@ -1,6 +1,7 @@
 import { requireMcpAuth } from '@better-auth/mcp'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { routePartykitRequest } from 'partyserver'
+import { accountFootprint, agentApproved, deleteAccount, listAgentApps, revokeAgentApp } from './account'
 import type { RoomCall } from './agent'
 import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
 import {
@@ -68,6 +69,10 @@ export default {
       return json({ storage: { used: await storageUsed(env.DB, user.id), limit: CAPS.storageBytesPerAccount } })
     }
 
+    if (url.pathname === '/api/account' || url.pathname === '/api/account/agents') {
+      return answering(() => handleAccountRequest(request, env, url, ctx))
+    }
+
     if (url.pathname.startsWith('/api/rooms/')) {
       return answering(() => handleRoomRequest(request, env, url))
     }
@@ -125,9 +130,12 @@ const OAUTH_DISCOVERY = /^\/\.well-known\/(?:oauth-authorization-server|oauth-pr
 function serveAgents(request: Request, env: Env): Promise<Response> {
   const protect = requireMcpAuth(
     getAuth(env),
-    (authorised, claims) => {
+    async (authorised, claims) => {
       const userId = claims.sub
       if (!userId) return json({ error: 'the token names no account' }, 401)
+      if (typeof claims.azp !== 'string' || !(await agentApproved(env.DB, userId, claims.azp))) {
+        return json({ error: 'this app is no longer approved for the account' }, 401)
+      }
       const access = { db: env.DB, userId, rooms: (room: string, call: RoomCall) => askRoom(env, room, call) }
       // Nothing is kept between requests, so there is nothing to stream:
       // every answer is one JSON body.
@@ -161,6 +169,62 @@ async function answering(handle: () => Promise<Response>): Promise<Response> {
 async function wipeRoom(env: Env, name: string): Promise<void> {
   const stub = env.DocRoom.get(env.DocRoom.idFromName(name))
   await stub.fetch(new Request('https://room.internal/', { method: 'DELETE' }))
+}
+
+/**
+ * The signed-in person's own account: the agent apps they approved, and the
+ * account itself.
+ */
+async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
+  const user = await getSessionUser(env, request)
+  if (!user) return json({ error: 'sign in required' }, 401)
+  const body = async () => ((await request.json().catch(() => null)) ?? {}) as { clientId?: unknown; email?: unknown }
+
+  if (url.pathname === '/api/account/agents') {
+    if (request.method === 'GET') return json({ apps: await listAgentApps(env.DB, user.id) })
+    if (request.method === 'DELETE') {
+      await revokeAgentApp(env.DB, user.id, (await body()).clientId)
+      return json({ ok: true })
+    }
+    return json({ error: 'method not allowed' }, 405)
+  }
+
+  if (request.method !== 'DELETE') return json({ error: 'method not allowed' }, 405)
+  const { email } = await body()
+  // Checked here as well as in the delete, so a wrong address wipes nothing.
+  if (typeof email !== 'string' || email.trim().toLowerCase() !== user.email.toLowerCase()) {
+    return json({ error: 'Type the email address of this account to delete it.' }, 400)
+  }
+  const footprint = await accountFootprint(env.DB, user.id)
+  // Storage goes before the rows that name it, as when a collection is deleted.
+  await Promise.all(footprint.rooms.map((room) => wipeRoom(env, room)))
+  await deleteAccount(env.DB, user, email)
+  // The session went with the account; this is for the cookies that clear it from the browser.
+  const signedOut = await getAuth(env)
+    .api.signOut({ headers: request.headers, returnHeaders: true })
+    .catch(() => null)
+  ctx.waitUntil(
+    Promise.allSettled([
+      ...footprint.staying.map((collectionId) => recheckRooms(env, collectionId)),
+      ...footprint.googleTokens.map(forgetGoogleGrant),
+    ]),
+  )
+  const response = json({ ok: true })
+  for (const cookie of signedOut?.headers.getSetCookie() ?? []) response.headers.append('set-cookie', cookie)
+  return response
+}
+
+/**
+ * Have Google drop what it granted this app for an account, so signing in with
+ * Google again starts from nothing. Best effort: the person can do the same
+ * from their Google account.
+ */
+async function forgetGoogleGrant(token: string): Promise<void> {
+  await fetch('https://oauth2.googleapis.com/revoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token }),
+  })
 }
 
 async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<Response> {
