@@ -7,7 +7,7 @@ import { EditorState, type Command, type Transaction } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { liftListItem, wrapInList } from 'prosemirror-schema-list'
 import { useEffect, useRef, useState } from 'react'
-import { ySyncPlugin, yCursorPlugin, yUndoPlugin } from 'y-prosemirror'
+import { ySyncPlugin, yUndoPlugin } from 'y-prosemirror'
 import type * as Y from 'yjs'
 import type { DocHandle } from '../collab/docs'
 import { useReadOnly } from '../collab/read-only'
@@ -34,7 +34,6 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
       schema,
       plugins: [
         ySyncPlugin(fragment),
-        yCursorPlugin(handle.provider.awareness),
         yUndoPlugin(),
         markdownInputRules(),
         editorKeymap(),

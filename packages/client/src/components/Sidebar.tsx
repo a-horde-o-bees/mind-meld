@@ -15,7 +15,6 @@ import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { TEMPLATES } from '../collab/templates'
 import { copyDocument, createDocument, moveDocument } from '../collab/transfer'
-import { usePresence } from '../collab/presence'
 import { useReadOnlyGuard } from '../collab/read-only'
 import { signOutEverywhere, signOut } from '../lib/auth-client'
 import {
@@ -228,7 +227,6 @@ function CollectionSection({
   const items = useYValue(indexDoc ? itemsMap(indexDoc) : null, () => (indexDoc ? listItems(indexDoc) : []), [
     indexDoc,
   ])
-  const presence = usePresence(handle, self)
   const [collapsed, setCollapsed] = useState(false)
   const [showingPeople, setShowingPeople] = useState(false)
   const [renaming, setRenaming] = useState<'collection' | null>(null)
@@ -328,14 +326,6 @@ function CollectionSection({
             <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
             <span className="sidebar__item-title">{collection.name}</span>
           </button>
-        )}
-
-        {presence.length > 0 && (
-          <div className="sidebar__presence" title={presence.map((person) => person.name).join(', ')}>
-            {presence.slice(0, 3).map((person) => (
-              <Avatar key={person.id} person={person} size={18} />
-            ))}
-          </div>
         )}
 
         {writable && (

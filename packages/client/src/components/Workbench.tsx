@@ -18,10 +18,7 @@ import { Overview } from './Overview'
 import { RecordsView } from './RecordsView'
 import { RenameInput } from './ui'
 
-const Workspace = createContext<{ collections: Collection[]; self: Person }>({
-  collections: [],
-  self: { id: '', name: '', email: '', image: null },
-})
+const Workspace = createContext<{ collections: Collection[] }>({ collections: [] })
 
 const layoutKey = (userId: string) => `mind-meld:layout:${userId}`
 
@@ -112,7 +109,7 @@ export function Workbench({
   }, [api, collections])
 
   return (
-    <Workspace.Provider value={{ collections, self }}>
+    <Workspace.Provider value={{ collections }}>
       <DockviewReact
         className="workbench"
         theme={themeLight}
@@ -155,7 +152,6 @@ function useItem(tab: Tab) {
 }
 
 function DocPane({ params }: IDockviewPanelProps<Tab>) {
-  const { self } = useContext(Workspace)
   const { collection, indexDoc, item } = useItem(params)
   const handle = useDoc(item ? roomFor(item.type, item.id) : null, collection?.id ?? null)
   const readOnly = collection !== null && !canWrite(collection)
@@ -171,7 +167,7 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
   }
   return (
     <ReadOnlyProvider value={readOnly}>
-      <RecordsView collectionId={collection.id} item={item} handle={handle} indexDoc={indexDoc} self={self} />
+      <RecordsView collectionId={collection.id} item={item} handle={handle} indexDoc={indexDoc} />
     </ReadOnlyProvider>
   )
 }

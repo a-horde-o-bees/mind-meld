@@ -339,14 +339,6 @@ button:focus-visible {
   border-top: 1px solid var(--border);
 }
 
-.sidebar__presence {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  color: var(--text-dim);
-  font-size: 12px;
-}
-
 .sidebar__account {
   display: flex;
   gap: 8px;
@@ -430,18 +422,6 @@ button:focus-visible {
 
 .doc__body--table {
   overflow: hidden;
-}
-
-.presence {
-  display: flex;
-}
-
-.presence .avatar + .avatar {
-  margin-left: -6px;
-}
-
-.presence__more {
-  margin-left: 4px;
 }
 
 .status {
