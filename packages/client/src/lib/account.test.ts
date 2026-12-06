@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { forgetThisDevice, siteOf } from './account'
+import { cleanName, forgetThisDevice, NAME_MAX, siteOf } from './account'
 
 describe('the site shown beside an agent app', () => {
   it('is the address the app identifies itself by, when it has one', () => {
@@ -37,5 +37,17 @@ describe('forgetting an account on this device', () => {
     })
     expect([...kept.keys()]).toEqual(['other-app'])
     expect(deleted).toEqual(['mind-meld:doc_a'])
+  })
+})
+
+describe('a display name', () => {
+  it('is trimmed and kept on one line', () => {
+    expect(cleanName('  Ana \n Lee ')).toBe('Ana Lee')
+  })
+
+  it('is refused when empty or too long', () => {
+    expect(cleanName('   ')).toBeNull()
+    expect(cleanName('a'.repeat(NAME_MAX))).toHaveLength(NAME_MAX)
+    expect(cleanName('a'.repeat(NAME_MAX + 1))).toBeNull()
   })
 })

@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
+import { Settings } from './components/Settings'
 import { Sidebar } from './components/Sidebar'
 import { Workbench } from './components/Workbench'
 import { useSession } from './lib/auth-client'
@@ -54,6 +55,11 @@ function Workspace({ self }: { self: Person }) {
     [collectionId, route.type, route.id],
   )
 
+  const inSettings = route.page === 'settings'
+  // Where Done in settings goes back to.
+  const lastTab = useRef<Tab | null>(null)
+  if (active) lastTab.current = active
+
   const sidebar = useSidebarWidth()
 
   if (!collections) {
@@ -76,6 +82,7 @@ function Workspace({ self }: { self: Person }) {
         onClosed={(closed) => {
           if (closed === collectionId) navigate({})
         }}
+        onSettings={() => navigate({ page: 'settings' })}
       />
 
       <div
@@ -90,7 +97,17 @@ function Workspace({ self }: { self: Person }) {
       />
 
       <main className="shell__main">
-        <Workbench self={self} collections={collections} active={active} onActive={(tab) => navigate(tab ?? {})} />
+        <Workbench
+          self={self}
+          collections={collections}
+          active={active}
+          onActive={(tab) => {
+            lastTab.current = tab
+            // The workbench stays mounted under settings, and must not take the address back.
+            if (!inSettings) navigate(tab ?? {})
+          }}
+        />
+        {inSettings && <Settings self={self} onClose={() => navigate(lastTab.current ?? {})} />}
       </main>
     </div>
   )

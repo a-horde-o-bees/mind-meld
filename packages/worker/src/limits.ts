@@ -38,6 +38,8 @@ export const RATES = {
   signUp: { ip: { max: 5, windowMs: HOUR }, email: { max: 3, windowMs: HOUR } },
   passwordReset: { ip: { max: 5, windowMs: HOUR }, email: { max: 3, windowMs: HOUR } },
   signIn: { ip: { max: 20, windowMs: 15 * MINUTE }, email: { max: 10, windowMs: 15 * MINUTE } },
+  /** Each attempt is a guess at the current password by whoever holds the session. */
+  changePassword: { ip: { max: 10, windowMs: 15 * MINUTE } },
   /** Agent apps introducing themselves, which needs no account and stores a row each time. */
   registerApp: { ip: { max: 20, windowMs: HOUR } },
   /** Every person added sends an email, so this is what one account can make the app send. */

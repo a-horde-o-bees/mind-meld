@@ -23,6 +23,7 @@ const GUARDED = {
   '/send-verification-email': { rate: RATES.signUp, name: 'sign-up', challenged: true },
   '/request-password-reset': { rate: RATES.passwordReset, name: 'reset', challenged: true },
   '/sign-in/email': { rate: RATES.signIn, name: 'sign-in', challenged: false },
+  '/change-password': { rate: RATES.changePassword, name: 'change-password', challenged: false },
   '/oauth2/register': { rate: RATES.registerApp, name: 'register-app', challenged: false },
 } as const
 

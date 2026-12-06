@@ -16,7 +16,7 @@ import { useDoc, useYValue } from '../collab/hooks'
 import { TEMPLATES } from '../collab/templates'
 import { copyDocument, createDocument, moveDocument } from '../collab/transfer'
 import { useReadOnlyGuard } from '../collab/read-only'
-import { signOutEverywhere, signOut } from '../lib/auth-client'
+import { signOut } from '../lib/auth-client'
 import {
   canWrite,
   createCollection,
@@ -30,7 +30,6 @@ import { relativeTime } from '../lib/format'
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
 import type { CollectionItem, Person } from '../lib/types'
-import { AccountDialog } from './AccountDialog'
 import { CollectionTree } from './CollectionTree'
 import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu, RenameInput } from './ui'
@@ -51,6 +50,7 @@ export function Sidebar({
   onOpen,
   onChanged,
   onClosed,
+  onSettings,
 }: {
   collections: Collection[]
   self: Person
@@ -58,9 +58,9 @@ export function Sidebar({
   onOpen: (collection: Collection, item: CollectionItem) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
+  onSettings: () => void
 }) {
   const [search, setSearch] = useState('')
-  const [showingAccount, setShowingAccount] = useState(false)
   // The order just dropped, shown until the server's list comes back with it.
   const [dropped, setDropped] = useState<string[] | null>(null)
 
@@ -163,26 +163,15 @@ export function Sidebar({
         >
           {(close) => (
             <>
-              <div className="menu__hint">{self.email}</div>
+              <button type="button" onClick={() => { onSettings(); close() }}>
+                Settings
+              </button>
               <button type="button" onClick={() => { void signOut(); close() }}>
-                Sign out
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm('Sign out on every device?')) void signOutEverywhere()
-                  close()
-                }}
-              >
-                Sign out everywhere
-              </button>
-              <button type="button" onClick={() => { setShowingAccount(true); close() }}>
-                Account and agent apps…
+                Log out
               </button>
             </>
           )}
         </Menu>
-        {showingAccount && <AccountDialog self={self} onClose={() => setShowingAccount(false)} />}
       </footer>
     </nav>
   )

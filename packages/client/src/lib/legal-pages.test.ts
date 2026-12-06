@@ -20,14 +20,14 @@ describe('legal pages', () => {
   })
 
   // What the policy says a person can do themselves has to be where it says it is.
-  it('points at the account dialog for deleting an account and revoking agent apps', () => {
-    const label = 'Account and agent apps'
+  it('points at settings for deleting an account and revoking agent apps', () => {
+    const label = '"Settings"'
     expect(page('privacy')).toContain(label)
     expect(page('terms')).toContain(label)
-    expect(source('../components/Sidebar.tsx')).toContain(label)
-    const dialog = source('../components/AccountDialog.tsx')
-    expect(dialog).toContain('Delete account')
-    expect(dialog).toContain('Revoke')
+    expect(source('../components/Sidebar.tsx')).toMatch(/>\s*Settings\s*</)
+    const settings = source('../components/Settings.tsx')
+    expect(settings).toContain('Delete account')
+    expect(settings).toContain('Revoke')
   })
 
   it('is linked from the sign-in page', () => {
