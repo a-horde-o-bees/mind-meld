@@ -34,6 +34,7 @@ import {
   listTables,
   listViews,
   moveRecord,
+  moveShown,
   moveUnder,
   rememberedName,
   removeLink,
@@ -51,6 +52,9 @@ import {
   type RecordItem,
   type Value,
 } from '../collab/records'
+import { DragDropProvider } from '@dnd-kit/react'
+import { isSortable, useSortable } from '@dnd-kit/react/sortable'
+import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf } from '../lib/numbering'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
@@ -949,9 +953,11 @@ function ScreenBody({
   if (screen.kind === 'text') {
     if (!getRecord(doc, screen.record) || getField(doc, screen.field)?.kind !== 'richtext') return <p className="records__empty">This text no longer exists.</p>
     return (
-      <RichChange handle={handle} record={screen.record} field={screen.field}>
-        <RichTextEditor fragment={richText(doc, screen.record, screen.field)} handle={handle} placeholder={screen.name || 'Write here'} plain={screen.plain} />
-      </RichChange>
+      <div className="doc__text">
+        <RichChange handle={handle} record={screen.record} field={screen.field}>
+          <RichTextEditor fragment={richText(doc, screen.record, screen.field)} handle={handle} placeholder={screen.name || 'Write here'} plain={screen.plain} />
+        </RichChange>
+      </div>
     )
   }
   const found = parentFor(doc, screen.of, holder)
@@ -1282,6 +1288,21 @@ function Frame({ name, parts, gathered }: { name: string; parts: string[]; gathe
 }
 
 /** A checklist screen: each record as the fields the screen names, the first edited as its name, with the screen's checkbox to tick it off. */
+/** A row that is dragged to a new place by its grip. `fixed` leaves it where it is, with no grip. */
+function SortableRow({ id, index, fixed, className, children }: { id: string; index: number; fixed: boolean; className: string; children: ReactNode }) {
+  const { ref, handleRef, isDragSource } = useSortable({ id, index, disabled: fixed })
+  return (
+    <div ref={ref} className={isDragSource ? `${className} is-dragging` : className}>
+      {!fixed && (
+        <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label="Drag to reorder">
+          ⠿
+        </button>
+      )}
+      {children}
+    </div>
+  )
+}
+
 function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; tick?: string; row: string[]; canAdd: boolean }) {
   const doc = handle.doc
   useDocVersion(doc)
@@ -1304,12 +1325,20 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
   }
 
   return (
+    <DragDropProvider
+      sensors={DRAG_SENSORS}
+      onDragEnd={(event) => {
+        const source = event.operation.source
+        if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
+        moveShown(doc, String(source.id), records.map((record) => record.id), source.sortable.index)
+      }}
+    >
     <div className="checklist">
-      {records.map((record) => {
+      {records.map((record, at) => {
         const left = version && gone.has(record.id) ? version : null
         const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
         return (
-        <div key={record.id} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
+        <SortableRow key={record.id} id={record.id} index={at} fixed={readOnly || version !== null} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
           <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} gone={left !== null} />
           {tick && (
             <input
@@ -1329,7 +1358,7 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
               ✕
             </button>
           )}
-        </div>
+        </SortableRow>
         )
       })}
       {records.length === 0 && !typed && <p className="records__empty">Nothing here yet.</p>}
@@ -1353,6 +1382,7 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
         </div>
       )}
     </div>
+    </DragDropProvider>
   )
 }
 

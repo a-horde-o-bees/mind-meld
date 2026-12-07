@@ -44,6 +44,7 @@ import {
   moveView,
   moveLink,
   moveRecord,
+  moveShown,
   moveUnder,
   rememberedName,
   removeLink,
@@ -1080,3 +1081,31 @@ describe('tables and references', () => {
     expect(() => setTableShown(doc, 'nowhere', false)).toThrow(SchemaError)
   })
 })
+
+describe('moving a record among the ones shown', () => {
+  const named = (doc: Y.Doc) => listRecords(doc).map((record) => record.values.name)
+  const seed = () => {
+    const doc = new Y.Doc()
+    addField(doc, { id: 'name', name: 'Name', kind: 'text' })
+    const ids = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [name, addRecord(doc, { values: { name } }).id]))
+    return { doc, ids }
+  }
+
+  it('puts it where it was dropped when the whole list is shown', () => {
+    const { doc, ids } = seed()
+    const shown = listRecords(doc).map((record) => record.id)
+    moveShown(doc, ids.d!, shown, 1)
+    expect(named(doc)).toEqual(['a', 'd', 'b', 'c', 'e'])
+    moveShown(doc, ids.a!, listRecords(doc).map((record) => record.id), 4)
+    expect(named(doc)).toEqual(['d', 'b', 'c', 'e', 'a'])
+  })
+
+  it('lands straight after the one above it when only some of the list is shown', () => {
+    const { doc, ids } = seed()
+    moveShown(doc, ids.e!, [ids.a!, ids.c!, ids.e!], 1)
+    expect(named(doc)).toEqual(['a', 'e', 'b', 'c', 'd'])
+    moveShown(doc, ids.c!, [ids.a!, ids.e!, ids.c!], 0)
+    expect(named(doc)).toEqual(['c', 'a', 'e', 'b', 'd'])
+  })
+})
+
