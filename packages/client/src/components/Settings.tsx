@@ -14,6 +14,8 @@ import {
   type AgentApp,
 } from '../lib/account'
 import { signOutEverywhere } from '../lib/auth-client'
+import { readAccountRetention, resetAccountRetention, saveAccountRetention, type AccountRetention } from '../lib/retention'
+import { RetentionForm } from './RetentionForm'
 import type { Person } from '../lib/types'
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -40,6 +42,7 @@ export function Settings({ self, onClose }: { self: Person; onClose: () => void 
         <Profile self={self} />
         <Password />
         <Devices />
+        <HistoryDefaults />
         <AgentApps />
         <DeleteAccount self={self} />
       </div>
@@ -225,6 +228,48 @@ function Devices() {
           Log out everywhere
         </button>
       </div>
+    </Section>
+  )
+}
+
+function HistoryDefaults() {
+  const [limits, setLimits] = useState<AccountRetention | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const attempt = useCallback(async (action: () => Promise<AccountRetention>, done?: string) => {
+    setError(null)
+    setNotice(null)
+    try {
+      setLimits(await action())
+      setNotice(done ?? null)
+    } catch (err) {
+      setError(messageOf(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    void attempt(readAccountRetention)
+  }, [attempt])
+
+  return (
+    <Section title="Change history">
+      <p className="detail__hint">
+        How long the documents you create keep their history, unless the owner of their collection set its own limits. History counts
+        towards your storage, and shortening it discards what is older for good.
+      </p>
+      {!limits && !error && <p className="detail__hint">Loading…</p>}
+      {limits && (
+        <RetentionForm
+          value={limits.retention}
+          editable
+          resetLabel="Reset to defaults"
+          canReset={limits.custom}
+          onSave={(retention) => void attempt(() => saveAccountRetention(retention), 'Saved.')}
+          onReset={() => void attempt(resetAccountRetention, 'Back to the recommended defaults.')}
+        />
+      )}
+      <Outcome error={error} notice={notice} />
     </Section>
   )
 }

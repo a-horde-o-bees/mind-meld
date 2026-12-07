@@ -123,6 +123,22 @@ export function updateItem(doc: Y.Doc, id: string, patch: Partial<CollectionItem
   })
 }
 
+/** How often, at most, an item is told its document changed: the time is shown to the minute. */
+export const TOUCH_EVERY_MS = 60_000
+
+/**
+ * Record that an item's document changed at `now`. The document and the list
+ * that names it are separate rooms, so whoever changes the one says so in the
+ * other, and not for every keystroke. Returns whether anything was written.
+ */
+export function touchItem(doc: Y.Doc, id: string, now = Date.now()): boolean {
+  const entry = itemsMap(doc).get(id)
+  const last = entry?.get('updatedAt')
+  if (!entry || (typeof last === 'number' && now - last < TOUCH_EVERY_MS)) return false
+  entry.set('updatedAt', now)
+  return true
+}
+
 export function deleteItem(doc: Y.Doc, id: string): void {
   itemsMap(doc).delete(id)
 }

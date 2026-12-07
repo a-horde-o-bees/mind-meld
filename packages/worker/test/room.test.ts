@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DocRoom } from '../src/room'
+import { DocRoom, syncUpdate } from '../src/room'
 import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
 
 describe('what keeps a room billed', () => {
@@ -64,5 +64,23 @@ describe('telling open copies whose changes are whose', () => {
 describe('telling open apps their collections changed', () => {
   it('uses the message the client reads', () => {
     expect(COLLECTIONS_MESSAGE).toBe('collections')
+  })
+})
+
+describe('reading the changes out of a sync message', () => {
+  const update = Uint8Array.from({ length: 200 }, (_, index) => index)
+  // A length of 200 takes two bytes: the low seven bits with the high bit set, then the rest.
+  const message = (...head: number[]) => Uint8Array.from([...head, 0xc8, 0x01, ...update])
+
+  it('finds them in a change and in a reply to what the room lacks', () => {
+    expect(syncUpdate(message(0, 2))).toEqual(update)
+    expect(syncUpdate(message(0, 1).buffer)).toEqual(update)
+  })
+
+  it('finds none in a request, in presence or in a message cut short', () => {
+    expect(syncUpdate(message(0, 0))).toBeNull()
+    expect(syncUpdate(message(1, 2))).toBeNull()
+    expect(syncUpdate(message(0, 2).subarray(0, 50))).toBeNull()
+    expect(syncUpdate(new Uint8Array())).toBeNull()
   })
 })

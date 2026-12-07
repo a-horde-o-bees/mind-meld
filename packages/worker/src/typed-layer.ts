@@ -9,6 +9,6 @@ export {
   readSchema,
   type PageQuery,
 } from '@mind-meld/client/src/collab/operations'
-export { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, updateItem } from '@mind-meld/client/src/collab/collection-index'
+export { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, touchItem, updateItem } from '@mind-meld/client/src/collab/collection-index'
 export { makeId } from '@mind-meld/client/src/lib/id'
 export { applyTemplate, TEMPLATES } from '@mind-meld/client/src/collab/templates'

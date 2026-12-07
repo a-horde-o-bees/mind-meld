@@ -1285,6 +1285,44 @@ button:focus-visible {
   align-items: center;
 }
 
+.people__history {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.people__history h3,
+.people__history p {
+  margin: 0;
+}
+
+.people__history h3 {
+  font-size: 13px;
+}
+
+.retention {
+  display: grid;
+  gap: 8px;
+}
+
+.retention__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.retention__days {
+  width: 72px;
+}
+
+.retention__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .people__who {
   display: grid;
   flex: 1;

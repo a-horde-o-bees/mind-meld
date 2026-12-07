@@ -1,0 +1,339 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { addField, addRecord, deleteField, deleteRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
+import { DEFAULT_RETENTION, History, HistoryError, RUN_GAP_MS, type Retention } from '../src/history'
+import { memoryStorage as storage } from './history-storage'
+
+const DAY = 24 * 60 * 60 * 1000
+
+/**
+ * A room and the copies people hold of its document. A copy sends what the
+ * room lacks when told to, as a device does on reconnecting.
+ */
+async function room(retention: Retention = DEFAULT_RETENTION) {
+  const store = storage()
+  const server = new Y.Doc()
+  let now = 1_000_000_000_000
+  const history = new History(store)
+  await history.open(null, now)
+  history.watch(server, (origin) => (typeof origin === 'string' ? origin : 'unknown'), () => now)
+  const copy = () => {
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(server))
+    return doc
+  }
+  const send = async (doc: Y.Doc, by: string) => {
+    const update = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server))
+    history.arriving(server, update)
+    Y.applyUpdate(server, update, by)
+    await history.flush()
+  }
+  return {
+    store,
+    server,
+    history,
+    copy,
+    send,
+    pass: (ms: number) => (now += ms),
+    now: () => now,
+    compact: () => history.compact(now, retention),
+  }
+}
+
+const values = (doc: Y.Doc) => listRecords(doc, null).map((record) => record.values)
+
+describe('recording changes', () => {
+  it('keeps one person’s uninterrupted changes as a single step', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    await world.send(ana, 'ana')
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    setValue(ana, record.id, name.id, 'ab')
+    await world.send(ana, 'ana')
+
+    const { versions } = await world.history.versions()
+    // The field is a change of shape, so the records after it are a step of their own.
+    expect(versions.map(({ by, shape }) => ({ by, shape }))).toEqual([
+      { by: ['ana'], shape: false },
+      { by: ['ana'], shape: true },
+    ])
+  })
+
+  it('writes three rows for a change that joins a run, however long the run', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    for (const value of ['b', 'c', 'd']) {
+      setValue(ana, record.id, name.id, value)
+      await world.send(ana, 'ana')
+    }
+    const put = world.store.put
+    const written: string[] = []
+    world.store.put = async (entries) => {
+      written.push(...Object.keys(entries))
+      return put(entries)
+    }
+    setValue(ana, record.id, name.id, 'e')
+    await world.send(ana, 'ana')
+    expect(written).toHaveLength(3)
+  })
+
+  it('starts a new step when someone else changes something, or after a pause', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    const ben = world.copy()
+    setValue(ben, record.id, name.id, 'b')
+    await world.send(ben, 'ben')
+    Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
+    setValue(ana, record.id, name.id, 'c')
+    await world.send(ana, 'ana')
+    world.pass(RUN_GAP_MS + 1)
+    setValue(ana, record.id, name.id, 'd')
+    await world.send(ana, 'ana')
+
+    const { versions } = await world.history.versions()
+    expect(versions.map((entry) => entry.by[0])).toEqual(['ana', 'ana', 'ben', 'ana'])
+    expect(versions.map((entry) => entry.version)).toEqual([4, 3, 2, 1])
+  })
+
+  it('reads the shape and the data of any step', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'first' } })
+    await world.send(ana, 'ana')
+    world.pass(RUN_GAP_MS + 1)
+    deleteField(ana, name.id)
+    const title = addField(ana, { name: 'Title', kind: 'text' })
+    setValue(ana, record.id, title.id, 'second')
+    await world.send(ana, 'ana')
+
+    const before = await world.history.at(1)
+    expect(values(before)).toEqual([{ [name.id]: 'first' }])
+    const after = await world.history.at(2)
+    expect(values(after)).toEqual([{ [title.id]: 'second' }])
+    await expect(world.history.at(7)).rejects.toThrow(HistoryError)
+  })
+
+  it('starts from the document as it stood when a history was first kept', async () => {
+    const existing = new Y.Doc()
+    const name = addField(existing, { name: 'Name', kind: 'text' })
+    addRecord(existing, { values: { [name.id]: 'old' } })
+    const history = new History(storage())
+    await history.open(Y.encodeStateAsUpdate(existing), 5)
+    expect(values(await history.at(0))).toEqual([{ [name.id]: 'old' }])
+    expect(history.bytes).toBeGreaterThan(0)
+  })
+
+  it('picks up where it left off after the room has slept', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    await world.send(ana, 'ana')
+
+    const woken = new History(world.store)
+    await woken.open(null, world.now())
+    woken.watch(world.server, () => 'ana', world.now)
+    addRecord(world.server, { values: { [name.id]: 'x' } })
+    await woken.flush()
+    expect((await woken.versions()).versions.map((entry) => entry.version)).toEqual([2, 1])
+    expect(values(await woken.at(2))).toEqual([{ [name.id]: 'x' }])
+  })
+})
+
+describe('where a merge lost something', () => {
+  async function shared() {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'start' } })
+    await world.send(ana, 'ana')
+    const ben = world.copy()
+    return { world, ana, ben, name, record }
+  }
+
+  it('flags two people setting the same value without seeing each other’s, with the one that lost', async () => {
+    const { world, ana, ben, name, record } = await shared()
+    setValue(ana, record.id, name.id, 'from ana')
+    setValue(ben, record.id, name.id, 'from ben')
+    await world.send(ana, 'ana')
+    await world.send(ben, 'ben')
+
+    const kept = values(world.server)[0]![name.id]
+    const { flags } = await world.history.flags()
+    expect(flags).toHaveLength(1)
+    expect(flags[0]).toMatchObject({ kind: 'conflict', where: { map: 'records', id: record.id, key: name.id } })
+    expect(flags[0]!.kept!.value).toBe(kept)
+    expect([flags[0]!.kept!.by, flags[0]!.dropped.by].sort()).toEqual(['ana', 'ben'])
+    expect(flags[0]!.dropped.value).toBe(kept === 'from ana' ? 'from ben' : 'from ana')
+  })
+
+  it('flags nothing when one change was made after seeing the other', async () => {
+    const { world, ana, ben, name, record } = await shared()
+    setValue(ana, record.id, name.id, 'from ana')
+    await world.send(ana, 'ana')
+    Y.applyUpdate(ben, Y.encodeStateAsUpdate(world.server))
+    setValue(ben, record.id, name.id, 'from ben')
+    await world.send(ben, 'ben')
+    expect((await world.history.flags()).flags).toEqual([])
+  })
+
+  it('flags nothing when someone offline changes what nobody else touched', async () => {
+    const { world, ana, ben, name, record } = await shared()
+    const other = addRecord(ana, { values: { [name.id]: 'another' } })
+    await world.send(ana, 'ana')
+    setValue(ben, record.id, name.id, 'one')
+    setValue(ben, record.id, name.id, 'two')
+    await world.send(ben, 'ben')
+    expect((await world.history.flags()).flags).toEqual([])
+    expect(other.id).not.toBe(record.id)
+  })
+
+  it('flags nothing when both set the same value', async () => {
+    const { world, ana, ben, name, record } = await shared()
+    setValue(ana, record.id, name.id, 'same')
+    setValue(ben, record.id, name.id, 'same')
+    await world.send(ana, 'ana')
+    await world.send(ben, 'ben')
+    expect((await world.history.flags()).flags).toEqual([])
+  })
+
+  it('keeps a value written to a record that was removed meanwhile', async () => {
+    const { world, ana, ben, name, record } = await shared()
+    deleteRecord(ana, record.id)
+    await world.send(ana, 'ana')
+    setValue(ben, record.id, name.id, 'too late')
+    await world.send(ben, 'ben')
+
+    expect(values(world.server)).toEqual([])
+    const { flags } = await world.history.flags()
+    expect(flags).toEqual([
+      expect.objectContaining({ kind: 'late', reason: 'removed', where: { map: 'records', id: record.id, key: name.id }, dropped: { by: 'ben', value: 'too late' } }),
+    ])
+    // The step before the removal still shows the record it was meant for.
+    expect(values(await world.history.at(1))).toEqual([{ [name.id]: 'start' }])
+  })
+
+  it('flags a value written to a field that was removed meanwhile', async () => {
+    const { world, ana, ben, name, record } = await shared()
+    deleteField(ana, name.id)
+    await world.send(ana, 'ana')
+    setValue(ben, record.id, name.id, 'for the old shape')
+    await world.send(ben, 'ben')
+
+    const { flags } = await world.history.flags()
+    expect(flags).toEqual([
+      expect.objectContaining({ kind: 'late', reason: 'no field', where: { map: 'records', id: record.id, key: name.id }, dropped: { by: 'ben', value: 'for the old shape' } }),
+    ])
+  })
+
+  it.todo('flags a value cleared by one person and set by another at once')
+  it.todo('flags text typed into a rich text field that was removed meanwhile')
+})
+
+describe('compacting', () => {
+  async function aged() {
+    const world = await room({ detailDays: 2, snapshotDays: 5 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'v0' } })
+    await world.send(ana, 'ana')
+    return { world, ana, name, record }
+  }
+
+  it('leaves what is inside the detailed period alone', async () => {
+    const { world, ana, name, record } = await aged()
+    world.pass(RUN_GAP_MS + 1)
+    setValue(ana, record.id, name.id, 'v1')
+    await world.send(ana, 'ana')
+    world.pass(DAY)
+    await world.compact()
+    expect((await world.history.versions()).versions).toHaveLength(2)
+  })
+
+  it('merges a day’s older changes into one step that names everyone in it', async () => {
+    const { world, ana, name, record } = await aged()
+    const ben = world.copy()
+    world.pass(RUN_GAP_MS + 1)
+    setValue(ben, record.id, name.id, 'v1')
+    await world.send(ben, 'ben')
+    Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
+    world.pass(RUN_GAP_MS + 1)
+    setValue(ana, record.id, name.id, 'v2')
+    await world.send(ana, 'ana')
+    const before = world.history.bytes
+
+    world.pass(3 * DAY)
+    await world.compact()
+    const { versions, oldest } = await world.history.versions()
+    // The first step changed the shape, so it stays apart from the two after it.
+    expect(versions.map(({ version, by, shape }) => ({ version, by, shape }))).toEqual([
+      { version: 3, by: ['ben', 'ana'], shape: false },
+      { version: 1, by: ['ana'], shape: true },
+    ])
+    expect(oldest).toBe(0)
+    expect(values(await world.history.at(3))).toEqual([{ [name.id]: 'v2' }])
+    expect(values(await world.history.at(1))).toEqual([{ [name.id]: 'v0' }])
+    await expect(world.history.at(2)).rejects.toThrow(/no version 2/)
+    expect(world.history.bytes).toBeLessThanOrEqual(before)
+  })
+
+  it('folds what has aged out of the history into the oldest state, and drops its flags', async () => {
+    const { world, ana, name, record } = await aged()
+    const ben = world.copy()
+    setValue(ana, record.id, name.id, 'from ana')
+    setValue(ben, record.id, name.id, 'from ben')
+    await world.send(ana, 'ana')
+    await world.send(ben, 'ben')
+    expect((await world.history.flags()).flags).toHaveLength(1)
+
+    world.pass(8 * DAY)
+    Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
+    setValue(ana, record.id, name.id, 'today')
+    await world.send(ana, 'ana')
+    await world.compact()
+
+    const { versions, oldest } = await world.history.versions()
+    expect(versions.map((entry) => entry.version)).toEqual([oldest + 1])
+    expect(values(await world.history.at(oldest))[0]![name.id]).toMatch(/^from /)
+    expect(values(await world.history.at(oldest + 1))).toEqual([{ [name.id]: 'today' }])
+    expect((await world.history.flags()).flags).toEqual([])
+    const keys = [...world.store.data.keys()]
+    expect(keys.filter((key) => key.startsWith('history:entry:'))).toHaveLength(1)
+    expect(keys.filter((key) => key.startsWith('history:flag:'))).toHaveLength(0)
+  })
+
+  it('keeps nothing but the current state when both periods are zero', async () => {
+    const world = await room({ detailDays: 0, snapshotDays: 0 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    addRecord(ana, { values: { [name.id]: 'only' } })
+    await world.send(ana, 'ana')
+    world.pass(1)
+    await world.compact()
+    const { versions, oldest } = await world.history.versions()
+    expect(versions).toEqual([])
+    expect(values(await world.history.at(oldest))).toEqual([{ [name.id]: 'only' }])
+  })
+
+  it('keeps recording after everything was folded away', async () => {
+    const world = await room({ detailDays: 0, snapshotDays: 0 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    await world.send(ana, 'ana')
+    world.pass(1)
+    await world.compact()
+    addRecord(ana, { values: { [name.id]: 'next' } })
+    await world.send(ana, 'ana')
+    const { versions } = await world.history.versions()
+    expect(versions).toHaveLength(1)
+    expect(values(await world.history.at(versions[0]!.version))).toEqual([{ [name.id]: 'next' }])
+  })
+})

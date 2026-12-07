@@ -1,4 +1,5 @@
 import type * as Y from 'yjs'
+import type { History } from './history'
 import {
   adoptItem,
   applyChanges,
@@ -12,6 +13,7 @@ import {
   readPaged,
   readSchema,
   TEMPLATES,
+  touchItem,
   updateItem,
   type PageQuery,
 } from './typed-layer'
@@ -25,15 +27,18 @@ import {
  * tests.
  */
 export type RoomCall =
-  | { call: 'schema'; full?: boolean }
-  | { call: 'records'; query: PageQuery }
+  | { call: 'schema'; full?: boolean; version?: number }
+  | { call: 'records'; query: PageQuery; version?: number }
+  | { call: 'versions'; before?: number; limit?: number }
+  | { call: 'flags'; cursor?: string; limit?: number }
   | { call: 'change'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
   | { call: 'items' }
   | { call: 'create_item'; id: string; title: string; author: string; icon?: string }
   | { call: 'rename_item'; id: string; title: string }
+  | { call: 'touch_item'; id: string }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item', 'touch_item']
 
 export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call)
@@ -41,7 +46,22 @@ export function writes(call: RoomCall): boolean {
 
 export { OperationError }
 
-export function answerRoomCall(doc: Y.Doc, call: RoomCall): unknown {
+/** Answer a call, reading from the document's history where the call asks for the past. */
+export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: History): Promise<unknown> {
+  switch (call.call) {
+    case 'versions':
+      return history.versions(call)
+    case 'flags':
+      return history.flags(call)
+    case 'schema':
+    case 'records':
+      return answerNow(call.version === undefined ? doc : await history.at(call.version), call)
+    default:
+      return answerNow(doc, call)
+  }
+}
+
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' }>): unknown {
   switch (call.call) {
     case 'schema':
       return call.full ? readSchema(doc) : readOutline(doc)
@@ -77,6 +97,9 @@ export function answerRoomCall(doc: Y.Doc, call: RoomCall): unknown {
       adoptItem(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now })
       return { id: call.id, title: call.title, icon }
     }
+    case 'touch_item':
+      touchItem(doc, call.id)
+      return null
     case 'rename_item':
       if (!getItem(doc, call.id)) throw new OperationError('That document is not listed in its collection.')
       updateItem(doc, call.id, { title: call.title })

@@ -58,6 +58,8 @@ function cleanTitle(title: string): string {
 const collection = z.string().describe('A collection id, from list_collections.')
 const document = z.string().describe('A document id, from list_documents.')
 
+const version = z.number().optional().describe('A read_history version.')
+
 const CHANGES =
   'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call describe_changes for the operations and their fields before the first change of a kind you have not made yet.'
 
@@ -93,6 +95,10 @@ const CHANGE_REFERENCE = {
   text: `Text (richtext fields):
 - edit_text { record, field, find, replace } replaces the one place the Markdown "find" occurs. Prefer this for small edits.
 - write_text { record, field, markdown, base? } stores new Markdown. Pass as "base" the Markdown you read before editing, so only the parts you changed are touched and someone else's typing elsewhere is kept; the write is refused if they changed the same part, and you should read the text again.`,
+  history: `Reading the past, with read_history. Nothing here is a change: to put something back, read it and make the change with change_document.
+- Steps: each is { version, from, to, by, shape }. by is the account ids of who made it, with "agent:" before an id for that person's agent. One person's uninterrupted changes are one step, and older steps are merged a day at a time. shape is true when fields, choices or tables changed in the step rather than records only. "oldest" is the earliest state still kept, itself a version. How long history is kept is set for each collection by its owner.
+- Pass a version to read_schema or read_records to read the document as it stood after that step. The version just before a step with shape true shows the old shape with the data that was in it, which is what to read when moving edits made against the old shape into the new one.
+- With lost, the places where merging people's changes lost something, each { kind, version, at, where, kept?, dropped, reason? }. kind "conflict": two people set the same value without seeing each other's; kept is the value that stands and dropped the one that lost, each { by, value }. kind "late": a value written, usually offline, into something deleted meanwhile; with reason "removed" its record or entry was gone and the value was discarded, and with reason "no field" its field was gone and the value is stored where nothing shows it. where is { map, id, key }: the map ("records", "fields" and so on), the id of the entry in it and the key written, which for a record is a field id; null when that could not be told. version is the step the change arrived in: read the version before it to see what the value was written against.`,
 }
 
 export const CHANGE_GROUPS = Object.keys(CHANGE_REFERENCE) as [keyof typeof CHANGE_REFERENCE, ...(keyof typeof CHANGE_REFERENCE)[]]
@@ -183,9 +189,10 @@ export const TOOLS = [
     title: 'Read schema',
     description:
       "A document's outline: each level's fields with their ids, names and kinds, a list field's own fields nested under it, how each level is shown, and under tables the same for each table. A reference field's target is the table it points into (null: the document's own records). Read this before reading or changing records: values are keyed by field id. With full, also the ids of each choice, each saved view's settings, the screens the document shows and the other details of a field.",
-    input: z.object({ document, full: z.boolean().optional().describe('Give every detail. Needed for choice ids and view settings.') }),
+    input: z.object({ document, full: z.boolean().optional().describe('Give every detail. Needed for choice ids and view settings.'), version }),
     readOnly: true,
-    run: async (access, args) => access.rooms((await documentAccess(access, args.document, false)).room, { call: 'schema', ...(args.full ? { full: true } : {}) }),
+    run: async (access, args) =>
+      access.rooms((await documentAccess(access, args.document, false)).room, { call: 'schema', ...(args.full ? { full: true } : {}), ...(args.version === undefined ? {} : { version: args.version }) }),
   }),
   tool({
     name: 'read_records',
@@ -201,17 +208,33 @@ export const TOOLS = [
       values: z.boolean().optional().describe('Give each record of the level in full, not as a row.'),
       limit: z.number().int().min(1).max(200).optional().describe('Records per page. 50 when left out.'),
       cursor: z.string().optional().describe('The "next" of the page before.'),
+      version,
     }),
     readOnly: true,
     run: async (access, args) => {
-      const { document: id, ...query } = args
-      return access.rooms((await documentAccess(access, id, false)).room, { call: 'records', query })
+      const { document: id, version: past, ...query } = args
+      return access.rooms((await documentAccess(access, id, false)).room, { call: 'records', query, ...(past === undefined ? {} : { version: past }) })
+    },
+  }),
+  tool({
+    name: 'read_history',
+    title: 'Read history',
+    description: "Past versions, newest first; with lost, edits a merge dropped. See describe_changes history.",
+    input: z.object({ document, lost: z.boolean().optional(), limit: z.number().optional(), cursor: z.string().optional() }),
+    readOnly: true,
+    run: async (access, args) => {
+      const { room } = await documentAccess(access, args.document, false)
+      const limit = args.limit === undefined ? {} : { limit: args.limit }
+      if (args.lost) return access.rooms(room, { call: 'flags', ...limit, ...(args.cursor === undefined ? {} : { cursor: args.cursor }) })
+      const before = Number(args.cursor)
+      const page = (await access.rooms(room, { call: 'versions', ...limit, ...(args.cursor !== undefined && Number.isSafeInteger(before) ? { before } : {}) })) as { next?: number }
+      return { ...page, ...(page.next === undefined ? {} : { next: String(page.next) }) }
     },
   }),
   tool({
     name: 'describe_changes',
     title: 'Describe changes',
-    description: 'What change_document can do: the operations of one group and the fields each takes. shape: tables, fields, choices, screens (what the document shows) and saved views. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text.',
+    description: 'What change_document can do: the operations of one group and the fields each takes. shape: tables, fields, choices, screens (what the document shows) and saved views. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. history: read_history.',
     input: z.object({ group: z.enum(CHANGE_GROUPS) }),
     readOnly: true,
     run: async (_access, args) => ({ how: HOW_CHANGES_WORK, operations: CHANGE_REFERENCE[args.group] }),
@@ -226,13 +249,16 @@ export const TOOLS = [
       const { room, collectionId } = await documentAccess(access, args.document, true)
       const { members } = await listPeople(access.db, access.userId, collectionId)
       const people = Object.fromEntries(members.map((member) => [member.userId, member.name]))
-      return access.rooms(room, { call: 'change', changes: args.changes, people })
+      const result = await access.rooms(room, { call: 'change', changes: args.changes, people })
+      // The collection's list is where the app reads when a document last changed.
+      await access.rooms(indexRoomOf(collectionId), { call: 'touch_item', id: args.document })
+      return result
     },
   }),
 ]
 
 const INSTRUCTIONS =
-  'Mind Meld holds collections of documents that people edit together live. A document is a set of records with fields the people using it define, and may hold further tables of records that refer to one another. Find a document with list_collections and list_documents, read its shape with read_schema, move through it with read_records, and before changing it call describe_changes for the kind of change you mean to make. You act as the person who connected you and can do what their role in each collection allows. People may be editing while you work: make small, targeted changes, and edit text with edit_text or write_text with "base" so their typing is kept.'
+  'Mind Meld holds collections of documents that people edit together live. A document is a set of records with fields the people using it define, and may hold further tables of records that refer to one another. Find a document with list_collections and list_documents, read its shape with read_schema, move through it with read_records, and before changing it call describe_changes for the kind of change you mean to make. After a shape change, read_history lists edits that merged badly or arrived too late, and reaches the earlier shape and data they were made against. You act as the person who connected you and can do what their role in each collection allows. People may be editing while you work: make small, targeted changes, and edit text with edit_text or write_text with "base" so their typing is kept.'
 
 export function agentServer(access: AgentAccess): McpServer {
   const server = new McpServer({ name: 'mind-meld', title: 'Mind Meld', version: '1.0.0' }, { instructions: INSTRUCTIONS })

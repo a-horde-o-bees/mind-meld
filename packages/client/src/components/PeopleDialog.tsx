@@ -11,7 +11,9 @@ import {
   type Member,
   type Role,
 } from '../lib/collections'
+import { readCollectionRetention, resetCollectionRetention, saveCollectionRetention, type Retention } from '../lib/retention'
 import type { Person } from '../lib/types'
+import { RetentionForm } from './RetentionForm'
 import { Avatar } from './ui'
 
 const ROLES = Object.keys(ROLE_LABELS) as Role[]
@@ -28,6 +30,7 @@ export function PeopleDialog({
   onLeft: () => void
 }) {
   const [people, setPeople] = useState<{ members: Member[]; invites: Invite[] } | null>(null)
+  const [retention, setRetention] = useState<Retention | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [email, setEmail] = useState('')
@@ -35,7 +38,9 @@ export function PeopleDialog({
   const owner = collection.role === 'owner'
 
   const load = useCallback(async () => {
-    setPeople(await listPeople(collection.id))
+    const [listed, limits] = await Promise.all([listPeople(collection.id), readCollectionRetention(collection.id)])
+    setPeople(listed)
+    setRetention(limits)
   }, [collection.id])
 
   const attempt = useCallback(
@@ -170,6 +175,28 @@ export function PeopleDialog({
               Add
             </button>
           </form>
+        )}
+
+        {people && (
+          <section className="people__history">
+            <h3>Change history</h3>
+            <p className="detail__hint">
+              {retention
+                ? 'How long every document in this collection keeps its history.'
+                : 'No limits are set here, so each document follows the default of whoever created it.'}
+              {owner && ' Shortening it discards what is older for good.'}
+            </p>
+            {(owner || retention) && (
+              <RetentionForm
+                value={retention}
+                editable={owner}
+                resetLabel="Use each creator’s default"
+                canReset={retention !== null}
+                onSave={(limits) => void attempt(() => saveCollectionRetention(collection.id, limits))}
+                onReset={() => void attempt(() => resetCollectionRetention(collection.id))}
+              />
+            )}
+          </section>
         )}
 
         {notice && <p className="detail__hint">{notice}</p>}
