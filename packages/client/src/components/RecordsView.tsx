@@ -239,9 +239,8 @@ function Lit({ glow, named = false, exact = true, note, gone = false }: { glow: 
   const version = useVersion()
   if (!glow) return null
   const label = glow.author ? (note ? `${glow.author.name} · ${note}` : glow.author.name) : ''
-  // At a version, the name on a changed field, or on a record the changeset deleted, opens the restoring of that change.
-  const pick = version?.pick && exact && glow.record !== null && (glow.field !== null || gone) ? version.pick : null
-  const record = glow.record
+  // At a version, the name on a changed field, or on a record or a field the changeset took away, opens the restoring of that change.
+  const pick = version?.pick && exact && (gone || (glow.record !== null && glow.field !== null)) ? version.pick : null
   return (
     <span
       // A further change starts the fade again.
@@ -252,8 +251,8 @@ function Lit({ glow, named = false, exact = true, note, gone = false }: { glow: 
       data-exact={exact ? '' : undefined}
       style={{ '--lit-hue': glow.hue, animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
     >
-      {named && glow.author && pick && record !== null ? (
-        <button type="button" className="lit__tag lit__tag--pick" title="Restore change" onClick={() => pick(record, glow.field)}>
+      {named && glow.author && pick ? (
+        <button type="button" className="lit__tag lit__tag--pick" title="Restore change" onClick={() => pick(glow.record, glow.field)}>
           {label}
         </button>
       ) : (
@@ -466,6 +465,9 @@ function RecordsTable({
   const settings: ViewSettings | null = view?.settings ?? (groupBy && !fixed(through, groupBy) ? { ...NO_SETTINGS, group: groupBy } : null)
   const visible = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id) && !fixed(through, field.id))
   const fields = columns ? columns.flatMap((id) => visible.filter((field) => field.id === id)) : visible
+  // Fields the version's changeset removed stand after those still here, drawn from the copy that holds them.
+  const removed = version ? listFields(version.before, fieldParent).filter((field) => getField(doc, field.id) === null && !fixed(through, field.id)) : []
+  const span = fields.length + removed.length + 1
   const totalled = (settings?.totals ?? []).flatMap((id) => every.filter((field) => field.id === id))
   const totals = (rows: OutlineRow[]) =>
     totalled.map((field) => `${field.name || 'Untitled'} ${total(rows.map((row) => row.record), field.id)}`).join(' · ')
@@ -539,6 +541,13 @@ function RecordsTable({
               <span className="table__header-name">{field.name || 'Untitled'}</span>
             </th>
           ))}
+          {version &&
+            removed.map((field) => (
+              <th key={field.id} className="is-lit is-gone">
+                <Lit glow={{ record: null, field: field.id, author: version.author, hue: version.hue, at: version.at }} named gone />
+                <span className="table__header-name">{field.name || 'Untitled'}</span>
+              </th>
+            ))}
           <th className="records__tools" />
         </tr>
       </thead>
@@ -547,7 +556,7 @@ function RecordsTable({
           <Fragment key={at}>
             {section.label !== null && (
               <tr className="table__group">
-                <th colSpan={fields.length + 1}>
+                <th colSpan={span}>
                   {section.label} <span className="records__count">{section.rows.length}</span>
                   {totalled.length > 0 && <span className="records__totals">{totals(section.rows)}</span>}
                   {!readOnly && canAdd && groupField && section.value !== null && ['text', 'choice'].includes(groupField.kind) && (
@@ -630,6 +639,15 @@ function RecordsTable({
                 </td>
                 )
               })}
+              {version &&
+                removed.map((field) => {
+                  const held = getRecord(version.before, record.id)
+                  return (
+                    <td key={field.id} className="is-gone">
+                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : field.kind === 'list' ? null : <ValueCell doc={version.before} field={field} record={held} records={records} readOnly />)}
+                    </td>
+                  )
+                })}
               <td className={rowGlow ? 'records__tools is-lit' : 'records__tools'}>
                 <Lit glow={rowGlow} exact={rowExact} />
                 {!readOnly && (
@@ -685,7 +703,7 @@ function RecordsTable({
               .filter((field) => !gone && ['list', 'richtext'].includes(field.kind) && expanded.has(`${record.id}:${field.id}`))
               .map((field) => (
                 <tr key={field.id} className="records__nested-row">
-                  <td colSpan={fields.length + 1}>
+                  <td colSpan={span}>
                     <div className="records__nested-label">{field.name || 'Untitled'}</div>
                     {field.kind === 'richtext' ? (
                       <div className="records__rich">
@@ -709,14 +727,14 @@ function RecordsTable({
         ))}
         {totalled.length > 0 && (
           <tr className="table__group">
-            <th colSpan={fields.length + 1}>
+            <th colSpan={span}>
               Total <span className="records__totals">{totals(rows)}</span>
             </th>
           </tr>
         )}
         {!readOnly && canAdd && (
           <tr>
-            <td colSpan={fields.length + 1}>
+            <td colSpan={span}>
               <button type="button" className="records__new" onClick={() => addRecord(doc, { parent, values: pointed(through) })}>
                 + New
               </button>
@@ -725,7 +743,7 @@ function RecordsTable({
         )}
         {(readOnly || !canAdd) && rows.length === 0 && (
           <tr>
-            <td colSpan={fields.length + 1} className="records__empty">
+            <td colSpan={span} className="records__empty">
               Nothing here yet.
             </td>
           </tr>

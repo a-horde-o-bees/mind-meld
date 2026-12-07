@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { fragmentText } from './rich-text'
-import { addChoice, addField, addLink, addRecord, deleteChoice, deleteField, deleteRecord, getRecord, listFields, listLinks, listRecords, renameField, richText, setValue } from './records'
-import { fieldBlocked, recordBlocked, RESTORES, restoreField, restoreInto, restoreRecord } from './restore'
+import { addChoice, addField, addLink, addRecord, deleteChoice, deleteField, deleteRecord, getRecord, listChoices, listFields, listLinks, listRecords, renameField, richText, setValue } from './records'
+import { fieldBlocked, recordBlocked, removedFieldBlocked, RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
 
 const copy = (doc: Y.Doc) => {
   const made = new Y.Doc()
@@ -180,6 +180,51 @@ describe('restoring a deleted record', () => {
   })
 })
 
-describe('what cannot be restored yet', () => {
-  it.todo('brings back a removed field with the values every record held in it')
+describe('restoring a removed field', () => {
+  it('brings the field back with what each record still here held in it, its options and its text', () => {
+    const { doc, title, notes, first, second } = document()
+    const status = addField(doc, { name: 'Status', kind: 'choice' }).id
+    const packed = addChoice(doc, status, 'Packed').id
+    setValue(doc, first, status, packed)
+    setValue(doc, second, status, packed)
+    const version = copy(doc)
+    deleteField(doc, status)
+    deleteField(doc, notes)
+    deleteRecord(doc, second)
+    setValue(doc, first, title, 'changed since')
+
+    expect(removedFieldBlocked(doc, version, status)).toBeNull()
+    expect(restoreRemovedField(doc, version, status)).toBe(true)
+    expect(restoreRemovedField(doc, version, notes)).toBe(true)
+    expect(listFields(doc, null, { includeHidden: true }).map((field) => field.id).sort()).toEqual([title, notes, status].sort())
+    expect(listChoices(doc, status).map((choice) => choice.name)).toEqual(['Packed'])
+    expect(getRecord(doc, first)?.values).toMatchObject({ [title]: 'changed since', [status]: packed })
+    expect(fragmentText(richText(doc, first, notes))).toBe('as it was')
+    expect(getRecord(doc, second)).toBeNull()
+  })
+
+  it('brings a list back with the fields of its items and the items themselves', () => {
+    const { doc, first } = document()
+    const items = addField(doc, { name: 'Items', kind: 'list' }).id
+    const name = addField(doc, { name: 'Item', kind: 'text', parent: items }).id
+    const item = addRecord(doc, { parent: { record: first, field: items }, values: { [name]: 'bolt' } }).id
+    const version = copy(doc)
+    deleteField(doc, items)
+    expect(getRecord(doc, item)).toBeNull()
+
+    restoreRemovedField(doc, version, items)
+    expect(listFields(doc, items).map((field) => field.id)).toEqual([name])
+    expect(listRecords(doc, { record: first, field: items }).map((record) => record.values[name])).toEqual(['bolt'])
+  })
+
+  it('is refused for a field that is still there, or whose list is gone', () => {
+    const { doc, title } = document()
+    const items = addField(doc, { name: 'Items', kind: 'list' }).id
+    const name = addField(doc, { name: 'Item', kind: 'text', parent: items }).id
+    const version = copy(doc)
+    expect(removedFieldBlocked(doc, version, title)).toBe('This field is in the document already.')
+    deleteField(doc, items)
+    expect(removedFieldBlocked(doc, version, name)).toBe('The list it belonged to has since been removed.')
+    expect(restoreRemovedField(doc, version, name)).toBe(false)
+  })
 })
