@@ -27,7 +27,8 @@ export function summaryText(doc: Y.Doc, field: Field, record: RecordItem, person
       .join(', ')
   }
   const value = record.values[field.id]
-  if (value === undefined || value === null || value === '') return ''
+  // A checkbox can be stored as false as well as left out, and both mean not ticked.
+  if (value === undefined || value === null || value === '' || value === false) return ''
   if (field.kind === 'checkbox') return field.name || 'Ticked'
   if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name ?? ''
   if (field.kind === 'person') return personName(String(value))
