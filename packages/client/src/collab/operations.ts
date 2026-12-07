@@ -3,7 +3,9 @@ import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } f
 import { DEFAULT_LEVEL, LEVEL_LAYOUTS, parseLevel, titleField, type LevelSettings } from '../lib/level'
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
+import { parseScreen, SCREEN_KINDS, type Screen } from '../lib/screen'
 import * as records from './records'
+import * as screens from './screens'
 import { recordTitle, rowSummary } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
@@ -40,6 +42,8 @@ export interface DocumentShape {
   levels: { list: string | null; settings: LevelSettings }[]
   /** The tables the document keeps beside its own records. */
   tables: { id: string; name: string; shown: boolean; fields: FieldShape[] }[]
+  /** What the document shows: the screen it opens on and every screen by id. `stored` false means they are worked out from the levels, until one is set. */
+  screens: { start: string | null; stored: boolean; byId: Record<string, Screen> }
 }
 
 function shapeOf(doc: Y.Doc, field: Field): FieldShape {
@@ -63,11 +67,13 @@ function shapesUnder(doc: Y.Doc, parent: string | null): FieldShape[] {
 }
 
 export function readSchema(doc: Y.Doc): DocumentShape {
+  const shown = screens.readScreens(doc)
   return {
     fields: shapesUnder(doc, null),
     views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
     levels: records.listLevels(doc),
     tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, fields: shapesUnder(doc, id) })),
+    screens: { start: shown.start, stored: shown.stored, byId: Object.fromEntries(shown.byId) },
   }
 }
 
@@ -483,6 +489,18 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_view':
       records.deleteView(doc, text(args, 'view'))
       return null
+    case 'set_screen': {
+      const screen = parseScreen(object(args.screen, '"screen"'))
+      if (!screen) throw new OperationError(`"screen" needs a "kind", one of ${SCREEN_KINDS.join(', ')}`)
+      screens.setScreen(doc, text(args, 'id'), screen)
+      return null
+    }
+    case 'delete_screen':
+      screens.deleteScreen(doc, text(args, 'id'))
+      return null
+    case 'set_start':
+      screens.setStart(doc, text(args, 'screen'))
+      return null
     case 'set_level': {
       const list = nullableText(args, 'list') ?? null
       const given = object(args.settings, '"settings"')
@@ -615,6 +633,10 @@ function resolve(value: unknown, named: Map<string, string>): unknown {
       if (key === 'values' && typeof each === 'object' && each !== null) {
         return [key, Object.fromEntries(Object.entries(each).map(([field, held]) => [resolve(field, named), held]))]
       }
+      // What a screen narrows by is keyed by field id too, and may hold a record's id.
+      if (key === 'where' && typeof each === 'object' && each !== null && !Array.isArray(each)) {
+        return [key, Object.fromEntries(Object.entries(each).map(([field, held]) => [resolve(field, named), resolve(held, named)]))]
+      }
       if (key === 'items' && typeof each === 'object' && each !== null && !Array.isArray(each)) {
         return [key, Object.fromEntries(Object.entries(each).map(([list, items]) => [resolve(list, named), resolve(items, named)]))]
       }
@@ -658,6 +680,11 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
         throw err
       }
     })
+    // Screens may be set in any order, so what they name is checked once they are all in.
+    const missing = screens.readScreens(draft).stored ? screens.missingScreens(draft) : []
+    if (missing.length > 0 && changes.some((raw) => ['set_screen', 'delete_screen'].includes((raw as Args).op as string))) {
+      throw new OperationError(`a screen names one that does not exist: ${missing.join(', ')}`)
+    }
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(draft, Y.encodeStateVector(doc)))
   } finally {
     draft.destroy()

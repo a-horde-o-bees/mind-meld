@@ -1,6 +1,8 @@
 import type * as Y from 'yjs'
 import { DEFAULT_LEVEL, type LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS } from './collection-index'
+import { THIS_RECORD, type Screen } from '../lib/screen'
+import { putScreens } from './screens'
 import { addChoice, addField, addTable, setFieldListed, setFieldTarget, setLevel, setTableShown, type FieldKind } from './records'
 
 /**
@@ -36,6 +38,8 @@ export interface Template {
   fields: TemplateField[]
   /** How the document's own records (`top`) and the items of its list fields or records of its tables (`lists`) are presented, where not as a plain table. */
   levels?: { top?: Partial<LevelSettings>; lists?: Record<string, Partial<LevelSettings>> }
+  /** What the document shows, for a shape whose screens are not simply one for each table. */
+  screens?: { start: string; views: Record<string, Screen> }
 }
 
 export const TEMPLATES: Template[] = [
@@ -108,6 +112,28 @@ export const TEMPLATES: Template[] = [
         'f-orders': { layout: 'groups', title: 'o-what', group: 'o-who' },
       },
     },
+    screens: {
+      start: 'restaurants',
+      views: {
+        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', add: true, row: [{ field: 'r-name' }], open: 'restaurant' },
+        restaurant: {
+          kind: 'record',
+          name: 'Restaurant',
+          of: 'f-restaurants',
+          show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }],
+        },
+        'active-orders-by-person': {
+          kind: 'list',
+          name: 'Active orders by person',
+          of: 'f-orders',
+          add: true,
+          groupBy: 'o-who',
+          row: [{ field: 'o-who' }, { collect: 'o-what', where: { 'o-active': true } }],
+          open: 'orders-for-person',
+        },
+        'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', add: true, tick: 'o-active', row: [{ field: 'o-what' }] },
+      },
+    },
   },
   {
     key: 'blank',
@@ -133,6 +159,7 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
     }
     if (template.levels?.top) setLevel(doc, null, { ...DEFAULT_LEVEL, ...template.levels.top })
     for (const [list, settings] of Object.entries(template.levels?.lists ?? {})) setLevel(doc, list, { ...DEFAULT_LEVEL, ...settings })
+    if (template.screens) putScreens(doc, template.screens.start, template.screens.views)
   })
 }
 

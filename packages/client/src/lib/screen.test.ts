@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD } from './screen'
+
+describe('a screen read from storage', () => {
+  it('reads each kind back as it was written', () => {
+    const screens = [
+      { kind: 'list', name: 'Restaurants', of: 'r', add: true, row: [{ field: 'name' }], open: 'restaurant' },
+      { kind: 'list', name: 'Active', of: 'o', groupBy: 'who', row: [{ field: 'who' }, { collect: 'what', where: { active: true } }], open: 'person' },
+      { kind: 'table', name: 'All', of: null, where: { done: false }, columns: ['a', 'b'], groupBy: 'a' },
+      { kind: 'checklist', name: 'Orders', of: 'o', add: true, tick: 'active', row: [{ field: 'what' }] },
+      { kind: 'record', name: 'Restaurant', of: 'r', show: [{ field: 'name' }, { view: 'active', where: { restaurant: THIS_RECORD } }] },
+      { kind: 'tabs', name: 'Home', views: ['restaurants', 'all'] },
+    ]
+    for (const screen of screens) expect(parseScreen(JSON.stringify(screen))).toEqual(screen)
+  })
+
+  it('is nothing without a kind it knows, or when it is not JSON', () => {
+    expect(parseScreen('{"kind":"kanban"}')).toBeNull()
+    expect(parseScreen('not json')).toBeNull()
+    expect(parseScreen(7)).toBeNull()
+  })
+
+  it('drops what it cannot read and keeps the rest', () => {
+    expect(parseScreen({ kind: 'list', of: 'o', row: [{ field: 'a' }, { nonsense: 1 }, 'b', { collect: 'c', where: { x: [1] } }], open: 5, add: 'yes' })).toEqual({
+      kind: 'list',
+      name: '',
+      of: 'o',
+      row: [{ field: 'a' }, { collect: 'c' }],
+    })
+    expect(parseScreen({ kind: 'record', of: 'r', show: [{ view: 'v', where: { f: { this: 'page' }, g: 'x' } }] })).toMatchObject({ show: [{ view: 'v', where: { g: 'x' } }] })
+  })
+
+  it('names the screens and fields it refers to', () => {
+    const record = parseScreen({ kind: 'record', of: 'r', show: [{ field: 'name' }, { view: 'active', where: { restaurant: THIS_RECORD } }] })!
+    expect(screensUsedBy(record)).toEqual(['active'])
+    expect(fieldsUsedBy(record)).toEqual(['name', 'restaurant'])
+    const list = parseScreen({ kind: 'list', of: 'o', groupBy: 'who', row: [{ field: 'who' }, { collect: 'what', where: { active: true } }], open: 'person' })!
+    expect(screensUsedBy(list)).toEqual(['person'])
+    expect(fieldsUsedBy(list).sort()).toEqual(['active', 'what', 'who', 'who'])
+    expect(screensUsedBy(parseScreen({ kind: 'tabs', views: ['a', 'b'] })!)).toEqual(['a', 'b'])
+  })
+})
