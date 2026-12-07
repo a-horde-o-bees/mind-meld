@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createColours, hueAt } from './colours'
+import { createColours, hueAt, paint, setPalette, shadeOf } from './colours'
 
 const person = (id: string) => ({ id, name: id })
 const apart = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b))
@@ -36,5 +36,30 @@ describe('the colours people show in', () => {
     const colours = createColours()
     expect(colours.hueOf(null)).toBe(0)
     expect(colours.hueOf(person('ada'))).toBe(hueAt(0))
+  })
+
+  it('recolours the people already in a document when the palette changes', () => {
+    const colours = createColours()
+    const ada = colours.hueOf(person('ada'))
+    setPalette('safe')
+    try {
+      expect(colours.hueOf(person('ada'))).toBe(hueAt(0, 'safe'))
+      expect(colours.hueOf(person('ben'))).toBe(hueAt(1, 'safe'))
+    } finally {
+      setPalette('standard')
+    }
+    expect(colours.hueOf(person('ada'))).toBe(ada)
+  })
+
+  it('tells the eight colour-blind safe colours apart by hue and tone together, and starts again at the ninth person', () => {
+    const drawn = Array.from({ length: 8 }, (_, position) => `${hueAt(position, 'safe')}/${shadeOf(hueAt(position, 'safe'), 'safe')}`)
+    expect(new Set(drawn).size).toBe(8)
+    expect(hueAt(8, 'safe')).toBe(hueAt(0, 'safe'))
+    expect(Array.from({ length: 8 }, (_, position) => hueAt(position, 'safe'))).not.toContain(0)
+  })
+
+  it('draws every standard colour at the usual tone', () => {
+    expect(Array.from({ length: 30 }, (_, position) => shadeOf(hueAt(position, 'standard'), 'standard'))).toEqual(Array(30).fill(0))
+    expect(paint(hueAt(0))).toEqual({ '--lit-hue': hueAt(0), '--lit-shade': '0%' })
   })
 })

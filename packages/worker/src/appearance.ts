@@ -16,25 +16,41 @@ import { CollectionError } from './collections'
 export const DIFF_MARKS = ['plain', 'green', 'blue'] as const
 export type DiffMark = (typeof DIFF_MARKS)[number]
 
+/** The set of colours other people's changes are drawn in: around the whole wheel, or one that stays apart for colour-blind eyes. */
+export const PALETTES = ['standard', 'safe'] as const
+export type Palette = (typeof PALETTES)[number]
+
 export interface Appearance {
   diffMark: DiffMark
+  palette: Palette
 }
 
-export const DEFAULT_APPEARANCE: Appearance = { diffMark: 'plain' }
+export const DEFAULT_APPEARANCE: Appearance = { diffMark: 'plain', palette: 'standard' }
 
 const isMark = (value: unknown): value is DiffMark => DIFF_MARKS.includes(value as DiffMark)
+const isPalette = (value: unknown): value is Palette => PALETTES.includes(value as Palette)
 
 export async function readAppearance(db: D1Database, userId: string): Promise<Appearance> {
-  const row = await db.prepare(`select "diffMark" from "appearance" where "userId" = ?`).bind(userId).first<{ diffMark: string }>()
-  // A mark this version no longer offers reads as the default.
-  return row && isMark(row.diffMark) ? { diffMark: row.diffMark } : DEFAULT_APPEARANCE
+  const row = await db.prepare(`select "diffMark", "palette" from "appearance" where "userId" = ?`).bind(userId).first<{ diffMark: string; palette: string }>()
+  // A choice this version no longer offers reads as the default.
+  return {
+    diffMark: row && isMark(row.diffMark) ? row.diffMark : DEFAULT_APPEARANCE.diffMark,
+    palette: row && isPalette(row.palette) ? row.palette : DEFAULT_APPEARANCE.palette,
+  }
 }
 
-export async function setAppearance(db: D1Database, userId: string, input: { diffMark?: unknown }): Promise<Appearance> {
-  if (!isMark(input.diffMark)) throw new CollectionError(400, `Changes are marked one of: ${DIFF_MARKS.join(', ')}.`)
+/** Change the choices named in `input`, keeping the rest as the account has them. */
+export async function setAppearance(db: D1Database, userId: string, input: { diffMark?: unknown; palette?: unknown }): Promise<Appearance> {
+  if (input.diffMark === undefined && input.palette === undefined) throw new CollectionError(400, 'Name a marking or a palette to change.')
+  if (input.diffMark !== undefined && !isMark(input.diffMark)) throw new CollectionError(400, `Changes are marked one of: ${DIFF_MARKS.join(', ')}.`)
+  if (input.palette !== undefined && !isPalette(input.palette)) throw new CollectionError(400, `The palette is one of: ${PALETTES.join(', ')}.`)
+  const now = await readAppearance(db, userId)
+  const next: Appearance = { diffMark: input.diffMark ?? now.diffMark, palette: input.palette ?? now.palette }
   await db
-    .prepare(`insert into "appearance" ("userId", "diffMark") values (?, ?) on conflict ("userId") do update set "diffMark" = excluded."diffMark"`)
-    .bind(userId, input.diffMark)
+    .prepare(
+      `insert into "appearance" ("userId", "diffMark", "palette") values (?, ?, ?) on conflict ("userId") do update set "diffMark" = excluded."diffMark", "palette" = excluded."palette"`,
+    )
+    .bind(userId, next.diffMark, next.palette)
     .run()
-  return { diffMark: input.diffMark }
+  return next
 }

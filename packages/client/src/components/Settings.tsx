@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import {
   changePassword,
   cleanName,
@@ -16,6 +16,7 @@ import {
 import { signOutEverywhere } from '../lib/auth-client'
 import { readAccountRetention, resetAccountRetention, saveAccountRetention, type AccountRetention } from '../lib/retention'
 import { DIFF_MARKS, readAppearance, saveAppearance, type Appearance } from '../lib/appearance'
+import { PALETTES, hueAt, shadeOf } from '../collab/colours'
 import { RetentionForm } from './RetentionForm'
 import type { Person } from '../lib/types'
 
@@ -304,7 +305,7 @@ function Look() {
         <div className="marks" role="radiogroup" aria-label="How changes are marked">
           {DIFF_MARKS.map((mark) => (
             <label key={mark.id} className="marks__choice">
-              <input type="radio" name="diff-mark" checked={appearance.diffMark === mark.id} onChange={() => void attempt(() => saveAppearance({ diffMark: mark.id }))} />
+              <input type="radio" name="diff-mark" checked={appearance.diffMark === mark.id} onChange={() => void attempt(() => saveAppearance({ ...appearance, diffMark: mark.id }))} />
               <span>
                 <b>{mark.name}</b>
                 <span className="detail__hint">{mark.hint}</span>
@@ -315,6 +316,33 @@ function Look() {
             </label>
           ))}
         </div>
+      )}
+      {appearance && (
+        <>
+          <p className="detail__hint">The colours other people's changes are outlined in. Each person in a document gets the next colour as they appear.</p>
+          <div className="marks" role="radiogroup" aria-label="Colours for other people">
+            {PALETTES.map((palette) => (
+              <label key={palette.id} className="marks__choice">
+                <input
+                  type="radio"
+                  name="palette"
+                  checked={appearance.palette === palette.id}
+                  onChange={() => void attempt(() => saveAppearance({ ...appearance, palette: palette.id }))}
+                />
+                <span>
+                  <b>{palette.name}</b>
+                  <span className="detail__hint">{palette.hint}</span>
+                </span>
+                <span className="marks__swatches" aria-hidden="true">
+                  {Array.from({ length: 8 }, (_, position) => {
+                    const hue = hueAt(position, palette.id)
+                    return <span key={position} style={{ '--lit-hue': hue, '--lit-shade': `${shadeOf(hue, palette.id)}%` } as CSSProperties} />
+                  })}
+                </span>
+              </label>
+            ))}
+          </div>
+        </>
       )}
       <Outcome error={error} />
     </Section>

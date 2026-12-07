@@ -1,3 +1,4 @@
+import { PALETTES, setPalette, type Palette } from '../collab/colours'
 import { request } from './collections'
 
 /**
@@ -16,6 +17,8 @@ export type DiffMark = (typeof DIFF_MARKS)[number]['id']
 
 export interface Appearance {
   diffMark: DiffMark
+  /** The set of colours other people's changes are drawn in. */
+  palette: Palette
 }
 
 const ACCOUNT = '/api/account/appearance'
@@ -23,13 +26,16 @@ const KEPT = 'mind-meld:appearance'
 
 /** An appearance read from the server or from this device, or null when it is not one this version knows. */
 export function parseAppearance(raw: unknown): Appearance | null {
-  const mark = typeof raw === 'object' && raw !== null ? (raw as { diffMark?: unknown }).diffMark : undefined
-  return DIFF_MARKS.some((each) => each.id === mark) ? { diffMark: mark as DiffMark } : null
+  if (typeof raw !== 'object' || raw === null) return null
+  const { diffMark, palette } = raw as { diffMark?: unknown; palette?: unknown }
+  if (!DIFF_MARKS.some((each) => each.id === diffMark) || !PALETTES.some((each) => each.id === palette)) return null
+  return { diffMark: diffMark as DiffMark, palette: palette as Palette }
 }
 
-/** Make the page look this way. Styles read the marking from the document element. */
+/** Make the page look this way. Styles read the marking from the document element; colours are handed out from the palette. */
 export function applyAppearance(appearance: Appearance, page: HTMLElement = document.documentElement): void {
   page.dataset.diff = appearance.diffMark
+  setPalette(appearance.palette)
 }
 
 function keep(appearance: Appearance): Appearance {

@@ -4,7 +4,7 @@ import { touchItem } from '../collab/collection-index'
 import { roomFor } from '../collab/docs'
 import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
-import { createColours, type Colours } from '../collab/colours'
+import { createColours, paint, type Colours } from '../collab/colours'
 import type { Author } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
 import { fragmentText } from '../collab/rich-text'
@@ -347,7 +347,7 @@ export function HistoryView({
         <div className="history__legend">
           {history.authors.map((each) => (
             <span key={each.name}>
-              <span className="history__who" style={{ '--hue': history.colours.hueOf(each) } as CSSProperties} />
+              <span className="history__who" style={paint(history.colours.hueOf(each), '--hue') as CSSProperties} />
               {each.name}
             </span>
           ))}
@@ -489,7 +489,7 @@ function Bar({ history, changeset, index, current, onPick }: { history: History;
       tabIndex={-1}
       data-index={index}
       className={current ? 'history__changeset is-current' : 'history__changeset'}
-      style={{ '--hue': history.colours.hueOf(author), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
+      style={{ ...paint(history.colours.hueOf(author), '--hue'), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
       aria-current={current}
       aria-label={`${author?.name ?? 'Unknown'}, ${dayAndTime(changeset.to)}${changeset.conflicts > 0 ? ', with a conflict' : ''}`}
       title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}${changeset.restored !== undefined ? ` · restored the version of ${dayAndTime(changeset.restored)}` : ''}`}
@@ -535,7 +535,7 @@ function SessionRow({ history, session, current, onPick }: { history: History; s
         {changesets.length} {changesets.length === 1 ? 'changeset' : 'changesets'}
         {[...authors.values()].map((author) => (
           <span key={author.name} className="history__picker-who">
-            <span className="history__who" style={{ '--hue': history.colours.hueOf(author) } as CSSProperties} />
+            <span className="history__who" style={paint(history.colours.hueOf(author), '--hue') as CSSProperties} />
             {author.name}
           </span>
         ))}
@@ -610,7 +610,7 @@ function RestoreChange({
   onDone: () => void
 }) {
   const [chosen, setChosen] = useState<'before' | 'after'>('before')
-  const style = { top: picked.top, '--lit-hue': hue } as CSSProperties
+  const style = { top: picked.top, ...paint(hue) } as CSSProperties
   const { record, field } = picked
 
   if (record === null) {

@@ -2,6 +2,7 @@ import type { Node } from 'prosemirror-model'
 import { Plugin, PluginKey } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import { ySyncPluginKey } from 'y-prosemirror'
+import { shadeOf } from '../collab/colours'
 import { GLOW_MS, type Author, type Highlights } from '../collab/highlights'
 
 /** A stretch of text someone else just changed. Empty when what they did was take text out. */
@@ -57,6 +58,7 @@ function tag(author: Author, hue: number): HTMLElement {
   const element = document.createElement('span')
   element.className = 'lit-text__tag'
   element.style.setProperty('--lit-hue', String(hue))
+  element.style.setProperty('--lit-shade', `${shadeOf(hue)}%`)
   element.style.animationDuration = `${GLOW_MS}ms`
   element.textContent = author.name
   return element
@@ -96,12 +98,13 @@ export function glowPlugin(highlights: Highlights, now: () => number = Date.now)
           const from = Math.min(glow.from, size)
           const to = Math.min(glow.to, size)
           if (to > from) {
+            const hue = highlights.hueOf(glow.author)
             decorations.push(
               Decoration.inline(from, to, {
                 class: glow.author ? 'lit-text' : 'lit-text lit-text--unnamed',
                 // Redrawn text restarts its animation, so each drawing starts
                 // the fade from as far along as the highlight already is.
-                style: `--lit-hue:${highlights.hueOf(glow.author)};animation-duration:${GLOW_MS}ms;animation-delay:-${at - glow.at}ms`,
+                style: `--lit-hue:${hue};--lit-shade:${shadeOf(hue)}%;animation-duration:${GLOW_MS}ms;animation-delay:-${at - glow.at}ms`,
               }),
             )
           }
