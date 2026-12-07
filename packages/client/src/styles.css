@@ -2881,3 +2881,10 @@ textarea.table__input {
 .shape > .records__new {
   align-self: flex-start;
 }
+
+.shape__check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}

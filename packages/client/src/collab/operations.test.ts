@@ -377,4 +377,15 @@ describe('tables and references as data', () => {
     expect(readOutline(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
     expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRow>).records).toEqual([{ id: ids.pancakes, name: 'Pancakes' }])
   })
+
+  it('opens a record with the start of the records that point at it, unless the reference is not listed', () => {
+    const { doc, ids } = orders()
+    const page = readPaged(doc, { record: ids.diner! }) as ReadPage
+    expect(page.referring).toEqual({ [ids.at!]: { records: [{ id: ids.pancakes, name: 'Pancakes', summary: 'Diner' }], total: 1 } })
+    expect((readPaged(doc, { record: ids.pancakes! }) as ReadPage).referring).toBeUndefined()
+
+    applyChanges(doc, [{ op: 'change_field', field: ids.at, listed: false }])
+    expect((readPaged(doc, { record: ids.diner! }) as ReadPage).referring).toBeUndefined()
+    expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ listed: false })
+  })
 })

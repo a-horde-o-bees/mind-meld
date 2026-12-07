@@ -8,6 +8,8 @@ import {
   levelRecords,
   listTables,
   referrers,
+  referringFields,
+  setFieldListed,
   renameTable,
   setFieldTarget,
   tableOf,
@@ -1040,5 +1042,24 @@ describe('tables and references', () => {
     sync(a, b)
     expect(listTables(b).find((table) => table.id === mine.id)!.name).toBe('Friends')
     expect(names(a, mine.id)).toEqual(['Name'])
+  })
+
+  it('names the references a record\'s page lists by, until one is switched off', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, at } = places(doc)
+    const again = addField(doc, { name: 'Second choice', kind: 'reference', parent: orders.id })
+    setFieldTarget(doc, again.id, restaurants.id)
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const inList = addField(doc, { name: 'Where', kind: 'reference', parent: steps.id })
+    setFieldTarget(doc, inList.id, restaurants.id)
+
+    expect(referringFields(doc, restaurants.id).map((field) => field.id)).toEqual([at.id, again.id])
+    expect(referringFields(doc, orders.id)).toEqual([])
+
+    setFieldListed(doc, again.id, false)
+    expect(referringFields(doc, restaurants.id).map((field) => field.id)).toEqual([at.id])
+    setFieldListed(doc, again.id, true)
+    expect(referringFields(doc, restaurants.id)).toHaveLength(2)
+    expect(() => setFieldListed(doc, steps.id, false)).toThrow(SchemaError)
   })
 })

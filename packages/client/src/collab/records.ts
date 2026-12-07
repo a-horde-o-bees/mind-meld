@@ -40,6 +40,8 @@ export interface Field {
   calc: Calculation | null
   /** On a reference field: whose records it points at. `level` is a table or a list field, or null for the document's own records. */
   target: { level: string | null } | null
+  /** On a reference field: whether the page of a record it points at lists the records pointing there. */
+  listed: boolean
 }
 
 /** One of the things a document keeps records of, beside its own: a flat set of records with fields. */
@@ -188,6 +190,7 @@ function readField(id: string, entry: Entry): Field | null {
     parent: typeof parent === 'string' ? parent : null,
     noLoops: entry.get('noLoops') === true,
     unique: entry.get('unique') === true,
+    listed: entry.get('unlisted') !== true,
     calc: kind === 'calculated' && typeof over === 'string' ? { over, sum: typeof sum === 'string' ? sum : null } : null,
     target: kind === 'reference' && typeof target === 'string' ? { level: target === OWN_RECORDS ? null : target } : null,
   }
@@ -246,7 +249,7 @@ export function addField(
     if (parent !== null) entry.set('parent', parent)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: true }
 }
 
 /** Whether `id` names something that has records and fields of its own: a list field or a table. */
@@ -675,6 +678,26 @@ export function valuesOf(doc: Y.Doc, fieldId: string): string[] {
     if (typeof value === 'string' && value.trim() !== '') found.add(value.trim())
   }
   return [...found].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+}
+
+/** Whether the page of a record a reference field points at lists the records that point there. */
+export function setFieldListed(doc: Y.Doc, fieldId: string, listed: boolean): void {
+  if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
+  // Stored as the exception, so a reference lists itself until someone says otherwise.
+  if (listed) fieldsMap(doc).get(fieldId)!.delete('unlisted')
+  else fieldsMap(doc).get(fieldId)!.set('unlisted', true)
+}
+
+/**
+ * The reference fields through which other records point at the records of
+ * `level`, for a record's page to list them by: the document's own first,
+ * then each table's. A list's items are reached through their owner, so a
+ * reference held by one is left out.
+ */
+export function referringFields(doc: Y.Doc, level: string | null): Field[] {
+  return [null, ...listTables(doc).map((table) => table.id)].flatMap((parent) =>
+    listFields(doc, parent).filter((field) => field.kind === 'reference' && field.listed && field.target !== null && field.target.level === level),
+  )
 }
 
 /**
