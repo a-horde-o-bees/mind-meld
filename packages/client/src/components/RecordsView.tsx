@@ -15,6 +15,7 @@ import {
   deleteChoice,
   deleteRecord,
   duplicates,
+  getField,
   getLevel,
   getRecord,
   inTable,
@@ -94,6 +95,18 @@ const Members = createContext<Member[]>([])
 /** Open a record as a page, or with null go back to the document's own records. */
 const OpenRecord = createContext<(record: string | null) => void>(() => {})
 
+/** Where a level is listed: under a record through a list or reference field, or on its own, where `via` names the level. */
+interface Place {
+  record: string | null
+  via: string
+}
+
+/** Open one group of the records listed at a place, as a page. */
+const OpenGroup = createContext<(place: Place, value: string) => void>(() => {})
+
+// Names the document's own records as a place, as their level has no id.
+const OWN_PLACE = '$top'
+
 function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
 }
@@ -138,15 +151,21 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
     [navigate, collectionId, item.type, item.id],
   )
   // Several documents can be on screen at once, and the address names a record of only one of them.
-  const routed = route.collectionId === collectionId && route.id === item.id ? route.record : undefined
+  const here = route.collectionId === collectionId && route.id === item.id
+  const routed = here ? route.record : undefined
   const opened = routed ? getRecord(doc, routed) : null
+  const group = here && route.group && (opened || !routed) ? { place: { record: opened?.id ?? null, via: route.group.via }, value: route.group.value } : null
+  const openGroup = useCallback(
+    (place: Place, value: string) => navigate({ collectionId, type: item.type, id: item.id, ...(place.record ? { record: place.record } : {}), group: { via: place.via, value } }),
+    [navigate, collectionId, item.type, item.id],
+  )
   const tables = listTables(doc)
   const [tableId, setTableId] = useState<string | null>(null)
   // A document that keeps everything in tables has no use for an empty set of records of its own.
   const own = hasOwnRecords(doc)
   const table = tables.find((each) => each.id === tableId) ?? (own ? null : tables[0]!)
   // Going back from a record lands on the records it is one of, however it was reached.
-  const home = opened ? homeOf(doc, opened) : undefined
+  const home = opened ? homeOf(doc, opened) : group ? (tables.find((each) => each.id === group.place.via)?.id ?? null) : undefined
   useEffect(() => {
     if (home !== undefined) setTableId(home)
   }, [home])
@@ -168,8 +187,11 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
           </DocMeta>
           <Members.Provider value={members}>
             <OpenRecord.Provider value={open}>
+            <OpenGroup.Provider value={openGroup}>
               {shaping && shaped && !readOnly ? (
                 <ShapePanel doc={doc} />
+              ) : group ? (
+                <GroupPage handle={handle} place={group.place} value={group.value} documentTitle={item.title || 'Untitled'} />
               ) : opened ? (
                 <RecordPage handle={handle} record={opened} documentTitle={item.title || 'Untitled'} />
               ) : (
@@ -191,7 +213,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
                     </div>
                   )}
                   {level.layout !== 'table' && shaped ? (
-                    <LevelBody key={table?.id} handle={handle} layout={level.layout} parent={parent} />
+                    <LevelBody key={table?.id} handle={handle} layout={level.layout} parent={parent} place={{ record: null, via: table?.id ?? OWN_PLACE }} />
                   ) : (
                     <RecordsTable
                       key={table?.id}
@@ -203,9 +225,10 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
                   )}
                 </>
               )}
+            </OpenGroup.Provider>
             </OpenRecord.Provider>
           </Members.Provider>
-          {!opened && !shaping && <UpcomingList doc={doc} />}
+          {!opened && !group && !shaping && <UpcomingList doc={doc} />}
         </div>
       </div>
     </div>
@@ -749,9 +772,7 @@ function RecordList({ handle, parent, through }: { handle: DocHandle; parent: Re
             >
               <span className="pages__title">{recordTitle(doc, record)}</span>
               {rowFrames(doc, record, (id) => personName(doc, members, id), Object.keys(through ?? {})).map((frame) => (
-                <span key={frame.field} className="pages__frame" title={frame.name}>
-                  {frame.text}
-                </span>
+                <Frame key={frame.field} name={frame.name} parts={frame.parts} gathered={frame.gathered} />
               ))}
               <span className="pages__open" aria-hidden="true">
                 ›
@@ -832,7 +853,7 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
         field.kind === 'list' ? (
           <section key={field.id} className="page__section">
             <h3>{field.name || 'Untitled'}</h3>
-            <LevelBody handle={handle} layout={getLevel(doc, field.id).layout} parent={{ record: record.id, field: field.id }} />
+            <LevelBody handle={handle} layout={getLevel(doc, field.id).layout} parent={{ record: record.id, field: field.id }} place={{ record: record.id, via: field.id }} />
           </section>
         ) : (
           <div key={field.id} className={field.id === title?.id ? 'page__field page__field--title' : 'page__field'}>
@@ -856,7 +877,7 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
         return (
           <section key={field.id} className="page__section">
             <h3>{referringName(doc, field, list)}</h3>
-            <LevelBody handle={handle} layout={layout} parent={from} through={through} />
+            <LevelBody handle={handle} layout={layout} parent={from} through={through} place={{ record: record.id, via: field.id }} />
           </section>
         )
       })}
@@ -864,11 +885,26 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
   )
 }
 
+/** One field's room on a row. Records gathered into it each get a bubble, so where one ends and the next begins never depends on the line breaks inside them. */
+function Frame({ name, parts, gathered }: { name: string; parts: string[]; gathered: boolean }) {
+  return (
+    <span className={gathered ? 'pages__frame pages__frame--gathered' : 'pages__frame'} title={name}>
+      {gathered
+        ? parts.map((part, at) => (
+            <span key={at} className="pages__bubble">
+              {part}
+            </span>
+          ))
+        : parts.join('\n')}
+    </span>
+  )
+}
+
 /** A level's records, or those of them that hold `through`, in the level's layout. */
-function LevelBody({ handle, layout, parent, through }: { handle: DocHandle; layout: LevelLayout; parent: RecordItem['parent']; through?: Through }) {
+function LevelBody({ handle, layout, parent, through, place }: { handle: DocHandle; layout: LevelLayout; parent: RecordItem['parent']; through?: Through; place: Place }) {
   // Without a field to gather by there are no groups to give a row to.
   const gathers = layout === 'groups' && groupOf(handle.doc, parent, through) !== undefined
-  if (gathers) return <RecordGroups handle={handle} parent={parent} through={through} />
+  if (gathers) return <RecordGroups handle={handle} parent={parent} through={through} place={place} />
   if (layout === 'pages') return <RecordList handle={handle} parent={parent} through={through} />
   if (layout === 'checklist' || layout === 'groups') return <RecordChecklist handle={handle} parent={parent} through={through} />
   return <RecordsTable handle={handle} parent={parent} through={through} />
@@ -881,60 +917,56 @@ function groupOf(doc: Y.Doc, parent: RecordItem['parent'], through?: Through): F
   return fixed(through, group) ? undefined : listFields(doc, list, { includeHidden: true }).find((field) => field.id === group)
 }
 
+/** The records listed at a place: which level's, and what they all hold by being listed there. */
+function listedAt(doc: Y.Doc, place: Place): { parent: RecordItem['parent']; through?: Through } | null {
+  if (place.record === null) {
+    if (place.via === OWN_PLACE) return { parent: null }
+    return listTables(doc).some((table) => table.id === place.via) ? { parent: inTable(place.via) } : null
+  }
+  const field = getField(doc, place.via)
+  if (field?.kind === 'list') return { parent: { record: place.record, field: field.id } }
+  if (field?.kind === 'reference') return { parent: field.parent === null ? null : inTable(field.parent), through: { [field.id]: place.record } }
+  return null
+}
+
 /**
  * A level shown as one row for each group of its records: the group's name
- * and what is ticked in it. A row opens in place to the group's records as a
- * checklist, and a new name starts a group that exists once it holds a record.
+ * and a bubble for each record ticked in it. A row opens the group as a page,
+ * and so does a new name, whose group exists once it holds a record.
  */
-function RecordGroups({ handle, parent, through }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through }) {
+function RecordGroups({ handle, parent, through, place }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; place: Place }) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const members = useContext(Members)
+  const openGroup = useContext(OpenGroup)
   const list = parent?.field ?? null
   const groupField = groupOf(doc, parent, through)!
   const tick = tickField(doc, list)
   const groups = grouped(pointing(listRecords(doc, parent), through), groupField.id, valueOrder(doc, groupField))
-  const [open, setOpen] = useState<Value | undefined>(undefined)
-  // A name typed for a group that holds nothing yet. Only a text field can be named this way.
-  const [started, setStarted] = useState<string[]>([])
   const [draft, setDraft] = useState('')
-  const empty = started.filter((name) => !groups.some((group) => group.value === name))
   const start = () => {
     const name = draft.trim()
     setDraft('')
-    if (name === '') return
-    if (!groups.some((group) => group.value === name)) setStarted([...empty.filter((each) => each !== name), name])
-    setOpen(name)
+    if (name !== '') openGroup(place, name)
   }
-  const rows = [...groups, ...empty.map((name) => ({ value: name as Value, records: [] as RecordItem[] }))]
 
   return (
     <div className="pages">
-      {rows.map((group) => {
-        const label = groupLabel(doc, groupField, group.value, members)
-        const chosen = tick ? group.records.filter((record) => record.values[tick.id] === true) : []
-        const isOpen = open === group.value
-        return (
-          <Fragment key={String(group.value)}>
-            <button type="button" className="pages__row" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? undefined : group.value)}>
-              <span className="pages__title">{label}</span>
-              <span className="pages__frame">
-                {tick ? chosen.map((record) => recordTitle(doc, record).replace(/\n\s*\n/g, '\n')).join('\n\n') : `${group.records.length}`}
-              </span>
-              <span className="pages__open" aria-hidden="true">
-                {isOpen ? '▾' : '›'}
-              </span>
-            </button>
-            {isOpen && (
-              <div className="pages__within">
-                <RecordChecklist handle={handle} parent={parent} through={{ ...through, [groupField.id]: group.value }} />
-              </div>
-            )}
-          </Fragment>
-        )
-      })}
-      {rows.length === 0 && readOnly && <p className="records__empty pages__empty">Nothing here yet.</p>}
+      {groups.map((group) => (
+        <button key={String(group.value)} type="button" className="pages__row" onClick={() => openGroup(place, String(group.value))}>
+          <span className="pages__title">{groupLabel(doc, groupField, group.value, members)}</span>
+          {tick ? (
+            <Frame name={tick.name || 'Ticked'} gathered parts={group.records.filter((record) => record.values[tick.id] === true).map((record) => recordTitle(doc, record))} />
+          ) : (
+            <Frame name="Records" gathered={false} parts={[String(group.records.length)]} />
+          )}
+          <span className="pages__open" aria-hidden="true">
+            ›
+          </span>
+        </button>
+      ))}
+      {groups.length === 0 && readOnly && <p className="records__empty pages__empty">Nothing here yet.</p>}
       {!readOnly && groupField.kind === 'text' && (
         <input
           className="table__input pages__start"
@@ -942,7 +974,6 @@ function RecordGroups({ handle, parent, through }: { handle: DocHandle; parent: 
           placeholder={`Add ${(groupField.name || 'a group').toLowerCase()}`}
           aria-label={`Add ${groupField.name || 'a group'}`}
           onChange={(event) => setDraft(event.target.value)}
-          onBlur={start}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault()
@@ -952,6 +983,57 @@ function RecordGroups({ handle, parent, through }: { handle: DocHandle; parent: 
         />
       )}
     </div>
+  )
+}
+
+/** One group of a level's records opened on its own: the group's name, and its records to tick off and add to. */
+function GroupPage({ handle, place, value, documentTitle }: { handle: DocHandle; place: Place; value: string; documentTitle: string }) {
+  const doc = handle.doc
+  const members = useContext(Members)
+  const open = useContext(OpenRecord)
+  const listed = listedAt(doc, place)
+  const groupField = listed && groupOf(doc, listed.parent, listed.through)
+  const under = place.record === null ? null : getRecord(doc, place.record)
+  const crumbs = (
+    <>
+      <button type="button" onClick={() => open(null)}>
+        {documentTitle}
+      </button>
+      {under && (
+        <>
+          <span aria-hidden="true">›</span>
+          <button type="button" onClick={() => open(under.id)}>
+            {recordTitle(doc, under)}
+          </button>
+        </>
+      )}
+      <span aria-hidden="true">›</span>
+    </>
+  )
+  if (!listed || !groupField) {
+    return (
+      <article className="page">
+        <nav className="page__crumbs" aria-label="Where this is">
+          {crumbs}
+          <span aria-current="page">Not found</span>
+        </nav>
+      </article>
+    )
+  }
+  // The address carries the group's value as text. A group that holds records is found by it; a name
+  // that matches none is a group about to be started, which only a text field can name.
+  const held = grouped(pointing(listRecords(doc, listed.parent), listed.through), groupField.id).find((group) => String(group.value) === value)
+  const groupValue: Value = held ? held.value : groupField.kind === 'text' ? value : null
+  const label = groupLabel(doc, groupField, groupValue, members)
+  return (
+    <article className="page">
+      <nav className="page__crumbs" aria-label="Where this is">
+        {crumbs}
+        <span aria-current="page">{label}</span>
+      </nav>
+      <h2 className="page__heading">{label}</h2>
+      <RecordChecklist handle={handle} parent={listed.parent} through={{ ...listed.through, [groupField.id]: groupValue }} />
+    </article>
   )
 }
 

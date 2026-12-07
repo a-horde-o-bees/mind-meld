@@ -28,9 +28,9 @@ function orders() {
 }
 
 describe('a row as frames', () => {
-  it('gives one frame for each field with something to say, keeping the line breaks of what it holds', () => {
+  it('gives one frame for each field with something to say, a part for each record gathered into it, line breaks kept', () => {
     const { doc, sam } = orders()
-    expect(rowFrames(doc, sam)).toEqual([{ field: 'o-items', name: 'Orders', text: 'Burger\n- pickles\n+ cheese\n\nFries' }])
+    expect(rowFrames(doc, sam)).toEqual([{ field: 'o-items', name: 'Orders', parts: ['Burger\n- pickles\n+ cheese', 'Fries'], gathered: true }])
   })
 
   it('leaves out a field with nothing to say, and the one the row is already listed under', () => {
