@@ -2,7 +2,7 @@ import { EmptyState } from './ui'
 
 export function Overview() {
   const tips = [
-    ['📄 Documents', 'Start from a task list, a list, a table or notes, then add, rename and reorder fields to make it yours.'],
+    ['📄 Documents', 'Start from plain text, markdown, a checklist, an outline or a table, or from a template, then make it yours.'],
     ['↻ Schedules', 'A schedule field repeats on a pattern. Tick an occurrence off and the next one appears under Upcoming.'],
     ['🔗 Links', 'Relate records to each other, or paste another document’s address to link to it.'],
   ]

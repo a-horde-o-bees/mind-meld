@@ -603,7 +603,8 @@ function checkValue(doc: Y.Doc, record: { parent: RecordItem['parent'] }, fieldI
 
 export function addRecord(
   doc: Y.Doc,
-  input: { parent?: RecordItem['parent']; under?: string | null; values?: Record<string, Value> } = {},
+  // A starting shape passes its own id, so applying it twice merges into one record.
+  input: { parent?: RecordItem['parent']; under?: string | null; values?: Record<string, Value>; id?: string } = {},
 ): RecordItem {
   const parent = input.parent ?? null
   const under = input.under ?? null
@@ -623,7 +624,7 @@ export function addRecord(
   if (under !== null && !siblings.some((record) => record.id === under)) {
     throw new SchemaError(`record ${under} is not in this list`)
   }
-  const id = makeId()
+  const id = input.id ?? makeId()
   const order = keyBetween(lastOrder(siblings), null)
   doc.transact(() => {
     const entry = new Y.Map<unknown>()

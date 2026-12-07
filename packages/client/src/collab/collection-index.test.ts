@@ -4,6 +4,9 @@ import {
   adoptItem,
   createFolder,
   createItem,
+  deleteTemplate,
+  listTemplates,
+  saveTemplate,
   deleteFolder,
   folderContents,
   getItem,
@@ -224,3 +227,27 @@ describe('when a document last changed', () => {
     expect(touchItem(doc, 'gone', made)).toBe(false)
   })
 })
+
+describe('saved templates', () => {
+  it('lists what each of two people saved while apart, and drops one that is deleted', () => {
+    const [a, b] = pair(() => {})
+    const packing = saveTemplate(a, { title: 'Packing', icon: '🧳', base: 'list', shape: '{}' })
+    saveTemplate(b, { title: 'Journal', icon: '📓', base: 'markdown', shape: '{}' })
+    sync(a, b)
+    expect(listTemplates(b).map((template) => [template.title, template.base]).sort()).toEqual([['Journal', 'markdown'], ['Packing', 'list']])
+    deleteTemplate(b, packing.id)
+    sync(a, b)
+    expect(listTemplates(a).map((template) => template.title)).toEqual(['Journal'])
+  })
+
+  it('remembers the plain kind a document started as, through a move to another collection', () => {
+    const from = new Y.Doc()
+    const item = createItem(from, 'doc', 'Groceries', 'ana', null, '📋', 'list')
+    expect(getItem(from, item.id)!.base).toBe('list')
+    const to = new Y.Doc()
+    adoptItem(to, getItem(from, item.id)!)
+    expect(getItem(to, item.id)!.base).toBe('list')
+    expect(createItem(from, 'doc', 'Old', 'ana').base).toBeUndefined()
+  })
+})
+

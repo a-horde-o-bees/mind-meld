@@ -12,8 +12,8 @@ import {
 } from '../collab/collection-index'
 import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
-import { TEMPLATES } from '../collab/templates'
 import { createDocument } from '../collab/transfer'
+import { NewDocumentItems } from './NewDocumentMenu'
 import { useReadOnlyGuard } from '../collab/read-only'
 import { signOut } from '../lib/auth-client'
 import {
@@ -250,19 +250,15 @@ function CollectionSection({
   }, [items, search])
 
   const shapes = (folder: string | null, close: () => void) =>
-    TEMPLATES.map((template) => (
-      <button
-        key={template.key}
-        type="button"
-        title={template.hint}
-        onClick={() => {
-          if (indexDoc) onOpen(collection, createDocument(indexDoc, collection.id, template, self.id, folder))
+    indexDoc && (
+      <NewDocumentItems
+        indexDoc={indexDoc}
+        onPick={(starter) => {
+          onOpen(collection, createDocument(indexDoc, collection.id, starter, self.id, folder))
           close()
         }}
-      >
-        <span aria-hidden="true">{template.icon}</span> {template.label}
-      </button>
-    ))
+      />
+    )
 
   // A drag from another collection is settled here, before this collection's
   // tree sees it: the tree would offer its rows and folders as places to drop.
@@ -354,7 +350,7 @@ function CollectionSection({
           <Menu label="+" title={`New in ${collection.name}`} align="right">
             {(close) => (
               <>
-                <div className="menu__label">Start from</div>
+                <div className="menu__label">New document</div>
                 {shapes(null, close)}
                 {indexDoc && (
                   <button type="button" onClick={() => { createFolder(indexDoc, 'New folder'); setCollapsed(false); close() }}>

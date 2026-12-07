@@ -51,7 +51,7 @@ import {
   type RecordItem,
   type Value,
 } from '../collab/records'
-import { TEMPLATES, applyTemplate, iconAfter, type Template } from '../collab/templates'
+import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { titleField } from '../lib/level'
 import { useRoute } from '../lib/router'
@@ -152,7 +152,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
               collectionId={collectionId}
               item={item}
               handle={handle}
-              first={{ synced, onTemplate: (template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template) }) }}
+              first={{ synced, onTemplate: (template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template), base: template.base }) }}
             />
           )}
         </div>
@@ -521,9 +521,9 @@ function RecordsTable({
     if (!synced) return <div className="records__start">Checking for the latest version…</div>
     return (
       <div className="records__start">
-        <p>Start from a shape. Everything can be changed afterwards.</p>
+        <p>Choose what this document is. Everything can be changed afterwards.</p>
         <div className="records__templates">
-          {TEMPLATES.map((template) => (
+          {BASIC.map((template) => (
             <button
               key={template.key}
               type="button"
@@ -938,6 +938,14 @@ function ScreenBody({
   }
   // A record's screen is a page of its own; it has nothing to draw inside another.
   if (screen.kind === 'record') return null
+  if (screen.kind === 'text') {
+    if (!getRecord(doc, screen.record) || getField(doc, screen.field)?.kind !== 'richtext') return <p className="records__empty">This text no longer exists.</p>
+    return (
+      <RichChange handle={handle} record={screen.record} field={screen.field}>
+        <RichTextEditor fragment={richText(doc, screen.record, screen.field)} handle={handle} placeholder={screen.name || 'Write here'} plain={screen.plain} />
+      </RichChange>
+    )
+  }
   const found = parentFor(doc, screen.of, holder)
   if (!found) return null
   const through = screen.where || where ? { ...screen.where, ...where } : undefined

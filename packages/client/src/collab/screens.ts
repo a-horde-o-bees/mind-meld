@@ -131,6 +131,11 @@ function keep(doc: Y.Doc): void {
 
 function check(doc: Y.Doc, screen: Screen): void {
   if (screen.kind === 'tabs') return
+  if (screen.kind === 'text') {
+    const field = getField(doc, screen.field)
+    if (field?.kind !== 'richtext' || field.parent !== null) throw new SchemaError(`field ${screen.field} is not a formatted text field of the document's own records`)
+    return
+  }
   if (screen.of !== null && !listTables(doc).some((table) => table.id === screen.of) && getField(doc, screen.of)?.kind !== 'list') {
     throw new SchemaError(`${screen.of} is neither a table nor a list field`)
   }

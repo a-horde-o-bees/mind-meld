@@ -548,7 +548,8 @@ button:focus-visible {
   right: 0;
 }
 
-.menu__popover > button {
+.menu__popover > button,
+.menu__group button {
   padding: 6px 8px;
   border: 0;
   border-radius: 6px;
@@ -557,7 +558,8 @@ button:focus-visible {
   cursor: pointer;
 }
 
-.menu__popover > button:hover:not(:disabled) {
+.menu__popover > button:hover:not(:disabled),
+.menu__group button:hover {
   background: var(--bg-sunken);
 }
 
@@ -583,6 +585,32 @@ button:focus-visible {
 .menu__popover > button.menu__nested {
   padding-left: 22px;
   color: var(--text-dim);
+}
+
+.menu__group {
+  display: flex;
+  flex-direction: column;
+}
+
+.menu__group button.menu__nested {
+  padding-left: 22px;
+  color: var(--text-dim);
+}
+
+.menu__template {
+  display: flex;
+  align-items: center;
+}
+
+.menu__template > button.menu__nested {
+  flex: 1;
+  min-width: 0;
+}
+
+.menu__template > button.menu__remove {
+  flex: none;
+  width: auto;
+  color: var(--text-faint);
 }
 
 .menu__label {
@@ -694,6 +722,15 @@ button:focus-visible {
 
 .editor__surface {
   margin-top: 10px;
+}
+
+.editor--plain .prose {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.95em;
+}
+
+.editor--plain .prose p {
+  margin: 0;
 }
 
 .editor--compact .editor__surface .prose {

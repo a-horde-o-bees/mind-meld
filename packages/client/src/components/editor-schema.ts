@@ -80,6 +80,11 @@ export function editorKeymap() {
   })
 }
 
+/** The keys of a text typed without formatting: only undo, which is per-user as above. */
+export function plainKeymap() {
+  return keymap({ 'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo })
+}
+
 export { yUndoPluginKey }
 
 export const toggle = {

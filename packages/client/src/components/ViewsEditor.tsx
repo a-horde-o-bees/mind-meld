@@ -2,9 +2,13 @@ import type { ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { deleteView, getField, listFields, listTables, listViews, renameView, type Field } from '../collab/records'
 import { deleteScreen, getScreen, hasOwnRecords, listScreens, readScreens, setScreen, setStart } from '../collab/screens'
-import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind, type ShowItem } from '../lib/screen'
+import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { InlineText, Menu } from './ui'
 import { GROUPABLE } from './ViewBar'
+
+// A text is a document's whole body, set by its starting shape, so it is not among the kinds a view is made as or changed to.
+type ScreenKind = Exclude<AnyKind, 'text'>
+const KINDS = SCREEN_KINDS.filter((kind): kind is ScreenKind => kind !== 'text')
 
 const KIND_NAMES: Record<ScreenKind, string> = {
   list: 'List',
@@ -115,7 +119,26 @@ function Ordered<T>({
   )
 }
 
-function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: Screen; start: boolean }) {
+function TextCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: TextScreen; start: boolean }) {
+  return (
+    <section className="shape__level views__card">
+      <h3 className="shape__field">
+        <InlineText value={screen.name} onChange={(name) => setScreen(doc, id, { ...screen, name })} placeholder="Untitled" ariaLabel="View name" />
+        <code className="views__id">{id}</code>
+        {start ? (
+          <span className="shape__kind">The document opens here</span>
+        ) : (
+          <button type="button" className="shape__tool" onClick={() => setStart(doc, id)}>
+            Open the document here
+          </button>
+        )}
+      </h3>
+      <p className="shape__hint">{screen.plain ? 'One text without formatting, filling the page.' : 'One formatted text, filling the page.'}</p>
+    </section>
+  )
+}
+
+function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: Exclude<Screen, TextScreen>; start: boolean }) {
   const every = listScreens(doc)
   const save = (next: Screen) => setScreen(doc, id, next)
   const viewName = (other: string) => getScreen(doc, other)?.name || `${other} (missing)`
@@ -153,11 +176,11 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
             value={screen.kind}
             title={KIND_HINTS[screen.kind]}
             onChange={(event) => {
-              const kind = SCREEN_KINDS.find((each) => each === event.target.value)
+              const kind = KINDS.find((each) => each === event.target.value)
               if (kind && kind !== screen.kind) save(plain(doc, kind, screen.name, screen.kind === 'tabs' ? (levels[0] ?? null) : screen.of))
             }}
           >
-            {SCREEN_KINDS.map((kind) => (
+            {KINDS.map((kind) => (
               <option key={kind} value={kind}>
                 {KIND_NAMES[kind]}
               </option>
@@ -233,7 +256,7 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
               {screen.open && !every.some((each) => each.id === screen.open) && <option value={screen.open}>{viewName(screen.open)}</option>}
               {every
                 // A row for a record opens that record; a row for a group opens those records.
-                .filter((each) => each.id !== id && each.screen.kind !== 'tabs' && each.screen.of === screen.of && (each.screen.kind === 'record') === !screen.groupBy)
+                .filter((each) => each.id !== id && each.screen.kind !== 'tabs' && each.screen.kind !== 'text' && each.screen.of === screen.of && (each.screen.kind === 'record') === !screen.groupBy)
                 .map((each) => (
                   <option key={each.id} value={each.id}>
                     {each.screen.name || each.id}
@@ -332,7 +355,7 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
             ...fieldOptions(screen.show.flatMap((item) => ('field' in item ? [item.field] : []))),
             // Another view belongs on a record when its records can point at this one.
             ...every.flatMap((each) =>
-              each.screen.kind === 'tabs' || each.screen.kind === 'record'
+              each.screen.kind === 'tabs' || each.screen.kind === 'record' || each.screen.kind === 'text'
                 ? []
                 : listFields(doc, each.screen.of)
                     .filter((field) => field.kind === 'reference' && field.target?.level === screen.of)
@@ -374,12 +397,12 @@ export function ViewsEditor({ doc }: { doc: Y.Doc }) {
         Each view is one thing the document shows, and shows only the fields listed on it. A view that opens or holds another names it, and that one has its own entry here.
       </p>
       {screens.map(({ id, screen }) => (
-        <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === start} />
+        screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === start} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === start} />
       ))}
       <Menu label="+ View" title="Add a view" align="left" className="records__add">
         {(close) => (
           <>
-            {SCREEN_KINDS.map((kind) => (
+            {KINDS.map((kind) => (
               <button
                 key={kind}
                 type="button"

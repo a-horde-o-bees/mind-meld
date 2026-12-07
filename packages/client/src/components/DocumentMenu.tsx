@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type * as Y from 'yjs'
 import { deleteItem, updateItem, type Folder } from '../collab/collection-index'
 import { forgetDoc, roomFor } from '../collab/docs'
-import { copyDocument, moveDocument, transferFolder } from '../collab/transfer'
+import { copyDocument, moveDocument, saveAsTemplate, transferFolder } from '../collab/transfer'
 import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { useRoute } from '../lib/router'
@@ -131,6 +131,18 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
         }}
       >
         Duplicate
+      </button>
+      <button
+        type="button"
+        title="Offer this document's fields and views, without its content, under From template"
+        onClick={() => {
+          void reporting(async () => {
+            await saveAsTemplate(item, collection.id, indexDoc)
+          })
+          close()
+        }}
+      >
+        Save as template
       </button>
       <Destinations
         collection={collection}
