@@ -235,8 +235,13 @@ export const OWN_RECORDS_NAME = 'Records'
  * and, where asked, under their name. `exact` is false where the mark sits on
  * the nearest thing shown and not on what changed itself.
  */
-function Lit({ glow, named = false, exact = true, note }: { glow: Glow | undefined; named?: boolean; exact?: boolean; note?: string }) {
+function Lit({ glow, named = false, exact = true, note, gone = false }: { glow: Glow | undefined; named?: boolean; exact?: boolean; note?: string; gone?: boolean }) {
+  const version = useVersion()
   if (!glow) return null
+  const label = glow.author ? (note ? `${glow.author.name} · ${note}` : glow.author.name) : ''
+  // At a version, the name on a changed field, or on a record the changeset deleted, opens the restoring of that change.
+  const pick = version?.pick && exact && glow.record !== null && (glow.field !== null || gone) ? version.pick : null
+  const record = glow.record
   return (
     <span
       // A further change starts the fade again.
@@ -247,7 +252,13 @@ function Lit({ glow, named = false, exact = true, note }: { glow: Glow | undefin
       data-exact={exact ? '' : undefined}
       style={{ '--lit-hue': glow.hue, animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
     >
-      {named && glow.author && <span className="lit__tag">{note ? `${glow.author.name} · ${note}` : glow.author.name}</span>}
+      {named && glow.author && pick && record !== null ? (
+        <button type="button" className="lit__tag lit__tag--pick" title="Restore change" onClick={() => pick(record, glow.field)}>
+          {label}
+        </button>
+      ) : (
+        named && glow.author && <span className="lit__tag">{label}</span>
+      )}
     </span>
   )
 }
@@ -580,7 +591,7 @@ function RecordsTable({
                   title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
                   style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
                 >
-                  <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} />
+                  <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} />
                   <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
                   {column === 0 && record.flag && (
                     <span className="records__flag" title={FLAG_TITLES[record.flag]}>
@@ -1025,7 +1036,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
         })
         const style = depth > 0 ? { paddingLeft: 12 + depth * 20 } : undefined
         // A row says what its record holds, but only the record's own screen shows a field itself.
-        const mark = <Lit glow={glow} named exact={glow?.field === null} />
+        const mark = <Lit glow={glow} named exact={glow?.field === null} gone={left !== null} />
         const className = `pages__row${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`
         return target && !left ? (
           <button key={record.id} type="button" className={className} style={style} onClick={() => open(target, { record: record.id })}>
@@ -1249,7 +1260,7 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
         const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
         return (
         <div key={record.id} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
-          <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} />
+          <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} gone={left !== null} />
           {tick && (
             <input
               type="checkbox"
