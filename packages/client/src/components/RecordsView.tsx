@@ -4,7 +4,7 @@ import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { derivedId, getScreen, readScreens, recordScreenOf } from '../collab/screens'
-import type { ListScreen, RecordScreen } from '../lib/screen'
+import { rowMatches, type ListScreen, type RecordScreen } from '../lib/screen'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
@@ -800,9 +800,29 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
   const [draft, setDraft] = useState('')
   const target = screen.open
   const canAdd = screen.add === true && !readOnly && target !== undefined
+  const [typed, setTyped] = useState('')
+  // What a row says of one record, for the search box to look through.
+  const said = (record: RecordItem) =>
+    screen.row.flatMap((item) => {
+      const field = fieldOf('field' in item ? item.field : item.collect)
+      return field ? (frameOf(doc, field, record, name)?.parts ?? []) : []
+    })
+  const search = screen.search && (
+    <input
+      type="search"
+      className="table__input pages__search"
+      value={typed}
+      placeholder={`Search ${(screen.name || 'these').toLowerCase()}`}
+      aria-label={`Search ${screen.name || 'these'}`}
+      onChange={(event) => setTyped(event.target.value)}
+    />
+  )
+  const nothing = typed.trim() === '' ? 'Nothing here yet.' : 'Nothing matches.'
 
   if (groupField) {
-    const groups = grouped(records, groupField.id, valueOrder(doc, groupField))
+    const groups = grouped(records, groupField.id, valueOrder(doc, groupField)).filter(
+      (group) => !screen.search || rowMatches([groupLabel(doc, groupField, group.value, members), ...group.records.flatMap(said)], typed),
+    )
     const openGroup = (value: Value) => target && open(target, { record: holder?.id, where: { ...through, [groupField.id]: value } })
     const startGroup = () => {
       const typed = draft.trim()
@@ -811,6 +831,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
     }
     return (
       <div className="pages">
+        {search}
         {groups.map((group) => {
           const parts = screen.row.map((item, at) => {
             if ('collect' in item) {
@@ -837,7 +858,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
             </div>
           )
         })}
-        {groups.length === 0 && !(canAdd && groupField.kind === 'text') && <p className="records__empty pages__empty">Nothing here yet.</p>}
+        {groups.length === 0 && (typed.trim() !== '' || !(canAdd && groupField.kind === 'text')) && <p className="records__empty pages__empty">{nothing}</p>}
         {canAdd && groupField.kind === 'text' && (
           <input
             className="table__input pages__start"
@@ -857,9 +878,11 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
     )
   }
 
+  const found = screen.search ? records.filter((record) => rowMatches(said(record), typed)) : records
   return (
     <div className="pages">
-      {outline(records).map(({ record, depth }) => {
+      {search}
+      {outline(found).map(({ record, depth }) => {
         const parts = screen.row.map((item, at) => {
           const field = 'field' in item ? fieldOf(item.field) : undefined
           return <RowPart key={at} title={at === 0} frame={field && !fixed(through, field.id) ? frameOf(doc, field, record, name) : null} />
@@ -878,7 +901,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
           </div>
         )
       })}
-      {records.length === 0 && <p className="records__empty pages__empty">Nothing here yet.</p>}
+      {found.length === 0 && <p className="records__empty pages__empty">{nothing}</p>}
       {canAdd && (
         <button type="button" className="records__new" onClick={() => open(target, { record: addRecord(doc, { parent, values: pointed(through) }).id })}>
           + New

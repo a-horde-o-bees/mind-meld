@@ -46,6 +46,8 @@ export interface ListScreen extends Many {
   row: RowItem[]
   /** The screen a row opens: a record screen, or for a grouped list a screen of the group's records. */
   open?: string
+  /** Whether a box above the rows narrows them to those that hold what is typed. */
+  search?: boolean
 }
 
 export interface TableScreen extends Many {
@@ -135,7 +137,7 @@ export function parseScreen(input: unknown): Screen | null {
     return { kind: 'checklist', ...many, ...(tick ? { tick } : {}), row: items(raw.row, fieldOf) }
   }
   const open = text(raw.open)
-  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(open ? { open } : {}) }
+  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(open ? { open } : {}), ...(raw.search === true ? { search: true as const } : {}) }
 }
 
 /** Every screen a screen refers to: what it opens, embeds or holds as a tab. */
@@ -153,4 +155,10 @@ export function fieldsUsedBy(screen: Screen): string[] {
   if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]
   if (screen.kind === 'checklist') return [...screen.row.map((item) => item.field), ...(screen.tick ? [screen.tick] : []), ...narrowed]
   return [...screen.row.flatMap((item) => ('field' in item ? [item.field] : [item.collect, ...Object.keys(item.where ?? {})])), ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]
+}
+
+/** Whether what a row says holds everything typed into a search box: each word, in any order and any case. */
+export function rowMatches(said: string[], typed: string): boolean {
+  const row = said.join(' ').toLowerCase()
+  return typed.toLowerCase().split(/\s+/).every((word) => row.includes(word))
 }

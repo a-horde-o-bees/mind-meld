@@ -2916,6 +2916,11 @@ textarea.table__input {
   font-size: 22px;
 }
 
+.pages__search {
+  margin: 0 4px 8px;
+  max-width: 320px;
+}
+
 .pages__start {
   margin: 8px 4px 0;
   max-width: 320px;
