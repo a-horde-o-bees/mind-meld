@@ -319,25 +319,25 @@ function CollectionSection({
         )}
 
         {writable && (
-          <Menu label="+" title={`New document in ${collection.name}`} align="right">
+          <Menu label="+" title={`New in ${collection.name}`} align="right">
             {(close) => (
               <>
                 <div className="menu__label">Start from</div>
                 {shapes(null, close)}
+                {indexDoc && (
+                  <button type="button" onClick={() => { createFolder(indexDoc, 'New folder'); setCollapsed(false); close() }}>
+                    <span aria-hidden="true">📁</span> New folder
+                  </button>
+                )}
               </>
             )}
           </Menu>
         )}
 
-        {(writable || !collection.personal) && (
+        {!collection.personal && (
           <Menu label="⋯" title={`${collection.name} actions`} align="right">
             {(close) => (
               <>
-                {writable && indexDoc && (
-                  <button type="button" onClick={() => { createFolder(indexDoc, 'New folder'); setCollapsed(false); close() }}>
-                    New folder
-                  </button>
-                )}
                 {!collection.personal && (
                   <button type="button" onClick={() => { setShowingPeople(true); close() }}>
                     Share
