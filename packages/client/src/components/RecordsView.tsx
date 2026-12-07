@@ -38,7 +38,6 @@ import {
   setFieldHidden,
   setFieldNoLoops,
   setFieldUnique,
-  setLevel,
   setOutcome,
   setPerson,
   setValue,
@@ -52,7 +51,7 @@ import {
 } from '../collab/records'
 import { TEMPLATES, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
-import { canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
+import { summaryFields, titleField } from '../lib/level'
 import { useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
@@ -63,7 +62,8 @@ import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
-import { GROUPABLE, ViewBar } from './ViewBar'
+import { LevelForm, ShapePanel } from './ShapePanel'
+import { ViewBar } from './ViewBar'
 
 interface Props {
   collectionId: string
@@ -72,7 +72,7 @@ interface Props {
   indexDoc: Y.Doc
 }
 
-const KIND_LABELS: Record<FieldKind, string> = {
+export const KIND_LABELS: Record<FieldKind, string> = {
   text: 'Short text',
   number: 'Number',
   checkbox: 'Checkbox',
@@ -143,6 +143,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const opened = routed ? getRecord(doc, routed) : null
   const level = getLevel(doc)
   const shaped = listFields(doc, null, { includeHidden: true }).length > 0
+  const [shaping, setShaping] = useState(false)
 
   return (
     <div className="doc">
@@ -150,12 +151,20 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
         item={item}
         handle={handle}
         onRename={(title) => updateItem(indexDoc, item.id, { title })}
-      />
+      >
+        {shaped && !readOnly && (
+          <button type="button" className="button button--ghost" aria-pressed={shaping} onClick={() => setShaping(!shaping)}>
+            {shaping ? 'Done' : 'Shape'}
+          </button>
+        )}
+      </DocHeader>
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
           <Members.Provider value={members}>
             <OpenRecord.Provider value={open}>
-              {opened ? (
+              {shaping && shaped && !readOnly ? (
+                <ShapePanel doc={doc} />
+              ) : opened ? (
                 <RecordPage handle={handle} record={opened} documentTitle={item.title || 'Untitled'} />
               ) : (
                 <>
@@ -178,7 +187,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
               )}
             </OpenRecord.Provider>
           </Members.Provider>
-          {!opened && <UpcomingList doc={doc} />}
+          {!opened && !shaping && <UpcomingList doc={doc} />}
         </div>
       </div>
     </div>
@@ -249,7 +258,7 @@ function outline(records: RecordItem[], compare?: (a: RecordItem, b: RecordItem)
 }
 
 /** Re-render on any change to the document; the lists below are rebuilt from it. */
-function useDocVersion(doc: Y.Doc): number {
+export function useDocVersion(doc: Y.Doc): number {
   const [store] = useState(() => {
     let version = 0
     return {
@@ -851,72 +860,11 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
   )
 }
 
-/** How one level is shown: as a table or as pages, what names a row, what a row shows and what gathers the records. */
+/** The settings of one level, a click away from where its records are shown. */
 function LevelMenu({ doc, list }: { doc: Y.Doc; list: string | null }) {
-  const level = getLevel(doc, list)
-  const fields = listFields(doc, list, { includeHidden: true })
-  const shown = new Set(summaryFields(level, fields).map((field) => field.id))
-  const change = (patch: Partial<LevelSettings>) => setLevel(doc, list, { ...level, ...patch })
-  const named = titleField(level, fields)
   return (
     <Menu label="Layout" title="How these records are shown" align="right" className="records__add level-menu">
-      {() => (
-        <div className="level">
-          <label>
-            Show as
-            <select value={level.layout} onChange={(event) => change({ layout: event.target.value === 'pages' ? 'pages' : 'table' })}>
-              <option value="table">Table</option>
-              <option value="pages">Pages</option>
-            </select>
-          </label>
-          <label>
-            Name a record by
-            <select value={named?.id ?? ''} onChange={(event) => change({ title: event.target.value || null })}>
-              {!named && <option value="">No text field</option>}
-              {fields
-                .filter((field) => field.kind === 'text')
-                .map((field) => (
-                  <option key={field.id} value={field.id}>
-                    {field.name || 'Untitled'}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Group by
-            <select value={fields.some((field) => field.id === level.group) ? level.group! : ''} onChange={(event) => change({ group: event.target.value || null })}>
-              <option value="">Nothing</option>
-              {fields
-                .filter((field) => GROUPABLE.includes(field.kind))
-                .map((field) => (
-                  <option key={field.id} value={field.id}>
-                    {field.name || 'Untitled'}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <div className="level__summary">
-            On each row
-            {fields
-              .filter((field) => field.id !== named?.id && canSummarise(field))
-              .map((field) => (
-                <label key={field.id}>
-                  <input
-                    type="checkbox"
-                    checked={shown.has(field.id)}
-                    onChange={(event) => {
-                      const next = new Set(shown)
-                      if (event.target.checked) next.add(field.id)
-                      else next.delete(field.id)
-                      change({ summary: [...next] })
-                    }}
-                  />
-                  {field.name || 'Untitled'}
-                </label>
-              ))}
-          </div>
-        </div>
-      )}
+      {() => <LevelForm doc={doc} list={list} />}
     </Menu>
   )
 }
@@ -1035,7 +983,7 @@ function FieldHeader({ doc, field, index, readOnly }: { doc: Y.Doc; field: Field
   )
 }
 
-function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+export function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
   useDocVersion(doc)
   const [draft, setDraft] = useState('')
   const choices = listChoices(doc, field.id)
@@ -1132,7 +1080,7 @@ function RelationCell({
 }
 
 /** Which list a calculated field reads, and whether it counts the items or adds up one of their numbers. */
-function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+export function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
   const lists = listFields(doc, field.parent, { includeHidden: true }).filter((other) => other.kind === 'list')
   const over = lists.find((list) => list.id === field.calc?.over)
   const numbers = over
