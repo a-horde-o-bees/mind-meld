@@ -18,6 +18,8 @@ import { makeId } from './typed-layer'
 export interface AgentAccess {
   db: D1Database
   userId: string
+  /** The address people open the app at, for links to what a tool made. */
+  origin?: string
   rooms: (room: string, call: RoomCall) => Promise<unknown>
 }
 
@@ -56,28 +58,35 @@ function cleanTitle(title: string): string {
 const collection = z.string().describe('A collection id, from list_collections.')
 const document = z.string().describe('A document id, from list_documents.')
 
-const CHANGES = `The changes, made in order. All of them are made or none: the first that cannot be made stops the list and nothing is changed. Each is an object with "op" and that operation's fields. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes.
+const CHANGES =
+  'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call describe_changes for the operations and their fields before the first change of a kind you have not made yet.'
 
-Shape (fields, choices, views):
+const HOW_CHANGES_WORK =
+  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes.'
+
+/** What each kind of change takes, given to an agent when it asks and not before. */
+const CHANGE_REFERENCE = {
+  shape: `Fields, choices, levels and views:
 - add_field { name, kind, parent?, choices?, hidden?, unique?, noLoops?, calc? } kind is one of text, number, checkbox, date, choice, richtext, link, document, schedule, relation, list, counter, calculated, person. parent is a list field's id, to give that list's items a field. choices is a list of names for a choice field.
 - change_field { field, name?, index?, hidden?, unique?, noLoops?, calc? } index is its position among its sibling fields, from 0. calc is { over: list field id, sum: number field id of that list, or null to count items }.
 - delete_field { field } removes the field and every value in it.
 - add_choice { field, name }, rename_choice { choice, name }, delete_choice { choice }
 - set_level { list?, settings } says how one level is presented: the document's own records, or with list the items of that list field. settings is any of { layout, title, summary, group }, and what is left out stays as it is. layout is "table" (cells edited in place) or "pages" (rows that open as a page showing the record's fields, with each list field as a section). title is the text field a row is named by, summary the field ids a row shows beside its name (null for the first few), group the field whose values gather the records. All are fields of that level.
-- add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view }. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.
-
-Records:
-- add_record { values?, under?, parent? } under is the id of the record it sits beneath in a tree. parent is { record, field } to add an item to that record's list field.
-- set_values { record, values } values is { field id: value }. null clears a value. text: string. number: number. checkbox: boolean. date: "YYYY-MM-DD". choice: a choice id. link: an http(s) address. document: "doc_" followed by a document id. person: an account id from list_members. richtext: Markdown, replacing the whole text. schedule: { start: "YYYY-MM-DD", repeat, until?, time?: "HH:MM", zone?: IANA zone } where repeat is { kind: "none" } | { kind: "daily" | "monthly" | "yearly", every } | { kind: "weekly", every, days: [0-6, Sunday is 0] } | { kind: "after", every, unit: "day" | "week" | "month" | "year" }.
+- add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view }. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.`,
+  records: `Records:
+- add_record { values?, items?, under?, parent? } under is the id of the record it sits beneath in a tree. parent is { record, field } to add an item to that record's list field. items fills the new record's own lists in the same change: { list field id: [{ values?, items? }] }, to any depth.
+- set_values { record, values } values is { field id: value }. null clears a value. text: string, which may run over several lines. number: number. checkbox: boolean. date: "YYYY-MM-DD". choice: a choice id, from read_schema with full. link: an http(s) address. document: "doc_" followed by a document id. person: an account id from list_members. richtext: Markdown, replacing the whole text. schedule: { start: "YYYY-MM-DD", repeat, until?, time?: "HH:MM", zone?: IANA zone } where repeat is { kind: "none" } | { kind: "daily" | "monthly" | "yearly", every } | { kind: "weekly", every, days: [0-6, Sunday is 0] } | { kind: "after", every, unit: "day" | "week" | "month" | "year" }.
 - move_record { record, under?, index? } under moves it beneath another record (null for the top); index is its position among the records beside it, from 0.
 - delete_record { record } removes it and everything under it.
 - count { record, field, by } adds to a counter field.
 - add_link { field, from, to, index? }, move_link { field, from, to, index }, remove_link { field, from, to } for a relation field between two records.
-- set_outcome { record, field, scheduled, state, on?, movedTo? } records what happened to the occurrence of a schedule that falls on the date "scheduled": state is done, skipped or open. clear_outcome { record, field, scheduled } forgets it.
-
-Text (richtext fields):
+- set_outcome { record, field, scheduled, state, on?, movedTo? } records what happened to the occurrence of a schedule that falls on the date "scheduled": state is done, skipped or open. clear_outcome { record, field, scheduled } forgets it.`,
+  text: `Text (richtext fields):
 - edit_text { record, field, find, replace } replaces the one place the Markdown "find" occurs. Prefer this for small edits.
-- write_text { record, field, markdown, base? } stores new Markdown. Pass as "base" the Markdown you read before editing, so only the parts you changed are touched and someone else's typing elsewhere is kept; the write is refused if they changed the same part, and you should read the text again.`
+- write_text { record, field, markdown, base? } stores new Markdown. Pass as "base" the Markdown you read before editing, so only the parts you changed are touched and someone else's typing elsewhere is kept; the write is refused if they changed the same part, and you should read the text again.`,
+}
+
+export const CHANGE_GROUPS = Object.keys(CHANGE_REFERENCE) as [keyof typeof CHANGE_REFERENCE, ...(keyof typeof CHANGE_REFERENCE)[]]
 
 interface Tool<Input extends z.ZodType> {
   name: string
@@ -125,7 +134,7 @@ export const TOOLS = [
   tool({
     name: 'create_document',
     title: 'Create document',
-    description: 'Make a new document in a collection. A template gives it starting fields, its presentation and its icon, all of which can be changed afterwards; without one it starts with no fields.',
+    description: 'Make a new document in a collection. A template gives it starting fields, its presentation and its icon, all of which can be changed afterwards; without one it starts with no fields. Returns its id and a link a person can open.',
     input: z.object({
       collection,
       title: z.string(),
@@ -145,7 +154,7 @@ export const TOOLS = [
       }
       const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template) } : {}) })
       if (args.template) await access.rooms(room, { call: 'template', key: args.template })
-      return item
+      return access.origin ? { ...(item as object), link: `${access.origin}/#/${encodeURIComponent(args.collection)}/doc/${id}` } : item
     },
   }),
   tool({
@@ -163,26 +172,39 @@ export const TOOLS = [
   tool({
     name: 'read_schema',
     title: 'Read schema',
-    description: "A document's fields (with their ids, kinds, choices and the fields nested in list fields), its saved views and how each level is presented. Read this before reading or changing records: values are keyed by field id.",
-    input: z.object({ document }),
+    description:
+      "A document's outline: each level's fields with their ids, names and kinds, a list field's own fields nested under it, and how each level is shown. Read this before reading or changing records: values are keyed by field id. With full, also the ids of each choice, each saved view's settings and the other details of a field.",
+    input: z.object({ document, full: z.boolean().optional().describe('Give every detail. Needed for choice ids and view settings.') }),
     readOnly: true,
-    run: async (access, args) => access.rooms((await documentAccess(access, args.document, false)).room, { call: 'schema' }),
+    run: async (access, args) => access.rooms((await documentAccess(access, args.document, false)).room, { call: 'schema', ...(args.full ? { full: true } : {}) }),
   }),
   tool({
     name: 'read_records',
     title: 'Read records',
-    description: 'The records of a document, in order, with values keyed by field id. Rich text is given as Markdown, a relation as the ids it links to, and a schedule as its pattern, with "due" giving its next open date. "under" is the record a record sits beneath in a tree.',
+    description:
+      'Read a document as a person moves through it, a page at a time. A level reads as rows: each record\'s id, its name and a summary such as "4 orders, 2 active", with "total" and, when there are more, "next" to pass as cursor. With record, that one record opens as its page: all its values keyed by field id, and under "lists" the first rows and total of each of its list fields. With values, a level reads as whole records, not rows. In values, rich text is Markdown, a relation the ids it links to, and a schedule its pattern, with "due" giving its next open date. "under" is the record a record sits beneath in a tree.',
     input: z.object({
       document,
-      view: z.string().optional().describe('A saved view id: apply its filters and sorts and leave out the fields it hides.'),
       parent: z.object({ record: z.string(), field: z.string() }).optional().describe("Read the items of this record's list field instead of the document's own records."),
-      record: z.string().optional().describe('Read only this record.'),
+      record: z.string().optional().describe('Open only this record, as its page.'),
+      view: z.string().optional().describe('A saved view id: apply its filters and sorts and leave out the fields it hides.'),
+      values: z.boolean().optional().describe('Give each record of the level in full, not as a row.'),
+      limit: z.number().int().min(1).max(200).optional().describe('Records per page. 50 when left out.'),
+      cursor: z.string().optional().describe('The "next" of the page before.'),
     }),
     readOnly: true,
     run: async (access, args) => {
       const { document: id, ...query } = args
       return access.rooms((await documentAccess(access, id, false)).room, { call: 'records', query })
     },
+  }),
+  tool({
+    name: 'describe_changes',
+    title: 'Describe changes',
+    description: 'What change_document can do: the operations of one group and the fields each takes. shape: fields, choices, levels and views. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text.',
+    input: z.object({ group: z.enum(CHANGE_GROUPS) }),
+    readOnly: true,
+    run: async (_access, args) => ({ how: HOW_CHANGES_WORK, operations: CHANGE_REFERENCE[args.group] }),
   }),
   tool({
     name: 'change_document',
@@ -200,7 +222,7 @@ export const TOOLS = [
 ]
 
 const INSTRUCTIONS =
-  'Mind Meld holds collections of documents that people edit together live. A document is a set of records with fields the people using it define. Find a document with list_collections and list_documents, read its shape with read_schema, then read or change it. You act as the person who connected you and can do what their role in each collection allows. People may be editing while you work: make small, targeted changes, and edit text with edit_text or write_text with "base" so their typing is kept.'
+  'Mind Meld holds collections of documents that people edit together live. A document is a set of records with fields the people using it define. Find a document with list_collections and list_documents, read its shape with read_schema, move through it with read_records, and before changing it call describe_changes for the kind of change you mean to make. You act as the person who connected you and can do what their role in each collection allows. People may be editing while you work: make small, targeted changes, and edit text with edit_text or write_text with "base" so their typing is kept.'
 
 export function agentServer(access: AgentAccess): McpServer {
   const server = new McpServer({ name: 'mind-meld', title: 'Mind Meld', version: '1.0.0' }, { instructions: INSTRUCTIONS })

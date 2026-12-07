@@ -4,9 +4,10 @@
 export {
   applyChanges,
   OperationError,
-  readRecords,
+  readOutline,
+  readPaged,
   readSchema,
-  type RecordQuery,
+  type PageQuery,
 } from '@mind-meld/client/src/collab/operations'
 export { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, updateItem } from '@mind-meld/client/src/collab/collection-index'
 export { makeId } from '@mind-meld/client/src/lib/id'
