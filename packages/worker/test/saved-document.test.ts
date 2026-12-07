@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addField, addRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
 import { PENDING_BYTES, PENDING_ROWS, QUIET_MS } from '../src/compaction'
-import { History, RUN_GAP_MS } from '../src/history'
+import { History, SESSION_GAP_MS } from '../src/history'
 import { SavedDocument } from '../src/saved-document'
 import { SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, snapshotKey, splitSnapshot } from '../src/snapshot'
 import { memoryStorage } from './history-storage'
@@ -147,7 +147,7 @@ describe('saving a new snapshot as a room wakes', () => {
     const { room, name, record } = await worked()
     const busy = await room.wake()
     for (let count = 0; count <= PENDING_ROWS; count++) {
-      room.pass(RUN_GAP_MS + 1)
+      room.pass(SESSION_GAP_MS)
       setValue(busy.doc, record.id, name.id, `v${count}`)
       await busy.save()
     }
