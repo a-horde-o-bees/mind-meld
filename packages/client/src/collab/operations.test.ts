@@ -170,4 +170,21 @@ describe('changing a document through named operations', () => {
     ])
     expect(readRecords(doc)[0]!.values['t-status']).toBe(choice!.id)
   })
+
+  it('reads how each level is presented and changes one setting without losing the others', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    expect(readSchema(doc).levels).toContainEqual({ list: null, settings: { layout: 'pages', title: 'r-name', summary: ['r-orders'], group: null } })
+
+    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { layout: 'pages' } }])
+    expect(readSchema(doc).levels).toContainEqual({ list: 'r-orders', settings: { layout: 'pages', title: 'o-what', summary: null, group: 'o-who' } })
+  })
+
+  it('refuses a level setting that names a field of another level, or a layout it does not know', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-what' } }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table or pages')
+    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('not a list')
+  })
 })

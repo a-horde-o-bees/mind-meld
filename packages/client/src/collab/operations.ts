@@ -1,5 +1,6 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
+import { DEFAULT_LEVEL, parseLevel, type LevelSettings } from '../lib/level'
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import * as records from './records'
@@ -30,6 +31,8 @@ export interface FieldShape {
 export interface DocumentShape {
   fields: FieldShape[]
   views: { id: string; name: string; settings: ViewSettings }[]
+  /** How each level is presented where it is not a plain table with default rows. `list` is the list field, or null for the document's own records. */
+  levels: { list: string | null; settings: LevelSettings }[]
 }
 
 function shapeOf(doc: Y.Doc, field: Field): FieldShape {
@@ -54,6 +57,7 @@ export function readSchema(doc: Y.Doc): DocumentShape {
   return {
     fields: shapesUnder(doc, null),
     views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
+    levels: records.listLevels(doc),
   }
 }
 
@@ -306,6 +310,13 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_view':
       records.deleteView(doc, text(args, 'view'))
       return null
+    case 'set_level': {
+      const list = nullableText(args, 'list') ?? null
+      const given = object(args.settings, '"settings"')
+      if (given.layout !== undefined && given.layout !== 'table' && given.layout !== 'pages') throw new OperationError('"layout" is table or pages')
+      records.setLevel(doc, list, parseLevel(JSON.stringify({ ...DEFAULT_LEVEL, ...records.getLevel(doc, list), ...given })))
+      return null
+    }
     case 'add_record': {
       const record = records.addRecord(doc, { parent: parentOf(args), under: nullableText(args, 'under') ?? null })
       if (args.values !== undefined) putAll(doc, record.id, args.values, context)

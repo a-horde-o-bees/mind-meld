@@ -108,7 +108,9 @@ function Workspace({ self }: { self: Person }) {
           onActive={(tab) => {
             lastTab.current = tab
             // The workbench stays mounted under settings, and must not take the address back.
-            if (!inSettings) navigate(tab ?? {})
+            // The tab already at the address may have a record open, which the tab does not carry.
+            const here = tab !== null && tab.collectionId === route.collectionId && tab.id === route.id
+            if (!inSettings && !here) navigate(tab ?? {})
           }}
         />
         {inSettings && <Settings self={self} onClose={() => navigate(lastTab.current ?? {})} />}

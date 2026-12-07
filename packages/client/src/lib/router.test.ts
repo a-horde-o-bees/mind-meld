@@ -21,6 +21,10 @@ describe('parseHash', () => {
     expect(parseHash('#/settings/doc/abc').page).toBeUndefined()
   })
 
+  it('reads a record opened inside a document', () => {
+    expect(parseHash('#/c1/doc/abc123/r%2F1')).toEqual({ collectionId: 'c1', type: 'doc', id: 'abc123', record: 'r/1' })
+  })
+
   it('decodes escaped ids', () => {
     expect(parseHash('#/c1/doc/a%2Fb').id).toBe('a/b')
   })
@@ -29,6 +33,11 @@ describe('parseHash', () => {
 describe('buildHash', () => {
   it('round-trips through parseHash', () => {
     const route = { collectionId: 'c 1', type: 'doc', id: 'list 1' } as const
+    expect(parseHash(buildHash(route))).toEqual(route)
+  })
+
+  it('round-trips a record through parseHash', () => {
+    const route = { collectionId: 'c1', type: 'doc', id: 'd1', record: 'r 1' } as const
     expect(parseHash(buildHash(route))).toEqual(route)
   })
 

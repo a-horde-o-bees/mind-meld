@@ -29,7 +29,7 @@ export type RoomCall =
   | { call: 'change'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
   | { call: 'items' }
-  | { call: 'create_item'; id: string; title: string; author: string }
+  | { call: 'create_item'; id: string; title: string; author: string; icon?: string }
   | { call: 'rename_item'; id: string; title: string }
 
 const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item']
@@ -70,7 +70,7 @@ export function answerRoomCall(doc: Y.Doc, call: RoomCall): unknown {
     }
     case 'create_item': {
       const now = Date.now()
-      const icon = DEFAULT_ICONS.doc
+      const icon = call.icon ?? DEFAULT_ICONS.doc
       // Listed under an id the Worker chose, because the document is
       // registered against its creator's storage before it is listed.
       adoptItem(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now })
@@ -84,3 +84,7 @@ export function answerRoomCall(doc: Y.Doc, call: RoomCall): unknown {
 }
 
 export const TEMPLATE_KEYS = TEMPLATES.map((template) => template.key)
+
+export function templateIcon(key: string): string | undefined {
+  return TEMPLATES.find((template) => template.key === key)?.icon
+}

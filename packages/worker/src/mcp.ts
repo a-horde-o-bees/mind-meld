@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { TEMPLATE_KEYS, type RoomCall } from './agent'
+import { TEMPLATE_KEYS, templateIcon, type RoomCall } from './agent'
 import { canWrite, CollectionError, listCollections, membership, resolveRoomAccess, type RoomAccess } from './collections'
 import { listPeople } from './members'
 import { indexRoomOf, isValidRoom } from './routing'
@@ -63,6 +63,7 @@ Shape (fields, choices, views):
 - change_field { field, name?, index?, hidden?, unique?, noLoops?, calc? } index is its position among its sibling fields, from 0. calc is { over: list field id, sum: number field id of that list, or null to count items }.
 - delete_field { field } removes the field and every value in it.
 - add_choice { field, name }, rename_choice { choice, name }, delete_choice { choice }
+- set_level { list?, settings } says how one level is presented: the document's own records, or with list the items of that list field. settings is any of { layout, title, summary, group }, and what is left out stays as it is. layout is "table" (cells edited in place) or "pages" (rows that open as a page showing the record's fields, with each list field as a section). title is the text field a row is named by, summary the field ids a row shows beside its name (null for the first few), group the field whose values gather the records. All are fields of that level.
 - add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view }. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.
 
 Records:
@@ -124,11 +125,11 @@ export const TOOLS = [
   tool({
     name: 'create_document',
     title: 'Create document',
-    description: 'Make a new document in a collection. A template gives it starting fields, which can be reshaped afterwards; without one it starts with no fields.',
+    description: 'Make a new document in a collection. A template gives it starting fields, its presentation and its icon, all of which can be changed afterwards; without one it starts with no fields.',
     input: z.object({
       collection,
       title: z.string(),
-      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text.'),
+      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text. restaurants: places to eat that open as pages, each with a list of orders (who, order, active) gathered by who they are for.'),
     }),
     readOnly: false,
     run: async (access, args) => {
@@ -142,7 +143,7 @@ export const TOOLS = [
       if (!(await resolveRoomAccess(access.db, access.userId, room, args.collection))) {
         throw new ToolError('This account has no storage left for another document.')
       }
-      const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId })
+      const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template) } : {}) })
       if (args.template) await access.rooms(room, { call: 'template', key: args.template })
       return item
     },
@@ -162,7 +163,7 @@ export const TOOLS = [
   tool({
     name: 'read_schema',
     title: 'Read schema',
-    description: "A document's fields (with their ids, kinds, choices and the fields nested in list fields) and its saved views. Read this before reading or changing records: values are keyed by field id.",
+    description: "A document's fields (with their ids, kinds, choices and the fields nested in list fields), its saved views and how each level is presented. Read this before reading or changing records: values are keyed by field id.",
     input: z.object({ document }),
     readOnly: true,
     run: async (access, args) => access.rooms((await documentAccess(access, args.document, false)).room, { call: 'schema' }),
