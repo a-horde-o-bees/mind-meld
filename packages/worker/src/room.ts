@@ -2,8 +2,10 @@ import type { Connection, ConnectionContext, WSMessage } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
 import { answerRoomCall, OperationError, writes, type RoomCall } from './agent'
+import { History, HistoryError } from './history'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
+import { retentionOf } from './retention'
 import type { Env } from './env'
 import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot, staleKeys } from './snapshot'
@@ -28,6 +30,9 @@ export const COLLECTIONS_PATH = '/collections'
 
 /** The first byte of a message that carries document state, as opposed to presence. */
 const SYNC_MESSAGE = 0
+/** The kinds of sync message that carry changes: a reply with what the room lacks, and a change as it is made. */
+const SYNC_STEP_2 = 1
+const SYNC_UPDATE = 2
 
 const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
 
@@ -69,6 +74,9 @@ export class DocRoom extends YServer<Env> {
   private chunkCount = 0
   private unsaved = false
   private ledger: Ledger = { ...NEW_LEDGER }
+  private history = new History(this.ctx.storage)
+  /** The account whose agent is writing, while the room makes that agent's change. */
+  private agentOf: string | null | undefined
 
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<void> {
@@ -78,9 +86,28 @@ export class DocRoom extends YServer<Env> {
       this.savedBytes = stored.byteLength
       Y.applyUpdate(this.document, stored)
     }
+    // A document opens whether or not its history can be kept.
+    try {
+      await this.history.open(stored, Date.now())
+      this.history.watch(this.document, (origin) => this.authorOf(origin))
+    } catch (err) {
+      console.error(`[room ${this.name}] history not opened:`, err)
+    }
     this.document.on('update', () => {
       this.unsaved = true
     })
+  }
+
+  /** Who sent a change: the person behind the socket it came over, or the agent the room is writing for. */
+  private authorOf(origin: unknown): string {
+    const user = (origin as Connection<ConnState> | null)?.state?.user
+    if (user) return user.id
+    return this.agentOf ? `agent:${this.agentOf}` : 'agent'
+  }
+
+  /** Everything this document takes in storage: itself and its history. */
+  private get storedBytes(): number {
+    return this.savedBytes + this.history.bytes
   }
 
   override async onSave(): Promise<void> {
@@ -92,10 +119,11 @@ export class DocRoom extends YServer<Env> {
     this.savedBytes = update.byteLength
     this.receivedSinceSave = 0
     await this.writeSnapshot(update)
+    await this.keepHistory()
     // A save follows every change that arrives; the database hears of a size
     // at most once a minute unless it moved a lot, and the next person to
     // open the document settles the rest.
-    const moved = Math.abs(this.savedBytes - (this.ledger.reportedBytes ?? 0))
+    const moved = Math.abs(this.storedBytes - (this.ledger.reportedBytes ?? 0))
     if (
       this.ledger.reportedBytes === null ||
       moved >= REPORT_BYTES ||
@@ -106,15 +134,30 @@ export class DocRoom extends YServer<Env> {
   }
 
   /**
+   * Store the changes since the last save as history, and now and then thin
+   * out what has aged. A failure costs history only: the document itself is
+   * already saved.
+   */
+  private async keepHistory(): Promise<void> {
+    try {
+      await this.history.flush()
+      // Done while the room is awake for a change anyway: a timer would wake it for nothing.
+      if (this.history.compactDue(Date.now())) await this.history.compact(Date.now(), await retentionOf(this.env.DB, this.name))
+    } catch (err) {
+      console.error(`[room ${this.name}] history not kept:`, err)
+    }
+  }
+
+  /**
    * Tell the database this document's size, and learn whether its creator has
    * stored more than an account may. A failure leaves the last answer standing:
    * the document itself is already saved.
    */
   private async accountForStorage(): Promise<void> {
     try {
-      if (this.ledger.reportedBytes !== this.savedBytes) {
-        await recordDocumentBytes(this.env.DB, this.name, this.savedBytes)
-        this.ledger.reportedBytes = this.savedBytes
+      if (this.ledger.reportedBytes !== this.storedBytes) {
+        await recordDocumentBytes(this.env.DB, this.name, this.storedBytes)
+        this.ledger.reportedBytes = this.storedBytes
         this.ledger.reportedAt = Date.now()
       }
       this.ledger.overStorage = await creatorOverStorage(this.env.DB, this.name)
@@ -133,6 +176,10 @@ export class DocRoom extends YServer<Env> {
         const closed = await this.recheckConnections()
         if (closed.has(connection.id)) return
       }
+      // A removed record's contents are forgotten here, so a value written
+      // into one is discarded as it is applied: the history reads it first.
+      const update = this.isReadOnly(connection) ? null : syncUpdate(message)
+      if (update) this.history.arriving(this.document, update)
     }
     super.onMessage(connection, message)
   }
@@ -175,14 +222,17 @@ export class DocRoom extends YServer<Env> {
       if (writes(call)) {
         this.broadcastCustomMessage(authorsMessage([agentAuthor(this.document.clientID, await this.nameOf(userId))]))
       }
-      const result = answerRoomCall(this.document, call)
+      this.agentOf = userId
+      const result = await answerRoomCall(this.document, call, this.history)
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
       if (writes(call)) await this.onSave()
       return Response.json({ result })
     } catch (err) {
-      if (err instanceof OperationError) return Response.json({ error: err.message }, { status: 400 })
+      if (err instanceof OperationError || err instanceof HistoryError) return Response.json({ error: err.message }, { status: 400 })
       throw err
+    } finally {
+      this.agentOf = undefined
     }
   }
 
@@ -349,6 +399,26 @@ function firstByte(message: ArrayBuffer | ArrayBufferView): number | undefined {
   return message instanceof ArrayBuffer
     ? new Uint8Array(message, 0, Math.min(1, message.byteLength))[0]
     : new Uint8Array(message.buffer, message.byteOffset, Math.min(1, message.byteLength))[0]
+}
+
+/** The document changes a sync message carries, if it carries any. */
+export function syncUpdate(message: ArrayBuffer | ArrayBufferView): Uint8Array | null {
+  const bytes = message instanceof ArrayBuffer ? new Uint8Array(message) : new Uint8Array(message.buffer, message.byteOffset, message.byteLength)
+  let at = 0
+  const number = (): number => {
+    let value = 0
+    for (let shift = 0; at < bytes.length; shift += 7) {
+      const byte = bytes[at++]!
+      value += (byte & 0x7f) * 2 ** shift
+      if (byte < 0x80) return value
+    }
+    return Number.NaN
+  }
+  if (number() !== SYNC_MESSAGE) return null
+  const kind = number()
+  if (kind !== SYNC_STEP_2 && kind !== SYNC_UPDATE) return null
+  const length = number()
+  return Number.isSafeInteger(length) && at + length <= bytes.length ? bytes.subarray(at, at + length) : null
 }
 
 function readUser(request: Request): SessionUser | null {

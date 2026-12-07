@@ -6,6 +6,7 @@ import { recordTitle, rowFrames, tickField } from '../collab/rows'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
+import { useLastEdit } from '../collab/last-edit'
 import { useReadOnly } from '../collab/read-only'
 import {
   addChoice,
@@ -145,6 +146,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
+  const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
   const [route, navigate] = useRoute()
   const open = useCallback(
     (record: string | null) => navigate({ collectionId, type: item.type, id: item.id, ...(record ? { record } : {}) }),
@@ -180,7 +182,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
     <div className="doc">
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
-          <DocMeta item={item} handle={handle}>
+          <DocMeta editedAt={editedAt} handle={handle}>
             {shaping && shaped && !readOnly && (
               <button type="button" className="button button--ghost" onClick={() => setShaping(item.id, false)}>
                 Done editing shape

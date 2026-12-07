@@ -13,6 +13,8 @@ import {
   moveFolder,
   moveItem,
   plantFolders,
+  touchItem,
+  TOUCH_EVERY_MS,
 } from './collection-index'
 
 function pair(seed: (doc: Y.Doc) => void): [Y.Doc, Y.Doc] {
@@ -206,5 +208,19 @@ describe('carrying a folder to another collection', () => {
     const ids = plantFolders(to, folderContents(from, trips.id).folders)
     adoptItem(to, plan, { folder: ids.get(trips.id)!, order: plan.order })
     expect(getItem(to, plan.id)).toMatchObject({ title: 'Plan', folder: ids.get(trips.id), order: plan.order })
+  })
+})
+
+describe('when a document last changed', () => {
+  it('is recorded on its item at most once a minute, and never moved back', () => {
+    const doc = new Y.Doc()
+    const item = createItem(doc, 'doc', 'Plan', 'u1')
+    const made = getItem(doc, item.id)!.updatedAt
+    expect(touchItem(doc, item.id, made + TOUCH_EVERY_MS - 1)).toBe(false)
+    expect(touchItem(doc, item.id, made + TOUCH_EVERY_MS)).toBe(true)
+    expect(getItem(doc, item.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
+    expect(touchItem(doc, item.id, made)).toBe(false)
+    expect(getItem(doc, item.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
+    expect(touchItem(doc, 'gone', made)).toBe(false)
   })
 })

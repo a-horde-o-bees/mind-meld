@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { answerRoomCall, OperationError, type RoomCall } from '../src/agent'
 import { createCollection } from '../src/collections'
+import { History, HistoryError } from '../src/history'
+import { memoryStorage } from './history-storage'
 import { CAPS } from '../src/limits'
 import { indexRoomOf } from '../src/routing'
 import { agentServer, ToolError, TOOLS } from '../src/mcp'
@@ -12,12 +14,18 @@ import { addMember, addUser, migratedDatabase } from './d1'
 /** Rooms as plain documents, answering as a room does. */
 function rooms() {
   const docs = new Map<string, Y.Doc>()
+  const histories = new Map<string, History>()
   const ask = async (room: string, call: RoomCall) => {
-    if (!docs.has(room)) docs.set(room, new Y.Doc())
+    if (!docs.has(room)) {
+      docs.set(room, new Y.Doc())
+      histories.set(room, new History(memoryStorage()))
+      await histories.get(room)!.open(null, Date.now())
+      histories.get(room)!.watch(docs.get(room)!, () => 'agent:ana')
+    }
     try {
-      return answerRoomCall(docs.get(room)!, call)
+      return await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
     } catch (err) {
-      if (err instanceof OperationError) throw new ToolError(err.message)
+      if (err instanceof OperationError || err instanceof HistoryError) throw new ToolError(err.message)
       throw err
     }
   }
@@ -104,6 +112,8 @@ describe('the tools an agent has', () => {
     expect(records.operations).not.toContain('add_field')
     const shape = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
     expect(shape.operations).toContain('set_level')
+    const history = (await call('ana', 'describe_changes', { group: 'history' })).result as unknown as { operations: string }
+    expect(history.operations).toContain('"conflict"')
   })
 
   it('gives an outline of a document, and every detail only when asked', async () => {
@@ -232,7 +242,7 @@ describe('what an agent may reach', () => {
     expect((await call('cy', 'list_collections')).result).toMatchObject([{ name: 'Private' }])
     expect((await call('cy', 'list_documents', { collection: shared })).error).toBe('No such collection.')
     expect((await call('cy', 'list_members', { collection: shared })).error).toBe('No such collection.')
-    for (const name of ['read_schema', 'read_records']) {
+    for (const name of ['read_schema', 'read_records', 'read_history']) {
       expect((await call('cy', name, { document: id })).error).toBe('No such document.')
     }
     expect((await call('cy', 'change_document', { document: id, changes: [{ op: 'add_record' }] })).error).toBe('No such document.')
@@ -253,5 +263,46 @@ describe('what an agent may reach', () => {
       { id: 'ana', name: 'ana', role: 'owner' },
       { id: 'ben', name: 'ben', role: 'reader' },
     ])
+  })
+})
+
+describe('reading the past', () => {
+  it('reads the old shape with the data that was in it, after the shape changed', async () => {
+    const { result: made } = await call('ana', 'create_document', { collection: shared, title: 'Orders' })
+    const id = (made as unknown as { id: string }).id
+    const [{ id: dish }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_field', name: 'Dish', kind: 'text' }] })).result as unknown as [{ id: string }]
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', values: { [dish!]: 'Soup' } }] })
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }, { op: 'add_field', name: 'Meal', kind: 'text' }] })
+
+    const history = (await call('ben', 'read_history', { document: id })).result as unknown as { versions: { version: number; shape: boolean; by: string[] }[]; oldest: number }
+    expect(history.versions.map((step) => step.shape)).toEqual([true, false, true])
+    expect(history.versions[0]!.by).toEqual(['agent:ana'])
+    const before = history.versions[1]!.version
+
+    const then = (await call('ben', 'read_schema', { document: id, version: before })).result as unknown as { fields: { name: string }[] }
+    expect(then.fields.map((field) => field.name)).toEqual(['Dish'])
+    const records = (await call('ben', 'read_records', { document: id, version: before, values: true })).result as unknown as { records: { values: Record<string, unknown> }[] }
+    expect(records.records.map((record) => record.values)).toEqual([{ [dish!]: 'Soup' }])
+    const now = (await call('ben', 'read_schema', { document: id })).result as unknown as { fields: { name: string }[] }
+    expect(now.fields.map((field) => field.name)).toEqual(['Meal'])
+
+    expect((await call('ben', 'read_schema', { document: id, version: 99 })).error).toMatch(/no version 99/)
+    expect((await call('ben', 'read_history', { document: id, lost: true })).result).toEqual({ flags: [] })
+
+    const paged = (await call('ben', 'read_history', { document: id, limit: 2 })).result as unknown as { versions: { version: number }[]; next: string }
+    expect(paged.versions).toHaveLength(2)
+    const rest = (await call('ben', 'read_history', { document: id, limit: 2, cursor: paged.next })).result as unknown as { versions: { version: number }[]; next?: string }
+    expect(rest.versions.map((step) => step.version)).toEqual([history.versions[2]!.version])
+    expect(rest.next).toBeUndefined()
+  })
+})
+
+describe('when a document last changed', () => {
+  it('is recorded in the collection’s list when an agent changes it', async () => {
+    const id = await newTasks()
+    const entry = () => (world.docs.get(indexRoomOf(shared))!.getMap('items').get(id) as Y.Map<unknown>)
+    entry().set('updatedAt', 1)
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record' }] })
+    expect(entry().get('updatedAt')).toBeGreaterThan(Date.now() - 60_000)
   })
 })
