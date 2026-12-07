@@ -2920,3 +2920,51 @@ textarea.table__input {
   margin: 8px 4px 0;
   max-width: 320px;
 }
+
+.views__card .level {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+
+.views__card .level > label.shape__check {
+  display: flex;
+  margin: 0;
+  font-size: 13px;
+}
+
+.views__id {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.views__item {
+  flex: 1;
+  min-width: 0;
+}
+
+.views__only {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.views__ordered {
+  margin-top: 8px;
+}
+
+.views__stored {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.views__stored pre {
+  overflow-x: auto;
+  margin: 6px 0 0;
+}

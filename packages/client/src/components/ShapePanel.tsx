@@ -5,38 +5,36 @@ import {
   addTable,
   deleteField,
   deleteTable,
-  deleteView,
   getLevel,
   listFields,
   listRecords,
   listTables,
-  listViews,
   inTable,
   moveField,
   renameField,
   renameTable,
-  renameView,
   canBeUnique,
   setFieldHidden,
-  setFieldListed,
   setFieldNoLoops,
   setFieldTarget,
   setFieldUnique,
   setLevel,
-  setTableShown,
   type Field,
   type Table,
 } from '../collab/records'
 import { LEVEL_LAYOUTS, canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
-import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, hasOwnRecords, useDocVersion } from './RecordsView'
+import { useState } from 'react'
+import { hasOwnRecords } from '../collab/screens'
+import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, useDocVersion } from './RecordsView'
+import { ViewsEditor } from './ViewsEditor'
 import { InlineText, Menu } from './ui'
 import { GROUPABLE } from './ViewBar'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
 const OWN = '$own'
 
-/** How one level is shown: as a table or as pages, what names a row, what a row shows and what gathers the records. */
-export function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
+/** How a list field's items are shown on the record that holds them. A table's records are shown by the document's views. */
+function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
   const level = getLevel(doc, list)
   const fields = listFields(doc, list, { includeHidden: true })
   const shown = new Set(summaryFields(level, fields).map((field) => field.id))
@@ -103,48 +101,61 @@ export function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
   )
 }
 
+/** The text field a level's records are called by, wherever one of them is named. */
+function NamedBy({ doc, list }: { doc: Y.Doc; list: string | null }) {
+  const level = getLevel(doc, list)
+  const fields = listFields(doc, list, { includeHidden: true })
+  const named = titleField(level, fields)
+  return (
+    <div className="level">
+      <label>
+        Name a record by
+        <select value={named?.id ?? ''} onChange={(event) => setLevel(doc, list, { ...level, title: event.target.value || null })}>
+          {!named && <option value="">No text field</option>}
+          {fields
+            .filter((field) => field.kind === 'text')
+            .map((field) => (
+              <option key={field.id} value={field.id}>
+                {field.name || 'Untitled'}
+              </option>
+            ))}
+        </select>
+      </label>
+    </div>
+  )
+}
+
 /**
- * A document's whole shape in one place: its own records and each table, with
- * how each is shown and the fields its records have. A list's own level is
- * nested under the list.
+ * A document's whole shape, in two parts: the tables that say what it holds,
+ * and the views that say what it shows of them.
  */
 export function ShapePanel({ doc }: { doc: Y.Doc }) {
   useDocVersion(doc)
-  const views = listViews(doc)
+  const [tab, setTab] = useState<'tables' | 'views'>('tables')
   const tables = listTables(doc)
   return (
     <div className="shape">
-      <p className="shape__hint">
-        What this document holds and how it is shown. Changes apply at once, for everyone, and never remove what is stored unless a field is deleted.
-      </p>
-      {hasOwnRecords(doc) && <ShapeLevel doc={doc} list={null} name={OWN_RECORDS_NAME} />}
-      {tables.map((table) => (
-        <ShapeLevel key={table.id} doc={doc} list={table.id} name={table.name} table={table} />
-      ))}
-      <button type="button" className="records__new" onClick={() => addTable(doc, 'New table')}>
-        + Table
-      </button>
-      {views.length > 0 && (
-        <section className="shape__level">
-          <h3>Saved views</h3>
-          <p className="shape__hint">A view's filters, sorting and grouping are edited from the view bar above the table.</p>
-          <ul className="shape__fields">
-            {views.map((view) => (
-              <li key={view.id} className="shape__field">
-                <InlineText value={view.name} onChange={(name) => renameView(doc, view.id, name)} placeholder="Untitled" ariaLabel="View name" />
-                <button
-                  type="button"
-                  className="shape__tool is-danger"
-                  onClick={() => {
-                    if (window.confirm(`Delete the view “${view.name || 'Untitled'}”? The records stay.`)) deleteView(doc, view.id)
-                  }}
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+      <div className="records__tables" role="tablist" aria-label="Parts of the shape">
+        <button type="button" role="tab" aria-selected={tab === 'tables'} className={tab === 'tables' ? 'is-active' : ''} onClick={() => setTab('tables')}>
+          Tables
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'views'} className={tab === 'views' ? 'is-active' : ''} onClick={() => setTab('views')}>
+          Views
+        </button>
+      </div>
+      {tab === 'views' ? (
+        <ViewsEditor doc={doc} />
+      ) : (
+        <>
+          <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
+          {hasOwnRecords(doc) && <ShapeLevel doc={doc} list={null} name={OWN_RECORDS_NAME} />}
+          {tables.map((table) => (
+            <ShapeLevel key={table.id} doc={doc} list={table.id} name={table.name} table={table} />
+          ))}
+          <button type="button" className="records__new" onClick={() => addTable(doc, 'New table')}>
+            + Table
+          </button>
+        </>
       )}
     </div>
   )
@@ -200,14 +211,8 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
           </Menu>
         </div>
         <div>
-          <div className="shape__label">Layout</div>
-          {table && (
-            <label className="shape__check">
-              <input type="checkbox" checked={table.shown} onChange={(event) => setTableShown(doc, table.id, event.target.checked)} />
-              Show as a tab of the document
-            </label>
-          )}
-          <LevelForm doc={doc} list={list} />
+          <div className="shape__label">{table || list === null ? 'Records' : 'Shown as'}</div>
+          {table || list === null ? <NamedBy doc={doc} list={list} /> : <LevelForm doc={doc} list={list} />}
         </div>
       </div>
     </section>
@@ -275,12 +280,6 @@ function ShapeField({ doc, field, index, last }: { doc: Y.Doc; field: Field; ind
               {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
             </select>
           </label>
-          {field.target && (
-            <label className="shape__check">
-              <input type="checkbox" checked={field.listed} onChange={(event) => setFieldListed(doc, field.id, event.target.checked)} />
-              Show a list of these on the page of the record they point at
-            </label>
-          )}
         </div>
       )}
       {field.kind === 'calculated' && (

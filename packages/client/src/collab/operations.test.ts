@@ -408,3 +408,49 @@ describe('tables and references as data', () => {
     expect((readPaged(doc, { record: diner }) as ReadPage).referring).toBeDefined()
   })
 })
+
+describe('screens as data', () => {
+  const shaped = () => {
+    const doc = new Y.Doc()
+    const made = applyChanges(doc, [
+      { op: 'add_table', name: 'Places', as: 'places' },
+      { op: 'add_field', name: 'Name', kind: 'text', table: '@places', as: 'name' },
+      { op: 'add_table', name: 'Orders', as: 'orders' },
+      { op: 'add_field', name: 'What', kind: 'text', table: '@orders', as: 'what' },
+      { op: 'add_field', name: 'At', kind: 'reference', table: '@orders', target: '@places', as: 'at' },
+    ])
+    return { doc, ids: Object.fromEntries(made.map((each) => [each.as, each.id])) }
+  }
+
+  it('reads what a document shows before it has screens of its own, marked as not stored', () => {
+    const { doc, ids } = shaped()
+    const { screens } = readSchema(doc)
+    expect(screens.stored).toBe(false)
+    expect(screens.start).toBe('v-tabs')
+    expect(screens.byId[`v-${ids.places}`]).toMatchObject({ kind: 'table', of: ids.places, columns: [ids.name] })
+  })
+
+  it('sets screens in any order within one list of changes, with names standing for ids throughout', () => {
+    const { doc, ids } = shaped()
+    applyChanges(doc, [
+      { op: 'add_field', name: 'Done', kind: 'checkbox', table: ids.orders, as: 'done' },
+      { op: 'set_screen', id: 'places', screen: { kind: 'list', name: 'Places', of: ids.places, row: [{ field: ids.name }], open: 'place' } },
+      { op: 'set_screen', id: 'place', screen: { kind: 'record', name: 'Place', of: ids.places, show: [{ field: ids.name }, { view: 'orders', where: { [ids.at!]: { this: 'record' } } }] } },
+      { op: 'set_screen', id: 'orders', screen: { kind: 'checklist', name: 'Orders', of: ids.orders, tick: '@done', row: [{ field: ids.what }], where: { '@done': true } } },
+      { op: 'set_start', screen: 'places' },
+    ])
+    const { screens } = readSchema(doc)
+    expect(screens.stored).toBe(true)
+    expect(screens.start).toBe('places')
+    const done = readSchema(doc).tables[1]!.fields[2]!.id
+    expect(screens.byId.orders).toMatchObject({ tick: done, where: { [done]: true } })
+    expect(screens.byId.place).toMatchObject({ show: [{ field: ids.name }, { view: 'orders', where: { [ids.at!]: { this: 'record' } } }] })
+  })
+
+  it('refuses a list of changes that leaves a screen naming one that does not exist, and changes nothing', () => {
+    const { doc, ids } = shaped()
+    expect(() => applyChanges(doc, [{ op: 'set_screen', id: 'places', screen: { kind: 'list', name: '', of: ids.places, row: [], open: 'nowhere' } }])).toThrow('places → nowhere')
+    expect(() => applyChanges(doc, [{ op: 'set_screen', id: 'places', screen: { kind: 'grid' } }])).toThrow('"kind"')
+    expect(readSchema(doc).screens.stored).toBe(false)
+  })
+})

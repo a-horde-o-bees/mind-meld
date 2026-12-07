@@ -66,19 +66,16 @@ export function rowSummary(doc: Y.Doc, record: RecordItem, personName: PersonNam
     .join(' · ')
 }
 
+/** What one field of a record has to say on a row, or null when it is empty. */
+export function frameOf(doc: Y.Doc, field: Field, record: RecordItem, personName: PersonName = remembered(doc)): RowFrame | null {
+  const parts = frameParts(doc, field, record, personName)
+  return parts.length > 0 ? { field: field.id, name: field.name || 'Untitled', parts, gathered: field.kind === 'list' && tickField(doc, field.id) !== undefined } : null
+}
+
 /** One field of a row, with room of its own. `gathered` parts each stand for a record of their own, and are shown apart. */
 export interface RowFrame {
   field: string
   name: string
   parts: string[]
   gathered: boolean
-}
-
-/** A row as frames, one for each summary field that has something to say, each keeping the line breaks of what it holds. */
-export function rowFrames(doc: Y.Doc, record: RecordItem, personName: PersonName = remembered(doc), without: string[] = []): RowFrame[] {
-  const list = record.parent?.field ?? null
-  return summaryFields(getLevel(doc, list), listFields(doc, list, { includeHidden: true }))
-    .filter((field) => !without.includes(field.id))
-    .map((field) => ({ field: field.id, name: field.name || 'Untitled', parts: frameParts(doc, field, record, personName), gathered: field.kind === 'list' && tickField(doc, field.id) !== undefined }))
-    .filter((frame) => frame.parts.length > 0)
 }
