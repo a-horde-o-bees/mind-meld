@@ -1,5 +1,5 @@
 import { keymap } from 'prosemirror-keymap'
-import { baseKeymap, chainCommands, setBlockType, toggleMark } from 'prosemirror-commands'
+import { baseKeymap, chainCommands, exitCode, setBlockType, toggleMark } from 'prosemirror-commands'
 import { inputRules, textblockTypeInputRule, wrappingInputRule } from 'prosemirror-inputrules'
 import { Schema, type MarkType, type NodeType } from 'prosemirror-model'
 import { schema as basicSchema } from 'prosemirror-schema-basic'
@@ -59,6 +59,12 @@ export function markdownInputRules() {
   })
 }
 
+/** A new line inside the same paragraph, which Markdown keeps as a hard break. */
+export const lineBreak: Command = chainCommands(exitCode, (state, dispatch) => {
+  dispatch?.(state.tr.replaceSelectionWith((schema.nodes.hard_break as NodeType).create()).scrollIntoView())
+  return true
+})
+
 export function editorKeymap() {
   return keymap({
     'Mod-b': toggleMark(marks.strong),
@@ -72,6 +78,7 @@ export function editorKeymap() {
     'Shift-Mod-8': wrapInList(nodes.bulletList),
     'Shift-Mod-9': wrapInList(nodes.orderedList),
     Enter: chainCommands(splitListItem(nodes.listItem), baseKeymap.Enter!),
+    'Shift-Enter': lineBreak,
     'Shift-Tab': liftListItem(nodes.listItem),
     // Undo is per-user: it reverts your own edits, never a teammate's.
     'Mod-z': undo,
@@ -82,7 +89,7 @@ export function editorKeymap() {
 
 /** The keys of a text typed without formatting: only undo, which is per-user as above. */
 export function plainKeymap() {
-  return keymap({ 'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo })
+  return keymap({ 'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo, 'Shift-Enter': baseKeymap.Enter! })
 }
 
 export { yUndoPluginKey }
