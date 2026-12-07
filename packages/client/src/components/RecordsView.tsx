@@ -297,7 +297,7 @@ function FieldValue({
   const was = version && !gone && glows.has(`${record.id}|${field.id}`) ? getRecord(version.before, record.id) : null
   const changed = version && was && !sameValue(field, record.id, { doc: version.before, record: was }, { doc, record })
   if (changed && field.kind === 'text') {
-    return <TextDiff before={String(was.values[field.id] ?? '')} after={String(record.values[field.id] ?? '')} hue={version.hue} />
+    return <TextDiff before={String(was.values[field.id] ?? '')} after={String(record.values[field.id] ?? '')} />
   }
   return (
     <>
@@ -320,13 +320,13 @@ function RichChange({ handle, record, field, children }: { handle: DocHandle; re
   const version = useVersion()
   const glows = useGlows(handle)
   if (!version || !glows.has(`${record}|${field}`) || !getRecord(version.before, record)) return <>{children}</>
-  return <TextDiff before={fragmentText(richText(version.before, record, field))} after={fragmentText(richText(handle.doc, record, field))} hue={version.hue} />
+  return <TextDiff before={fragmentText(richText(version.before, record, field))} after={fragmentText(richText(handle.doc, record, field))} />
 }
 
-/** A text as a changeset left it, with what it took out struck through and what it put in tinted. */
-function TextDiff({ before, after, hue }: { before: string; after: string; hue: number }) {
+/** A text as a changeset left it, with what it took out struck through and what it put in highlighted. */
+function TextDiff({ before, after }: { before: string; after: string }) {
   return (
-    <div className="diff" style={{ '--lit-hue': hue } as CSSProperties}>
+    <div className="diff">
       {diffWords(before, after).map((stretch, index) =>
         stretch.kind === 'same' ? <Fragment key={index}>{stretch.text}</Fragment> : stretch.kind === 'added' ? <ins key={index}>{stretch.text}</ins> : <del key={index}>{stretch.text}</del>,
       )}

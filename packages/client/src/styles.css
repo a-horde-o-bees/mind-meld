@@ -16,6 +16,7 @@
   --danger: #b3261e;
   --danger-soft: #fbe6e4;
   --shadow: 0 6px 24px rgb(20 22 28 / 12%);
+  --diff-added: #aceebb;
   --radius: 8px;
   --sidebar-width: 268px;
   --detail-width: 380px;
@@ -41,6 +42,7 @@
     --danger: #ff8a80;
     --danger-soft: #2e1715;
     --shadow: 0 8px 28px rgb(0 0 0 / 45%);
+    --diff-added: #1f6f3a;
   }
 }
 
@@ -3105,10 +3107,10 @@ textarea.table__input {
   overflow-wrap: anywhere;
 }
 
-/* What a changeset put in: tinted, and not underlined. */
+/* What a changeset put in: highlighted in one colour whoever wrote it, and not underlined. */
 .history .diff ins {
   border-radius: 2px;
-  background: hsl(var(--lit-hue) 85% 55% / 30%);
+  background: var(--diff-added);
   text-decoration: none;
 }
 
@@ -3208,7 +3210,7 @@ button.history__bubble {
 
 .history__bubble ins {
   border-radius: 2px;
-  background: hsl(var(--lit-hue) 85% 55% / 30%);
+  background: var(--diff-added);
   text-decoration: none;
 }
 
