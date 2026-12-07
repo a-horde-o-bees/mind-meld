@@ -2210,6 +2210,25 @@ a.records__chip:hover {
   animation: lit-fade 10s ease-in both;
 }
 
+/* One frame drawn across neighbours, such as a row's cells: each draws its own stretch of the edge. */
+.lit--part {
+  --lit-edge: 1.5px;
+  border: solid hsl(var(--lit-hue) 70% calc(52% + var(--lit-shade, 0%)) / 75%);
+  border-width: var(--lit-edge) 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.lit--start {
+  border-left-width: var(--lit-edge);
+  border-radius: 3px 0 0 3px;
+}
+
+.lit--end {
+  border-right-width: var(--lit-edge);
+  border-radius: 0 3px 3px 0;
+}
+
 .lit--unnamed,
 .lit-text--unnamed {
   --lit-hue: 220;
@@ -3077,6 +3096,18 @@ textarea.table__input {
 .history .lit-text,
 .history .lit-text__tag {
   animation: none;
+}
+
+/* Only the outline says a change is here, so the marking of what it added and removed reads as itself. */
+.history .lit,
+.history .lit-text {
+  background: none;
+}
+
+.history .lit.lit--part[data-current] {
+  --lit-edge: 2.5px;
+  border-color: hsl(var(--lit-hue) 70% calc(42% + var(--lit-shade, 0%)));
+  box-shadow: none;
 }
 
 /* The one of a changeset's changes the Change stepper stands on. */

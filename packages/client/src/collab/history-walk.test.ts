@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { authorOf, authorsOf, barHeight, glowsOf, openWalk, SESSION_GAP_MS, type Download } from './history-walk'
+import { authorOf, authorsOf, barHeight, glowsOf, openWalk, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
 import { createColours } from './colours'
 import { restoreInto } from './restore'
 import { standingHandle } from './standing'
@@ -158,6 +158,33 @@ describe('naming who made a change', () => {
 })
 
 describe('drawing a changeset', () => {
+  it('counts a record it added or deleted once, as the record, and a changed field of a record that stays as the field', () => {
+    const before = new Y.Doc()
+    before.getMap('records').set('stays', new Y.Map())
+    before.getMap('records').set('leaves', new Y.Map())
+    const after = new Y.Doc()
+    after.getMap('records').set('stays', new Y.Map())
+    after.getMap('records').set('arrives', new Y.Map())
+    const spots = wholeRecords(
+      [
+        ['arrives', null],
+        ['arrives', 'name'],
+        ['arrives', 'notes'],
+        ['stays', 'name'],
+        ['leaves', 'name'],
+        [null, 'name'],
+      ],
+      before,
+      after,
+    )
+    expect(spots).toEqual([
+      ['arrives', null],
+      ['stays', 'name'],
+      [null, 'name'],
+      ['leaves', null],
+    ])
+  })
+
   it('lights each spot it touched in its author’s name', () => {
     const ada = { id: 'u-ada', name: 'Ada' }
     expect([...glowsOf([['r1', 'f1'], [null, 'f2']], ada, 215, 5)]).toEqual([
