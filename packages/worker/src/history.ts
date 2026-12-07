@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { changesShape, lateValues, mergeLosses, traceWhere, type Found, type Where } from './history-flags'
-import { joinSnapshot, splitSnapshot } from './snapshot'
+import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
 
 /**
  * A document's change history, kept in its room's storage beside the document
@@ -104,8 +104,12 @@ const DAY = 24 * 60 * MINUTE
 export const RUN_GAP_MS = 5 * MINUTE
 /** However steadily they come, a run ends after this long, so a day of work is more than one step. */
 export const RUN_SPAN_MS = 60 * MINUTE
-/** A run is rewritten whole each time it grows, which bounds what one change costs to store. */
-export const RUN_BYTES = 256 * 1024
+/**
+ * A run is rewritten whole each time it grows, and storage bills by the row
+ * written: kept to one chunk, a change costs the history three rows (the run,
+ * its entry and the totals) however long the run has become.
+ */
+export const RUN_BYTES = CHUNK_BYTES
 
 export const COMPACT_INTERVAL_MS = 60 * MINUTE
 

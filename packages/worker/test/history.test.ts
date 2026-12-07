@@ -61,6 +61,27 @@ describe('recording changes', () => {
     ])
   })
 
+  it('writes three rows for a change that joins a run, however long the run', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    for (const value of ['b', 'c', 'd']) {
+      setValue(ana, record.id, name.id, value)
+      await world.send(ana, 'ana')
+    }
+    const put = world.store.put
+    const written: string[] = []
+    world.store.put = async (entries) => {
+      written.push(...Object.keys(entries))
+      return put(entries)
+    }
+    setValue(ana, record.id, name.id, 'e')
+    await world.send(ana, 'ana')
+    expect(written).toHaveLength(3)
+  })
+
   it('starts a new step when someone else changes something, or after a pause', async () => {
     const world = await room()
     const ana = world.copy()
