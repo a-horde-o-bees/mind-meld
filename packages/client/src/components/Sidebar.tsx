@@ -1,20 +1,19 @@
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
-import { Fragment, useMemo, useState, type ComponentProps } from 'react'
+import { useMemo, useState, type ComponentProps, type DragEvent } from 'react'
+import type * as Y from 'yjs'
 import {
   createFolder,
   deleteFolder,
-  deleteItem,
   listFolders,
   itemsMap,
   listItems,
   TYPE_LABELS,
-  updateItem,
 } from '../collab/collection-index'
 import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { TEMPLATES } from '../collab/templates'
-import { copyDocument, createDocument, moveDocument } from '../collab/transfer'
+import { createDocument } from '../collab/transfer'
 import { useReadOnlyGuard } from '../collab/read-only'
 import { signOut } from '../lib/auth-client'
 import {
@@ -26,22 +25,15 @@ import {
   renameCollection,
   type Collection,
 } from '../lib/collections'
-import { relativeTime } from '../lib/format'
+import { dropVerdict, getTreeDrag, useTreeDrag } from '../lib/document-drag'
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
 import type { CollectionItem, Person } from '../lib/types'
 import { CollectionTree } from './CollectionTree'
+import { DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
 import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu, RenameInput } from './ui'
 
-
-async function reporting(action: () => Promise<void>): Promise<void> {
-  try {
-    await action()
-  } catch (err) {
-    window.alert(err instanceof Error ? err.message : 'That did not work.')
-  }
-}
 
 export function Sidebar({
   collections,
@@ -63,6 +55,9 @@ export function Sidebar({
   const [search, setSearch] = useState('')
   // The order just dropped, shown until the server's list comes back with it.
   const [dropped, setDropped] = useState<string[] | null>(null)
+  // A document dropped on another collection, until it is said whether it moves or is copied.
+  const [dropping, setDropping] = useState<{ item: CollectionItem; index: Y.Doc; fromId: string; target: Collection } | null>(null)
+  const actions = useDocumentActions(self.id)
 
   const personal = collections.filter((collection) => collection.personal)
   const shared = useMemo(() => {
@@ -77,13 +72,14 @@ export function Sidebar({
 
   const sectionProps = (collection: Collection) => ({
     collection,
-    others: collections.filter((other) => other.id !== collection.id && canWrite(other)),
+    collections,
     self,
     search,
     activeId,
     onOpen,
     onChanged,
     onClosed,
+    onDropped: (item: CollectionItem, index: Y.Doc, fromId: string) => setDropping({ item, index, fromId, target: collection }),
   })
 
   const onDragEnd: ComponentProps<typeof DragDropProvider>['onDragEnd'] = (event) => {
@@ -149,6 +145,22 @@ export function Sidebar({
         </button>
       </div>
 
+      {dropping && (
+        <TransferDialog
+          title={dropping.item.title || 'Untitled'}
+          target={dropping.target.name}
+          onMove={() => {
+            void actions.move(dropping.item, dropping.index, dropping.target)
+            setDropping(null)
+          }}
+          onCopy={() => {
+            void actions.copy(dropping.item, dropping.fromId, dropping.target)
+            setDropping(null)
+          }}
+          onCancel={() => setDropping(null)}
+        />
+      )}
+
       <footer className="sidebar__footer">
         <Menu
           label={
@@ -187,26 +199,28 @@ function SortableSection({ index, ...props }: SectionProps & { index: number }) 
 
 function CollectionSection({
   collection,
-  others,
+  collections,
   self,
   search,
   activeId,
   onOpen,
   onChanged,
   onClosed,
+  onDropped,
   sectionRef,
   handleRef,
   dragging = false,
 }: {
   collection: Collection
-  /** The other collections this account can write in: where a document can be moved or copied to. */
-  others: Collection[]
+  collections: Collection[]
   self: Person
   search: string
   activeId: string | null
   onOpen: (collection: Collection, item: CollectionItem) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
+  /** A document of another collection was dropped on this one. */
+  onDropped: (item: CollectionItem, index: Y.Doc, fromCollectionId: string) => void
   sectionRef?: (element: Element | null) => void
   /** Set when the heading drags the collection to a new place. */
   handleRef?: (element: Element | null) => void
@@ -247,27 +261,33 @@ function CollectionSection({
       </button>
     ))
 
-  const remove = async (item: CollectionItem) => {
-    if (!indexDoc || !window.confirm(`Delete “${item.title}”? This cannot be undone.`)) return
-    const room = roomFor(item.type, item.id)
-    deleteItem(indexDoc, item.id)
-    // Drop the document itself, both on the server and in this browser's cache,
-    // so a deleted item cannot reappear from an offline copy.
-    await fetch(`/api/rooms/${encodeURIComponent(room)}`, { method: 'DELETE' }).catch(() => {})
-    await forgetDoc(room).catch(() => {})
+  // A drag from another collection is settled here, before this collection's
+  // tree sees it: the tree would offer its rows and folders as places to drop.
+  const drag = useTreeDrag()
+  // The drag this collection is under, so one that ended elsewhere leaves nothing lit for the next.
+  const [over, setOver] = useState<object | null>(null)
+  const verdict = dropVerdict(drag, { id: collection.id, writable })
+  const onDragOver = (event: DragEvent) => {
+    const now = dropVerdict(getTreeDrag(), { id: collection.id, writable })
+    if (now === 'own') return
+    event.stopPropagation()
+    if (now === 'refuse') {
+      event.dataTransfer.dropEffect = 'none'
+      return
+    }
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    setOver(getTreeDrag())
   }
-
-  const move = (item: CollectionItem, target: Collection) =>
-    reporting(async () => {
-      if (!indexDoc) return
-      await moveDocument(item, indexDoc, target.id)
-      if (activeId === item.id) onOpen(target, item)
-    })
-
-  const copy = (item: CollectionItem, target: Collection) =>
-    reporting(async () => {
-      onOpen(target, await copyDocument(item, collection.id, target.id, self.id))
-    })
+  const onDrop = (event: DragEvent) => {
+    const now = getTreeDrag()
+    if (dropVerdict(now, { id: collection.id, writable }) === 'own') return
+    event.stopPropagation()
+    setOver(null)
+    if (dropVerdict(now, { id: collection.id, writable }) !== 'accept' || !now?.document) return
+    event.preventDefault()
+    onDropped(now.document.item, now.document.index, now.collectionId)
+  }
 
   const rename = (name: string) => {
     void reporting(async () => {
@@ -288,7 +308,15 @@ function CollectionSection({
   }
 
   return (
-    <section ref={sectionRef} className={dragging ? 'is-dragging' : undefined}>
+    <section
+      ref={sectionRef}
+      className={[dragging ? 'is-dragging' : '', over !== null && over === drag && verdict === 'accept' ? 'is-document-target' : ''].join(' ').trim() || undefined}
+      onDragOverCapture={onDragOver}
+      onDropCapture={onDrop}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(null)
+      }}
+    >
       <div className="sidebar__collection">
         {renaming === 'collection' ? (
           <RenameInput
@@ -390,51 +418,16 @@ function CollectionSection({
           writable={writable}
           activeId={activeId}
           onOpen={(item) => onOpen(collection, item)}
+          collectionId={collection.id}
           itemMenu={(item, rename) => (
-              <Menu label="⋯" title={`${item.title} actions`} align="right">
-                {(close) => (
-                  <>
-                    <div className="menu__hint">Updated {relativeTime(item.updatedAt) || 'just now'}</div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        rename()
-                        close()
-                      }}
-                    >
-                      Rename
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const icon = window.prompt('Icon (an emoji)', item.icon)
-                        if (icon !== null && icon.trim()) {
-                          updateItem(indexDoc, item.id, { icon: icon.trim() })
-                        }
-                        close()
-                      }}
-                    >
-                      Change icon
-                    </button>
-                    <button type="button" onClick={() => { void copy(item, collection); close() }}>
-                      Duplicate
-                    </button>
-                    {others.map((target) => (
-                      <Fragment key={target.id}>
-                        <button type="button" onClick={() => { void move(item, target); close() }}>
-                          Move to {target.name}
-                        </button>
-                        <button type="button" onClick={() => { void copy(item, target); close() }}>
-                          Copy to {target.name}
-                        </button>
-                      </Fragment>
-                    ))}
-                    <button type="button" className="is-danger" onClick={() => { void remove(item); close() }}>
-                      Delete
-                    </button>
-                  </>
-                )}
-              </Menu>
+            <DocumentMenu
+              item={item}
+              collection={collection}
+              collections={collections}
+              indexDoc={indexDoc}
+              selfId={self.id}
+              onRename={rename}
+            />
           )}
           folderMenu={(folder, rename) => (
             <Menu label="⋯" title={`${folder.title} actions`} align="right">

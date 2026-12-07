@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { initials } from '../lib/format'
 import type { Person } from '../lib/types'
 
@@ -40,6 +41,11 @@ export function Avatar({ person, size = 26, title }: { person: Person; size?: nu
   )
 }
 
+/**
+ * `floating` lays the list over the whole page, anchored to its button. A
+ * list inside a tab strip or any other box that clips its contents would
+ * otherwise be cut off at that box's edge.
+ */
 export function Menu({
   label,
   children,
@@ -47,6 +53,7 @@ export function Menu({
   className = '',
   align = 'left',
   opens = 'down',
+  floating = false,
 }: {
   label: ReactNode
   children: (close: () => void) => ReactNode
@@ -54,25 +61,48 @@ export function Menu({
   className?: string
   align?: 'left' | 'right'
   opens?: 'down' | 'up'
+  floating?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const container = useRef<HTMLDivElement>(null)
+  const popover = useRef<HTMLDivElement>(null)
+  const [place, setPlace] = useState<CSSProperties | null>(null)
 
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: MouseEvent) => {
-      if (!container.current?.contains(event.target as Node)) setOpen(false)
+      const target = event.target as Node
+      if (!container.current?.contains(target) && !popover.current?.contains(target)) setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false)
     }
+    const onResize = () => floating && setOpen(false)
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onResize)
     }
-  }, [open])
+  }, [open, floating])
+
+  useLayoutEffect(() => {
+    if (!open || !floating || !container.current) return setPlace(null)
+    setPlace(floatingPlace(container.current.getBoundingClientRect(), align, window.innerWidth, window.innerHeight))
+  }, [open, floating, align])
+
+  const list = open && (
+    <div
+      ref={popover}
+      className={floating ? 'menu__popover menu__popover--floating' : `menu__popover menu__popover--${align} menu__popover--${opens}`}
+      style={floating ? (place ?? { visibility: 'hidden' }) : undefined}
+      role="menu"
+    >
+      {children(() => setOpen(false))}
+    </div>
+  )
 
   return (
     <div className="menu" ref={container}>
@@ -86,13 +116,26 @@ export function Menu({
       >
         {label}
       </button>
-      {open && (
-        <div className={`menu__popover menu__popover--${align} menu__popover--${opens}`} role="menu">
-          {children(() => setOpen(false))}
-        </div>
-      )}
+      {floating ? list && createPortal(list, document.body) : list}
     </div>
   )
+}
+
+const FLOATING_GAP = 4
+const FLOATING_MARGIN = 8
+
+/** Where a floating list sits: under its button, kept inside the window, as tall as the room below allows. */
+export function floatingPlace(
+  anchor: { left: number; right: number; bottom: number },
+  align: 'left' | 'right',
+  windowWidth: number,
+  windowHeight: number,
+): CSSProperties {
+  const top = anchor.bottom + FLOATING_GAP
+  const maxHeight = Math.max(120, windowHeight - top - FLOATING_MARGIN)
+  return align === 'right'
+    ? { top, right: Math.max(FLOATING_MARGIN, windowWidth - anchor.right), maxHeight }
+    : { top, left: Math.max(FLOATING_MARGIN, anchor.left), maxHeight }
 }
 
 export function InlineText({

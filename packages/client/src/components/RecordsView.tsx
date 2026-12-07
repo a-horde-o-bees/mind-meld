@@ -50,11 +50,12 @@ import { TEMPLATES, applyTemplate, iconAfter, type Template } from '../collab/te
 import { listPeople, type Member } from '../lib/collections'
 import { titleField, type LevelLayout } from '../lib/level'
 import { useRoute } from '../lib/router'
+import { setShaping, useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
 import { NO_SETTINGS, filtered, grouped, sorter, total, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
-import { DocHeader } from './DocHeader'
+import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
@@ -152,23 +153,19 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const parent = table ? inTable(table.id) : null
   const level = getLevel(doc, table?.id ?? null)
   const shaped = tables.length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
-  const [shaping, setShaping] = useState(false)
+  const shaping = useShaping(item.id)
 
   return (
     <div className="doc">
-      <DocHeader
-        item={item}
-        handle={handle}
-        onRename={(title) => updateItem(indexDoc, item.id, { title })}
-      >
-        {shaped && !readOnly && (
-          <button type="button" className="button button--ghost" aria-pressed={shaping} onClick={() => setShaping(!shaping)}>
-            {shaping ? 'Done' : 'Shape'}
-          </button>
-        )}
-      </DocHeader>
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
+          <DocMeta item={item} handle={handle}>
+            {shaping && shaped && !readOnly && (
+              <button type="button" className="button button--ghost" onClick={() => setShaping(item.id, false)}>
+                Done editing shape
+              </button>
+            )}
+          </DocMeta>
           <Members.Provider value={members}>
             <OpenRecord.Provider value={open}>
               {shaping && shaped && !readOnly ? (
