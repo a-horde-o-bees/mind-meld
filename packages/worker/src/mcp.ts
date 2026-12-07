@@ -219,7 +219,7 @@ export const TOOLS = [
   tool({
     name: 'read_history',
     title: 'Read history',
-    description: "Past versions, newest first; with lost, the edits a merge dropped. See describe_changes history.",
+    description: "Past versions, newest first; with lost, edits a merge dropped. See describe_changes history.",
     input: z.object({ document, lost: z.boolean().optional(), limit: z.number().optional(), cursor: z.string().optional() }),
     readOnly: true,
     run: async (access, args) => {
@@ -234,7 +234,7 @@ export const TOOLS = [
   tool({
     name: 'describe_changes',
     title: 'Describe changes',
-    description: 'What change_document can do: the operations of one group and the fields each takes. shape: tables, fields, choices, screens (what the document shows) and saved views. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. history: reading read_history.',
+    description: 'What change_document can do: the operations of one group and the fields each takes. shape: tables, fields, choices, screens (what the document shows) and saved views. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. history: read_history.',
     input: z.object({ group: z.enum(CHANGE_GROUPS) }),
     readOnly: true,
     run: async (_access, args) => ({ how: HOW_CHANGES_WORK, operations: CHANGE_REFERENCE[args.group] }),
