@@ -1705,6 +1705,27 @@ button:focus-visible {
   gap: 6px;
 }
 
+.records__cell {
+  display: contents;
+}
+
+.records__numbered {
+  display: flex;
+  align-items: baseline;
+}
+
+.records__numbered > :not(.records__number) {
+  flex: 1;
+  min-width: 0;
+}
+
+.records__number {
+  margin-right: 6px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .records__flag {
   color: var(--warn);
   margin-right: 4px;
@@ -2570,6 +2591,24 @@ textarea.table__input {
   gap: 2px;
   font-size: 12px;
   color: var(--text-dim);
+}
+
+.numbering__level {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.numbering__level > span {
+  min-width: 110px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.numbering__add {
+  justify-self: start;
 }
 
 .level__summary {

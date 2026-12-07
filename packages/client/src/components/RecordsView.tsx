@@ -51,6 +51,7 @@ import {
   type RecordItem,
   type Value,
 } from '../collab/records'
+import { numberOf } from '../lib/numbering'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { titleField } from '../lib/level'
@@ -376,6 +377,8 @@ interface OutlineRow {
   depth: number
   /** Position among the records under the same one. */
   index: number
+  /** Its place among its siblings at each depth, counted from 1 and ending with its own. */
+  path: number[]
   siblings: RecordItem[]
 }
 
@@ -390,14 +393,15 @@ function outline(records: RecordItem[], compare?: (a: RecordItem, b: RecordItem)
   }
   if (compare) for (const siblings of under.values()) siblings.sort(compare)
   const rows: OutlineRow[] = []
-  const walk = (parent: string | null, depth: number) => {
+  const walk = (parent: string | null, above: number[]) => {
     const siblings = under.get(parent) ?? []
     siblings.forEach((record, index) => {
-      rows.push({ record, depth, index, siblings })
-      walk(record.id, depth + 1)
+      const path = [...above, index + 1]
+      rows.push({ record, depth: above.length, index, path, siblings })
+      walk(record.id, path)
     })
   }
-  walk(null, 0)
+  walk(null, [])
   return rows
 }
 
@@ -471,6 +475,7 @@ function RecordsTable({
 
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
+  const numbering = getLevel(doc, fieldParent).numbering
   const records = pointing(listRecords(doc, parent), through)
   const version = useVersion()
   const listed = version ? withGone(records, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records, gone: NO_RECORDS }
@@ -588,7 +593,7 @@ function RecordsTable({
                 </th>
               </tr>
             )}
-        {section.rows.map(({ record, depth, index, siblings }) => {
+        {section.rows.map(({ record, depth, index, path, siblings }) => {
           // A record the changeset deleted is drawn from the copy that still holds it.
           const gone = version && listed.gone.has(record.id) ? version : null
           const source = gone ? gone.before : doc
@@ -623,6 +628,8 @@ function RecordsTable({
                       ⚠
                     </span>
                   )}
+                  <div className={column === 0 && numbering ? 'records__numbered' : 'records__cell'}>
+                  {column === 0 && numbering && <span className="records__number">{numberOf(path, numbering)}</span>}
                   {field.kind === 'richtext' ? (
                     <RichChange handle={handle} record={record.id} field={field.id}>
                       <button
@@ -652,6 +659,7 @@ function RecordsTable({
                       gone={gone !== null}
                     />
                   )}
+                  </div>
                 </td>
                 )
               })}
