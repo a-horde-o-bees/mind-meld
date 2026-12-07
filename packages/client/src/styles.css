@@ -2744,3 +2744,26 @@ textarea.table__input {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* A frame gathers a collection's documents, in the tree and among the open documents alike. */
+.sidebar__list > section,
+.phone-sheet__groups > section {
+  margin-top: 10px;
+  padding: 4px 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.sidebar__list > section .sidebar__collection {
+  margin-top: 0;
+}
+
+.phone-sheet__groups > section {
+  margin-top: 12px;
+  padding: 0 10px 10px;
+}
+
+.phone-sheet__groups > section .phone-sheet__collection {
+  margin-top: 10px;
+}
