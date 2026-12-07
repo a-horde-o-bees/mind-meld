@@ -95,14 +95,19 @@ export function createItem(
   return item
 }
 
-/** List a document that already exists, as a move from another collection does. It keeps its id and goes last. */
-export function adoptItem(doc: Y.Doc, item: CollectionItem): void {
+/**
+ * List a document that already exists, as a move from another collection does.
+ * It keeps its id and goes last at the top, unless it arrives inside a folder
+ * that came with it, where it keeps the place it had.
+ */
+export function adoptItem(doc: Y.Doc, item: CollectionItem, place?: { folder: string; order: string }): void {
   const last = listChildren(doc, null).filter((other) => other.id !== item.id).at(-1)?.order ?? null
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     // The folder it was in belongs to the collection it came from.
     const { folder: _folder, ...kept } = item
-    for (const [key, value] of Object.entries({ ...kept, order: keyBetween(last, null) })) entry.set(key, value)
+    for (const [key, value] of Object.entries({ ...kept, order: place?.order ?? keyBetween(last, null) })) entry.set(key, value)
+    if (place) entry.set('folder', place.folder)
     itemsMap(doc).set(item.id, entry)
   })
 }
@@ -279,4 +284,41 @@ export function deleteFolder(doc: Y.Doc, id: string): void {
     }
     foldersMap(doc).delete(id)
   })
+}
+
+/** A folder with every folder and document under it, at any depth. Each folder comes after the one it is inside. */
+export function folderContents(doc: Y.Doc, id: string): { folders: Folder[]; items: CollectionItem[] } {
+  const every = listFolders(doc)
+  const root = every.find((folder) => folder.id === id)
+  if (!root) return { folders: [], items: [] }
+  const folders = [root]
+  for (let at = 0; at < folders.length; at += 1) folders.push(...every.filter((folder) => folder.parent === folders[at]!.id))
+  const inside = new Set(folders.map((folder) => folder.id))
+  return { folders, items: listItems(doc).filter((item) => item.folder !== null && inside.has(item.folder)) }
+}
+
+/**
+ * Recreate folders taken from another collection, as `folderContents` lists
+ * them: the first goes last at the top, and the rest keep their names, nesting
+ * and order beneath it. Returns the id each one has here, by the id it had there.
+ */
+export function plantFolders(doc: Y.Doc, folders: Folder[]): Map<string, string> {
+  const ids = new Map<string, string>()
+  const [root, ...rest] = folders
+  if (!root) return ids
+  ids.set(root.id, createFolder(doc, root.title).id)
+  doc.transact(() => {
+    for (const folder of rest) {
+      const parent = folder.parent === null ? undefined : ids.get(folder.parent)
+      if (!parent) continue
+      const id = makeId()
+      const entry = new Y.Map<unknown>()
+      entry.set('title', folder.title)
+      entry.set('order', folder.order)
+      entry.set('parent', parent)
+      foldersMap(doc).set(id, entry)
+      ids.set(folder.id, id)
+    }
+  })
+  return ids
 }

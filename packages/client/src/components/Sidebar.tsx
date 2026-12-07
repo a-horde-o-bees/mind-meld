@@ -25,12 +25,12 @@ import {
   renameCollection,
   type Collection,
 } from '../lib/collections'
-import { dropVerdict, getTreeDrag, useTreeDrag } from '../lib/document-drag'
+import { dropVerdict, getTreeDrag, useTreeDrag, type TreeDrag } from '../lib/document-drag'
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
 import type { CollectionItem, Person } from '../lib/types'
 import { CollectionTree } from './CollectionTree'
-import { DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
+import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
 import { PeopleDialog } from './PeopleDialog'
 import { Avatar, Menu, RenameInput } from './ui'
 
@@ -55,8 +55,16 @@ export function Sidebar({
   const [search, setSearch] = useState('')
   // The order just dropped, shown until the server's list comes back with it.
   const [dropped, setDropped] = useState<string[] | null>(null)
-  // A document dropped on another collection, until it is said whether it moves or is copied.
-  const [dropping, setDropping] = useState<{ item: CollectionItem; index: Y.Doc; fromId: string; target: Collection } | null>(null)
+  // What was dropped on another collection, until it is said whether it moves or is copied.
+  const [dropping, setDropping] = useState<{ drag: TreeDrag; target: Collection } | null>(null)
+  const transfer = (kind: 'move' | 'copy') => {
+    if (!dropping) return
+    const { drag, target } = dropping
+    if (drag.entry.kind === 'folder') void actions.transferFolder(kind, drag.entry.folder, drag.index, drag.collectionId, target)
+    else if (kind === 'move') void actions.move(drag.entry.item, drag.index, target)
+    else void actions.copy(drag.entry.item, drag.collectionId, target)
+    setDropping(null)
+  }
   const actions = useDocumentActions(self.id)
 
   const personal = collections.filter((collection) => collection.personal)
@@ -79,7 +87,7 @@ export function Sidebar({
     onOpen,
     onChanged,
     onClosed,
-    onDropped: (item: CollectionItem, index: Y.Doc, fromId: string) => setDropping({ item, index, fromId, target: collection }),
+    onDropped: (drag: TreeDrag) => setDropping({ drag, target: collection }),
   })
 
   const onDragEnd: ComponentProps<typeof DragDropProvider>['onDragEnd'] = (event) => {
@@ -147,16 +155,11 @@ export function Sidebar({
 
       {dropping && (
         <TransferDialog
-          title={dropping.item.title || 'Untitled'}
+          title={dropping.drag.entry.kind === 'folder' ? dropping.drag.entry.folder.title || 'Untitled' : dropping.drag.entry.item.title || 'Untitled'}
           target={dropping.target.name}
-          onMove={() => {
-            void actions.move(dropping.item, dropping.index, dropping.target)
-            setDropping(null)
-          }}
-          onCopy={() => {
-            void actions.copy(dropping.item, dropping.fromId, dropping.target)
-            setDropping(null)
-          }}
+          note={dropping.drag.entry.kind === 'folder' ? 'Everything in the folder goes with it.' : undefined}
+          onMove={() => transfer('move')}
+          onCopy={() => transfer('copy')}
           onCancel={() => setDropping(null)}
         />
       )}
@@ -219,8 +222,8 @@ function CollectionSection({
   onOpen: (collection: Collection, item: CollectionItem) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
-  /** A document of another collection was dropped on this one. */
-  onDropped: (item: CollectionItem, index: Y.Doc, fromCollectionId: string) => void
+  /** A document or folder of another collection was dropped on this one. */
+  onDropped: (drag: TreeDrag) => void
   sectionRef?: (element: Element | null) => void
   /** Set when the heading drags the collection to a new place. */
   handleRef?: (element: Element | null) => void
@@ -264,6 +267,7 @@ function CollectionSection({
   // A drag from another collection is settled here, before this collection's
   // tree sees it: the tree would offer its rows and folders as places to drop.
   const drag = useTreeDrag()
+  const actions = useDocumentActions(self.id)
   // The drag this collection is under, so one that ended elsewhere leaves nothing lit for the next.
   const [over, setOver] = useState<object | null>(null)
   const verdict = dropVerdict(drag, { id: collection.id, writable })
@@ -284,9 +288,9 @@ function CollectionSection({
     if (dropVerdict(now, { id: collection.id, writable }) === 'own') return
     event.stopPropagation()
     setOver(null)
-    if (dropVerdict(now, { id: collection.id, writable }) !== 'accept' || !now?.document) return
+    if (dropVerdict(now, { id: collection.id, writable }) !== 'accept' || !now) return
     event.preventDefault()
-    onDropped(now.document.item, now.document.index, now.collectionId)
+    onDropped(now)
   }
 
   const rename = (name: string) => {
@@ -439,6 +443,13 @@ function CollectionSection({
                   <button type="button" onClick={() => { createFolder(indexDoc, 'New folder', folder.id); close() }}>
                     New folder here
                   </button>
+                  <Destinations
+                    collection={collection}
+                    collections={collections}
+                    close={close}
+                    onMove={(target) => void actions.transferFolder('move', folder, indexDoc, collection.id, target)}
+                    onCopy={(target) => void actions.transferFolder('copy', folder, indexDoc, collection.id, target)}
+                  />
                   <button type="button" className="is-danger" title="What is inside moves up a level" onClick={() => { deleteFolder(indexDoc, folder.id); close() }}>
                     Delete folder
                   </button>

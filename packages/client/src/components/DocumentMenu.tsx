@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type * as Y from 'yjs'
-import { deleteItem, updateItem } from '../collab/collection-index'
+import { deleteItem, updateItem, type Folder } from '../collab/collection-index'
 import { forgetDoc, roomFor } from '../collab/docs'
-import { copyDocument, moveDocument } from '../collab/transfer'
+import { copyDocument, moveDocument, transferFolder } from '../collab/transfer'
 import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { useRoute } from '../lib/router'
@@ -34,6 +34,13 @@ export function useDocumentActions(selfId: string) {
     copy: (item: CollectionItem, fromCollectionId: string, target: Collection) =>
       reporting(async () => {
         open(target.id, await copyDocument(item, fromCollectionId, target.id, selfId))
+      }),
+    /** Move or copy a folder with everything under it. */
+    transferFolder: (kind: 'move' | 'copy', folder: Folder, fromIndex: Y.Doc, fromCollectionId: string, target: Collection) =>
+      reporting(async () => {
+        const arrived = await transferFolder(kind, folder.id, fromIndex, fromCollectionId, target.id, selfId)
+        const shown = kind === 'move' ? arrived.find((item) => item.id === route.id) : undefined
+        if (shown) open(target.id, shown)
       }),
     remove: async (item: CollectionItem, index: Y.Doc) => {
       if (!window.confirm(`Delete “${item.title}”? This cannot be undone.`)) return
@@ -71,37 +78,6 @@ export function DocumentMenu(props: Props) {
 function Items({ item, collection, collections, indexDoc, selfId, onRename, close }: Props & { close: () => void }) {
   const actions = useDocumentActions(selfId)
   const shaping = useShaping(item.id)
-  const [expanded, setExpanded] = useState<'move' | 'copy' | null>(null)
-  const others = collections.filter((other) => other.id !== collection.id && canWrite(other))
-
-  const destinations = (kind: 'move' | 'copy', label: string, go: (target: Collection) => void) => (
-    <>
-      <button
-        type="button"
-        aria-expanded={expanded === kind}
-        disabled={others.length === 0}
-        title={others.length === 0 ? 'There is no other collection you can add to' : undefined}
-        onClick={() => setExpanded(expanded === kind ? null : kind)}
-      >
-        {label} <span aria-hidden="true">{expanded === kind ? '▾' : '▸'}</span>
-      </button>
-      {expanded === kind &&
-        others.map((target) => (
-          <button
-            key={target.id}
-            type="button"
-            className="menu__nested"
-            onClick={() => {
-              go(target)
-              close()
-            }}
-          >
-            {target.name}
-          </button>
-        ))}
-    </>
-  )
-
   return (
     <>
       <div className="menu__hint">Updated {relativeTime(item.updatedAt) || 'just now'}</div>
@@ -143,8 +119,13 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
       >
         Duplicate
       </button>
-      {destinations('move', 'Move to', (target) => void actions.move(item, indexDoc, target))}
-      {destinations('copy', 'Copy to', (target) => void actions.copy(item, collection.id, target))}
+      <Destinations
+        collection={collection}
+        collections={collections}
+        close={close}
+        onMove={(target) => void actions.move(item, indexDoc, target)}
+        onCopy={(target) => void actions.copy(item, collection.id, target)}
+      />
       <button
         type="button"
         className="is-danger"
@@ -159,16 +140,72 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
   )
 }
 
-/** Asked when a document is dropped on another collection, since a drop alone does not say which was meant. */
+/** "Move to" and "Copy to", each opening in place to list the other collections this account can write in. */
+export function Destinations({
+  collection,
+  collections,
+  close,
+  onMove,
+  onCopy,
+}: {
+  collection: Collection
+  collections: Collection[]
+  close: () => void
+  onMove: (target: Collection) => void
+  onCopy: (target: Collection) => void
+}) {
+  const [expanded, setExpanded] = useState<'move' | 'copy' | null>(null)
+  const others = collections.filter((other) => other.id !== collection.id && canWrite(other))
+
+  const destinations = (kind: 'move' | 'copy', label: string, go: (target: Collection) => void) => (
+    <>
+      <button
+        type="button"
+        aria-expanded={expanded === kind}
+        disabled={others.length === 0}
+        title={others.length === 0 ? 'There is no other collection you can add to' : undefined}
+        onClick={() => setExpanded(expanded === kind ? null : kind)}
+      >
+        {label} <span aria-hidden="true">{expanded === kind ? '▾' : '▸'}</span>
+      </button>
+      {expanded === kind &&
+        others.map((target) => (
+          <button
+            key={target.id}
+            type="button"
+            className="menu__nested"
+            onClick={() => {
+              go(target)
+              close()
+            }}
+          >
+            {target.name}
+          </button>
+        ))}
+    </>
+  )
+
+  return (
+    <>
+      {destinations('move', 'Move to', onMove)}
+      {destinations('copy', 'Copy to', onCopy)}
+    </>
+  )
+}
+
+/** Asked when a document or a folder is dropped on another collection, since a drop alone does not say which was meant. */
 export function TransferDialog({
   title,
   target,
+  note,
   onMove,
   onCopy,
   onCancel,
 }: {
   title: string
   target: string
+  /** What else the choice covers, said under the question. */
+  note?: string
   onMove: () => void
   onCopy: () => void
   onCancel: () => void
@@ -188,6 +225,7 @@ export function TransferDialog({
         <h2>
           Move or copy “{title}” to {target}?
         </h2>
+        {note && <p className="modal__note">{note}</p>}
         <div className="modal__actions">
           <button type="button" className="button button--primary" autoFocus onClick={onMove}>
             Move
