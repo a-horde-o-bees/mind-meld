@@ -2745,25 +2745,41 @@ textarea.table__input {
   }
 }
 
-/* A frame gathers a collection's documents, in the tree and among the open documents alike. */
+/*
+ * A frame gathers a collection's documents, in the tree and among the open
+ * documents alike. Its name is set into the frame's top edge, so whatever sits
+ * on that edge carries the colour behind the frame to break the line.
+ */
 .sidebar__list > section,
 .phone-sheet__groups > section {
-  margin-top: 10px;
-  padding: 4px 6px 8px;
+  margin-top: 20px;
+  padding: 0 6px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  background: var(--bg);
 }
 
 .sidebar__list > section .sidebar__collection {
-  margin-top: 0;
+  gap: 0;
+  margin: -13px 8px 2px;
+}
+
+.sidebar__list > section .sidebar__collection > * {
+  background: var(--bg-raised);
+}
+
+.sidebar__list > section .sidebar__group {
+  flex: 0 1 auto;
+  margin-right: auto;
+  padding: 4px 6px;
 }
 
 .phone-sheet__groups > section {
-  margin-top: 12px;
   padding: 0 10px 10px;
 }
 
 .phone-sheet__groups > section .phone-sheet__collection {
-  margin-top: 10px;
+  display: table;
+  margin: -8px 6px 8px;
+  padding: 0 6px;
+  background: var(--bg-sunken);
 }
