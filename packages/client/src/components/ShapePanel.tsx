@@ -10,11 +10,14 @@ import {
   moveField,
   renameField,
   renameView,
+  canBeUnique,
   setFieldHidden,
+  setFieldNoLoops,
+  setFieldUnique,
   setLevel,
   type Field,
 } from '../collab/records'
-import { canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
+import { LEVEL_LAYOUTS, canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
 import { CalculationEditor, ChoiceEditor, KIND_LABELS, useDocVersion } from './RecordsView'
 import { InlineText, Menu } from './ui'
 import { GROUPABLE } from './ViewBar'
@@ -30,9 +33,10 @@ export function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
     <div className="level">
       <label>
         Show as
-        <select value={level.layout} onChange={(event) => change({ layout: event.target.value === 'pages' ? 'pages' : 'table' })}>
-          <option value="table">Table</option>
-          <option value="pages">Pages</option>
+        <select value={level.layout} onChange={(event) => change({ layout: LEVEL_LAYOUTS.find((layout) => layout === event.target.value) ?? 'table' })}>
+          <option value="table">Table: every field, edited in place</option>
+          <option value="pages">List: a row per record, opening as a page</option>
+          <option value="checklist">Checklist: names to tick off</option>
         </select>
       </label>
       <label>
@@ -180,6 +184,16 @@ function ShapeField({ doc, field, index, last }: { doc: Y.Doc; field: Field; ind
           <button type="button" className="shape__tool" title={`Move ${name} down`} disabled={last} onClick={() => moveField(doc, field.id, index + 1)}>
             ↓
           </button>
+          {canBeUnique(field) && (
+            <button type="button" className="shape__tool" aria-pressed={field.unique} onClick={() => setFieldUnique(doc, field.id, !field.unique)}>
+              {field.unique ? 'Stop flagging duplicates' : 'Flag duplicates'}
+            </button>
+          )}
+          {field.kind === 'relation' && (
+            <button type="button" className="shape__tool" aria-pressed={field.noLoops} onClick={() => setFieldNoLoops(doc, field.id, !field.noLoops)}>
+              {field.noLoops ? 'Allow loops' : 'Forbid loops'}
+            </button>
+          )}
           <button type="button" className="shape__tool" onClick={() => setFieldHidden(doc, field.id, !field.hidden)}>
             {field.hidden ? 'Show' : 'Hide'}
           </button>

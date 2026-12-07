@@ -71,7 +71,7 @@ const CHANGE_REFERENCE = {
 - change_field { field, name?, index?, hidden?, unique?, noLoops?, calc? } index is its position among its sibling fields, from 0. calc is { over: list field id, sum: number field id of that list, or null to count items }.
 - delete_field { field } removes the field and every value in it.
 - add_choice { field, name }, rename_choice { choice, name }, delete_choice { choice }
-- set_level { list?, settings } says how one level is presented: the document's own records, or with list the items of that list field. settings is any of { layout, title, summary, group }, and what is left out stays as it is. layout is "table" (cells edited in place) or "pages" (rows that open as a page showing the record's fields, with each list field as a section). title is the text field a row is named by, summary the field ids a row shows beside its name (null for the first few), group the field whose values gather the records. All are fields of that level.
+- set_level { list?, settings } says how one level is presented: the document's own records, or with list the items of that list field. settings is any of { layout, title, summary, group }, and what is left out stays as it is. layout is "table" (cells edited in place), "pages" (rows that open as a page showing the record's fields, with each list field as a section) or "checklist" (each record as its name with its first checkbox field to tick). A row sums up a list field by the names of its ticked items when the list has a checkbox field, and by a count otherwise. title is the text field a row is named by, summary the field ids a row shows beside its name (null for the first few), group the field whose values gather the records. All are fields of that level.
 - add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view }. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.`,
   records: `Records:
 - add_record { values?, items?, under?, parent? } under is the id of the record it sits beneath in a tree. parent is { record, field } to add an item to that record's list field. items fills the new record's own lists in the same change: { list field id: [{ values?, items? }] }, to any depth.
@@ -138,7 +138,7 @@ export const TOOLS = [
     input: z.object({
       collection,
       title: z.string(),
-      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text. restaurants: places to eat that open as pages, each with a list of orders (who, order, active) gathered by who they are for.'),
+      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text. restaurants: food orders, as places to eat listed by name; each has one record per person (who), and each person a checklist of orders (order, active).'),
     }),
     readOnly: false,
     run: async (access, args) => {

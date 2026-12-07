@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { DEFAULT_LEVEL, parseLevel, titleField, type LevelSettings } from '../lib/level'
+import { DEFAULT_LEVEL, LEVEL_LAYOUTS, parseLevel, titleField, type LevelSettings } from '../lib/level'
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import * as records from './records'
@@ -437,7 +437,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'set_level': {
       const list = nullableText(args, 'list') ?? null
       const given = object(args.settings, '"settings"')
-      if (given.layout !== undefined && given.layout !== 'table' && given.layout !== 'pages') throw new OperationError('"layout" is table or pages')
+      if (given.layout !== undefined && !LEVEL_LAYOUTS.includes(given.layout as LevelSettings['layout'])) throw new OperationError(`"layout" is one of ${LEVEL_LAYOUTS.join(', ')}`)
       records.setLevel(doc, list, parseLevel(JSON.stringify({ ...DEFAULT_LEVEL, ...records.getLevel(doc, list), ...given })))
       return null
     }
@@ -550,7 +550,7 @@ const WRITTEN = new Set(['name', 'markdown', 'base', 'find', 'replace', 'as', 'c
 
 /**
  * Swap each `@name` for the id an earlier change created under that name.
- * Inside `values` only the field ids are swapped here: whether a value is an
+ * In `items` the list field ids are swapped too. Inside `values` only the field ids are swapped here: whether a value is an
  * id or someone's words depends on its field, so `put` decides.
  */
 function resolve(value: unknown, named: Map<string, string>): unknown {
@@ -561,6 +561,9 @@ function resolve(value: unknown, named: Map<string, string>): unknown {
     Object.entries(value).map(([key, each]) => {
       if (key === 'values' && typeof each === 'object' && each !== null) {
         return [key, Object.fromEntries(Object.entries(each).map(([field, held]) => [resolve(field, named), held]))]
+      }
+      if (key === 'items' && typeof each === 'object' && each !== null && !Array.isArray(each)) {
+        return [key, Object.fromEntries(Object.entries(each).map(([list, items]) => [resolve(list, named), resolve(items, named)]))]
       }
       return [key, WRITTEN.has(key) ? each : resolve(each, named)]
     }),
