@@ -58,7 +58,7 @@ function cleanTitle(title: string): string {
 const collection = z.string().describe('A collection id, from list_collections.')
 const document = z.string().describe('A document id, from list_documents.')
 
-const version = z.number().optional().describe('Read as of this read_history version.')
+const version = z.number().optional().describe('A read_history version.')
 
 const CHANGES =
   'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call describe_changes for the operations and their fields before the first change of a kind you have not made yet.'
@@ -68,14 +68,22 @@ const HOW_CHANGES_WORK =
 
 /** What each kind of change takes, given to an agent when it asks and not before. */
 const CHANGE_REFERENCE = {
-  shape: `Tables, fields, choices, levels and views. A document has its own records and any number of tables beside them: one table for each kind of thing it keeps track of, tied together by reference fields.
+  shape: `Tables, fields, choices, screens, levels and saved views. A document has its own records and any number of tables beside them: one table for each kind of thing it keeps track of, tied together by reference fields.
 - add_table { name, shown? }, change_table { table, name?, shown? }, delete_table { table } which removes its fields and records too. shown false keeps the table off the document's tabs, for records that only make sense under another table's record (orders under their restaurant).
 - add_field { name, kind, table?, parent?, target?, listed?, choices?, hidden?, unique?, noLoops?, calc? } kind is one of text, number, checkbox, date, choice, richtext, link, document, schedule, relation, list, counter, calculated, person, reference. table is a table's id, to give that table's records the field; parent is a list field's id, to give that list's items the field; with neither it is a field of the document's own records. A reference field holds one record of another table: target is that table's id, or null for the document's own records. With listed true, the page of the record it points at shows a list of the records pointing there (a restaurant's page lists its orders); nothing is listed otherwise. Model "each order belongs to a restaurant" as a reference field on orders, not as a list inside the restaurant. choices is a list of names for a choice field.
 - change_field { field, name?, index?, target?, listed?, hidden?, unique?, noLoops?, calc? } index is its position among its sibling fields, from 0. calc is { over: list field id, sum: number field id of that list, or null to count items }.
 - delete_field { field } removes the field and every value in it.
 - add_choice { field, name }, rename_choice { choice, name }, delete_choice { choice }
 - set_level { list?, settings } says how one level is presented: the document's own records, or with list (a list field's id or a table's id) that list's items or that table's records. settings is any of { layout, title, summary, group }, and what is left out stays as it is. layout is "table" (cells edited in place), "pages" (rows that open as a page showing the record's fields, with each list field as a section) or "checklist" (each record as its name with its first checkbox field to tick) or "groups" (one row for each value of the group field, showing what is ticked in it and opening to those records as a checklist). A row sums up a list field by the names of its ticked items when the list has a checkbox field, and by a count otherwise. title is the text field a row is named by, summary the field ids a row shows beside its name (null for the first few), group the field whose values gather the records. All are fields of that level.
-- add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view }. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.`,
+- set_screen { id, screen } stores one screen under an id of your choosing, new or replacing. A screen is one thing the document shows; people call it a view. Screens are flat: one that opens or holds another names it by id, and nothing is shown unless a screen names it. read_schema with full gives them under "screens", with "start", the screen the document opens on. While "stored" is false they are worked out from the levels, and the first set_screen stores them all as they stand; after that set_level, shown and listed no longer change what a table shows. screen is one of:
+  { kind: "list", name, of, row, open?, groupBy?, where?, add?, search? } a row for each record of the table "of" (null: the document's own records). row is what a row shows, in order, first what it is called: { field } items. open is the screen a row opens, a record screen. With groupBy (a field id) there is one row for each value of that field instead: row may also hold { collect: field id, where?: { field id: value } }, which shows that field of every record in the group, optionally only those holding the values, and open is a screen of the same table, shown narrowed to the group.
+  { kind: "table", name, of, columns, groupBy?, where?, add? } records as rows of cells edited in place. columns are field ids.
+  { kind: "checklist", name, of, row, tick?, where?, add? } records to tick off. tick is a checkbox field id; row is { field } items, the first edited as the name.
+  { kind: "record", name, of, show } one record. show is, in order, { field } items and { view: screen id, where: { field id: { this: "record" } } } items, which place another screen there narrowed to the records whose reference field points at this record.
+  { kind: "tabs", name, views } other screens, by id, as tabs.
+  where is { field id: value } and keeps only records holding those values; add true lets people add records there; search true puts a box above a list that narrows its rows to those holding what is typed. Example, orders under their restaurant: a list of restaurants opening a record screen that shows { view: "active-by-person", where: { order's restaurant field: { this: "record" } } }, which is a list of orders with groupBy the who field, row [{ field: who }, { collect: what, where: { active: true } }], opening a checklist of orders.
+- delete_screen { id }, set_start { screen } which says what the document opens on. A list of changes that leaves a screen naming one that does not exist is refused.
+- add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view } keep a saved set of filters over the document's own records. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.`,
   records: `Records:
 - add_record { values?, items?, under?, table?, parent? } under is the id of the record it sits beneath in a tree. table is a table's id, to add the record to that table. parent is { record, field } to add an item to that record's list field. items fills the new record's own lists in the same change: { list field id: [{ values?, items? }] }, to any depth.
 - set_values { record, values } values is { field id: value }. null clears a value. text: string, which may run over several lines. number: number. checkbox: boolean. date: "YYYY-MM-DD". choice: a choice id, from read_schema with full. link: an http(s) address. document: "doc_" followed by a document id. person: an account id from list_members. reference: the id of a record of the field's target. richtext: Markdown, replacing the whole text. schedule: { start: "YYYY-MM-DD", repeat, until?, time?: "HH:MM", zone?: IANA zone } where repeat is { kind: "none" } | { kind: "daily" | "monthly" | "yearly", every } | { kind: "weekly", every, days: [0-6, Sunday is 0] } | { kind: "after", every, unit: "day" | "week" | "month" | "year" }.
@@ -180,7 +188,7 @@ export const TOOLS = [
     name: 'read_schema',
     title: 'Read schema',
     description:
-      "A document's outline: each level's fields with their ids, names and kinds, a list field's own fields nested under it, how each level is shown, and under tables the same for each table. A reference field's target is the table it points into (null: the document's own records). Read this before reading or changing records: values are keyed by field id. With full, also the ids of each choice, each saved view's settings and the other details of a field.",
+      "A document's outline: each level's fields with their ids, names and kinds, a list field's own fields nested under it, how each level is shown, and under tables the same for each table. A reference field's target is the table it points into (null: the document's own records). Read this before reading or changing records: values are keyed by field id. With full, also the ids of each choice, each saved view's settings, the screens the document shows and the other details of a field.",
     input: z.object({ document, full: z.boolean().optional().describe('Give every detail. Needed for choice ids and view settings.'), version }),
     readOnly: true,
     run: async (access, args) =>
@@ -211,7 +219,7 @@ export const TOOLS = [
   tool({
     name: 'read_history',
     title: 'Read history',
-    description: "A document's past versions, newest first, or with lost the edits a merge dropped. Explained by describe_changes history.",
+    description: "Past versions, newest first; with lost, the edits a merge dropped. See describe_changes history.",
     input: z.object({ document, lost: z.boolean().optional(), limit: z.number().optional(), cursor: z.string().optional() }),
     readOnly: true,
     run: async (access, args) => {
@@ -226,7 +234,7 @@ export const TOOLS = [
   tool({
     name: 'describe_changes',
     title: 'Describe changes',
-    description: 'What change_document can do: the operations of one group and the fields each takes. shape: fields, choices, levels and views. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. history: reading read_history.',
+    description: 'What change_document can do: the operations of one group and the fields each takes. shape: tables, fields, choices, screens (what the document shows) and saved views. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. history: reading read_history.',
     input: z.object({ group: z.enum(CHANGE_GROUPS) }),
     readOnly: true,
     run: async (_access, args) => ({ how: HOW_CHANGES_WORK, operations: CHANGE_REFERENCE[args.group] }),

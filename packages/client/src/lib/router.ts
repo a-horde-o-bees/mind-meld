@@ -9,7 +9,7 @@ import type { ItemType } from './types'
  *   #/                           the overview
  *   #/<collectionId>/doc/<id>    a document, by collection and type
  *   #/<collectionId>/doc/<id>/<recordId>   one record of it, opened as a page
- *   #/<collectionId>/doc/<id>/<recordId or ->/<via>/<value>   one group of records, opened as a page
+ *   #/<collectionId>/doc/<id>/~<screen>[/<recordId>][?w=<values>]   one of its screens, opened as a page
  *   #/settings                   the signed-in person's settings
  */
 
@@ -20,43 +20,59 @@ export interface Route {
   /** The record opened as a page. Absent when the document itself is shown. */
   record?: string
   /**
-   * A group of records opened as a page: those listed through `via` (under
-   * `record` when there is one) whose group field holds `value`.
+   * One of the document's screens opened as a page. With `record` it shows
+   * that record, or the items that record holds in a list. `where` narrows a
+   * screen of many records to those holding these values, by field id.
    */
-  group?: { via: string; value: string }
+  screen?: string
+  where?: Record<string, string | number | boolean | null>
   /** A page that is not a document. Absent on every other route. */
   page?: 'settings'
 }
 
 const TYPES: ItemType[] = ['doc']
-// Stands where a record id would, for a group that is not under any record. No id is a lone hyphen.
-const NO_RECORD = '-'
+// Marks a screen id where a record id would stand. No id starts with it.
+const SCREEN = '~'
+
+function readWhere(query: string | undefined): Route['where'] {
+  const packed = new URLSearchParams(query ?? '').get('w')
+  if (packed === null) return undefined
+  try {
+    const raw: unknown = JSON.parse(packed)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+    const kept = Object.entries(raw).filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value))
+    return kept.length > 0 ? (Object.fromEntries(kept) as Route['where']) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '')
-  const [path = ''] = raw.split('?')
-  const [collectionId, type, id, record, via, value] = path.split('/')
+  const [path = '', query] = raw.split('?')
+  const [collectionId, type, id, first, second] = path.split('/')
 
   if (path === 'settings') return { collectionId: null, type: null, id: null, page: 'settings' }
 
   if (!collectionId || !type || !TYPES.includes(type as ItemType) || !id) {
     return { collectionId: null, type: null, id: null }
   }
-  return {
-    collectionId: decodeURIComponent(collectionId),
-    type: type as ItemType,
-    id: decodeURIComponent(id),
-    ...(record && record !== NO_RECORD ? { record: decodeURIComponent(record) } : {}),
-    ...(record && via && value !== undefined ? { group: { via: decodeURIComponent(via), value: decodeURIComponent(value) } } : {}),
+  const document = { collectionId: decodeURIComponent(collectionId), type: type as ItemType, id: decodeURIComponent(id) }
+  if (first?.startsWith(SCREEN) && first.length > 1) {
+    const where = readWhere(query)
+    return { ...document, screen: decodeURIComponent(first.slice(1)), ...(second ? { record: decodeURIComponent(second) } : {}), ...(where ? { where } : {}) }
   }
+  return { ...document, ...(first ? { record: decodeURIComponent(first) } : {}) }
 }
 
 export function buildHash(route: Partial<Route>): string {
   if (route.page === 'settings') return '#/settings'
   if (!route.collectionId || !route.type || !route.id) return '#/'
   const document = `#/${encodeURIComponent(route.collectionId)}/${route.type}/${encodeURIComponent(route.id)}`
-  if (route.group) return `${document}/${route.record ? encodeURIComponent(route.record) : NO_RECORD}/${encodeURIComponent(route.group.via)}/${encodeURIComponent(route.group.value)}`
-  return route.record ? `${document}/${encodeURIComponent(route.record)}` : document
+  const record = route.record ? `/${encodeURIComponent(route.record)}` : ''
+  if (!route.screen) return `${document}${record}`
+  const where = route.where && Object.keys(route.where).length > 0 ? `?w=${encodeURIComponent(JSON.stringify(route.where))}` : ''
+  return `${document}/${SCREEN}${encodeURIComponent(route.screen)}${record}${where}`
 }
 
 export function useRoute(): [Route, (next: Partial<Route>) => void] {
