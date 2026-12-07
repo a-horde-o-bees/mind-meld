@@ -326,7 +326,7 @@ function CollectionSection({
                 {shapes(null, close)}
                 {indexDoc && (
                   <button type="button" onClick={() => { createFolder(indexDoc, 'New folder'); setCollapsed(false); close() }}>
-                    <span aria-hidden="true">📁</span> New folder
+                    <span aria-hidden="true">📁</span> Folder
                   </button>
                 )}
               </>
