@@ -164,7 +164,7 @@ export const SPECIAL: Template[] = [
     screens: {
       start: 'restaurants',
       views: {
-        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', add: true, search: true, row: [{ field: 'r-name' }], open: 'restaurant' },
+        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', add: true, search: true, sort: [{ field: 'r-name', descending: false }], row: [{ field: 'r-name' }], open: 'restaurant' },
         restaurant: {
           kind: 'record',
           name: 'Restaurant',
@@ -180,7 +180,7 @@ export const SPECIAL: Template[] = [
           row: [{ field: 'o-who' }, { collect: 'o-what', where: { 'o-active': true } }],
           open: 'orders-for-person',
         },
-        'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', add: true, tick: 'o-active', row: [{ field: 'o-what' }] },
+        'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', add: true, sort: [{ field: 'o-what', descending: false }], tick: 'o-active', row: [{ field: 'o-what' }] },
       },
     },
   },

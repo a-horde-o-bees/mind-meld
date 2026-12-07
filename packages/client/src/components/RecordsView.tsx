@@ -64,7 +64,7 @@ import { useRoute } from '../lib/router'
 import { setShaping, useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
-import { NO_SETTINGS, filtered, grouped, sorter, total, type ViewSettings } from '../lib/view'
+import { NO_SETTINGS, filtered, grouped, sorter, total, type Sort, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
@@ -445,6 +445,12 @@ type Through = Record<string, Value>
 
 const NO_RECORDS: ReadonlySet<string> = new Set()
 
+/** The comparison a view's own sort amounts to, or none where it has no sort. */
+function sortOf(doc: Y.Doc, fields: Field[], sort: Sort[] | undefined): ((a: RecordItem, b: RecordItem) => number) | undefined {
+  if (!sort || sort.length === 0) return undefined
+  return sorter(sort, Object.fromEntries(fields.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : []))))
+}
+
 const pointing = (records: RecordItem[], through?: Through) =>
   through ? records.filter((record) => Object.entries(through).every(([field, value]) => (record.values[field] ?? null) === value)) : records
 const pointed = (through?: Through): Record<string, Value> => through ?? {}
@@ -456,6 +462,7 @@ function RecordsTable({
   through,
   columns,
   groupBy,
+  sort,
   canAdd = true,
   synced = true,
   onTemplate,
@@ -467,6 +474,8 @@ function RecordsTable({
   columns?: string[]
   /** The field whose values gather the records where no saved view arranges them. */
   groupBy: string | null
+  /** The order the view always draws its records in, where no saved view arranges them. */
+  sort?: Sort[]
   canAdd?: boolean
   synced?: boolean
   onTemplate?: (template: Template) => void
@@ -488,7 +497,8 @@ function RecordsTable({
   const [viewId, setViewId] = useState<string | null>(null)
   const view = views.find((each) => each.id === viewId) ?? null
   // Under the record they all point at, gathering by that reference or showing it would say the same thing on every row.
-  const settings: ViewSettings | null = view?.settings ?? (groupBy && !fixed(through, groupBy) ? { ...NO_SETTINGS, group: groupBy } : null)
+  const own = { group: groupBy && !fixed(through, groupBy) ? groupBy : null, sorts: sort ?? [] }
+  const settings: ViewSettings | null = view?.settings ?? (own.group || own.sorts.length > 0 ? { ...NO_SETTINGS, ...own } : null)
   const visible = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id) && !fixed(through, field.id))
   const fields = columns ? columns.flatMap((id) => visible.filter((field) => field.id === id)) : visible
   // Fields the version's changeset removed stand after those still here, drawn from the copy that holds them.
@@ -979,9 +989,9 @@ function ScreenBody({
   const through = screen.where || where ? { ...screen.where, ...where } : undefined
   const add = screen.add === true
   if (screen.kind === 'table') {
-    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
+    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
   }
-  if (screen.kind === 'checklist') return <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} canAdd={add} />
+  if (screen.kind === 'checklist') return <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} canAdd={add} />
   return <RecordList handle={handle} screen={screen} parent={found.parent} through={through} holder={holder ?? null} />
 }
 
@@ -1097,7 +1107,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
   return (
     <div className="pages">
       {search}
-      {outline(found).map(({ record, depth }) => {
+      {outline(found, sortOf(doc, fields, screen.sort)).map(({ record, depth }) => {
         const left = version && gone.has(record.id) ? version : null
         const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
         const parts = screen.row.map((item, at) => {
@@ -1342,7 +1352,7 @@ function SortableRow({ id, index, fixed, className, children }: { id: string; in
   )
 }
 
-function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; tick?: string; row: string[]; canAdd: boolean }) {
+function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, canAdd }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; tick?: string; row: string[]; sort?: Sort[]; canAdd: boolean }) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
@@ -1351,8 +1361,11 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
   const tick = fields.find((field) => field.id === tickId && field.kind === 'checkbox')
   const version = useVersion()
   const glows = useGlows(handle)
+  const sorted = sortOf(doc, fields, sort)
   const live = pointing(listRecords(doc, parent), through)
-  const { records, gone } = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
+  const listed = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
+  const gone = listed.gone
+  const records = sorted ? [...listed.records].sort(sorted) : listed.records
   const drawn = new Set([title, ...rest, tick].flatMap((field) => field?.id ?? []))
   const [draft, setDraft] = useState('')
   const typed = title?.kind === 'text' && canAdd && !readOnly
@@ -1377,7 +1390,7 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
         const left = version && gone.has(record.id) ? version : null
         const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
         return (
-        <SortableRow key={record.id} id={record.id} index={at} fixed={readOnly || version !== null} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
+        <SortableRow key={record.id} id={record.id} index={at} fixed={readOnly || version !== null || sorted !== undefined} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
           <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} gone={left !== null} />
           {tick && (
             <input
