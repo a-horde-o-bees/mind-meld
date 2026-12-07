@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addField, addRecord, deleteField, deleteRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
-import { DEFAULT_RETENTION, History, HistoryError, RUN_GAP_MS, SESSION_GAP_MS, type Retention } from '../src/history'
+import { DEFAULT_RETENTION, History, HistoryError, SESSION_GAP_MS, type Retention } from '../src/history'
 import { memoryStorage as storage } from './history-storage'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -44,22 +44,78 @@ async function room(retention: Retention = DEFAULT_RETENTION) {
 const values = (doc: Y.Doc) => listRecords(doc, null).map((record) => record.values)
 
 describe('recording changes', () => {
-  it('keeps one person’s uninterrupted changes as a single step', async () => {
+  /** A room with one record and two fields, each made in its own change. */
+  async function sheet() {
     const world = await room()
     const ana = world.copy()
     const name = addField(ana, { name: 'Name', kind: 'text' })
+    const note = addField(ana, { name: 'Note', kind: 'text' })
+    const record = addRecord(ana, {})
     await world.send(ana, 'ana')
-    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    const ben = world.copy()
+    const edits = async () => (await world.steps()).filter((step) => step.version > 1).reverse()
+    return { world, ana, ben, name, note, record, edits }
+  }
+
+  it('keeps one person’s changes to one field as a single step, pauses and all', async () => {
+    const { world, ana, name, record, edits } = await sheet()
+    for (const value of ['a', 'ab', 'abc']) {
+      setValue(ana, record.id, name.id, value)
+      await world.send(ana, 'ana')
+      world.pass(SESSION_GAP_MS - 1)
+    }
+    expect(await edits()).toHaveLength(1)
+    expect(values(await world.history.at(2))).toEqual([{ [name.id]: 'abc' }])
+  })
+
+  it('starts a new step when the person moves to another field, and another when they come back', async () => {
+    const { world, ana, name, note, record, edits } = await sheet()
+    for (const field of [name, note, name]) {
+      setValue(ana, record.id, field.id, 'x')
+      await world.send(ana, 'ana')
+    }
+    expect(await edits()).toHaveLength(3)
+  })
+
+  it('carries a step on past someone else’s change to another field', async () => {
+    const { world, ana, ben, name, note, record, edits } = await sheet()
+    setValue(ana, record.id, name.id, 'a')
     await world.send(ana, 'ana')
+    setValue(ben, record.id, note.id, 'n')
+    await world.send(ben, 'ben')
     setValue(ana, record.id, name.id, 'ab')
     await world.send(ana, 'ana')
 
-    const versions = await world.steps()
-    // The field is a change of shape, so the records after it are a step of their own.
-    expect(versions.map(({ by, shape }) => ({ by, shape }))).toEqual([
-      { by: ['ana'], shape: false },
-      { by: ['ana'], shape: true },
-    ])
+    expect((await edits()).map((step) => step.by[0])).toEqual(['ana', 'ben'])
+    expect(values(await world.history.at(2))).toEqual([{ [name.id]: 'ab' }])
+    expect(values(await world.history.at(3))).toEqual([{ [name.id]: 'ab', [note.id]: 'n' }])
+  })
+
+  it('keeps a change to several places as one step that nothing adds to', async () => {
+    const { world, ana, name, note, record, edits } = await sheet()
+    setValue(ana, record.id, name.id, 'a')
+    setValue(ana, record.id, note.id, 'n')
+    await world.send(ana, 'ana')
+    setValue(ana, record.id, name.id, 'ab')
+    await world.send(ana, 'ana')
+    expect(await edits()).toHaveLength(2)
+  })
+
+  it('still adds to a step after the room has slept', async () => {
+    const { world, ana, name, record } = await sheet()
+    setValue(ana, record.id, name.id, 'a')
+    await world.send(ana, 'ana')
+
+    const woken = new History(world.store)
+    await woken.open(null, world.now())
+    const server = new Y.Doc()
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(world.server))
+    woken.watch(server, (origin) => (typeof origin === 'string' ? origin : 'unknown'), world.now)
+    setValue(ana, record.id, name.id, 'ab')
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(ana, Y.encodeStateVector(server)), 'ana')
+    await woken.flush()
+
+    expect((await woken.versions()).sessions.flatMap((session) => session.steps)).toHaveLength(2)
   })
 
   it('writes two rows for a change that joins a run, however long the run', async () => {
@@ -95,7 +151,7 @@ describe('recording changes', () => {
     Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
     setValue(ana, record.id, name.id, 'c')
     await world.send(ana, 'ana')
-    world.pass(RUN_GAP_MS + 1)
+    world.pass(SESSION_GAP_MS)
     setValue(ana, record.id, name.id, 'd')
     await world.send(ana, 'ana')
 
@@ -110,7 +166,7 @@ describe('recording changes', () => {
     const name = addField(ana, { name: 'Name', kind: 'text' })
     const record = addRecord(ana, { values: { [name.id]: 'first' } })
     await world.send(ana, 'ana')
-    world.pass(RUN_GAP_MS + 1)
+    world.pass(SESSION_GAP_MS)
     deleteField(ana, name.id)
     const title = addField(ana, { name: 'Title', kind: 'text' })
     setValue(ana, record.id, title.id, 'second')
@@ -251,7 +307,7 @@ describe('compacting', () => {
 
   it('leaves what is inside the detailed period alone', async () => {
     const { world, ana, name, record } = await aged()
-    world.pass(RUN_GAP_MS + 1)
+    world.pass(SESSION_GAP_MS)
     setValue(ana, record.id, name.id, 'v1')
     await world.send(ana, 'ana')
     world.pass(DAY)
@@ -262,11 +318,11 @@ describe('compacting', () => {
   it('merges a day’s older changes into one step that names everyone in it', async () => {
     const { world, ana, name, record } = await aged()
     const ben = world.copy()
-    world.pass(RUN_GAP_MS + 1)
+    world.pass(SESSION_GAP_MS)
     setValue(ben, record.id, name.id, 'v1')
     await world.send(ben, 'ben')
     Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
-    world.pass(RUN_GAP_MS + 1)
+    world.pass(SESSION_GAP_MS)
     setValue(ana, record.id, name.id, 'v2')
     await world.send(ana, 'ana')
     const before = world.history.bytes
@@ -435,7 +491,6 @@ describe('reading the history as stretches of work', () => {
     const name = addField(ana, { name: 'Name', kind: 'text' })
     const record = addRecord(ana, { values: { [name.id]: 'a' } })
     await world.send(ana, 'ana')
-    world.pass(RUN_GAP_MS + 1)
     const ben = world.copy()
     setValue(ben, record.id, name.id, 'b')
     await world.send(ben, 'ben')

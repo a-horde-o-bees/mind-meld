@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { changesShape, lateValues, mergeLosses, traceWhere, type Found, type Where } from './history-flags'
 import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
+import { spotsOf } from './typed-layer'
 
 /**
  * A document's change history, kept in its room's storage beside the document
@@ -10,8 +11,8 @@ import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
  * applied it, with who sent it. This is also how the room saves: its document
  * is a snapshot and the entries made since, so nothing that keeps a change may
  * fail quietly here. That order is the history's clock: an entry
- * only ever builds on the ones before it. A run of one person's changes is
- * kept as a single entry, entries past the detailed period are merged into
+ * only ever builds on the ones before it. One person's changes to one field
+ * are kept as a single entry, entries past the detailed period are merged into
  * one a day, and those past the whole period are folded into the base, the
  * oldest state still held. Any entry's state is the base with every entry up
  * to it applied.
@@ -32,7 +33,7 @@ export interface HistoryStorage {
 export class HistoryError extends Error {}
 
 export interface Retention {
-  /** Days every run of changes is kept as it was made. */
+  /** Days every entry is kept as it was made. */
   detailDays: number
   /** Days after that a day's changes are kept as one entry. */
   snapshotDays: number
@@ -53,6 +54,8 @@ export interface Entry {
   bytes: number
   parts: number
   flags: number
+  /** The one record and field every change in the entry was made to. Absent when they were made to more than one. */
+  place?: string
 }
 
 export interface Flag {
@@ -89,7 +92,7 @@ export interface Session {
   steps: Step[]
 }
 
-export type Step = Omit<Entry, 'bytes' | 'parts' | 'flags'>
+export type Step = Omit<Entry, 'bytes' | 'parts' | 'flags' | 'place'>
 
 interface Meta {
   next: number
@@ -107,6 +110,7 @@ interface Recorded {
   at: number
   by: string
   shape: boolean
+  place: string | null
   update: Uint8Array
   found: Found[]
 }
@@ -130,16 +134,17 @@ const DAY = 24 * 60 * MINUTE
 /** A quiet stretch this long separates one stretch of work from the next. */
 export const SESSION_GAP_MS = 60 * MINUTE
 
-/** A person's changes join their run while they keep coming this close together. */
-export const RUN_GAP_MS = 5 * MINUTE
-/** However steadily they come, a run ends after this long, so a day of work is more than one step. */
-export const RUN_SPAN_MS = 60 * MINUTE
 /**
- * A run is rewritten whole each time it grows, and storage bills by the row
- * written: kept to one chunk, a change costs two rows (the run and the
- * totals) however long the run has become.
+ * An entry is rewritten whole each time it grows, and storage bills by the row
+ * written: kept to one chunk, a change costs two rows (the entry and the
+ * totals) however long the entry has become.
  */
 export const RUN_BYTES = CHUNK_BYTES
+/**
+ * How far back a change looks for its author's entry. Other people's changes
+ * to other fields do not end an entry, so it need not be the newest one.
+ */
+export const JOIN_REACH = 8
 
 export const COMPACT_INTERVAL_MS = 60 * MINUTE
 
@@ -152,12 +157,13 @@ export class History {
   private meta: Meta = { next: 1, base: 0, baseGeneration: 0, baseParts: 0, baseBytes: 0, bytes: 0, compactedAt: 0 }
   private authors: Record<string, string> = {}
   private authorsChanged = false
-  private tail: { entry: Entry; update: Uint8Array } | null = null
+  /** The newest entries, oldest first, with the changes of those small enough to grow. Null until read. */
+  private recent: { entry: Entry; update: Uint8Array | null }[] | null = null
   private pending: Recorded[] = []
   /** No entry up to this one takes further changes: a room's snapshot already holds them. */
   private sealed = 0
   private late: Found[] = []
-  private readonly seen = new WeakMap<Y.Transaction, { shape: boolean; found: Found[] }>()
+  private readonly seen = new WeakMap<Y.Transaction, { shape: boolean; place: string | null; found: Found[] }>()
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly storage: HistoryStorage) {}
@@ -218,14 +224,14 @@ export class History {
       // while the document is finishing a change: a failure here must cost a
       // flag, never the change.
       try {
-        this.seen.set(tr, { shape: changesShape(tr), found: mergeLosses(tr) })
+        this.seen.set(tr, { shape: changesShape(tr), place: placeOf(tr), found: mergeLosses(tr) })
       } catch (err) {
         console.error('[history] change not examined:', err)
       }
     })
     doc.on('update', (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
       const seen = this.seen.get(tr)
-      this.pending.push({ at: clock(), by: authorOf(origin), shape: seen?.shape ?? false, update, found: [...this.late, ...(seen?.found ?? [])] })
+      this.pending.push({ at: clock(), by: authorOf(origin), shape: seen?.shape ?? false, place: seen?.place ?? null, update, found: [...this.late, ...(seen?.found ?? [])] })
       this.late = []
     })
   }
@@ -252,7 +258,7 @@ export class History {
       if (version < this.meta.base && this.meta.baseParts > 0) updates.push(await this.readBase())
       const stored = await this.stored(Math.max(version, this.meta.base) + 1, this.meta.next)
       for (const entry of stored) updates.push(await this.readUpdate(entry))
-      return { rows: stored.length, bytes: stored.reduce((sum, entry) => sum + entry.bytes, 0), newestAt: stored[stored.length - 1]?.to ?? 0, updates }
+      return { rows: stored.length, bytes: stored.reduce((sum, entry) => sum + entry.bytes, 0), newestAt: stored.reduce((newest, entry) => Math.max(newest, entry.to), 0), updates }
     })
   }
 
@@ -268,28 +274,26 @@ export class History {
     if (pending.length === 0) return 0
 
     const puts: Record<string, unknown> = {}
-    const stale: string[] = []
     let remembers: Y.Doc | null = null
     for (const each of pending) {
-      const tail = await this.loadTail()
-      const joins =
-        tail !== null &&
-        tail.entry.version > this.sealed &&
-        tail.entry.by.length === 1 &&
-        tail.entry.by[0] === each.by &&
-        tail.entry.shape === each.shape &&
-        each.at - tail.entry.to <= RUN_GAP_MS &&
-        each.at - tail.entry.from <= RUN_SPAN_MS &&
-        tail.entry.bytes + each.update.byteLength <= RUN_BYTES
-      const update = joins ? Y.mergeUpdates([tail.update, each.update]) : each.update
+      const recent = await this.loadRecent()
+      const grows = this.entryFor(each, recent)
+      const update = grows ? Y.mergeUpdates([grows.update!, each.update]) : each.update
       const parts = partsOf(update)
-      const entry: Entry = joins
-        ? { ...tail.entry, to: each.at, bytes: update.byteLength, parts: parts.length }
-        : { version: this.meta.next++, from: each.at, to: each.at, by: [each.by], shape: each.shape, bytes: update.byteLength, parts: parts.length, flags: 0 }
-      if (joins) {
-        this.meta.bytes -= tail.entry.bytes
-        for (let part = parts.length; part < tail.entry.parts; part++) stale.push(updateKey(entry.version, part))
-      }
+      const entry: Entry = grows
+        ? { ...grows.entry, to: each.at, bytes: update.byteLength, parts: parts.length }
+        : {
+            version: this.meta.next++,
+            from: each.at,
+            to: each.at,
+            by: [each.by],
+            shape: each.shape,
+            bytes: update.byteLength,
+            parts: parts.length,
+            flags: 0,
+            ...(each.place === null ? {} : { place: each.place }),
+          }
+      if (grows) this.meta.bytes -= grows.entry.bytes
       this.meta.bytes += entry.bytes
 
       for (const found of each.found) {
@@ -307,24 +311,49 @@ export class History {
       }
 
       Object.assign(puts, rowsOf(entry, update, parts))
-      this.tail = { entry, update }
+      const kept = { entry, update: update.byteLength <= RUN_BYTES ? update : null }
+      if (grows) recent[recent.indexOf(grows)] = kept
+      else recent.push(kept)
+      if (recent.length > JOIN_REACH) recent.shift()
     }
     puts[META_KEY] = this.meta
     if (this.authorsChanged) puts[AUTHORS_KEY] = this.authors
     this.authorsChanged = false
     await this.putAll(puts)
-    await this.deleteAll(stale.filter((key) => !(key in puts)))
     return pending.reduce((sum, each) => sum + each.update.byteLength, 0)
   }
 
-  private async loadTail(): Promise<{ entry: Entry; update: Uint8Array } | null> {
-    if (this.tail) return this.tail
-    const version = this.meta.next - 1
-    if (version <= this.meta.base) return null
-    const entry = await this.storage.get<StoredEntry>(entryKey(version))
-    if (!entry) return null
-    this.tail = { entry: entryOf(entry), update: await this.readUpdate(entry) }
-    return this.tail
+  private async loadRecent(): Promise<{ entry: Entry; update: Uint8Array | null }[]> {
+    if (this.recent) return this.recent
+    const stored = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(this.meta.next), reverse: true, limit: JOIN_REACH })
+    this.recent = [...stored.values()].reverse().map((entry) => ({ entry: entryOf(entry), update: entry.inline ? new Uint8Array(entry.inline) : null }))
+    return this.recent
+  }
+
+  /**
+   * The entry a change adds to: its author's last one, when that is to the
+   * same record and field in the same stretch of work and nothing since could
+   * have touched that field. Anyone else's change to it, or to more than one
+   * place, ends the entry; so does the author's own change anywhere else.
+   */
+  private entryFor(each: Recorded, recent: { entry: Entry; update: Uint8Array | null }[]): { entry: Entry; update: Uint8Array | null } | null {
+    if (each.place === null) return null
+    for (let index = recent.length - 1; index >= 0; index--) {
+      const { entry, update } = recent[index]!
+      if (entry.version <= this.sealed || entry.place === undefined || entry.by.length !== 1) return null
+      if (entry.by[0] !== each.by) {
+        if (entry.place === each.place) return null
+        continue
+      }
+      const joins =
+        entry.place === each.place &&
+        entry.shape === each.shape &&
+        update !== null &&
+        each.at - entry.to < SESSION_GAP_MS &&
+        entry.bytes + each.update.byteLength <= RUN_BYTES
+      return joins ? recent[index]! : null
+    }
+    return null
   }
 
   private async readUpdate(entry: StoredEntry): Promise<Uint8Array> {
@@ -469,7 +498,7 @@ export class History {
 
     this.meta.bytes += base.byteLength - this.meta.baseBytes - entries.reduce((sum, entry) => sum + entry.bytes, 0)
     this.meta = { ...this.meta, base: last.version, baseGeneration: generation, baseParts: parts.length, baseBytes: base.byteLength }
-    if (this.tail && this.tail.entry.version <= last.version) this.tail = null
+    this.recent = null
     // The new base is written whole under its own keys before anything points
     // at it, and the old one goes only afterwards: a room stopped between the
     // two still has one complete base and the entries that follow it.
@@ -487,15 +516,16 @@ export class History {
     const last = entries[entries.length - 1]!
     const update = Y.mergeUpdates(await Promise.all(entries.map((entry) => this.readUpdate(entry))))
     const parts = partsOf(update)
+    const { place: _place, ...rest } = entryOf(last)
     const merged: Entry = {
-      ...entryOf(last),
+      ...rest,
       from: entries[0]!.from,
       by: [...new Set(entries.flatMap((entry) => entry.by))],
       bytes: update.byteLength,
       parts: parts.length,
     }
     this.meta.bytes += merged.bytes - entries.reduce((sum, entry) => sum + entry.bytes, 0)
-    if (this.tail && this.tail.entry.version <= last.version) this.tail = null
+    this.recent = null
     // The merged entry takes the last one's place before the others go, and
     // applying a change twice changes nothing, so a room stopped between the
     // two reads the same history.
@@ -523,7 +553,8 @@ export function sessionsOf(steps: Step[]): Session[] {
   for (const step of steps) {
     const current = sessions[sessions.length - 1]
     if (current && current.from - step.to < SESSION_GAP_MS) {
-      current.from = step.from
+      current.from = Math.min(current.from, step.from)
+      current.to = Math.max(current.to, step.to)
       current.by = [...new Set([...current.by, ...step.by])]
       current.shape ||= step.shape
       current.steps.push(step)
@@ -539,6 +570,12 @@ const PAGE_MOST = 200
 
 function pageSize(limit: number | undefined): number {
   return Math.min(Math.max(1, Math.trunc(limit ?? PAGE_DEFAULT)), PAGE_MOST)
+}
+
+/** The one record and field a change was made to, or null when it was made to several or to none the app shows. */
+function placeOf(tr: Y.Transaction): string | null {
+  const places = new Set(spotsOf(tr).map(([record, field]) => `${record ?? ''}|${field ?? ''}`))
+  return places.size === 1 ? [...places][0]! : null
 }
 
 function dayOf(time: number): number {
