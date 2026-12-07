@@ -16,11 +16,12 @@ import type { PhonePane } from '../lib/phone'
 import { captureThumbnail, pruneThumbnails, useThumbnail } from '../lib/thumbnails'
 import type { Person } from '../lib/types'
 import { arrangementOf, byCollection, panelId, settleTabGroups, tabOf, type Tab } from '../lib/workbench'
+import { DocumentMenu } from './DocumentMenu'
 import { Overview } from './Overview'
 import { RecordsView } from './RecordsView'
 import { RenameInput } from './ui'
 
-const Workspace = createContext<{ collections: Collection[] }>({ collections: [] })
+const Workspace = createContext<{ collections: Collection[]; selfId: string }>({ collections: [], selfId: '' })
 
 /** A marker inside each rendered document, by panel id. Its parent is the pane a thumbnail is taken of. */
 const paneMarkers = new Map<string, HTMLElement>()
@@ -166,7 +167,7 @@ export function Workbench({
   }, [api, collections])
 
   return (
-    <Workspace.Provider value={{ collections }}>
+    <Workspace.Provider value={{ collections, selfId: self.id }}>
       {phone && (
         <PhoneBar
           pane={phone}
@@ -211,7 +212,7 @@ function restore(api: DockviewApi, userId: string): void {
 }
 
 function useItem(tab: Tab) {
-  const { collections } = useContext(Workspace)
+  const { collections, selfId } = useContext(Workspace)
   const collection = collections.find((each) => each.id === tab.collectionId) ?? null
   const index = useDoc(collection ? indexRoomFor(tab.collectionId) : null, collection ? tab.collectionId : null)
   const indexDoc = index?.doc ?? null
@@ -220,7 +221,32 @@ function useItem(tab: Tab) {
     () => (indexDoc ? getItem(indexDoc, tab.id) : null),
     [indexDoc, tab.id],
   )
-  return { collection, index, indexDoc, item }
+  return { collection, collections, selfId, index, indexDoc, item }
+}
+
+/** The open document's ⋯ menu, for someone who can change it. */
+function TabMenu({ tab, onRename }: { tab: Tab; onRename: () => void }) {
+  const { collection, collections, selfId, indexDoc, item } = useItem(tab)
+  if (!collection || !indexDoc || !item || !canWrite(collection)) return null
+  return (
+    // The menu's list is drawn outside the tab but its events still pass through here on their way up.
+    <span
+      className="doc-tab__menu"
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onAuxClick={(event) => event.stopPropagation()}
+    >
+      <DocumentMenu
+        item={item}
+        collection={collection}
+        collections={collections}
+        indexDoc={indexDoc}
+        selfId={selfId}
+        onRename={onRename}
+        floating
+      />
+    </span>
+  )
 }
 
 /**
@@ -278,7 +304,7 @@ function PhoneBar({
           >
             <span aria-hidden="true">‹</span> All
           </button>
-          <span className="phone-bar__title">{active && <TabName tab={active} />}</span>
+          <span className="phone-bar__title">{active && <PhoneTitle key={panelId(active)} tab={active} />}</span>
         </>
       )}
       {count > 0 && (
@@ -355,6 +381,30 @@ function PhoneBar({
         </div>
       )}
     </div>
+  )
+}
+
+/** The open document's name on a phone, with its menu, turning into a field while it is renamed. */
+function PhoneTitle({ tab }: { tab: Tab }) {
+  const { indexDoc, item } = useItem(tab)
+  const [renaming, setRenaming] = useState(false)
+  if (renaming && indexDoc && item) {
+    return (
+      <RenameInput
+        value={item.title}
+        label="Document name"
+        onDone={(next) => {
+          setRenaming(false)
+          if (next !== null) updateItem(indexDoc, item.id, { title: next })
+        }}
+      />
+    )
+  }
+  return (
+    <>
+      <TabName tab={tab} />
+      <TabMenu tab={tab} onRename={() => setRenaming(true)} />
+    </>
   )
 }
 
@@ -471,6 +521,7 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
     >
       <span aria-hidden="true">{item?.icon ?? '…'}</span>
       <span className="doc-tab__title">{item ? title : 'Loading…'}</span>
+      <TabMenu tab={params} onRename={() => setRenaming(true)} />
       <button
         type="button"
         className="doc-tab__close"

@@ -18,6 +18,7 @@ import {
   type Child,
   type Folder,
 } from '../collab/collection-index'
+import { setTreeDrag } from '../lib/document-drag'
 import type { CollectionItem } from '../lib/types'
 
 const ROOT = 'root'
@@ -60,6 +61,7 @@ const nameOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : nod
  */
 export function CollectionTree({
   doc,
+  collectionId,
   label,
   writable,
   activeId,
@@ -68,6 +70,7 @@ export function CollectionTree({
   folderMenu,
 }: {
   doc: Y.Doc
+  collectionId: string
   label: string
   writable: boolean
   activeId: string | null
@@ -162,6 +165,10 @@ export function CollectionTree({
                 className="sidebar__open"
                 title={writable ? 'Double-click to rename, drag to move' : undefined}
                 onDoubleClick={rename}
+                onDragStartCapture={() =>
+                  writable && setTreeDrag({ collectionId, document: node.kind === 'doc' ? { item: node.item, index: doc } : null })
+                }
+                onDragEndCapture={() => setTreeDrag(null)}
               >
                 <span aria-hidden="true">{node.kind === 'doc' ? node.item.icon : row.isExpanded() ? '▾' : '▸'}</span>
                 {node.kind === 'folder' && node.folder.flag && (

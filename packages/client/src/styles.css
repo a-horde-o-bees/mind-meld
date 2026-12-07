@@ -369,16 +369,6 @@ button:focus-visible {
   min-width: 0;
 }
 
-.doc__header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-}
-
 .doc__read-only {
   padding: 2px 8px;
   border-radius: 999px;
@@ -389,26 +379,13 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.doc__title {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-
-.doc__icon {
-  font-size: 18px;
-}
-
-.doc__title-text {
-  font-size: 18px;
-  font-weight: 650;
-}
-
 .doc__meta {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
+  justify-content: flex-end;
+  padding: 6px 16px;
   color: var(--text-dim);
   font-size: 12px;
 }
@@ -592,6 +569,16 @@ button:focus-visible {
 
 .menu__popover > button.is-danger {
   color: var(--danger);
+}
+
+.menu__popover--floating {
+  position: fixed;
+  z-index: 50;
+}
+
+.menu__popover > button.menu__nested {
+  padding-left: 22px;
+  color: var(--text-dim);
 }
 
 .menu__label {
@@ -2082,6 +2069,16 @@ a.records__chip:hover {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
+.sidebar__list section.is-document-target {
+  border-radius: 8px;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.modal__panel--narrow {
+  width: min(420px, 100%);
+}
+
 .sidebar__list section.is-dragging {
   border-radius: 8px;
   background: var(--bg-sunken);
@@ -2128,6 +2125,11 @@ a.records__chip:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.doc-tab .menu__trigger {
+  padding: 0 4px;
+  color: var(--text-faint);
 }
 
 .doc-tab__close {
