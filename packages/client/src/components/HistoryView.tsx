@@ -1,0 +1,400 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import type * as Y from 'yjs'
+import { roomFor } from '../collab/docs'
+import type { DocHandle } from '../collab/docs'
+import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
+import { hueOf, type Author } from '../collab/highlights'
+import { standingHandle } from '../collab/standing'
+import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
+import { request } from '../lib/collections'
+import { setHistoryOpen } from '../lib/history-open'
+import type { CollectionItem } from '../lib/types'
+import { DocumentBody } from './RecordsView'
+
+const DAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const dayAndTime = (at: number) => `${DAY.format(at)}, ${TIME.format(at)}`
+
+interface History {
+  walk: Walk
+  people: Record<string, string>
+  /** Everyone who made a change, in the order they first did. */
+  authors: Author[]
+  largest: number
+}
+
+/** The version on screen: a copy of the document standing at it. */
+interface Shown {
+  index: number
+  doc: Y.Doc
+  handle: DocHandle
+}
+
+/**
+ * A document's history, in the document's own place. The whole of it is
+ * fetched once on opening, and every version after that is worked out here.
+ */
+export function HistoryView({ collectionId, item }: { collectionId: string; item: CollectionItem }) {
+  const room = roomFor(item.type, item.id)
+  const [history, setHistory] = useState<History | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [shown, setShown] = useState<Shown | null>(null)
+  const [picking, setPicking] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const standing = useRef<ReturnType<typeof standingHandle> | null>(null)
+  const close = useCallback(() => setHistoryOpen(item.id, false), [item.id])
+
+  const go = useCallback(
+    (from: History, index: number) => {
+      const changeset = from.walk.changesets[index]
+      if (!changeset) return
+      const { doc, spots } = from.walk.at(index)
+      if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc)
+      standing.current.show(glowsOf(spots, authorsOf(from.people, changeset.by), changeset.to))
+      setShown({ index, doc, handle: standing.current.handle })
+    },
+    [room],
+  )
+
+  useEffect(() => {
+    let current = true
+    let opened: Walk | null = null
+    setHistory(null)
+    setShown(null)
+    setFailed(null)
+    request(`/api/rooms/${encodeURIComponent(room)}/history`, 'GET').then(
+      (payload) => {
+        if (!current) return
+        const download = payload as Download
+        const walk = openWalk(download)
+        opened = walk
+        const authors = new Map<string, Author>()
+        for (const changeset of walk.changesets) {
+          const author = authorsOf(download.people, changeset.by)
+          if (author && !authors.has(author.name)) authors.set(author.name, author)
+        }
+        const next = { walk, people: download.people, authors: [...authors.values()], largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
+        setHistory(next)
+        if (walk.changesets.length > 0) go(next, walk.changesets.length - 1)
+      },
+      (error: unknown) => {
+        if (current) setFailed(navigator.onLine ? (error instanceof Error ? error.message : 'The history could not be opened.') : 'History needs a connection. Try again when you are back online.')
+      },
+    )
+    return () => {
+      current = false
+      opened?.destroy()
+    }
+  }, [room, go])
+
+  useReadOnlyGuard(shown?.doc ?? null, true)
+
+  // The arrow keys work from the moment there is a version to step from.
+  const ready = shown !== null
+  useEffect(() => {
+    if (ready) root.current?.focus({ preventScroll: true })
+  }, [ready])
+
+  if (failed !== null || !history || !shown) {
+    const empty = history !== null && history.walk.changesets.length === 0
+    return (
+      <div className="doc history">
+        <div className="history__notice">
+          {failed !== null ? <p>{failed}</p> : empty ? <p>No history is kept for this document yet.</p> : <p>Opening history…</p>}
+          <button type="button" className="button" onClick={close}>
+            Close history
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const { walk } = history
+  const changeset = walk.changesets[shown.index]!
+  const session = walk.sessions[changeset.session]!
+  const author = authorsOf(history.people, changeset.by)
+  const toSession = (index: number) => {
+    const target = walk.sessions[index]
+    if (target) go(history, target.last)
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && picking) {
+      setPicking(false)
+      return
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const target = event.target as HTMLElement
+    if (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return
+    event.preventDefault()
+    const by = event.key === 'ArrowLeft' ? -1 : 1
+    if (event.shiftKey) toSession(changeset.session + by)
+    else go(history, shown.index + by)
+  }
+
+  return (
+    <div className="doc history" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
+      <div className="doc__body doc__body--table">
+        <div className="table__scroll" inert={picking}>
+          <div className="doc__meta history__meta">
+            <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
+              <span className="status__dot" aria-hidden="true" />
+              History
+            </span>
+            <span>{dayAndTime(changeset.to)}</span>
+          </div>
+          <ReadOnlyProvider value={true}>
+            {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
+            <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />
+          </ReadOnlyProvider>
+        </div>
+        {picking && <div className="history__veil" onClick={() => setPicking(false)} />}
+      </div>
+
+      <div className="history__foot">
+        {picking && (
+          <SessionPicker
+            history={history}
+            current={changeset.session}
+            onPick={(index) => {
+              toSession(index)
+              setPicking(false)
+            }}
+          />
+        )}
+        <div className="history__bar">
+          <Stepper
+            name="Session"
+            onBack={changeset.session > 0 ? () => toSession(changeset.session - 1) : null}
+            onForward={changeset.session < walk.sessions.length - 1 ? () => toSession(changeset.session + 1) : null}
+            onOpen={() => setPicking(!picking)}
+            open={picking}
+          >
+            {dayAndTime(session.from)}
+          </Stepper>
+          <Stepper
+            name="Changeset"
+            onBack={shown.index > 0 ? () => go(history, shown.index - 1) : null}
+            onForward={shown.index < walk.changesets.length - 1 ? () => go(history, shown.index + 1) : null}
+          >
+            {shown.index - session.first + 1} of {session.last - session.first + 1}
+            {author ? ` · ${author.name}` : ''}, {TIME.format(changeset.to)}
+          </Stepper>
+          <span className="history__spacer" />
+          <button type="button" className="button history__close" aria-label="Close history" title="Close history" onClick={close}>
+            ✕
+          </button>
+        </div>
+        <Timeline history={history} index={shown.index} onPick={(index) => go(history, index)} />
+        <div className="history__legend">
+          {history.authors.map((each) => (
+            <span key={each.name}>
+              <span className="history__who" style={{ '--hue': hueOf(each) } as CSSProperties} />
+              {each.name}
+            </span>
+          ))}
+          {walk.sessions.some((each) => each.conflicts > 0) && (
+            <span>
+              <ConflictMark /> Conflict: two edits collided, one was kept
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Stepper({
+  name,
+  children,
+  onBack,
+  onForward,
+  onOpen,
+  open,
+}: {
+  name: string
+  children: ReactNode
+  /** Null where there is nothing further that way. */
+  onBack: (() => void) | null
+  onForward: (() => void) | null
+  /** Given where the label itself opens something. */
+  onOpen?: () => void
+  open?: boolean
+}) {
+  const label = (
+    <>
+      <small>{name}</small>
+      <span>{children}</span>
+    </>
+  )
+  return (
+    <span className="history__stepper">
+      <button type="button" aria-label={`Previous ${name.toLowerCase()}`} disabled={!onBack} onClick={onBack ?? undefined}>
+        ‹
+      </button>
+      {onOpen ? (
+        <button type="button" className="history__stepper-label" aria-expanded={open} title={`Choose a ${name.toLowerCase()}`} onClick={onOpen}>
+          {label}
+        </button>
+      ) : (
+        <span className="history__stepper-label">{label}</span>
+      )}
+      <button type="button" aria-label={`Next ${name.toLowerCase()}`} disabled={!onForward} onClick={onForward ?? undefined}>
+        ›
+      </button>
+    </span>
+  )
+}
+
+/** How long after the strip stops moving the changeset under the pointer is taken as chosen. */
+const SETTLE_MS = 140
+
+/**
+ * Every changeset as a bar, oldest on the left, sliding under a pointer fixed
+ * at the middle: the bar under the pointer is the version on screen.
+ */
+function Timeline({ history, index, onPick }: { history: History; index: number; onPick: (index: number) => void }) {
+  const strip = useRef<HTMLDivElement>(null)
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const first = useRef(true)
+  const { walk } = history
+
+  const centreOf = (bar: HTMLElement) => bar.offsetLeft + bar.offsetWidth / 2
+
+  useLayoutEffect(() => {
+    const box = strip.current
+    const bar = box?.querySelector<HTMLElement>(`[data-index="${index}"]`)
+    if (!box || !bar) return
+    box.scrollTo({ left: centreOf(bar) - box.clientWidth / 2, behavior: first.current ? 'instant' : 'smooth' })
+    first.current = false
+  }, [index])
+
+  useEffect(
+    () => () => {
+      if (settle.current !== null) clearTimeout(settle.current)
+    },
+    [],
+  )
+
+  const onScroll = () => {
+    if (settle.current !== null) clearTimeout(settle.current)
+    settle.current = setTimeout(() => {
+      const box = strip.current
+      if (!box) return
+      const middle = box.scrollLeft + box.clientWidth / 2
+      let nearest = index
+      let distance = Infinity
+      for (const bar of box.querySelectorAll<HTMLElement>('[data-index]')) {
+        const away = Math.abs(centreOf(bar) - middle)
+        if (away < distance) {
+          distance = away
+          nearest = Number(bar.dataset.index)
+        }
+      }
+      if (nearest !== index) onPick(nearest)
+    }, SETTLE_MS)
+  }
+
+  return (
+    <div className="history__timeline">
+      <span className="history__pointer" aria-hidden="true" />
+      <div className="history__strip" ref={strip} onScroll={onScroll}>
+        <span className="history__pad" />
+        {walk.sessions.map((session, at) => (
+          <div key={session.first} className={at === walk.changesets[index]!.session ? 'history__session is-current' : 'history__session'}>
+            <div className="history__session-name">
+              {DAY.format(session.from)} · {TIME.format(session.from)}
+            </div>
+            <div className="history__bars">
+              {walk.changesets.slice(session.first, session.last + 1).map((changeset, offset) => (
+                <Bar key={changeset.version} history={history} changeset={changeset} index={session.first + offset} current={session.first + offset === index} onPick={onPick} />
+              ))}
+            </div>
+          </div>
+        ))}
+        <span className="history__pad" />
+      </div>
+    </div>
+  )
+}
+
+function Bar({ history, changeset, index, current, onPick }: { history: History; changeset: Changeset; index: number; current: boolean; onPick: (index: number) => void }) {
+  const author = authorsOf(history.people, changeset.by)
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      data-index={index}
+      className={current ? 'history__changeset is-current' : 'history__changeset'}
+      style={{ '--hue': hueOf(author), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
+      aria-current={current}
+      aria-label={`${author?.name ?? 'Unknown'}, ${dayAndTime(changeset.to)}${changeset.conflicts > 0 ? ', with a conflict' : ''}`}
+      title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
+      onClick={() => onPick(index)}
+    >
+      {changeset.conflicts > 0 && <ConflictMark />}
+    </button>
+  )
+}
+
+function SessionPicker({ history, current, onPick }: { history: History; current: number; onPick: (index: number) => void }) {
+  const { walk } = history
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    list.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [])
+  const rows = useMemo(() => walk.sessions.map((session, index) => ({ session, index })).reverse(), [walk])
+
+  return (
+    <div className="history__picker" role="dialog" aria-label="Sessions" ref={list}>
+      <h4>Sessions</h4>
+      {rows.map(({ session, index }) => (
+        <SessionRow key={session.first} history={history} session={session} current={index === current} onPick={() => onPick(index)} />
+      ))}
+    </div>
+  )
+}
+
+function SessionRow({ history, session, current, onPick }: { history: History; session: Session; current: boolean; onPick: () => void }) {
+  const changesets = history.walk.changesets.slice(session.first, session.last + 1)
+  const authors = new Map<string, Author>()
+  for (const changeset of changesets) {
+    const author = authorsOf(history.people, changeset.by)
+    if (author) authors.set(author.name, author)
+  }
+  return (
+    <button type="button" className="history__picker-row" aria-current={current} onClick={onPick}>
+      <b>
+        {DAY.format(session.from)} · {TIME.format(session.from)}
+        {TIME.format(session.to) === TIME.format(session.from) ? '' : ` to ${TIME.format(session.to)}`}
+      </b>
+      <span>
+        {changesets.length} {changesets.length === 1 ? 'changeset' : 'changesets'}
+        {[...authors.values()].map((author) => (
+          <span key={author.name} className="history__picker-who">
+            <span className="history__who" style={{ '--hue': hueOf(author) } as CSSProperties} />
+            {author.name}
+          </span>
+        ))}
+      </span>
+      {session.conflicts > 0 && (
+        <span className="history__picker-conflicts">
+          <ConflictMark /> {session.conflicts} {session.conflicts === 1 ? 'conflict' : 'conflicts'}
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** Marks a changeset where a merge lost an edit. */
+function ConflictMark() {
+  return (
+    <svg className="history__conflict" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 2.6 14 13.4H2z" fill="#f5c400" stroke="#f5c400" strokeWidth="3" strokeLinejoin="round" />
+      <g transform="translate(8 9.1) scale(.84) translate(-8 -8.75)">
+        <path d="M9.24 5.46L8.69 9.69A0.7 0.7 0 0 1 7.31 9.69L6.76 5.46A1.25 1.25 0 1 1 9.24 5.46z" fill="#14161c" />
+        <circle cx="8" cy="12.45" r="1" fill="#14161c" />
+      </g>
+    </svg>
+  )
+}

@@ -1,0 +1,180 @@
+import * as Y from 'yjs'
+import type { Author, Glow } from './highlights'
+import { spotsOf } from './spots'
+
+/**
+ * A document's whole history, walked on this device.
+ *
+ * The server sends the oldest state it kept and every changeset after it, once.
+ * Any version is then that state with the changesets up to it applied, so
+ * moving through the history asks the server nothing more.
+ */
+
+/** Changesets with less than this between them read as one sitting. */
+export const SESSION_GAP_MS = 60 * 60_000
+
+/** How many changesets apart the states kept for stepping backwards are. */
+const POINT_EVERY = 50
+
+export interface Download {
+  /** The state history starts from, base64; empty while it starts from an empty document. */
+  base: string
+  steps: { version: number; from: number; to: number; by: string[]; shape: boolean; update: string }[]
+  flags: { version: number }[]
+  /** Each author's name by account id. An account that is gone is missing. */
+  people: Record<string, string>
+}
+
+export interface Changeset {
+  version: number
+  from: number
+  to: number
+  by: string[]
+  shape: boolean
+  /** How much it changed, as the size of its changes in bytes. */
+  size: number
+  /** Which of `sessions` it is in. */
+  session: number
+  /** How many times a merge in it lost something. */
+  conflicts: number
+}
+
+export interface Session {
+  from: number
+  to: number
+  /** Its first and last changeset, as positions in `changesets`. */
+  first: number
+  last: number
+  conflicts: number
+}
+
+export type Spot = [record: string | null, field: string | null]
+
+export interface Walk {
+  /** Oldest first. */
+  changesets: Changeset[]
+  sessions: Session[]
+  /**
+   * The document as it stood after a changeset, and the records and fields that
+   * changeset touched. The document is the same object for as long as the walk
+   * only moves forward, and a new one after a move back.
+   */
+  at(index: number): { doc: Y.Doc; spots: Spot[] }
+  destroy(): void
+}
+
+function bytesOf(base64: string): Uint8Array {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
+
+export function openWalk(download: Download): Walk {
+  const updates = download.steps.map((step) => bytesOf(step.update))
+  const conflicts = new Map<number, number>()
+  for (const flag of download.flags) conflicts.set(flag.version, (conflicts.get(flag.version) ?? 0) + 1)
+
+  const changesets: Changeset[] = []
+  const sessions: Session[] = []
+  download.steps.forEach((step, index) => {
+    const lost = conflicts.get(step.version) ?? 0
+    const current = sessions[sessions.length - 1]
+    if (current && step.from - current.to < SESSION_GAP_MS) {
+      current.to = Math.max(current.to, step.to)
+      current.last = index
+      current.conflicts += lost
+    } else {
+      sessions.push({ from: step.from, to: step.to, first: index, last: index, conflicts: lost })
+    }
+    const { version, from, to, by, shape } = step
+    changesets.push({ version, from, to, by, shape, size: updates[index]!.length, session: sessions.length - 1, conflicts: lost })
+  })
+
+  // The state after changeset `key`; -1 is the state history starts from.
+  const points = new Map<number, Uint8Array>([[-1, bytesOf(download.base)]])
+  let doc: Y.Doc | null = null
+  let through = -1
+  let shown: { index: number; spots: Spot[] } | null = null
+
+  const start = (from: number) => {
+    doc?.destroy()
+    doc = new Y.Doc()
+    const state = points.get(from)!
+    // An empty update is not one Yjs can read.
+    if (state.length > 0) Y.applyUpdate(doc, state)
+    through = from
+  }
+
+  const advance = (to: number): Spot[] => {
+    let spots: Spot[] = []
+    const seen = (transaction: Y.Transaction) => {
+      spots = spotsOf(transaction)
+    }
+    while (through < to) {
+      const next = through + 1
+      if (next === to) doc!.on('afterTransaction', seen)
+      Y.applyUpdate(doc!, updates[next]!)
+      through = next
+      if (next % POINT_EVERY === POINT_EVERY - 1 && !points.has(next)) points.set(next, Y.encodeStateAsUpdate(doc!))
+    }
+    doc!.off('afterTransaction', seen)
+    return spots
+  }
+
+  return {
+    changesets,
+    sessions,
+    at(index) {
+      if (index < 0 || index >= changesets.length) throw new RangeError(`no changeset ${index}`)
+      if (!doc || shown?.index !== index) {
+        // What a changeset touched is only known while applying it, so the
+        // document has to stand just before it first.
+        if (!doc || through >= index) {
+          let from = index - 1
+          while (!points.has(from)) from -= 1
+          start(from)
+        }
+        shown = { index, spots: advance(index) }
+      }
+      return { doc: doc!, spots: shown!.spots }
+    },
+    destroy() {
+      doc?.destroy()
+      doc = null
+    },
+  }
+}
+
+const AGENT_PREFIX = 'agent:'
+
+/** Who a history names for an author id: the account, or the agent acting for it. */
+export function authorOf(people: Record<string, string>, id: string): Author {
+  if (id === 'agent') return { id, name: 'An agent' }
+  const agent = id.startsWith(AGENT_PREFIX)
+  const account = agent ? id.slice(AGENT_PREFIX.length) : id
+  const known = people[account]
+  const name = known ?? 'Deleted account'
+  // An agent's changes take its person's colour, as they do while arriving live.
+  return { id: account, name: agent ? `Agent of ${known ?? 'deleted account'}` : name }
+}
+
+/** Everyone behind one changeset as one author: coloured as the first, named as all. */
+export function authorsOf(people: Record<string, string>, by: string[]): Author | null {
+  const authors = by.map((id) => authorOf(people, id))
+  if (authors.length === 0) return null
+  return { id: authors[0]!.id, name: [...new Set(authors.map((author) => author.name))].join(', ') }
+}
+
+/** A changeset's spots as the highlights a document view draws. */
+export function glowsOf(spots: Spot[], author: Author | null, at: number): ReadonlyMap<string, Glow> {
+  const glows = new Map<string, Glow>()
+  for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, author, at })
+  return glows
+}
+
+/** How tall a changeset's bar stands, from 0.25 to 1: by how much it changed, on a scale that keeps a small one visible beside a huge one. */
+export function barHeight(size: number, largest: number): number {
+  if (largest <= 0) return 0.25
+  return 0.25 + 0.75 * (Math.log1p(size) / Math.log1p(largest))
+}

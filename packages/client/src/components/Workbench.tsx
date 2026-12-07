@@ -12,12 +12,14 @@ import { indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { canWrite, type Collection } from '../lib/collections'
+import { useHistoryOpen } from '../lib/history-open'
 import type { PhonePane } from '../lib/phone'
 import { captureThumbnail, pruneThumbnails, useThumbnail } from '../lib/thumbnails'
 import type { Person } from '../lib/types'
 import { arrangementOf, byCollection, panelId, settleTabGroups, tabOf, type Tab } from '../lib/workbench'
 import { DocumentMenu } from './DocumentMenu'
 import { Overview } from './Overview'
+import { HistoryView } from './HistoryView'
 import { RecordsView } from './RecordsView'
 import { RenameInput } from './ui'
 
@@ -441,6 +443,7 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
   const handle = useDoc(item ? roomFor(item.type, item.id) : null, collection?.id ?? null)
   const readOnly = collection !== null && !canWrite(collection)
   useReadOnlyGuard(handle?.doc ?? null, readOnly)
+  const history = useHistoryOpen(item?.id ?? null)
 
   if (!collection || !item || !indexDoc || !handle) {
     return (
@@ -460,7 +463,7 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
           else paneMarkers.delete(id)
         }}
       />
-      <RecordsView collectionId={collection.id} item={item} handle={handle} indexDoc={indexDoc} />
+      {history ? <HistoryView collectionId={collection.id} item={item} /> : <RecordsView collectionId={collection.id} item={item} handle={handle} indexDoc={indexDoc} />}
     </ReadOnlyProvider>
   )
 }
@@ -470,6 +473,7 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
   const [renaming, setRenaming] = useState(false)
   const writable = collection !== null && canWrite(collection)
   const title = item?.title || 'Untitled'
+  const history = useHistoryOpen(item?.id ?? null)
 
   // A tab whose document was deleted closes itself, but only once the server
   // has answered: before that, a document missing from the local cache may
@@ -521,6 +525,7 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
     >
       <span aria-hidden="true">{item?.icon ?? '…'}</span>
       <span className="doc-tab__title">{item ? title : 'Loading…'}</span>
+      {history && <span className="doc-tab__history">History</span>}
       <TabMenu tab={params} onRename={() => setRenaming(true)} />
       <button
         type="button"

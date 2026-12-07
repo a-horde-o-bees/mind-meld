@@ -110,22 +110,6 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
 }
 
 export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
-  const [members, setMembers] = useState<Member[]>([])
-  useEffect(() => {
-    let current = true
-    setMembers([])
-    // Offline the list stays empty and a person field shows remembered names.
-    listPeople(collectionId).then(
-      (people) => {
-        if (current) setMembers(people.members)
-      },
-      () => {},
-    )
-    return () => {
-      current = false
-    }
-  }, [collectionId])
-
   // The start screen offers templates for an empty document, and the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
@@ -144,6 +128,70 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
+  const shaped = listTables(doc).length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
+  const shaping = useShaping(item.id) && shaped && !readOnly
+
+  return (
+    <div className="doc">
+      <div className="doc__body doc__body--table">
+        <div className="table__scroll">
+          <DocMeta editedAt={editedAt} handle={handle}>
+            {shaping && (
+              <button type="button" className="button button--ghost" onClick={() => setShaping(item.id, false)}>
+                Done editing shape
+              </button>
+            )}
+          </DocMeta>
+          {shaping ? (
+            <ShapePanel doc={doc} />
+          ) : (
+            <DocumentBody
+              collectionId={collectionId}
+              item={item}
+              handle={handle}
+              first={{ synced, onTemplate: (template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template) }) }}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A document's screens, drawn from whichever copy of it the handle holds: the
+ * live one, or one standing at an earlier version.
+ */
+export function DocumentBody({
+  collectionId,
+  item,
+  handle,
+  first,
+}: {
+  collectionId: string
+  item: CollectionItem
+  handle: DocHandle
+  /** What an empty document needs to offer its starting shapes; left out where it must not offer them. */
+  first?: { synced: boolean; onTemplate: (template: Template) => void }
+}) {
+  const [members, setMembers] = useState<Member[]>([])
+  useEffect(() => {
+    let current = true
+    setMembers([])
+    // Offline the list stays empty and a person field shows remembered names.
+    listPeople(collectionId).then(
+      (people) => {
+        if (current) setMembers(people.members)
+      },
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [collectionId])
+
+  const doc = handle.doc
+  useDocVersion(doc)
   const [route, navigate] = useRoute()
   const open = useCallback(
     (record: string | null) => navigate({ collectionId, type: item.type, id: item.id, ...(record ? { record } : {}) }),
@@ -158,40 +206,22 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const opened = here && route.record ? getRecord(doc, route.record) : null
   const page = here && route.screen ? { screen: route.screen, where: route.where } : opened ? { screen: recordScreenOf(doc, opened.parent?.field ?? null), where: undefined } : null
   const start = readScreens(doc).start
-  const shaped = listTables(doc).length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
-  const shaping = useShaping(item.id)
-  const title = item.title || 'Untitled'
 
   return (
-    <div className="doc">
-      <div className="doc__body doc__body--table">
-        <div className="table__scroll">
-          <DocMeta editedAt={editedAt} handle={handle}>
-            {shaping && shaped && !readOnly && (
-              <button type="button" className="button button--ghost" onClick={() => setShaping(item.id, false)}>
-                Done editing shape
-              </button>
-            )}
-          </DocMeta>
-          <Members.Provider value={members}>
-            <OpenRecord.Provider value={open}>
-              <OpenScreen.Provider value={openScreen}>
-                {shaping && shaped && !readOnly ? (
-                  <ShapePanel doc={doc} />
-                ) : page ? (
-                  <ScreenPage handle={handle} id={page.screen} record={here && route.record ? opened : undefined} where={page.where} documentTitle={title} />
-                ) : start ? (
-                  <ScreenBody handle={handle} id={start} first={{ synced, onTemplate: (template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template) }) }} />
-                ) : (
-                  <p className="records__empty">This document shows nothing yet. Add a view under Edit shape.</p>
-                )}
-              </OpenScreen.Provider>
-            </OpenRecord.Provider>
-          </Members.Provider>
-          {!page && !shaping && <UpcomingList doc={doc} />}
-        </div>
-      </div>
-    </div>
+    <Members.Provider value={members}>
+      <OpenRecord.Provider value={open}>
+        <OpenScreen.Provider value={openScreen}>
+          {page ? (
+            <ScreenPage handle={handle} id={page.screen} record={here && route.record ? opened : undefined} where={page.where} documentTitle={item.title || 'Untitled'} />
+          ) : start ? (
+            <ScreenBody handle={handle} id={start} first={first} />
+          ) : (
+            <p className="records__empty">This document shows nothing yet. Add a view under Edit shape.</p>
+          )}
+        </OpenScreen.Provider>
+      </OpenRecord.Provider>
+      {!page && <UpcomingList doc={doc} />}
+    </Members.Provider>
   )
 }
 

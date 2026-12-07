@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { authorOf, authorsOf, barHeight, glowsOf, openWalk, SESSION_GAP_MS, type Download } from './history-walk'
+import { standingHandle } from './standing'
+import { addField, addRecord, getRecord, listRecords, setValue } from './records'
+
+const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
+
+/** A document whose every edit is kept as one changeset, the way the server hands a history over. */
+function recorded(options: { base?: (doc: Y.Doc) => void } = {}) {
+  const doc = new Y.Doc()
+  options.base?.(doc)
+  const download: Download = { base: options.base ? base64(Y.encodeStateAsUpdate(doc)) : '', steps: [], flags: [], people: {} }
+  let at = 1_000_000
+  const edit = (change: () => void, step: { by?: string[]; after?: number } = {}) => {
+    const before = Y.encodeStateVector(doc)
+    doc.transact(change)
+    at += step.after ?? 1000
+    download.steps.push({ version: download.steps.length + 1, from: at, to: at, by: step.by ?? ['u-ada'], shape: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
+  }
+  return { doc, download, edit }
+}
+
+describe('walking a history', () => {
+  it('shows the document as it stood after each changeset, with what that changeset touched', () => {
+    const { doc, download, edit } = recorded()
+    let field = ''
+    let record = ''
+    edit(() => (field = addField(doc, { name: 'Title', kind: 'text' }).id))
+    edit(() => (record = addRecord(doc).id))
+    edit(() => setValue(doc, record, field, 'one'))
+    edit(() => setValue(doc, record, field, 'two'))
+
+    const walk = openWalk(download)
+    expect(walk.changesets).toHaveLength(4)
+    const third = walk.at(2)
+    expect(getRecord(third.doc, record)?.values[field]).toBe('one')
+    expect(third.spots).toEqual([[record, field]])
+    expect(getRecord(walk.at(3).doc, record)?.values[field]).toBe('two')
+    expect(walk.at(1).spots).toEqual([[record, null]])
+  })
+
+  it('steps back to an earlier version, and to the same one again without losing what it touched', () => {
+    const { doc, download, edit } = recorded()
+    let field = ''
+    let record = ''
+    edit(() => (field = addField(doc, { name: 'Title', kind: 'text' }).id))
+    edit(() => (record = addRecord(doc).id))
+    for (let count = 0; count < 120; count += 1) edit(() => setValue(doc, record, field, `value ${count}`))
+
+    const walk = openWalk(download)
+    expect(getRecord(walk.at(121).doc, record)?.values[field]).toBe('value 119')
+    const back = walk.at(60)
+    expect(getRecord(back.doc, record)?.values[field]).toBe('value 58')
+    expect(back.spots).toEqual([[record, field]])
+    expect(walk.at(60)).toEqual(back)
+    expect(walk.at(60).doc).toBe(back.doc)
+    expect(listRecords(walk.at(0).doc)).toEqual([])
+    expect(walk.at(0).spots).toEqual([[null, field]])
+  })
+
+  it('keeps one document while only moving forward', () => {
+    const { doc, download, edit } = recorded()
+    edit(() => addRecord(doc))
+    edit(() => addRecord(doc))
+    const walk = openWalk(download)
+    const first = walk.at(0).doc
+    expect(walk.at(1).doc).toBe(first)
+  })
+
+  it('starts from the state the server kept when the history no longer reaches an empty document', () => {
+    let kept = ''
+    const { doc, download, edit } = recorded({ base: (base) => (kept = addRecord(base).id) })
+    edit(() => addRecord(doc))
+    const first = openWalk(download).at(0)
+    expect(listRecords(first.doc)).toHaveLength(2)
+    expect(first.spots.map(([record]) => record)).not.toContain(kept)
+  })
+
+  it('splits sessions where an hour passes with no change, and counts what merges lost in each', () => {
+    const { doc, download, edit } = recorded()
+    edit(() => addRecord(doc))
+    edit(() => addRecord(doc), { after: SESSION_GAP_MS - 1 })
+    edit(() => addRecord(doc), { after: SESSION_GAP_MS })
+    download.flags = [{ version: 2 }, { version: 2 }, { version: 3 }]
+
+    const walk = openWalk(download)
+    expect(walk.sessions.map(({ first, last, conflicts }) => ({ first, last, conflicts }))).toEqual([
+      { first: 0, last: 1, conflicts: 2 },
+      { first: 2, last: 2, conflicts: 1 },
+    ])
+    expect(walk.changesets.map((changeset) => [changeset.session, changeset.conflicts])).toEqual([
+      [0, 0],
+      [0, 2],
+      [1, 1],
+    ])
+  })
+
+  it('refuses a version the history does not hold', () => {
+    expect(() => openWalk({ base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
+  })
+})
+
+describe('naming who made a change', () => {
+  const people = { 'u-ada': 'Ada' }
+
+  it('names an account wherever the document now lives, and says when one is gone', () => {
+    expect(authorOf(people, 'u-ada')).toEqual({ id: 'u-ada', name: 'Ada' })
+    expect(authorOf(people, 'u-gone').name).toBe('Deleted account')
+  })
+
+  it("names an agent after its person and gives it that person's colour", () => {
+    expect(authorOf(people, 'agent:u-ada')).toEqual({ id: 'u-ada', name: 'Agent of Ada' })
+    expect(authorOf(people, 'agent:u-gone').name).toBe('Agent of deleted account')
+    expect(authorOf(people, 'agent').name).toBe('An agent')
+  })
+
+  it('names everyone behind a changeset several people share', () => {
+    expect(authorsOf(people, ['u-ada', 'agent:u-ada', 'u-gone'])).toEqual({ id: 'u-ada', name: 'Ada, Agent of Ada, Deleted account' })
+    expect(authorsOf(people, [])).toBeNull()
+  })
+})
+
+describe('drawing a changeset', () => {
+  it('lights each spot it touched in its author’s name', () => {
+    const ada = { id: 'u-ada', name: 'Ada' }
+    expect([...glowsOf([['r1', 'f1'], [null, 'f2']], ada, 5)]).toEqual([
+      ['r1|f1', { record: 'r1', field: 'f1', author: ada, at: 5 }],
+      ['|f2', { record: null, field: 'f2', author: ada, at: 5 }],
+    ])
+  })
+
+  it('hands a standing copy its highlights, and tells whoever draws them when they change', () => {
+    const standing = standingHandle('records_x', new Y.Doc())
+    let told = 0
+    const stop = standing.handle.highlights.subscribe(() => (told += 1))
+    const glows = glowsOf([['r1', 'f1']], null, 1)
+    standing.show(glows)
+    expect(standing.handle.highlights.glows()).toBe(glows)
+    expect(told).toBe(1)
+    stop()
+    standing.show(new Map())
+    expect(told).toBe(1)
+  })
+
+  it('stands taller the more it changed, and never too short to see', () => {
+    expect(barHeight(0, 5000)).toBe(0.25)
+    expect(barHeight(5000, 5000)).toBe(1)
+    expect(barHeight(200, 5000)).toBeGreaterThan(barHeight(40, 5000))
+    expect(barHeight(0, 0)).toBe(0.25)
+  })
+})

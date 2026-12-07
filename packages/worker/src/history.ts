@@ -1,7 +1,9 @@
 import * as Y from 'yjs'
 import { changesShape, lateValues, mergeLosses, traceWhere, type Found, type Where } from './history-flags'
 import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
-import { spotsOf } from './typed-layer'
+import { SESSION_GAP_MS, spotsOf } from './typed-layer'
+
+export { SESSION_GAP_MS }
 
 /**
  * A document's change history, kept in its room's storage beside the document
@@ -142,8 +144,6 @@ const baseKey = (generation: number, part: number) => `${BASE}${pad(generation)}
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 
-/** A quiet stretch this long separates one stretch of work from the next. */
-export const SESSION_GAP_MS = 60 * MINUTE
 
 /**
  * An entry is rewritten whole each time it grows, and storage bills by the row
