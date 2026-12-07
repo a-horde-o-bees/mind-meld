@@ -304,6 +304,14 @@ describe('reading a document the way a person moves through it', () => {
     })
   })
 
+  it('says nothing on a row about a checkbox stored as not ticked', () => {
+    const { doc, athens } = restaurants()
+    const zach = readRecords(doc, { parent: { record: athens, field: 'r-orders' } })[0]!.id
+    applyChanges(doc, [{ op: 'add_record', parent: { record: zach, field: 'o-items' }, values: { 'i-what': 'Dolmades', 'i-active': false } }])
+    const items = (readPaged(doc, { parent: { record: zach, field: 'o-items' } }) as ReadList<ReadRow>).records
+    expect(items.map((item) => item.summary)).toEqual(['Active', undefined, 'Active', undefined])
+  })
+
   it('sums up a list with no tick field by how many items it has', () => {
     const doc = new Y.Doc()
     const [, , project] = applyChanges(doc, [
