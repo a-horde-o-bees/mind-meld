@@ -29,8 +29,8 @@ export interface FieldShape {
   fields?: FieldShape[]
   /** On a reference field that has been pointed somewhere: the table whose records it holds one of, or null for the document's own. */
   target?: string | null
-  /** On a reference field that the pages it points at do not list. */
-  listed?: false
+  /** On a reference field whose records are listed on the page of the record they point at. */
+  listed?: true
 }
 
 export interface DocumentShape {
@@ -39,7 +39,7 @@ export interface DocumentShape {
   /** How each level is presented where it is not a plain table with default rows. `list` is the list field, or null for the document's own records. */
   levels: { list: string | null; settings: LevelSettings }[]
   /** The tables the document keeps beside its own records. */
-  tables: { id: string; name: string; fields: FieldShape[] }[]
+  tables: { id: string; name: string; shown: boolean; fields: FieldShape[] }[]
 }
 
 function shapeOf(doc: Y.Doc, field: Field): FieldShape {
@@ -54,7 +54,7 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
     ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id) } : {}),
     ...(field.target ? { target: field.target.level } : {}),
-    ...(field.kind === 'reference' && !field.listed ? { listed: false as const } : {}),
+    ...(field.kind === 'reference' && field.listed ? { listed: true as const } : {}),
   }
 }
 
@@ -67,7 +67,7 @@ export function readSchema(doc: Y.Doc): DocumentShape {
     fields: shapesUnder(doc, null),
     views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
     levels: records.listLevels(doc),
-    tables: records.listTables(doc).map(({ id, name }) => ({ id, name, fields: shapesUnder(doc, id) })),
+    tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, fields: shapesUnder(doc, id) })),
   }
 }
 
@@ -418,11 +418,20 @@ function putAll(doc: Y.Doc, recordId: string, values: unknown, context: Making):
 /** Make one change, returning the id of what it created, if anything. */
 function make(doc: Y.Doc, op: string, args: Args, context: Making): string | null {
   switch (op) {
-    case 'add_table':
-      return records.addTable(doc, text(args, 'name')).id
-    case 'rename_table':
-      records.renameTable(doc, text(args, 'table'), text(args, 'name'))
+    case 'add_table': {
+      const table = records.addTable(doc, text(args, 'name'))
+      if (optionalFlag(args, 'shown') === false) records.setTableShown(doc, table.id, false)
+      return table.id
+    }
+    case 'change_table': {
+      const id = text(args, 'table')
+      const name = optionalText(args, 'name')
+      if (name !== undefined) records.renameTable(doc, id, name)
+      const shown = optionalFlag(args, 'shown')
+      if (shown !== undefined) records.setTableShown(doc, id, shown)
+      if (name === undefined && shown === undefined) throw new OperationError('give "name", "shown" or both')
       return null
+    }
     case 'delete_table':
       records.deleteTable(doc, text(args, 'table'))
       return null

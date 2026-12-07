@@ -159,10 +159,12 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
     (place: Place, value: string) => navigate({ collectionId, type: item.type, id: item.id, ...(place.record ? { record: place.record } : {}), group: { via: place.via, value } }),
     [navigate, collectionId, item.type, item.id],
   )
-  const tables = listTables(doc)
-  const [tableId, setTableId] = useState<string | null>(null)
+  const every = listTables(doc)
   // A document that keeps everything in tables has no use for an empty set of records of its own.
   const own = hasOwnRecords(doc)
+  // Only the tables given a tab are listed here. With none given one, the first is shown, so the document is never blank.
+  const tables = every.some((each) => each.shown) || own ? every.filter((each) => each.shown) : every.slice(0, 1)
+  const [tableId, setTableId] = useState<string | null>(null)
   const table = tables.find((each) => each.id === tableId) ?? (own ? null : tables[0]!)
   // Going back from a record lands on the records it is one of, however it was reached.
   const home = opened ? homeOf(doc, opened) : group ? (tables.find((each) => each.id === group.place.via)?.id ?? null) : undefined
@@ -171,7 +173,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   }, [home])
   const parent = table ? inTable(table.id) : null
   const level = getLevel(doc, table?.id ?? null)
-  const shaped = tables.length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
+  const shaped = every.length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
   const shaping = useShaping(item.id)
 
   return (

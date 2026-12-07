@@ -23,6 +23,7 @@ import {
   setFieldTarget,
   setFieldUnique,
   setLevel,
+  setTableShown,
   type Field,
   type Table,
 } from '../collab/records'
@@ -200,6 +201,12 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
         </div>
         <div>
           <div className="shape__label">Layout</div>
+          {table && (
+            <label className="shape__check">
+              <input type="checkbox" checked={table.shown} onChange={(event) => setTableShown(doc, table.id, event.target.checked)} />
+              Show as a tab of the document
+            </label>
+          )}
           <LevelForm doc={doc} list={list} />
         </div>
       </div>
@@ -271,7 +278,7 @@ function ShapeField({ doc, field, index, last }: { doc: Y.Doc; field: Field; ind
           {field.target && (
             <label className="shape__check">
               <input type="checkbox" checked={field.listed} onChange={(event) => setFieldListed(doc, field.id, event.target.checked)} />
-              List these on the page of the record they point at
+              Show a list of these on the page of the record they point at
             </label>
           )}
         </div>

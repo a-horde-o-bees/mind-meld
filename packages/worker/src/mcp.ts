@@ -67,8 +67,8 @@ const HOW_CHANGES_WORK =
 /** What each kind of change takes, given to an agent when it asks and not before. */
 const CHANGE_REFERENCE = {
   shape: `Tables, fields, choices, levels and views. A document has its own records and any number of tables beside them: one table for each kind of thing it keeps track of, tied together by reference fields.
-- add_table { name }, rename_table { table, name }, delete_table { table } which removes its fields and records too.
-- add_field { name, kind, table?, parent?, target?, listed?, choices?, hidden?, unique?, noLoops?, calc? } kind is one of text, number, checkbox, date, choice, richtext, link, document, schedule, relation, list, counter, calculated, person, reference. table is a table's id, to give that table's records the field; parent is a list field's id, to give that list's items the field; with neither it is a field of the document's own records. A reference field holds one record of another table: target is that table's id, or null for the document's own records. The page of the record it points at lists the records pointing there, unless listed is false. Model "each order belongs to a restaurant" as a reference field on orders, not as a list inside the restaurant. choices is a list of names for a choice field.
+- add_table { name, shown? }, change_table { table, name?, shown? }, delete_table { table } which removes its fields and records too. shown false keeps the table off the document's tabs, for records that only make sense under another table's record (orders under their restaurant).
+- add_field { name, kind, table?, parent?, target?, listed?, choices?, hidden?, unique?, noLoops?, calc? } kind is one of text, number, checkbox, date, choice, richtext, link, document, schedule, relation, list, counter, calculated, person, reference. table is a table's id, to give that table's records the field; parent is a list field's id, to give that list's items the field; with neither it is a field of the document's own records. A reference field holds one record of another table: target is that table's id, or null for the document's own records. With listed true, the page of the record it points at shows a list of the records pointing there (a restaurant's page lists its orders); nothing is listed otherwise. Model "each order belongs to a restaurant" as a reference field on orders, not as a list inside the restaurant. choices is a list of names for a choice field.
 - change_field { field, name?, index?, target?, listed?, hidden?, unique?, noLoops?, calc? } index is its position among its sibling fields, from 0. calc is { over: list field id, sum: number field id of that list, or null to count items }.
 - delete_field { field } removes the field and every value in it.
 - add_choice { field, name }, rename_choice { choice, name }, delete_choice { choice }
@@ -139,7 +139,7 @@ export const TOOLS = [
     input: z.object({
       collection,
       title: z.string(),
-      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text. restaurants: food orders, as a table of places to eat and a table of orders (restaurant, who, order, active), shown under each restaurant as one row per person.'),
+      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text. restaurants: food orders, as a table of places to eat and a table of orders (restaurant, who, order, active), listed only under their restaurant, one row per person.'),
     }),
     readOnly: false,
     run: async (access, args) => {
