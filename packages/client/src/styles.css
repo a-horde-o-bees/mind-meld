@@ -16,6 +16,9 @@
   --danger: #b3261e;
   --danger-soft: #fbe6e4;
   --shadow: 0 6px 24px rgb(20 22 28 / 12%);
+  --diff-added: #d9dce3;
+  --diff-removed: transparent;
+  --diff-removed-text: var(--text-faint);
   --radius: 8px;
   --sidebar-width: 268px;
   --detail-width: 380px;
@@ -41,6 +44,7 @@
     --danger: #ff8a80;
     --danger-soft: #2e1715;
     --shadow: 0 8px 28px rgb(0 0 0 / 45%);
+    --diff-added: #3a4150;
   }
 }
 
@@ -3100,18 +3104,92 @@ textarea.table__input {
 }
 
 .history .diff {
-  position: relative;
-  z-index: 2;
   padding: 4px 6px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* What a changeset put in: tinted, and not underlined. */
-.history .diff ins {
+/* What a changeset put in and took out: marked one way whoever wrote it, as the account chose. */
+.history .diff ins,
+.history__bubble ins,
+.marks__sample ins {
   border-radius: 2px;
-  background: hsl(var(--lit-hue) 85% 55% / 30%);
+  background: var(--diff-added);
   text-decoration: none;
+}
+
+.history .diff del,
+.history__bubble del,
+.marks__sample del,
+.history .was {
+  border-radius: 2px;
+  background: var(--diff-removed);
+  color: var(--diff-removed-text);
+  text-decoration: line-through;
+}
+
+[data-diff='plain'] {
+  --diff-added: #d9dce3;
+  --diff-removed: transparent;
+  --diff-removed-text: var(--text-faint);
+}
+
+[data-diff='green'] {
+  --diff-added: #aceebb;
+  --diff-removed: #ffd7d5;
+  --diff-removed-text: var(--text-dim);
+}
+
+[data-diff='blue'] {
+  --diff-added: #b6d7ff;
+  --diff-removed: #ffd8b5;
+  --diff-removed-text: var(--text-dim);
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-diff='plain'] {
+    --diff-added: #3a4150;
+  }
+
+  [data-diff='green'] {
+    --diff-added: #1f6f3a;
+    --diff-removed: #6e2a2a;
+  }
+
+  [data-diff='blue'] {
+    --diff-added: #1d4f91;
+    --diff-removed: #7a4a1c;
+  }
+}
+
+.marks {
+  display: grid;
+  gap: 8px;
+}
+
+.marks__choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.marks__choice > span:nth-of-type(1) {
+  display: grid;
+}
+
+@media (max-width: 640px) {
+  .marks__choice {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .marks__sample {
+    grid-column: 2;
+  }
 }
 
 .history__notice {
@@ -3129,7 +3207,154 @@ textarea.table__input {
   position: absolute;
   inset: 0;
   z-index: 6;
-  background: color-mix(in srgb, var(--bg-raised) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-raised) 94%, transparent);
+}
+
+/* The name on a change opens the restoring of it. */
+.history .lit__tag--pick {
+  border: 0;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.history .lit__tag--pick:hover {
+  background: hsl(var(--lit-hue) 65% 30%);
+}
+
+.history__restore {
+  position: absolute;
+  right: 16px;
+  left: 16px;
+  z-index: 7;
+  display: grid;
+  gap: 4px;
+  max-height: calc(100% - 24px);
+  overflow: auto;
+}
+
+.history__restore-heading {
+  margin-bottom: 8px;
+  font-size: 13.5px;
+}
+
+.history__restore-label {
+  margin: 0 0 0 2px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.history__restore-label b {
+  color: var(--text);
+}
+
+/* Drawn as the document frames a change, so the three read as the field itself. */
+.history__bubble {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--bg);
+  box-shadow:
+    inset 0 0 0 1.5px hsl(var(--lit-hue) 70% 52% / 75%),
+    0 6px 20px rgb(0 0 0 / 10%);
+  color: inherit;
+  font: inherit;
+  line-height: 1.6;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+button.history__bubble {
+  cursor: pointer;
+}
+
+.history__bubble.is-chosen {
+  box-shadow:
+    inset 0 0 0 2.5px hsl(var(--lit-hue) 70% 42%),
+    0 6px 20px rgb(0 0 0 / 14%);
+}
+
+.history__bubble--live {
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+
+.history__bubble del {
+  user-select: none;
+}
+
+.history__tick {
+  position: absolute;
+  top: -10px;
+  right: -1px;
+  padding: 4px 6px;
+  border-radius: 4px 4px 4px 0;
+  background: hsl(var(--lit-hue) 70% 42%);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.history__nothing {
+  color: var(--text-faint);
+}
+
+.history__restore-blocked {
+  margin: 0 2px 4px;
+  color: var(--warn);
+  font-size: 12.5px;
+}
+
+.history__confirm {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 7;
+  display: grid;
+  gap: 10px;
+  width: min(440px, calc(100% - 32px));
+  padding: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  transform: translate(-50%, -50%);
+}
+
+.history__confirm h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.history__confirm p {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.history__restored {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.history__changeset .history__restored {
+  position: absolute;
+  top: -20px;
+  left: 50%;
+  margin-left: -8px;
 }
 
 .history__foot {

@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { createColours, type Colours } from './colours'
 import { spotsOf } from './spots'
 
 /**
@@ -24,6 +25,8 @@ export interface Glow {
   field: string | null
   /** Null when the change came from an editor nobody has been named for. */
   author: Author | null
+  /** The colour it shows in. */
+  hue: number
   at: number
 }
 
@@ -33,6 +36,8 @@ export interface Highlights {
   subscribe(listener: () => void): () => void
   /** While someone else's change is being applied: who made it. Null at any other time. */
   arriving(): { author: Author | null } | null
+  /** The colour a person's changes show in here. */
+  hueOf(author: Author | null): number
   hearAuthors(message: string): void
   destroy(): void
 }
@@ -72,6 +77,7 @@ export function createHighlights(
   /** Whether a change with this origin came from another copy while this one was already up to date. */
   isLive: (origin: unknown) => boolean,
   now: () => number = Date.now,
+  colours: Colours = createColours(),
 ): Highlights {
   const authors = new Map<number, Author>()
   const listeners = new Set<() => void>()
@@ -111,7 +117,8 @@ export function createHighlights(
     if (spots.length === 0) return
     const next = new Map(glows)
     const at = now()
-    for (const [record, field] of spots) next.set(spot(record, field), { record, field, author: current.author, at })
+    const hue = colours.hueOf(current.author)
+    for (const [record, field] of spots) next.set(spot(record, field), { record, field, author: current.author, hue, at })
     publish(next)
   }
 
@@ -127,6 +134,7 @@ export function createHighlights(
       }
     },
     arriving: () => arriving,
+    hueOf: colours.hueOf,
     hearAuthors(message) {
       const heard = readAuthors(message)
       if (heard) for (const [client, author] of heard) authors.set(client, author)
@@ -196,14 +204,4 @@ export function showIn(
     else if (!table.isOpen(record, field)) keep(shown.cells, `${record}:${field}`, glow)
   }
   return shown
-}
-
-const HUES = [210, 280, 330, 20, 150, 180, 250, 45]
-
-/** The colour a person's changes show in: the same for the same person everywhere. */
-export function hueOf(author: Author | null): number {
-  if (!author) return 0
-  let hash = 0
-  for (let index = 0; index < author.id.length; index += 1) hash = (hash * 31 + author.id.charCodeAt(index)) >>> 0
-  return HUES[hash % HUES.length]!
 }

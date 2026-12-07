@@ -20,6 +20,7 @@ import {
 import { listVar, type Env } from './env'
 import { readAccountRetention, readCollectionRetention, setAccountRetention, setCollectionRetention } from './retention'
 import { CAPS, storageUsed } from './limits'
+import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
 import { inviteEmail, sendMail } from './mailer'
 import {
@@ -81,7 +82,7 @@ export default {
       return json({ storage: { used: await storageUsed(env.DB, user.id), limit: CAPS.storageBytesPerAccount } })
     }
 
-    if (url.pathname === '/api/account' || url.pathname === '/api/account/agents' || url.pathname === '/api/account/history') {
+    if (url.pathname === '/api/account' || url.pathname === '/api/account/agents' || url.pathname === '/api/account/history' || url.pathname === '/api/account/appearance') {
       return answering(() => handleAccountRequest(request, env, url, ctx))
     }
 
@@ -190,7 +191,7 @@ async function wipeRoom(env: Env, name: string): Promise<void> {
 async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
-  const body = async () => ((await request.json().catch(() => null)) ?? {}) as { clientId?: unknown; email?: unknown; detailDays?: unknown; snapshotDays?: unknown }
+  const body = async () => ((await request.json().catch(() => null)) ?? {}) as { clientId?: unknown; email?: unknown; detailDays?: unknown; snapshotDays?: unknown; diffMark?: unknown }
 
   if (url.pathname === '/api/account/agents') {
     if (request.method === 'GET') return json({ apps: await listAgentApps(env.DB, user.id) })
@@ -205,6 +206,12 @@ async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: E
     if (request.method === 'GET') return json(await readAccountRetention(env.DB, user.id))
     if (request.method === 'PUT') return json(await setAccountRetention(env.DB, user.id, await body()))
     if (request.method === 'DELETE') return json(await setAccountRetention(env.DB, user.id, null))
+    return json({ error: 'method not allowed' }, 405)
+  }
+
+  if (url.pathname === '/api/account/appearance') {
+    if (request.method === 'GET') return json(await readAppearance(env.DB, user.id))
+    if (request.method === 'PUT') return json(await setAppearance(env.DB, user.id, await body()))
     return json({ error: 'method not allowed' }, 405)
   }
 

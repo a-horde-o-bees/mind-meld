@@ -2,7 +2,7 @@ import type { Node } from 'prosemirror-model'
 import { Plugin, PluginKey } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import { ySyncPluginKey } from 'y-prosemirror'
-import { GLOW_MS, hueOf, type Author, type Highlights } from '../collab/highlights'
+import { GLOW_MS, type Author, type Highlights } from '../collab/highlights'
 
 /** A stretch of text someone else just changed. Empty when what they did was take text out. */
 export interface TextGlow {
@@ -53,10 +53,10 @@ export function nextGlows(
 const key = new PluginKey<TextGlow[]>('glow')
 const FADE = 'fade'
 
-function tag(author: Author): HTMLElement {
+function tag(author: Author, hue: number): HTMLElement {
   const element = document.createElement('span')
   element.className = 'lit-text__tag'
-  element.style.setProperty('--lit-hue', String(hueOf(author)))
+  element.style.setProperty('--lit-hue', String(hue))
   element.style.animationDuration = `${GLOW_MS}ms`
   element.textContent = author.name
   return element
@@ -101,14 +101,14 @@ export function glowPlugin(highlights: Highlights, now: () => number = Date.now)
                 class: glow.author ? 'lit-text' : 'lit-text lit-text--unnamed',
                 // Redrawn text restarts its animation, so each drawing starts
                 // the fade from as far along as the highlight already is.
-                style: `--lit-hue:${hueOf(glow.author)};animation-duration:${GLOW_MS}ms;animation-delay:-${at - glow.at}ms`,
+                style: `--lit-hue:${highlights.hueOf(glow.author)};animation-duration:${GLOW_MS}ms;animation-delay:-${at - glow.at}ms`,
               }),
             )
           }
           if (glow.author && !tagged.has(glow.author.id)) {
             tagged.add(glow.author.id)
             const author = glow.author
-            decorations.push(Decoration.widget(from, () => tag(author), { side: -1, key: `${author.id}:${glow.at}`, ignoreSelection: true }))
+            decorations.push(Decoration.widget(from, () => tag(author, highlights.hueOf(author)), { side: -1, key: `${author.id}:${glow.at}`, ignoreSelection: true }))
           }
         }
         return DecorationSet.create(state.doc, decorations)

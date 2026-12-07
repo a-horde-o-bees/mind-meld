@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
+import { touchItem } from '../collab/collection-index'
 import { roomFor } from '../collab/docs'
 import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
-import { hueOf, type Author } from '../collab/highlights'
+import { createColours, type Colours } from '../collab/colours'
+import type { Author } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
+import { fragmentText } from '../collab/rich-text'
+import { getField, getRecord, listFields, richText } from '../collab/records'
+import { fieldBlocked, recordBlocked, restoreField, restoreInto, restoreRecord } from '../collab/restore'
+import { frameOf, recordTitle } from '../collab/rows'
+import { diffWords } from '../lib/text-diff'
 import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
+import { makeId } from '../lib/id'
+import { buildHash, useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { DocumentBody } from './RecordsView'
 
@@ -21,6 +30,8 @@ interface History {
   people: Record<string, string>
   /** Everyone who made a change, in the order they first did. */
   authors: Author[]
+  /** The colour each of them shows in, handed out in that order when the history is opened. */
+  colours: Colours
   largest: number
 }
 
@@ -30,21 +41,49 @@ interface Shown {
   doc: Y.Doc
   handle: DocHandle
   version: Version
+  /** What the changeset touched, as the keys its marks carry. */
+  spots: string[]
 }
 
 /**
  * A document's history, in the document's own place. The whole of it is
  * fetched once on opening, and every version after that is worked out here.
  */
-export function HistoryView({ collectionId, item }: { collectionId: string; item: CollectionItem }) {
+export function HistoryView({
+  collectionId,
+  item,
+  live,
+  indexDoc,
+  canRestore,
+}: {
+  collectionId: string
+  item: CollectionItem
+  /** The document as it is now, which a restore changes. */
+  live: DocHandle
+  indexDoc: Y.Doc
+  /** Whether this account may change the document. */
+  canRestore: boolean
+}) {
   const room = roomFor(item.type, item.id)
   const [history, setHistory] = useState<History | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
   const [picking, setPicking] = useState(false)
+  const [restoring, setRestoring] = useState(false)
+  /** The one change being restored: a field of a record, or with no field a record the changeset deleted. */
+  const [picked, setPicked] = useState<{ record: string; field: string | null; top: number } | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
   const standing = useRef<ReturnType<typeof standingHandle> | null>(null)
   const close = useCallback(() => setHistoryOpen(item.id, false), [item.id])
+
+  const pick = useCallback((record: string, field: string | null) => {
+    const box = body.current?.parentElement
+    const mark = [...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])].find((each) => each.dataset.change === `${record}|${field ?? ''}`)
+    // The restoring opens where the change is, as far as there is room for it below.
+    const top = box && mark ? Math.max(12, Math.min(mark.getBoundingClientRect().top - box.getBoundingClientRect().top - 34, box.clientHeight - 320)) : 12
+    setPicked({ record, field, top })
+  }, [])
 
   const go = useCallback(
     (from: History, index: number) => {
@@ -52,11 +91,13 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
       if (!changeset) return
       const { doc, before, spots } = from.walk.at(index)
       const author = authorsOf(from.people, changeset.by)
-      if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc)
-      standing.current.show(glowsOf(spots, author, changeset.to))
-      setShown({ index, doc, handle: standing.current.handle, version: { before, author, at: changeset.to } })
+      const hue = from.colours.hueOf(author)
+      if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc, from.colours)
+      standing.current.show(glowsOf(spots, author, hue, changeset.to))
+      setPicked(null)
+      setShown({ index, doc, handle: standing.current.handle, version: { before, author, hue, at: changeset.to, ...(canRestore ? { pick } : {}) }, spots: spots.map(([record, field]) => `${record ?? ''}|${field ?? ''}`) })
     },
-    [room],
+    [room, canRestore, pick],
   )
 
   useEffect(() => {
@@ -72,11 +113,13 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
         const walk = openWalk(download)
         opened = walk
         const authors = new Map<string, Author>()
+        const colours = createColours()
         for (const changeset of walk.changesets) {
           const author = authorsOf(download.people, changeset.by)
           if (author && !authors.has(author.name)) authors.set(author.name, author)
+          colours.hueOf(author)
         }
-        const next = { walk, people: download.people, authors: [...authors.values()], largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
+        const next = { walk, people: download.people, authors: [...authors.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
         setHistory(next)
         if (walk.changesets.length > 0) go(next, walk.changesets.length - 1)
       },
@@ -93,7 +136,6 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
   useReadOnlyGuard(shown?.doc ?? null, true)
 
   // Each thing the changeset on screen changed that this screen shows, in reading order.
-  const body = useRef<HTMLDivElement>(null)
   const [changes, setChanges] = useState<string[]>([])
   const [change, setChange] = useState(0)
   const toChange = useCallback((keys: string[], index: number) => {
@@ -107,11 +149,33 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
     }
     first?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [])
+  // The places this version has yet to look for its change. It looks in each once, then leaves the screen to the person.
+  const looking = useRef<{ index: number; places: string[] | null }>({ index: -1, places: [] })
+  const [route] = useRoute()
   useLayoutEffect(() => {
-    const keys = [...new Set([...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])].map((mark) => mark.dataset.change!))]
+    if (!shown) return
+    const marks = [...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])]
+    const keys = [...new Set(marks.map((mark) => mark.dataset.change!))]
     setChanges(keys)
     toChange(keys, 0)
-  }, [shown, toChange])
+
+    if (looking.current.index !== shown.index) looking.current = { index: shown.index, places: null }
+    const exact = new Set(marks.filter((mark) => mark.dataset.exact !== undefined).map((mark) => mark.dataset.change))
+    const missing = shown.spots.find((spot) => !exact.has(spot))
+    // A changeset that only deleted things touched nothing that is left, and shows by the marks on what it took.
+    if (missing === undefined && (shown.spots.length > 0 || marks.length > 0)) looking.current.places = []
+    if (looking.current.places === null) {
+      // The document's first screen, then the changed record's own.
+      const here = { collectionId, type: item.type, id: item.id }
+      const record = missing?.split('|')[0]
+      looking.current.places = [buildHash(here), ...(record ? [buildHash({ ...here, record })] : [])].filter((place) => place !== location.hash)
+    }
+    const next = looking.current.places.shift()
+    if (next === undefined) return
+    // Following a change is not somewhere the person went, so it leaves no step for the back button.
+    window.history.replaceState(null, '', next)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  }, [shown, route, toChange, collectionId, item.type, item.id])
 
   // The arrow keys work from the moment there is a version to step from.
   const ready = shown !== null
@@ -143,10 +207,13 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && picking) {
+    if (event.key === 'Escape' && (picking || restoring || picked)) {
       setPicking(false)
+      setRestoring(false)
+      setPicked(null)
       return
     }
+    if (restoring || picked) return
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     const target = event.target as HTMLElement
     if (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return
@@ -159,7 +226,7 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
   return (
     <div className="doc history" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="doc__body doc__body--table">
-        <div className="table__scroll" ref={body} inert={picking}>
+        <div className="table__scroll" ref={body} inert={picking || restoring || picked !== null}>
           <div className="doc__meta history__meta">
             <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
               <span className="status__dot" aria-hidden="true" />
@@ -174,7 +241,54 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
             </VersionProvider>
           </ReadOnlyProvider>
         </div>
-        {picking && <div className="history__veil" onClick={() => setPicking(false)} />}
+        {(picking || restoring || picked) && (
+          <div
+            className="history__veil"
+            onClick={() => {
+              setPicking(false)
+              setRestoring(false)
+              setPicked(null)
+            }}
+          />
+        )}
+        {picked && (
+          <RestoreChange
+            picked={picked}
+            before={shown.version.before}
+            after={shown.doc}
+            live={live.doc}
+            hue={shown.version.hue}
+            who={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
+            onCancel={() => setPicked(null)}
+            onDone={() => {
+              touchItem(indexDoc, item.id)
+              close()
+            }}
+          />
+        )}
+        {restoring && (
+          <div className="history__confirm" role="alertdialog" aria-label="Restore this version?">
+            <h2>Restore the version of {dayAndTime(changeset.to)}?</h2>
+            <p>The whole document, its shape and everything in it, goes back to how it was then, for everyone in it.</p>
+            <p>Nothing is lost. The restore is saved as a new change on top of the history, so every version since, including the one live now, can still be opened and restored.</p>
+            <div className="modal__actions">
+              <button
+                type="button"
+                className="button button--primary"
+                autoFocus
+                onClick={() => {
+                  if (restoreInto(live.doc, shown.doc, { id: makeId(), of: changeset.to })) touchItem(indexDoc, item.id)
+                  close()
+                }}
+              >
+                Restore version
+              </button>
+              <button type="button" className="button button--ghost" onClick={() => setRestoring(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="history__foot">
@@ -214,6 +328,11 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
             {changes.length === 0 ? 'Not on this screen' : `${change + 1} of ${changes.length}`}
           </Stepper>
           <span className="history__spacer" />
+          {canRestore && (
+            <button type="button" className="button" title="Put the whole document back the way this version had it" onClick={() => setRestoring(true)}>
+              Restore version
+            </button>
+          )}
           <button type="button" className="button history__close" aria-label="Close history" title="Close history" onClick={close}>
             ✕
           </button>
@@ -222,10 +341,15 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
         <div className="history__legend">
           {history.authors.map((each) => (
             <span key={each.name}>
-              <span className="history__who" style={{ '--hue': hueOf(each) } as CSSProperties} />
+              <span className="history__who" style={{ '--hue': history.colours.hueOf(each) } as CSSProperties} />
               {each.name}
             </span>
           ))}
+          {walk.changesets.some((each) => each.restored !== undefined) && (
+            <span>
+              <span className="history__restored">↺</span> Restored an earlier version
+            </span>
+          )}
           {walk.sessions.some((each) => each.conflicts > 0) && (
             <span>
               <ConflictMark /> Conflict: two edits collided, one was kept
@@ -359,13 +483,13 @@ function Bar({ history, changeset, index, current, onPick }: { history: History;
       tabIndex={-1}
       data-index={index}
       className={current ? 'history__changeset is-current' : 'history__changeset'}
-      style={{ '--hue': hueOf(author), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
+      style={{ '--hue': history.colours.hueOf(author), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
       aria-current={current}
       aria-label={`${author?.name ?? 'Unknown'}, ${dayAndTime(changeset.to)}${changeset.conflicts > 0 ? ', with a conflict' : ''}`}
-      title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
+      title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}${changeset.restored !== undefined ? ` · restored the version of ${dayAndTime(changeset.restored)}` : ''}`}
       onClick={() => onPick(index)}
     >
-      {changeset.conflicts > 0 && <ConflictMark />}
+      {changeset.conflicts > 0 ? <ConflictMark /> : changeset.restored !== undefined && <span className="history__restored">↺</span>}
     </button>
   )
 }
@@ -405,7 +529,7 @@ function SessionRow({ history, session, current, onPick }: { history: History; s
         {changesets.length} {changesets.length === 1 ? 'changeset' : 'changesets'}
         {[...authors.values()].map((author) => (
           <span key={author.name} className="history__picker-who">
-            <span className="history__who" style={{ '--hue': hueOf(author) } as CSSProperties} />
+            <span className="history__who" style={{ '--hue': history.colours.hueOf(author) } as CSSProperties} />
             {author.name}
           </span>
         ))}
@@ -429,5 +553,152 @@ function ConflictMark() {
         <circle cx="8" cy="12.45" r="1" fill="#14161c" />
       </g>
     </svg>
+  )
+}
+
+/** What a field of a record says in one copy of the document, as words; null where that copy has no such record or field. */
+function said(doc: Y.Doc, record: string, field: string): string | null {
+  const held = getRecord(doc, record)
+  const of = getField(doc, field)
+  if (!held || !of) return null
+  if (of.kind === 'richtext') return fragmentText(richText(doc, record, field))
+  return frameOf(doc, of, held)?.parts.join('\n') ?? ''
+}
+
+/** A text with what changed from another marked in it, the way the document marks a change. */
+function Marked({ from, to }: { from: string | null; to: string }) {
+  if (to === '') return <span className="history__nothing">Empty</span>
+  if (from === null) return <>{to}</>
+  return (
+    <>
+      {diffWords(from, to).map((stretch, index) =>
+        stretch.kind === 'same' ? <span key={index}>{stretch.text}</span> : stretch.kind === 'added' ? <ins key={index}>{stretch.text}</ins> : <del key={index}>{stretch.text}</del>,
+      )}
+    </>
+  )
+}
+
+/**
+ * The restoring of one change. A changed field stands as it was before the
+ * changeset, as the changeset left it and, where that differs, as it is now;
+ * choosing one of the first two writes that field alone into the live
+ * document. A record the changeset deleted stands as it was, to be brought back.
+ */
+function RestoreChange({
+  picked,
+  before,
+  after,
+  live,
+  hue,
+  who,
+  onCancel,
+  onDone,
+}: {
+  picked: { record: string; field: string | null; top: number }
+  before: Y.Doc
+  after: Y.Doc
+  live: Y.Doc
+  hue: number
+  who: string
+  onCancel: () => void
+  onDone: () => void
+}) {
+  const [chosen, setChosen] = useState<'before' | 'after'>('before')
+  const style = { top: picked.top, '--lit-hue': hue } as CSSProperties
+  const { record, field } = picked
+
+  if (field === null) {
+    const held = getRecord(before, record)
+    const blocked = recordBlocked(live, before, record)
+    const fields = held ? listFields(before, held.parent?.field ?? null, { includeHidden: true }) : []
+    return (
+      <div className="history__restore" role="dialog" aria-label="Restore record" style={style}>
+        <div className="history__restore-heading">
+          <b>Deleted record</b> · {held ? recordTitle(before, held) : 'Unknown'}
+        </div>
+        <div className="history__restore-label">
+          <b>Before this change</b> deleted by {who}
+        </div>
+        <div className="history__bubble is-chosen">
+          <span className="history__tick">✓</span>
+          {held &&
+            fields.flatMap((each) => {
+              const frame = frameOf(before, each, held)
+              return frame ? [<div key={each.id}>{`${frame.name}: ${frame.parts.join(', ')}`}</div>] : []
+            })}
+        </div>
+        {blocked && <p className="history__restore-blocked">{blocked}</p>}
+        <div className="modal__actions">
+          <button type="button" className="button button--ghost" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={blocked !== null}
+            onClick={() => {
+              if (restoreRecord(live, before, record)) onDone()
+            }}
+          >
+            Restore record
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const was = said(before, record, field)
+  const became = said(after, record, field) ?? ''
+  const now = said(live, record, field)
+  const source = chosen === 'before' ? before : after
+  const wanted = chosen === 'before' ? (was ?? '') : became
+  const blocked = fieldBlocked(live, source, record, field) ?? (now === wanted ? 'The document already holds this.' : null)
+  const held = getRecord(after, record)
+  return (
+    <div className="history__restore" role="dialog" aria-label="Restore change" style={style}>
+      <div className="history__restore-heading">
+        <b>{getField(after, field)?.name || 'Untitled'}</b> · {held ? recordTitle(after, held) : 'Unknown'}
+      </div>
+      <div className="history__restore-label">
+        <b>Before this change</b>
+      </div>
+      <button type="button" className={chosen === 'before' ? 'history__bubble is-chosen' : 'history__bubble'} aria-pressed={chosen === 'before'} onClick={() => setChosen('before')}>
+        {chosen === 'before' && <span className="history__tick">✓</span>}
+        <Marked from={null} to={was ?? ''} />
+      </button>
+      <div className="history__restore-label">
+        <b>This change</b> {who}
+      </div>
+      <button type="button" className={chosen === 'after' ? 'history__bubble is-chosen' : 'history__bubble'} aria-pressed={chosen === 'after'} onClick={() => setChosen('after')}>
+        {chosen === 'after' && <span className="history__tick">✓</span>}
+        <Marked from={was ?? ''} to={became} />
+      </button>
+      {now !== null && now !== became && (
+        <>
+          <div className="history__restore-label">
+            <b>Live now</b>
+          </div>
+          <div className="history__bubble history__bubble--live">
+            <Marked from={became} to={now} />
+          </div>
+        </>
+      )}
+      {blocked && <p className="history__restore-blocked">{blocked}</p>}
+      <div className="modal__actions">
+        <button type="button" className="button button--ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="button button--primary"
+          disabled={blocked !== null}
+          onClick={() => {
+            if (restoreField(live, source, record, field)) onDone()
+          }}
+        >
+          Restore change
+        </button>
+      </div>
+    </div>
   )
 }

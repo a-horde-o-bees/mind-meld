@@ -11,7 +11,11 @@ import { listLinks, listOutcomes, type Field, type RecordItem } from './records'
 export interface Version {
   before: Y.Doc
   author: Author | null
+  /** The colour the author's changes show in. */
+  hue: number
   at: number
+  /** Open the restoring of one of the changeset's changes: a field of a record, or with no field a record it deleted. Left out where nothing can be restored. */
+  pick?: (record: string, field: string | null) => void
 }
 
 const Shown = createContext<Version | null>(null)

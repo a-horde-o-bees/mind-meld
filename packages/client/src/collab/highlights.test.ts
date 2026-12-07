@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { createHighlights, GLOW_MS, hueOf, readAuthors, showIn, type Glow } from './highlights'
+import { hueAt } from './colours'
+import { createHighlights, GLOW_MS, readAuthors, showIn, type Glow } from './highlights'
 import { addField, addRecord, deleteRecord, renameField, richText, setValue } from './records'
 
 const REMOTE = 'remote'
@@ -34,7 +35,7 @@ describe('a change arriving from someone else', () => {
     send()
     setValue(theirs, record.id, field.id, 'hello')
     receive()
-    expect([...highlights.glows().values()]).toEqual([{ record: record.id, field: field.id, author: ADA, at: Date.now() }])
+    expect([...highlights.glows().values()]).toEqual([{ record: record.id, field: field.id, author: ADA, hue: hueAt(0), at: Date.now() }])
   })
 
   it('lights a whole record they added, and a field they renamed', () => {
@@ -125,15 +126,12 @@ describe('reading who is behind each editor', () => {
     expect(readAuthors('authors:nonsense')).toEqual(new Map())
   })
 
-  it('gives a person the same colour every time', () => {
-    expect(hueOf(ADA)).toBe(hueOf({ id: 'u-ada', name: 'Ada Lovelace' }))
-  })
 })
 
 describe('where a highlight shows in a table', () => {
   const glow = (record: string | null, field: string | null): [string, Glow] => [
     `${record}|${field}`,
-    { record, field, author: ADA, at: 1 },
+    { record, field, author: ADA, hue: 0, at: 1 },
   ]
   // `task` is a top-level record whose `steps` list holds `step`.
   const parentOf = (record: string) => (record === 'step' ? { record: 'task', field: 'steps' } : null)

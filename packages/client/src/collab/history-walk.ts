@@ -1,5 +1,6 @@
 import * as Y from 'yjs'
 import type { Author, Glow } from './highlights'
+import { RESTORES, type Restore } from './restore'
 import { spotsOf } from './spots'
 
 /**
@@ -37,6 +38,8 @@ export interface Changeset {
   session: number
   /** How many times a merge in it lost something. */
   conflicts: number
+  /** Set when it brought an earlier version back: when that version was made. */
+  restored?: number
 }
 
 export interface Session {
@@ -95,9 +98,10 @@ export function openWalk(download: Download): Walk {
   const points = new Map<number, Uint8Array>([[-1, bytesOf(download.base)]])
 
   /** A copy of the document that stands after one changeset and moves to stand after another. */
-  const copy = () => {
+  const copy = (onStep?: (index: number, transaction: Y.Transaction) => void) => {
     let doc: Y.Doc | null = null
     let through = -2
+    const stepped = (transaction: Y.Transaction) => onStep?.(through + 1, transaction)
     return {
       /** Stand after changeset `to`, and say what that changeset touched when it was applied on the way. */
       stand(to: number): { doc: Y.Doc; spots: Spot[] | null } {
@@ -110,6 +114,7 @@ export function openWalk(download: Download): Walk {
           // An empty update is not one Yjs can read.
           if (state.length > 0) Y.applyUpdate(doc, state)
           through = from
+          doc.on('afterTransaction', stepped)
         }
         let spots: Spot[] | null = null
         const seen = (transaction: Y.Transaction) => {
@@ -132,9 +137,17 @@ export function openWalk(download: Download): Walk {
     }
   }
 
-  const after = copy()
+  const after = copy((index, transaction) => {
+    const marks = transaction.doc.getMap<Restore>(RESTORES)
+    for (const key of transaction.changed.get(marks as Y.AbstractType<any>) ?? []) {
+      const of = key === null ? undefined : marks.get(key)?.of
+      if (typeof of === 'number' && changesets[index]) changesets[index].restored = of
+    }
+  })
   const before = copy()
   let shown: { index: number; spots: Spot[] } | null = null
+  // Which changesets were restores is only learnt by passing them, and the timeline marks them all from the start.
+  if (changesets.length > 0) after.stand(changesets.length - 1)
 
   return {
     changesets,
@@ -177,9 +190,9 @@ export function authorsOf(people: Record<string, string>, by: string[]): Author 
 }
 
 /** A changeset's spots as the highlights a document view draws. */
-export function glowsOf(spots: Spot[], author: Author | null, at: number): ReadonlyMap<string, Glow> {
+export function glowsOf(spots: Spot[], author: Author | null, hue: number, at: number): ReadonlyMap<string, Glow> {
   const glows = new Map<string, Glow>()
-  for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, author, at })
+  for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, author, hue, at })
   return glows
 }
 

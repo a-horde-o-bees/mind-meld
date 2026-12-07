@@ -15,6 +15,7 @@ import {
 } from '../lib/account'
 import { signOutEverywhere } from '../lib/auth-client'
 import { readAccountRetention, resetAccountRetention, saveAccountRetention, type AccountRetention } from '../lib/retention'
+import { DIFF_MARKS, readAppearance, saveAppearance, type Appearance } from '../lib/appearance'
 import { RetentionForm } from './RetentionForm'
 import type { Person } from '../lib/types'
 
@@ -43,6 +44,7 @@ export function Settings({ self, onClose }: { self: Person; onClose: () => void 
         <Password />
         <Devices />
         <HistoryDefaults />
+        <Look />
         <AgentApps />
         <DeleteAccount self={self} />
       </div>
@@ -270,6 +272,51 @@ function HistoryDefaults() {
         />
       )}
       <Outcome error={error} notice={notice} />
+    </Section>
+  )
+}
+
+function Look() {
+  const [appearance, setAppearance] = useState<Appearance | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const attempt = useCallback(async (action: () => Promise<Appearance>) => {
+    setError(null)
+    try {
+      setAppearance(await action())
+    } catch (err) {
+      setError(messageOf(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    void attempt(readAppearance)
+  }, [attempt])
+
+  return (
+    <Section title="Appearance">
+      <p className="detail__hint">
+        How a document's history marks what a change added and removed. Removed text is always struck through. Your choice follows your account
+        to every device.
+      </p>
+      {!appearance && !error && <p className="detail__hint">Loading…</p>}
+      {appearance && (
+        <div className="marks" role="radiogroup" aria-label="How changes are marked">
+          {DIFF_MARKS.map((mark) => (
+            <label key={mark.id} className="marks__choice">
+              <input type="radio" name="diff-mark" checked={appearance.diffMark === mark.id} onChange={() => void attempt(() => saveAppearance({ diffMark: mark.id }))} />
+              <span>
+                <b>{mark.name}</b>
+                <span className="detail__hint">{mark.hint}</span>
+              </span>
+              <span className="marks__sample" data-diff={mark.id} aria-hidden="true">
+                Ship <del>everything together</del> <ins>in two parts</ins>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      <Outcome error={error} />
     </Section>
   )
 }

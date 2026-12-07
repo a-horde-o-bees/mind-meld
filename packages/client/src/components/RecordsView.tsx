@@ -1,4 +1,4 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent } from 'react'
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
@@ -6,7 +6,7 @@ import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { derivedId, getScreen, readScreens, recordScreenOf } from '../collab/screens'
 import { rowMatches, type ListScreen, type RecordScreen } from '../lib/screen'
 import type { DocHandle } from '../collab/docs'
-import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
+import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
 import { useLastEdit } from '../collab/last-edit'
 import { useReadOnly } from '../collab/read-only'
@@ -230,9 +230,18 @@ export function DocumentBody({
 /** What the document's own records are called beside its tables. */
 export const OWN_RECORDS_NAME = 'Records'
 
-/** The fading mark over something another person just changed, in their colour and, where asked, under their name. */
-function Lit({ glow, named = false }: { glow: Glow | undefined; named?: boolean }) {
+/**
+ * The fading mark over something another person just changed, in their colour
+ * and, where asked, under their name. `exact` is false where the mark sits on
+ * the nearest thing shown and not on what changed itself.
+ */
+function Lit({ glow, named = false, exact = true, note, gone = false }: { glow: Glow | undefined; named?: boolean; exact?: boolean; note?: string; gone?: boolean }) {
+  const version = useVersion()
   if (!glow) return null
+  const label = glow.author ? (note ? `${glow.author.name} · ${note}` : glow.author.name) : ''
+  // At a version, the name on a changed field, or on a record the changeset deleted, opens the restoring of that change.
+  const pick = version?.pick && exact && glow.record !== null && (glow.field !== null || gone) ? version.pick : null
+  const record = glow.record
   return (
     <span
       // A further change starts the fade again.
@@ -240,17 +249,84 @@ function Lit({ glow, named = false }: { glow: Glow | undefined; named?: boolean 
       className={glow.author ? 'lit' : 'lit lit--unnamed'}
       // What a version's steps through its changes find them by.
       data-change={`${glow.record ?? ''}|${glow.field ?? ''}`}
-      style={{ '--lit-hue': hueOf(glow.author), animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
+      data-exact={exact ? '' : undefined}
+      style={{ '--lit-hue': glow.hue, animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
     >
-      {named && glow.author && <span className="lit__tag">{glow.author.name}</span>}
+      {named && glow.author && pick && record !== null ? (
+        <button type="button" className="lit__tag lit__tag--pick" title="Restore change" onClick={() => pick(record, glow.field)}>
+          {label}
+        </button>
+      ) : (
+        named && glow.author && <span className="lit__tag">{label}</span>
+      )}
     </span>
   )
 }
 
-/** A text as a changeset left it, with what it took out struck through and what it put in tinted. */
-function TextDiff({ before, after, hue }: { before: string; after: string; hue: number }) {
+/** The mark a record's row carries: for a change to the record itself, or failing that to something in it. */
+function glowOn(glows: ReadonlyMap<string, Glow>, record: string): Glow | undefined {
+  return glows.get(`${record}|`) ?? [...glows.values()].find((glow) => glow.record === record)
+}
+
+/**
+ * A record's value in one field. At a version, a value the changeset changed
+ * shows what it was too: a text with its words marked, anything else with the
+ * old value struck through above the new.
+ */
+function FieldValue({
+  handle,
+  field,
+  record,
+  records,
+  readOnly,
+  suggestions,
+  gone = false,
+}: {
+  handle: DocHandle
+  field: Field
+  record: RecordItem
+  records: RecordItem[]
+  readOnly: boolean
+  suggestions?: string[]
+  /** The record is one the version's changeset deleted, drawn from the copy that still holds it. */
+  gone?: boolean
+}) {
+  const version = useVersion()
+  const glows = useGlows(handle)
+  const doc = handle.doc
+  const was = version && !gone && glows.has(`${record.id}|${field.id}`) ? getRecord(version.before, record.id) : null
+  const changed = version && was && !sameValue(field, record.id, { doc: version.before, record: was }, { doc, record })
+  if (changed && field.kind === 'text') {
+    return <TextDiff before={String(was.values[field.id] ?? '')} after={String(record.values[field.id] ?? '')} />
+  }
   return (
-    <div className="diff" style={{ '--lit-hue': hue } as CSSProperties}>
+    <>
+      {changed && (
+        <span className="was">
+          <ValueCell doc={version.before} field={field} record={was} records={records} readOnly />
+        </span>
+      )}
+      <ValueCell doc={gone && version ? version.before : doc} field={field} record={record} records={records} readOnly={readOnly || gone} suggestions={suggestions} />
+    </>
+  )
+}
+
+/**
+ * A record's formatted text as a version's changeset left it, when it changed
+ * it: the words it took out and put in, without their formatting. Anywhere
+ * else, the text as its editor or preview draws it.
+ */
+function RichChange({ handle, record, field, children }: { handle: DocHandle; record: string; field: string; children: ReactNode }) {
+  const version = useVersion()
+  const glows = useGlows(handle)
+  if (!version || !glows.has(`${record}|${field}`) || !getRecord(version.before, record)) return <>{children}</>
+  return <TextDiff before={fragmentText(richText(version.before, record, field))} after={fragmentText(richText(handle.doc, record, field))} />
+}
+
+/** A text as a changeset left it, with what it took out struck through and what it put in highlighted. */
+function TextDiff({ before, after }: { before: string; after: string }) {
+  return (
+    <div className="diff">
       {diffWords(before, after).map((stretch, index) =>
         stretch.kind === 'same' ? <Fragment key={index}>{stretch.text}</Fragment> : stretch.kind === 'added' ? <ins key={index}>{stretch.text}</ins> : <del key={index}>{stretch.text}</del>,
       )}
@@ -491,13 +567,15 @@ function RecordsTable({
           // A record the changeset deleted is drawn from the copy that still holds it.
           const gone = version && listed.gone.has(record.id) ? version : null
           const source = gone ? gone.before : doc
-          const rowGlow = gone ? { record: record.id, field: null, author: gone.author, at: gone.at } : lit.rows.get(record.id)
-          const was = version && !gone ? getRecord(version.before, record.id) : null
+          const rowGlow = gone ? { record: record.id, field: null, author: gone.author, hue: gone.hue, at: gone.at } : lit.rows.get(record.id)
+          const rowExact = rowGlow?.record === record.id && rowGlow.field === null
+          const was = version && !gone && rowExact ? getRecord(version.before, record.id) : null
+          const moved = was && (was.order !== record.order || was.under !== record.under) ? 'moved' : undefined
           return (
           <Fragment key={record.id}>
             <tr className={gone ? 'table__row is-gone' : 'table__row'}>
               {fields.map((field, column) => {
-                const changed = version && was && glows.has(`${record.id}|${field.id}`) && !sameValue(field, record.id, { doc: version.before, record: was }, { doc, record })
+                const cellGlow = lit.cells.get(`${record.id}:${field.id}`)
                 return (
                 <td
                   key={field.id}
@@ -513,53 +591,47 @@ function RecordsTable({
                   title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
                   style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
                 >
-                  <Lit glow={rowGlow} named={column === 0} />
-                  <Lit glow={lit.cells.get(`${record.id}:${field.id}`)} named />
+                  <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} />
+                  <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
                   {column === 0 && record.flag && (
                     <span className="records__flag" title={FLAG_TITLES[record.flag]}>
                       ⚠
                     </span>
                   )}
                   {field.kind === 'richtext' ? (
-                    <button
-                      type="button"
-                      className="records__list-toggle records__preview"
-                      aria-expanded={expanded.has(`${record.id}:${field.id}`)}
-                      onClick={() => toggle(`${record.id}:${field.id}`)}
-                    >
-                      {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
-                      {preview(richText(source, record.id, field.id)) || 'Empty'}
-                    </button>
+                    <RichChange handle={handle} record={record.id} field={field.id}>
+                      <button
+                        type="button"
+                        className="records__list-toggle records__preview"
+                        aria-expanded={expanded.has(`${record.id}:${field.id}`)}
+                        onClick={() => toggle(`${record.id}:${field.id}`)}
+                      >
+                        {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
+                        {preview(richText(source, record.id, field.id)) || 'Empty'}
+                      </button>
+                    </RichChange>
                   ) : field.kind === 'list' ? (
                     <ListCell
                       count={listRecords(source, { record: record.id, field: field.id }).length}
                       open={expanded.has(`${record.id}:${field.id}`)}
                       onToggle={() => toggle(`${record.id}:${field.id}`)}
                     />
-                  ) : changed && field.kind === 'text' ? (
-                    <TextDiff before={String(was.values[field.id] ?? '')} after={String(record.values[field.id] ?? '')} hue={hueOf(version.author)} />
                   ) : (
-                    <>
-                      {changed && (
-                        <span className="was">
-                          <ValueCell doc={version.before} field={field} record={was} records={records} readOnly />
-                        </span>
-                      )}
-                      <ValueCell
-                        doc={source}
-                        field={field}
-                        record={record}
-                        records={records}
-                        readOnly={readOnly}
-                        suggestions={suggested?.field === field.id ? suggested.values : undefined}
-                      />
-                    </>
+                    <FieldValue
+                      handle={handle}
+                      field={field}
+                      record={record}
+                      records={records}
+                      readOnly={readOnly}
+                      suggestions={suggested?.field === field.id ? suggested.values : undefined}
+                      gone={gone !== null}
+                    />
                   )}
                 </td>
                 )
               })}
               <td className={rowGlow ? 'records__tools is-lit' : 'records__tools'}>
-                <Lit glow={rowGlow} />
+                <Lit glow={rowGlow} exact={rowExact} />
                 {!readOnly && (
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (
@@ -864,7 +936,10 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
   const open = useContext(OpenScreen)
   const fields = listFields(doc, parent?.field ?? null, { includeHidden: true })
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
-  const records = pointing(listRecords(doc, parent), through)
+  const version = useVersion()
+  const glows = useGlows(handle)
+  const live = pointing(listRecords(doc, parent), through)
+  const { records, gone } = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
   const name = (id: string) => personName(doc, members, id)
   // Under what every record here already holds, a row for each of its values would be one row.
   const groupField = screen.groupBy && !fixed(through, screen.groupBy) ? fieldOf(screen.groupBy) : undefined
@@ -953,20 +1028,27 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
     <div className="pages">
       {search}
       {outline(found).map(({ record, depth }) => {
+        const left = version && gone.has(record.id) ? version : null
+        const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
         const parts = screen.row.map((item, at) => {
           const field = 'field' in item ? fieldOf(item.field) : undefined
-          return <RowPart key={at} title={at === 0} frame={field && !fixed(through, field.id) ? frameOf(doc, field, record, name) : null} />
+          return <RowPart key={at} title={at === 0} frame={field && !fixed(through, field.id) ? frameOf(left ? left.before : doc, field, record, name) : null} />
         })
         const style = depth > 0 ? { paddingLeft: 12 + depth * 20 } : undefined
-        return target ? (
-          <button key={record.id} type="button" className="pages__row" style={style} onClick={() => open(target, { record: record.id })}>
+        // A row says what its record holds, but only the record's own screen shows a field itself.
+        const mark = <Lit glow={glow} named exact={glow?.field === null} gone={left !== null} />
+        const className = `pages__row${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`
+        return target && !left ? (
+          <button key={record.id} type="button" className={className} style={style} onClick={() => open(target, { record: record.id })}>
+            {mark}
             {parts}
             <span className="pages__open" aria-hidden="true">
               ›
             </span>
           </button>
         ) : (
-          <div key={record.id} className="pages__row" style={style}>
+          <div key={record.id} className={className} style={style}>
+            {mark}
             {parts}
           </div>
         )
@@ -1042,6 +1124,8 @@ function ScreenPage({
 function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHandle; record: RecordItem; screen: RecordScreen; documentTitle: string }) {
   const doc = handle.doc
   const readOnly = useReadOnly()
+  const version = useVersion()
+  const glows = useGlows(handle)
   const open = useContext(OpenRecord)
   const list = record.parent?.field ?? null
   const fields = listFields(doc, list, { includeHidden: true })
@@ -1055,7 +1139,8 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
 
   return (
     <article className="page">
-      <nav className="page__crumbs" aria-label="Where this record is">
+      <nav className={glows.has(`${record.id}|`) ? 'page__crumbs is-lit' : 'page__crumbs'} aria-label="Where this record is">
+        <Lit glow={glows.get(`${record.id}|`)} named />
         <button type="button" onClick={() => open(null)}>
           {documentTitle}
         </button>
@@ -1110,16 +1195,19 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
           )
         }
         return (
-          <div key={at} className={field.id === title?.id ? 'page__field page__field--title' : 'page__field'}>
+          <div key={at} className={`page__field${field.id === title?.id ? ' page__field--title' : ''}${glows.has(`${record.id}|${field.id}`) ? ' is-lit' : ''}`}>
+            <Lit glow={glows.get(`${record.id}|${field.id}`)} named />
             {field.id !== title?.id && <div className="page__label">{field.name || 'Untitled'}</div>}
             {field.kind === 'richtext' ? (
-              <div className="records__rich">
-                <RichTextEditor fragment={richText(doc, record.id, field.id)} handle={handle} placeholder={field.name || 'Write here'} compact />
-              </div>
-            ) : field.id === title?.id ? (
+              <RichChange handle={handle} record={record.id} field={field.id}>
+                <div className="records__rich">
+                  <RichTextEditor fragment={richText(doc, record.id, field.id)} handle={handle} placeholder={field.name || 'Write here'} compact />
+                </div>
+              </RichChange>
+            ) : field.id === title?.id && !version ? (
               <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => setValue(doc, record.id, field.id, value)} />
             ) : (
-              <ValueCell doc={doc} field={field} record={record} records={listRecords(doc, record.parent)} readOnly={readOnly} />
+              <FieldValue handle={handle} field={field} record={record} records={listRecords(doc, record.parent)} readOnly={readOnly} />
             )}
           </div>
         )
@@ -1151,7 +1239,11 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
   const fields = listFields(doc, parent?.field ?? null, { includeHidden: true })
   const [title, ...rest] = row.flatMap((id) => fields.filter((field) => field.id === id && !fixed(through, id)))
   const tick = fields.find((field) => field.id === tickId && field.kind === 'checkbox')
-  const records = pointing(listRecords(doc, parent), through)
+  const version = useVersion()
+  const glows = useGlows(handle)
+  const live = pointing(listRecords(doc, parent), through)
+  const { records, gone } = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
+  const drawn = new Set([title, ...rest, tick].flatMap((field) => field?.id ?? []))
   const [draft, setDraft] = useState('')
   const typed = title?.kind === 'text' && canAdd && !readOnly
   const add = () => {
@@ -1163,20 +1255,24 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
 
   return (
     <div className="checklist">
-      {records.map((record) => (
-        <div key={record.id} className={tick && record.values[tick.id] === true ? 'checklist__row is-ticked' : 'checklist__row'}>
+      {records.map((record) => {
+        const left = version && gone.has(record.id) ? version : null
+        const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
+        return (
+        <div key={record.id} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
+          <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} gone={left !== null} />
           {tick && (
             <input
               type="checkbox"
               checked={record.values[tick.id] === true}
               disabled={readOnly}
-              aria-label={`${tick.name || 'Ticked'}: ${recordTitle(doc, record)}`}
+              aria-label={`${tick.name || 'Ticked'}: ${recordTitle(left ? left.before : doc, record)}`}
               onChange={(event) => setValue(doc, record.id, tick.id, event.target.checked ? true : null)}
             />
           )}
-          {title ? <ValueCell doc={doc} field={title} record={record} records={records} readOnly={readOnly} /> : <span className="records__empty">Untitled</span>}
+          {title ? <FieldValue handle={handle} field={title} record={record} records={live} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
           {rest.map((field) => (
-            <ValueCell key={field.id} doc={doc} field={field} record={record} records={records} readOnly={readOnly} />
+            <FieldValue key={field.id} handle={handle} field={field} record={record} records={live} readOnly={readOnly} gone={left !== null} />
           ))}
           {!readOnly && (
             <button type="button" className="checklist__remove" title="Remove" onClick={() => deleteRecord(doc, record.id)}>
@@ -1184,7 +1280,8 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, canAdd }:
             </button>
           )}
         </div>
-      ))}
+        )
+      })}
       {records.length === 0 && !typed && <p className="records__empty">Nothing here yet.</p>}
       {typed && (
         <div className="checklist__row checklist__row--new">

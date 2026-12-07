@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { authorOf, authorsOf, barHeight, glowsOf, openWalk, SESSION_GAP_MS, type Download } from './history-walk'
+import { createColours } from './colours'
+import { restoreInto } from './restore'
 import { standingHandle } from './standing'
 import { addField, addRecord, getRecord, listRecords, setValue } from './records'
 
@@ -114,6 +116,22 @@ describe('walking a history', () => {
     ])
   })
 
+  it('knows which changesets brought an earlier version back, and which version', () => {
+    const { doc, download, edit } = recorded()
+    let record = ''
+    edit(() => (record = addRecord(doc).id))
+    const version = new Y.Doc()
+    Y.applyUpdate(version, Y.encodeStateAsUpdate(doc))
+    edit(() => addRecord(doc))
+    const before = Y.encodeStateVector(doc)
+    restoreInto(doc, version, { id: 'r1', of: 777 })
+    download.steps.push({ version: 3, from: 2_000_000, to: 2_000_000, by: ['u-ada'], shape: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
+
+    const walk = openWalk(download)
+    expect(walk.changesets.map((changeset) => changeset.restored)).toEqual([undefined, undefined, 777])
+    expect(listRecords(walk.at(2).doc).map((each) => each.id)).toEqual([record])
+  })
+
   it('refuses a version the history does not hold', () => {
     expect(() => openWalk({ base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
   })
@@ -142,17 +160,17 @@ describe('naming who made a change', () => {
 describe('drawing a changeset', () => {
   it('lights each spot it touched in its author’s name', () => {
     const ada = { id: 'u-ada', name: 'Ada' }
-    expect([...glowsOf([['r1', 'f1'], [null, 'f2']], ada, 5)]).toEqual([
-      ['r1|f1', { record: 'r1', field: 'f1', author: ada, at: 5 }],
-      ['|f2', { record: null, field: 'f2', author: ada, at: 5 }],
+    expect([...glowsOf([['r1', 'f1'], [null, 'f2']], ada, 215, 5)]).toEqual([
+      ['r1|f1', { record: 'r1', field: 'f1', author: ada, hue: 215, at: 5 }],
+      ['|f2', { record: null, field: 'f2', author: ada, hue: 215, at: 5 }],
     ])
   })
 
   it('hands a standing copy its highlights, and tells whoever draws them when they change', () => {
-    const standing = standingHandle('records_x', new Y.Doc())
+    const standing = standingHandle('records_x', new Y.Doc(), createColours())
     let told = 0
     const stop = standing.handle.highlights.subscribe(() => (told += 1))
-    const glows = glowsOf([['r1', 'f1']], null, 1)
+    const glows = glowsOf([['r1', 'f1']], null, 0, 1)
     standing.show(glows)
     expect(standing.handle.highlights.glows()).toBe(glows)
     expect(told).toBe(1)
