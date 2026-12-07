@@ -63,3 +63,11 @@ describe('a row with settings', () => {
     expect(summaryFields({ ...DEFAULT_LEVEL, summary: ['name', 'rating'] }, fields).map((field) => field.id)).toEqual(['rating'])
   })
 })
+
+describe('a level\'s numbering', () => {
+  it('is kept with the level, and a level without any reads as it always did', () => {
+    const numbering = [{ style: 'I' }, { style: '1', joined: true }]
+    expect(parseLevel(JSON.stringify({ ...DEFAULT_LEVEL, numbering }))).toEqual({ ...DEFAULT_LEVEL, numbering })
+    expect(parseLevel(JSON.stringify({ ...DEFAULT_LEVEL, numbering: null }))).toEqual(DEFAULT_LEVEL)
+  })
+})

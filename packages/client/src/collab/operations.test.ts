@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRow } from './operations'
 import { NESTED } from './nested-shape'
+import { getLevel as getLevelOf } from './records'
+import { DEFAULT_LEVEL } from '../lib/level'
 import { applyTemplate, TEMPLATES } from './templates'
 
 const tasks = () => {
@@ -187,6 +189,15 @@ describe('changing a document through named operations', () => {
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-who' } }])).toThrow(OperationError)
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table, pages, checklist')
     expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('neither a list field nor a table')
+  })
+
+  it('lets an agent number an outline and take the numbers off again, leaving the rest of the level alone', () => {
+    const doc = new Y.Doc()
+    applyChanges(doc, [{ op: 'set_level', settings: { layout: 'pages' } }])
+    applyChanges(doc, [{ op: 'set_level', settings: { numbering: [{ style: '1', joined: true }] } }])
+    expect(getLevelOf(doc)).toMatchObject({ layout: 'pages', numbering: [{ style: '1', joined: true }] })
+    applyChanges(doc, [{ op: 'set_level', settings: { numbering: null } }])
+    expect(getLevelOf(doc)).toEqual({ ...DEFAULT_LEVEL, layout: 'pages' })
   })
 
 })

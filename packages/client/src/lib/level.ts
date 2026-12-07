@@ -6,6 +6,8 @@
  * section presented by that list's level.
  */
 
+import { parseNumbering, type Numbering } from './numbering'
+
 export const LEVEL_LAYOUTS = ['table', 'pages', 'checklist', 'groups'] as const
 export type LevelLayout = (typeof LEVEL_LAYOUTS)[number]
 
@@ -18,6 +20,8 @@ export interface LevelSettings {
   summary: string[] | null
   /** The field whose values gather the records wherever this level is listed without a saved view. */
   group: string | null
+  /** How the records are numbered where they are listed as a table, by depth. Left out, they carry no numbers. */
+  numbering?: Numbering
 }
 
 export const DEFAULT_LEVEL: LevelSettings = { layout: 'table', title: null, summary: null, group: null }
@@ -32,11 +36,13 @@ export function parseLevel(text: unknown): LevelSettings {
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_LEVEL
   const { layout, title, summary, group } = raw as { layout?: unknown; title?: unknown; summary?: unknown; group?: unknown }
+  const numbering = parseNumbering((raw as { numbering?: unknown }).numbering)
   return {
     layout: LEVEL_LAYOUTS.includes(layout as LevelLayout) ? (layout as LevelLayout) : 'table',
     title: typeof title === 'string' ? title : null,
     summary: Array.isArray(summary) ? [...new Set(summary.filter((id): id is string => typeof id === 'string'))] : null,
     group: typeof group === 'string' ? group : null,
+    ...(numbering ? { numbering } : {}),
   }
 }
 
