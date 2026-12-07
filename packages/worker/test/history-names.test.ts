@@ -9,6 +9,14 @@ describe('naming the authors of a history', () => {
     const ben = await addUser(db, 'ben')
     const names = await namesOf(db, [ana, `agent:${ben}`, ana, 'unknown'])
     expect(Object.keys(names).sort()).toEqual([ana, ben].sort())
-    expect(names[ana]).toBeTruthy()
+    expect(names[ana]).toBe('ana')
+  })
+
+  it('names an account that shares no collection with anyone, and one with no name by its address', async () => {
+    const db = migratedDatabase()
+    const ana = await addUser(db, 'ana')
+    const blank = await addUser(db, 'blank')
+    await db.prepare(`update "user" set "name" = '' where "id" = ?`).bind(blank).run()
+    expect(await namesOf(db, [ana, blank])).toEqual({ [ana]: 'ana', [blank]: 'blank@example.com' })
   })
 })
