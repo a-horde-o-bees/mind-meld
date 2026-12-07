@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addField, addRecord, deleteField, deleteRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
-import { DEFAULT_RETENTION, History, HistoryError, RUN_GAP_MS, type Retention } from '../src/history'
+import { DEFAULT_RETENTION, History, HistoryError, RUN_GAP_MS, SESSION_GAP_MS, type Retention } from '../src/history'
 import { memoryStorage as storage } from './history-storage'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -36,7 +36,8 @@ async function room(retention: Retention = DEFAULT_RETENTION) {
     send,
     pass: (ms: number) => (now += ms),
     now: () => now,
-    compact: () => history.compact(now, retention),
+    compact: (through = history.head) => history.compact(now, retention, through),
+    steps: async () => (await history.versions()).sessions.flatMap((session) => session.steps),
   }
 }
 
@@ -53,7 +54,7 @@ describe('recording changes', () => {
     setValue(ana, record.id, name.id, 'ab')
     await world.send(ana, 'ana')
 
-    const { versions } = await world.history.versions()
+    const versions = await world.steps()
     // The field is a change of shape, so the records after it are a step of their own.
     expect(versions.map(({ by, shape }) => ({ by, shape }))).toEqual([
       { by: ['ana'], shape: false },
@@ -61,7 +62,7 @@ describe('recording changes', () => {
     ])
   })
 
-  it('writes three rows for a change that joins a run, however long the run', async () => {
+  it('writes two rows for a change that joins a run, however long the run', async () => {
     const world = await room()
     const ana = world.copy()
     const name = addField(ana, { name: 'Name', kind: 'text' })
@@ -79,7 +80,7 @@ describe('recording changes', () => {
     }
     setValue(ana, record.id, name.id, 'e')
     await world.send(ana, 'ana')
-    expect(written).toHaveLength(3)
+    expect(written).toHaveLength(2)
   })
 
   it('starts a new step when someone else changes something, or after a pause', async () => {
@@ -98,7 +99,7 @@ describe('recording changes', () => {
     setValue(ana, record.id, name.id, 'd')
     await world.send(ana, 'ana')
 
-    const { versions } = await world.history.versions()
+    const versions = await world.steps()
     expect(versions.map((entry) => entry.by[0])).toEqual(['ana', 'ana', 'ben', 'ana'])
     expect(versions.map((entry) => entry.version)).toEqual([4, 3, 2, 1])
   })
@@ -143,7 +144,7 @@ describe('recording changes', () => {
     woken.watch(world.server, () => 'ana', world.now)
     addRecord(world.server, { values: { [name.id]: 'x' } })
     await woken.flush()
-    expect((await woken.versions()).versions.map((entry) => entry.version)).toEqual([2, 1])
+    expect((await woken.versions()).sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([2, 1])
     expect(values(await woken.at(2))).toEqual([{ [name.id]: 'x' }])
   })
 })
@@ -255,7 +256,7 @@ describe('compacting', () => {
     await world.send(ana, 'ana')
     world.pass(DAY)
     await world.compact()
-    expect((await world.history.versions()).versions).toHaveLength(2)
+    expect(await world.steps()).toHaveLength(2)
   })
 
   it('merges a day’s older changes into one step that names everyone in it', async () => {
@@ -272,7 +273,8 @@ describe('compacting', () => {
 
     world.pass(3 * DAY)
     await world.compact()
-    const { versions, oldest } = await world.history.versions()
+    const versions = await world.steps()
+    const oldest = world.history.oldest
     // The first step changed the shape, so it stays apart from the two after it.
     expect(versions.map(({ version, by, shape }) => ({ version, by, shape }))).toEqual([
       { version: 3, by: ['ben', 'ana'], shape: false },
@@ -300,7 +302,8 @@ describe('compacting', () => {
     await world.send(ana, 'ana')
     await world.compact()
 
-    const { versions, oldest } = await world.history.versions()
+    const versions = await world.steps()
+    const oldest = world.history.oldest
     expect(versions.map((entry) => entry.version)).toEqual([oldest + 1])
     expect(values(await world.history.at(oldest))[0]![name.id]).toMatch(/^from /)
     expect(values(await world.history.at(oldest + 1))).toEqual([{ [name.id]: 'today' }])
@@ -318,7 +321,8 @@ describe('compacting', () => {
     await world.send(ana, 'ana')
     world.pass(1)
     await world.compact()
-    const { versions, oldest } = await world.history.versions()
+    const versions = await world.steps()
+    const oldest = world.history.oldest
     expect(versions).toEqual([])
     expect(values(await world.history.at(oldest))).toEqual([{ [name.id]: 'only' }])
   })
@@ -332,8 +336,121 @@ describe('compacting', () => {
     await world.compact()
     addRecord(ana, { values: { [name.id]: 'next' } })
     await world.send(ana, 'ana')
-    const { versions } = await world.history.versions()
+    const versions = await world.steps()
     expect(versions).toHaveLength(1)
     expect(values(await world.history.at(versions[0]!.version))).toEqual([{ [name.id]: 'next' }])
+  })
+})
+
+describe('saving a document as a snapshot and the changes since', () => {
+  /** What a room that loads would hold: its snapshot with the changes since replayed. */
+  async function loaded(world: Awaited<ReturnType<typeof room>>, snapshot: Uint8Array | null, through: number) {
+    const doc = new Y.Doc()
+    if (snapshot) Y.applyUpdate(doc, snapshot)
+    const pending = await world.history.changesSince(through)
+    for (const update of pending.updates) Y.applyUpdate(doc, update)
+    return { doc, pending }
+  }
+
+  it('rebuilds the document from nothing but the stored changes', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    const ben = world.copy()
+    setValue(ben, record.id, name.id, 'b')
+    deleteRecord(ana, record.id)
+    await world.send(ben, 'ben')
+    await world.send(ana, 'ana')
+
+    const { doc, pending } = await loaded(world, null, 0)
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(Y.encodeStateAsUpdate(world.server))
+    expect(pending.rows).toBe((await world.steps()).length)
+    expect(pending.newestAt).toBe(world.now())
+  })
+
+  it('replays only what came after the snapshot, and leaves the entries the snapshot holds alone', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    const snapshot = Y.encodeStateAsUpdate(world.server)
+    const through = world.history.head
+    world.history.seal(through)
+
+    // Close enough to join the run, were the run not held by the snapshot.
+    setValue(ana, record.id, name.id, 'b')
+    await world.send(ana, 'ana')
+    expect(world.history.head).toBe(through + 1)
+
+    const { doc, pending } = await loaded(world, snapshot, through)
+    expect(pending.rows).toBe(1)
+    expect(values(doc)).toEqual([{ [name.id]: 'b' }])
+  })
+
+  it('never folds away a change the snapshot does not hold, however short the history is kept', async () => {
+    const world = await room({ detailDays: 0, snapshotDays: 0 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    await world.send(ana, 'ana')
+    const snapshot = Y.encodeStateAsUpdate(world.server)
+    const through = world.history.head
+    world.history.seal(through)
+    addRecord(ana, { values: { [name.id]: 'after' } })
+    await world.send(ana, 'ana')
+    world.pass(1)
+    await world.compact(through)
+
+    expect(world.history.oldest).toBe(through)
+    const { doc } = await loaded(world, snapshot, through)
+    expect(values(doc)).toEqual([{ [name.id]: 'after' }])
+  })
+
+  it('still rebuilds the document when a snapshot is older than the oldest state kept', async () => {
+    const world = await room({ detailDays: 0, snapshotDays: 0 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    addRecord(ana, { values: { [name.id]: 'folded' } })
+    await world.send(ana, 'ana')
+    world.pass(1)
+    await world.compact()
+    const { doc } = await loaded(world, null, 0)
+    expect(values(doc)).toEqual([{ [name.id]: 'folded' }])
+  })
+
+  it('answers a save with the bytes it stored', async () => {
+    const world = await room()
+    addField(world.server, { name: 'Name', kind: 'text' })
+    expect(await world.history.flush()).toBeGreaterThan(0)
+    expect(await world.history.flush()).toBe(0)
+  })
+})
+
+describe('reading the history as stretches of work', () => {
+  it('gathers steps with less than an hour of quiet between them, each still there to read', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    world.pass(RUN_GAP_MS + 1)
+    const ben = world.copy()
+    setValue(ben, record.id, name.id, 'b')
+    await world.send(ben, 'ben')
+    world.pass(SESSION_GAP_MS)
+    Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
+    setValue(ana, record.id, name.id, 'c')
+    await world.send(ana, 'ana')
+
+    const { sessions } = await world.history.versions()
+    expect(sessions.map(({ by, shape, steps }) => ({ by, shape, steps: steps.map((step) => step.version) }))).toEqual([
+      { by: ['ana'], shape: false, steps: [3] },
+      { by: ['ben', 'ana'], shape: true, steps: [2, 1] },
+    ])
+    expect(sessions[1]!.from).toBe(sessions[1]!.steps[1]!.from)
+    expect(sessions[1]!.to).toBe(sessions[1]!.steps[0]!.to)
+    expect(values(await world.history.at(2))).toEqual([{ [name.id]: 'b' }])
   })
 })
