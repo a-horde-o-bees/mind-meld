@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addField, addRecord, deleteField, deleteRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
+import { answerRoomCall } from '../src/agent'
 import { DEFAULT_RETENTION, History, HistoryError, SESSION_GAP_MS, type Retention } from '../src/history'
 import { memoryStorage as storage } from './history-storage'
 
@@ -293,6 +294,51 @@ describe('where a merge lost something', () => {
 
   it.todo('flags a value cleared by one person and set by another at once')
   it.todo('flags text typed into a rich text field that was removed meanwhile')
+})
+
+describe('handing the whole history to a device', () => {
+  it('gives a base and steps that rebuild every version, and the flags with them', async () => {
+    const world = await room({ detailDays: 1, snapshotDays: 1 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+    world.pass(3 * DAY)
+    await world.compact()
+    const ben = world.copy()
+    setValue(ana, record.id, name.id, 'b')
+    setValue(ben, record.id, name.id, 'c')
+    await world.send(ana, 'ana')
+    await world.send(ben, 'ben')
+
+    const whole = await world.history.whole()
+    expect(whole.oldest).toBe(1)
+    expect(whole.steps.map((step) => step.version)).toEqual([2, 3])
+    expect(whole.flags).toHaveLength(1)
+
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, whole.base)
+    expect(values(doc)).toEqual(values(await world.history.at(1)))
+    for (const step of whole.steps) {
+      Y.applyUpdate(doc, step.update)
+      expect(values(doc)).toEqual(values(await world.history.at(step.version)))
+    }
+  })
+
+  it('answers a room call with the same history as text', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    addRecord(ana, { values: { [name.id]: 'a' } })
+    await world.send(ana, 'ana')
+
+    const answer = (await answerRoomCall(world.server, { call: 'history' }, world.history)) as { base: string; steps: { update: string }[] }
+    const bytes = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
+    const doc = new Y.Doc()
+    expect(answer.base).toBe('')
+    for (const step of answer.steps) Y.applyUpdate(doc, bytes(step.update))
+    expect(values(doc)).toEqual([{ [name.id]: 'a' }])
+  })
 })
 
 describe('compacting', () => {

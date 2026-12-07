@@ -94,6 +94,17 @@ export interface Session {
 
 export type Step = Omit<Entry, 'bytes' | 'parts' | 'flags' | 'place'>
 
+/** Everything the history holds, for a device to walk through without asking again. */
+export interface Whole {
+  /** The version the base is the state of. */
+  oldest: number
+  /** Empty while the history still starts at an empty document. */
+  base: Uint8Array
+  /** Every entry after the base, oldest first, each with the changes it holds. */
+  steps: (Step & { update: Uint8Array })[]
+  flags: Flag[]
+}
+
 interface Meta {
   next: number
   /** Every entry up to this one is folded into the base. */
@@ -436,6 +447,21 @@ export class History {
       const found = [...stored.values()]
       const page = found.slice(0, limit).map(({ version, from, to, by, shape }) => ({ version, from, to, by, shape }))
       return { sessions: sessionsOf(page), ...(found.length > limit ? { next: page[page.length - 1]!.version } : {}), oldest: this.meta.base }
+    })
+  }
+
+  /** The base and every entry after it. Applying the base and then each step in turn gives each version. */
+  whole(): Promise<Whole> {
+    return this.inTurn(async () => {
+      await this.write()
+      const base = this.meta.baseParts > 0 ? await this.readBase() : new Uint8Array()
+      const steps: Whole['steps'] = []
+      for (const entry of await this.stored(this.meta.base + 1, this.meta.next)) {
+        const { version, from, to, by, shape } = entry
+        steps.push({ version, from, to, by, shape, update: await this.readUpdate(entry) })
+      }
+      const flags = await this.storage.list<Flag>({ prefix: FLAG, start: flagKey(this.meta.base + 1, 0) })
+      return { oldest: this.meta.base, base, steps, flags: [...flags.values()] }
     })
   }
 

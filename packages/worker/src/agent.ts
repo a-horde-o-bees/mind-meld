@@ -31,6 +31,7 @@ export type RoomCall =
   | { call: 'records'; query: PageQuery; version?: number }
   | { call: 'versions'; before?: number; limit?: number }
   | { call: 'flags'; cursor?: string; limit?: number }
+  | { call: 'history' }
   | { call: 'change'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
   | { call: 'items' }
@@ -53,6 +54,10 @@ export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: Histor
       return history.versions(call)
     case 'flags':
       return history.flags(call)
+    case 'history': {
+      const whole = await history.whole()
+      return { ...whole, base: toBase64(whole.base), steps: whole.steps.map((step) => ({ ...step, update: toBase64(step.update) })) }
+    }
     case 'schema':
     case 'records':
       return answerNow(call.version === undefined ? doc : await history.at(call.version), call)
@@ -61,7 +66,14 @@ export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: Histor
   }
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' }>): unknown {
+/** Binary carried in a JSON answer. Built in slices: spreading a large array into one call overflows the stack. */
+export function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let start = 0; start < bytes.length; start += 0x8000) binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
+  return btoa(binary)
+}
+
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' | 'history' }>): unknown {
   switch (call.call) {
     case 'schema':
       return call.full ? readSchema(doc) : readOutline(doc)
