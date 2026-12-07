@@ -20,6 +20,7 @@ import {
 import { listVar, type Env } from './env'
 import { readAccountRetention, readCollectionRetention, setAccountRetention, setCollectionRetention } from './retention'
 import { CAPS, storageUsed } from './limits'
+import { namesOf } from './history-names'
 import { inviteEmail, sendMail } from './mailer'
 import {
   addPerson,
@@ -245,8 +246,11 @@ async function forgetGoogleGrant(token: string): Promise<void> {
   })
 }
 
+const HISTORY_SUFFIX = '/history'
 async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<Response> {
-  const name = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
+  const path = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
+  const wantsHistory = path.endsWith(HISTORY_SUFFIX)
+  const name = wantsHistory ? path.slice(0, -HISTORY_SUFFIX.length) : path
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
@@ -255,6 +259,14 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
   }
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
+
+  if (wantsHistory) {
+    if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405)
+    if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
+    const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; flags: { kept?: { by: string } | null; dropped: { by: string } }[] }
+    const ids = [...whole.steps.flatMap((step) => step.by), ...whole.flags.flatMap((flag) => [flag.dropped.by, ...(flag.kept ? [flag.kept.by] : [])])]
+    return json({ ...whole, people: await namesOf(env.DB, ids) })
+  }
 
   if (request.method === 'GET') {
     const collectionId = await locateDocument(env.DB, user.id, name)
