@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addField, addRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
-import { PENDING_ROWS, QUIET_MS } from '../src/compaction'
+import { PENDING_BYTES, PENDING_ROWS, QUIET_MS } from '../src/compaction'
 import { History, RUN_GAP_MS } from '../src/history'
 import { SavedDocument } from '../src/saved-document'
 import { SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, snapshotKey, splitSnapshot } from '../src/snapshot'
@@ -12,15 +12,8 @@ const values = (doc: Y.Doc) => listRecords(doc, null).map((record) => record.val
 /** One room's storage, and the room waking over it as often as asked. */
 function world() {
   const store = memoryStorage()
-  const logs: { rule: string; pendingRows: number; pendingBytes: number; replayMs: number | null; documentBytes: number }[] = []
+  const logs: { rule: string; pendingRows: number; pendingBytes: number; documentBytes: number }[] = []
   let now = 1_000_000_000_000
-  /** How long a load's read of its pending rows appears to take. */
-  let readMs = 0
-  const list = store.list
-  store.list = async (options) => {
-    if (options.prefix === 'history:entry:' && !options.reverse) now += readMs
-    return list(options)
-  }
   const wake = async () => {
     const doc = new Y.Doc()
     const history = new History(store)
@@ -38,7 +31,7 @@ function world() {
     }
     return keys
   }
-  return { store, logs, wake, written, pass: (ms: number) => (now += ms), slowReads: (ms: number) => (readMs = ms) }
+  return { store, logs, wake, written, pass: (ms: number) => (now += ms) }
 }
 
 describe('saving a change', () => {
@@ -125,7 +118,7 @@ describe('saving a new snapshot as a room wakes', () => {
     const { room, name } = await worked()
     room.pass(QUIET_MS + 1)
     const woken = await room.wake()
-    expect(room.logs).toEqual([expect.objectContaining({ rule: 'quiet hour', pendingRows: 2, replayMs: 0 })])
+    expect(room.logs).toEqual([expect.objectContaining({ rule: 'quiet hour', pendingRows: 2 })])
     expect(room.logs[0]!.pendingBytes).toBeGreaterThan(0)
     expect(room.logs[0]!.documentBytes).toBe(Y.encodeStateAsUpdate(woken.doc).byteLength)
 
@@ -135,17 +128,22 @@ describe('saving a new snapshot as a room wakes', () => {
     expect(values(again.doc)).toEqual([{ [name.id]: 'a' }])
   })
 
-  it('happens when reading and replaying the pending rows took over 50 ms', async () => {
-    const { room } = await worked()
-    room.slowReads(50)
-    await room.wake()
-    expect(room.logs).toEqual([])
-    room.slowReads(51)
-    await room.wake()
-    expect(room.logs).toEqual([expect.objectContaining({ rule: 'replay time', replayMs: 51 })])
+  it('happens past 2 MB of pending changes', async () => {
+    const { room, name, record } = await worked()
+    const busy = await room.wake()
+    const large = 'x'.repeat(PENDING_BYTES / 8)
+    for (let count = 0; count <= 8; count++) {
+      setValue(busy.doc, record.id, name.id, `${count}${large}`)
+      await busy.save()
+    }
+    const woken = await room.wake()
+    expect(room.logs).toEqual([expect.objectContaining({ rule: 'pending bytes' })])
+    expect(room.logs[0]!.pendingBytes).toBeGreaterThan(PENDING_BYTES)
+    expect(room.logs[0]!.pendingRows).toBeLessThanOrEqual(PENDING_ROWS)
+    expect(values(woken.doc)[0]![name.id]).toBe(`8${large}`)
   })
 
-  it('happens past a thousand pending rows', async () => {
+  it('happens past 200 pending rows', async () => {
     const { room, name, record } = await worked()
     const busy = await room.wake()
     for (let count = 0; count <= PENDING_ROWS; count++) {
