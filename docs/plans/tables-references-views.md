@@ -15,7 +15,7 @@ The data describes what is real: one table for each kind of thing, each fact sto
 | Where a shape is changed | Only in the shape editor. A page shows records and has no controls for fields or layout | Decided by the user |
 | Order of the work | Tables and references first, then views over them, then the Food orders template and the documents made from it | Each step is usable on the dev site before the next begins |
 | Documents made with nested lists | They keep working as they are and are not converted. The one Food orders document in use is imported again into the tables shape | Decided by the user: the older documents are dropped, so a converter would serve a single document |
-| Summing up a group | A layout, "groups": one row for each value of the level's group field, showing what is ticked in it and opening in place to those records as a checklist | Chosen by the user for a restaurant's orders: one row per person, as the person placing the order needs to read it |
+| Summing up a group | A layout, "groups": one row for each value of the level's group field, showing a bubble for each record ticked in it and opening as a page of those records to tick off | Chosen by the user for a restaurant's orders: one row per person, as the person placing the order needs to read it |
 
 ## Open questions
 

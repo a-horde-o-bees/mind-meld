@@ -50,4 +50,13 @@ describe('buildHash', () => {
     expect(buildHash({ type: 'doc', id: 'abc123' })).toBe('#/')
     expect(buildHash({ collectionId: 'c1', type: 'doc' })).toBe('#/')
   })
+
+  it('round-trips a group opened under a record, and one under none', () => {
+    const under = { collectionId: 'c1', type: 'doc', id: 'd1', record: 'r1', group: { via: 'o-restaurant', value: 'Sam Smith/Jr' } } as const
+    expect(buildHash(under)).toBe('#/c1/doc/d1/r1/o-restaurant/Sam%20Smith%2FJr')
+    expect(parseHash(buildHash(under))).toEqual(under)
+    const alone = { collectionId: 'c1', type: 'doc', id: 'd1', group: { via: 'f-orders', value: 'Sam' } } as const
+    expect(buildHash(alone)).toBe('#/c1/doc/d1/-/f-orders/Sam')
+    expect(parseHash(buildHash(alone))).toEqual(alone)
+  })
 })

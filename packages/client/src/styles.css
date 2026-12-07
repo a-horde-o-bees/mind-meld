@@ -2897,9 +2897,23 @@ textarea.table__input {
   margin-top: 6px;
 }
 
-.pages__within {
-  padding: 4px 0 10px 20px;
-  border-bottom: 1px solid var(--border);
+.pages__frame--gathered {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.pages__bubble {
+  padding: 2px 10px;
+  border-radius: 12px;
+  background: var(--bg-sunken);
+  color: var(--text);
+}
+
+.page__heading {
+  margin: 4px 0 0;
+  font-size: 22px;
 }
 
 .pages__start {
