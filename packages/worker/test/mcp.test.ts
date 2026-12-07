@@ -83,7 +83,7 @@ describe('the tools an agent has', () => {
 
   it('creates a document from a template, lists it and works with its records', async () => {
     const id = await newTasks()
-    expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([{ id, title: 'Chores', icon: '🗂️' }])
+    expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([{ id, title: 'Chores', icon: '✅' }])
 
     const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { fields: { name: string }[] }
     expect(schema.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes'])
@@ -108,7 +108,7 @@ describe('the tools an agent has', () => {
     const inner = createFolder(index, 'Weekly', outer.id)
     moveItem(index, id, 0, inner.id)
     expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([
-      { id, title: 'Chores', icon: '🗂️', folder: 'Home / Weekly' },
+      { id, title: 'Chores', icon: '✅', folder: 'Home / Weekly' },
     ])
   })
 

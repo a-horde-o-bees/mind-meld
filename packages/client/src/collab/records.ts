@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { isDocumentLink } from '../lib/document-ref'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
+import { DEFAULT_LEVEL, parseLevel, type LevelSettings } from '../lib/level'
 import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { makeId } from '../lib/id'
@@ -256,6 +257,7 @@ export function deleteField(doc: Y.Doc, id: string): void {
 
   doc.transact(() => {
     for (const fieldId of doomed) fieldsMap(doc).delete(fieldId)
+    for (const fieldId of doomed) levelsMap(doc).delete(fieldId)
     for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) outcomesMap(doc).delete(key)
     for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) countsMap(doc).delete(key)
@@ -575,6 +577,17 @@ export function moveUnder(doc: Y.Doc, id: string, under: string | null): void {
   }
 }
 
+/** The different texts a text field holds across every record of its level, in alphabetical order. */
+export function valuesOf(doc: Y.Doc, fieldId: string): string[] {
+  if (getField(doc, fieldId)?.kind !== 'text') return []
+  const found = new Set<string>()
+  for (const entry of recordsMap(doc).values()) {
+    const value = entry.get(fieldId)
+    if (typeof value === 'string' && value.trim() !== '') found.add(value.trim())
+  }
+  return [...found].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+}
+
 /** Name a person in a person field, or clear it with null, remembering what they were called. */
 export function setPerson(doc: Y.Doc, recordId: string, fieldId: string, person: { id: string; name: string } | null): void {
   if (requireField(doc, fieldId).kind !== 'person') throw new SchemaError(`field ${fieldId} does not hold a person`)
@@ -871,4 +884,36 @@ export function moveView(doc: Y.Doc, id: string, index: number): void {
 
 export function deleteView(doc: Y.Doc, id: string): void {
   viewsMap(doc).delete(id)
+}
+
+// How each level is presented, keyed by its list field, with the document's
+// own records under a key no field id can be.
+const TOP_LEVEL = '$top'
+const levelsMap = (doc: Y.Doc) => doc.getMap<unknown>('levels')
+
+/** How the document's own records, or the items of one list field, are presented. */
+export function getLevel(doc: Y.Doc, list: string | null = null): LevelSettings {
+  const stored = levelsMap(doc).get(list ?? TOP_LEVEL)
+  return stored === undefined ? DEFAULT_LEVEL : parseLevel(stored)
+}
+
+/** Every level that has settings of its own, by list field id, with the document's own records under null. */
+export function listLevels(doc: Y.Doc): { list: string | null; settings: LevelSettings }[] {
+  const levels: { list: string | null; settings: LevelSettings }[] = []
+  for (const [key, stored] of levelsMap(doc)) {
+    if (key === TOP_LEVEL) levels.push({ list: null, settings: parseLevel(stored) })
+    else if (getField(doc, key)?.kind === 'list') levels.push({ list: key, settings: parseLevel(stored) })
+  }
+  return levels
+}
+
+// One value, as a view's settings are: two people changing a level at once
+// keep one person's settings whole.
+export function setLevel(doc: Y.Doc, list: string | null, settings: LevelSettings): void {
+  if (list !== null && requireField(doc, list).kind !== 'list') throw new SchemaError(`field ${list} is not a list`)
+  const within = new Set(listFields(doc, list, { includeHidden: true }).map((field) => field.id))
+  for (const id of [settings.title, settings.group, ...(settings.summary ?? [])]) {
+    if (id !== null && !within.has(id)) throw new SchemaError(`field ${id} is not a field of this level`)
+  }
+  levelsMap(doc).set(list ?? TOP_LEVEL, JSON.stringify(settings))
 }

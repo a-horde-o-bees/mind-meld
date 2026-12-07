@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent } from 'react'
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
@@ -18,6 +18,7 @@ import {
   deleteField,
   deleteRecord,
   duplicates,
+  getLevel,
   getRecord,
   listChoices,
   listFields,
@@ -37,9 +38,11 @@ import {
   setFieldHidden,
   setFieldNoLoops,
   setFieldUnique,
+  setLevel,
   setOutcome,
   setPerson,
   setValue,
+  valuesOf,
   type Choice,
   type Field,
   type Link,
@@ -47,18 +50,20 @@ import {
   type RecordItem,
   type Value,
 } from '../collab/records'
-import { TEMPLATES, applyTemplate } from '../collab/templates'
+import { TEMPLATES, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
+import { canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
+import { useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
-import { filtered, grouped, sorter, total, type ViewSettings } from '../lib/view'
+import { NO_SETTINGS, filtered, grouped, sorter, total, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { DocHeader } from './DocHeader'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
-import { ViewBar } from './ViewBar'
+import { GROUPABLE, ViewBar } from './ViewBar'
 
 interface Props {
   collectionId: string
@@ -86,6 +91,9 @@ const KIND_LABELS: Record<FieldKind, string> = {
 
 /** Who can open the collection this document is in: the people a person field picks from. */
 const Members = createContext<Member[]>([])
+
+/** Open a record as a page, or with null go back to the document's own records. */
+const OpenRecord = createContext<(record: string | null) => void>(() => {})
 
 function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
@@ -122,6 +130,20 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
     }
   }, [handle])
 
+  const doc = handle.doc
+  useDocVersion(doc)
+  const readOnly = useReadOnly()
+  const [route, navigate] = useRoute()
+  const open = useCallback(
+    (record: string | null) => navigate({ collectionId, type: item.type, id: item.id, ...(record ? { record } : {}) }),
+    [navigate, collectionId, item.type, item.id],
+  )
+  // Several documents can be on screen at once, and the address names a record of only one of them.
+  const routed = route.collectionId === collectionId && route.id === item.id ? route.record : undefined
+  const opened = routed ? getRecord(doc, routed) : null
+  const level = getLevel(doc)
+  const shaped = listFields(doc, null, { includeHidden: true }).length > 0
+
   return (
     <div className="doc">
       <DocHeader
@@ -132,9 +154,31 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
           <Members.Provider value={members}>
-            <RecordsTable handle={handle} parent={null} synced={synced} />
+            <OpenRecord.Provider value={open}>
+              {opened ? (
+                <RecordPage handle={handle} record={opened} documentTitle={item.title || 'Untitled'} />
+              ) : (
+                <>
+                  {shaped && !readOnly && (
+                    <div className="level-bar">
+                      <LevelMenu doc={doc} list={null} />
+                    </div>
+                  )}
+                  {level.layout === 'pages' && shaped ? (
+                    <RecordList handle={handle} parent={null} />
+                  ) : (
+                    <RecordsTable
+                      handle={handle}
+                      parent={null}
+                      synced={synced}
+                      onTemplate={(template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template) })}
+                    />
+                  )}
+                </>
+              )}
+            </OpenRecord.Provider>
           </Members.Provider>
-          <UpcomingList doc={handle.doc} />
+          {!opened && <UpcomingList doc={doc} />}
         </div>
       </div>
     </div>
@@ -223,11 +267,22 @@ function useDocVersion(doc: Y.Doc): number {
   return useSyncExternalStore(store.subscribe, store.read, store.read)
 }
 
-function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; parent: RecordItem['parent']; synced?: boolean }) {
+function RecordsTable({
+  handle,
+  parent,
+  synced = true,
+  onTemplate,
+}: {
+  handle: DocHandle
+  parent: RecordItem['parent']
+  synced?: boolean
+  onTemplate?: (template: Template) => void
+}) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const members = useContext(Members)
+  const open = useContext(OpenRecord)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 
   const fieldParent = parent?.field ?? null
@@ -237,7 +292,8 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
   const views = parent === null ? listViews(doc) : []
   const [viewId, setViewId] = useState<string | null>(null)
   const view = views.find((each) => each.id === viewId) ?? null
-  const settings: ViewSettings | null = view?.settings ?? null
+  const level = getLevel(doc, fieldParent)
+  const settings: ViewSettings | null = view?.settings ?? (level.group ? { ...NO_SETTINGS, group: level.group } : null)
   const fields = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id))
   const totalled = (settings?.totals ?? []).flatMap((id) => every.filter((field) => field.id === id))
   const totals = (rows: OutlineRow[]) =>
@@ -251,17 +307,14 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
   const sections = groupField
     ? grouped(shown, groupField.id, choiceOrder[groupField.id]).map((group) => ({
         label: groupLabel(doc, groupField, group.value, members),
+        value: group.value,
         rows: outline(group.records, compare),
       }))
-    : [{ label: null, rows: outline(shown, compare) }]
+    : [{ label: null, value: null, rows: outline(shown, compare) }]
+  // Names already typed for the field the records are gathered by, so one person's orders stay in one group.
+  const suggested = groupField?.kind === 'text' ? { field: groupField.id, values: valuesOf(doc, groupField.id) } : null
   const rows = sections.flatMap((section) => section.rows)
   const repeated = new Map(fields.filter((field) => field.unique).map((field) => [field.id, duplicates(records, field.id)]))
-  const title = fields.find((field) => field.kind === 'text')
-  const labelOf = (id: string) => {
-    const value = title && records.find((record) => record.id === id)?.values[title.id]
-    return typeof value === 'string' && value !== '' ? value : 'Untitled'
-  }
-
   const lit = showIn(useGlows(handle), {
     parent,
     parentOf: (id) => getRecord(doc, id)?.parent ?? null,
@@ -283,7 +336,14 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
         <p>Start from a shape. Everything can be changed afterwards.</p>
         <div className="records__templates">
           {TEMPLATES.map((template) => (
-            <button key={template.key} type="button" onClick={() => applyTemplate(doc, template)}>
+            <button
+              key={template.key}
+              type="button"
+              onClick={() => {
+                applyTemplate(doc, template)
+                onTemplate?.(template)
+              }}
+            >
               <strong>
                 <span aria-hidden="true">{template.icon}</span> {template.label}
               </strong>
@@ -368,6 +428,16 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                 <th colSpan={fields.length + 1}>
                   {section.label} <span className="records__count">{section.rows.length}</span>
                   {totalled.length > 0 && <span className="records__totals">{totals(section.rows)}</span>}
+                  {!readOnly && groupField && section.value !== null && ['text', 'choice'].includes(groupField.kind) && (
+                    <button
+                      type="button"
+                      className="records__new"
+                      title={`Add to ${section.label}`}
+                      onClick={() => addRecord(doc, { parent, values: { [groupField.id]: section.value } })}
+                    >
+                      + Add
+                    </button>
+                  )}
                 </th>
               </tr>
             )}
@@ -396,13 +466,7 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                       ⚠
                     </span>
                   )}
-                  {field.kind === 'document' ? (
-                    <DocumentLinkCell
-                      value={(record.values[field.id] as string | undefined) ?? null}
-                      readOnly={readOnly}
-                      onChange={(value) => setValue(doc, record.id, field.id, value)}
-                    />
-                  ) : field.kind === 'richtext' ? (
+                  {field.kind === 'richtext' ? (
                     <button
                       type="button"
                       className="records__list-toggle records__preview"
@@ -412,42 +476,6 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                       {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
                       {preview(richText(doc, record.id, field.id)) || 'Empty'}
                     </button>
-                  ) : field.kind === 'schedule' ? (
-                    <ScheduleCell
-                      value={(record.values[field.id] as string | undefined) ?? null}
-                      outcomes={listOutcomes(doc, field.id, record.id)}
-                      readOnly={readOnly}
-                      onChange={(value) => setValue(doc, record.id, field.id, value)}
-                      onOutcome={(outcome) => setOutcome(doc, field.id, record.id, outcome)}
-                    />
-                  ) : field.kind === 'relation' ? (
-                    <RelationCell
-                      links={listLinks(doc, field.id).filter((link) => link.from === record.id)}
-                      records={records}
-                      labelOf={labelOf}
-                      readOnly={readOnly}
-                      onAdd={(to) => addLink(doc, field.id, record.id, to)}
-                      onRemove={(to) => removeLink(doc, field.id, record.id, to)}
-                    />
-                  ) : field.kind === 'person' ? (
-                    <PersonCell
-                      doc={doc}
-                      name={field.name}
-                      value={(record.values[field.id] as string | undefined) ?? null}
-                      readOnly={readOnly}
-                      onChange={(person) => setPerson(doc, record.id, field.id, person)}
-                    />
-                  ) : field.kind === 'counter' ? (
-                    <CounterCell
-                      name={field.name}
-                      value={(record.values[field.id] as number | undefined) ?? 0}
-                      readOnly={readOnly}
-                      onStep={(by) => countBy(doc, record.id, field.id, by)}
-                    />
-                  ) : field.kind === 'calculated' ? (
-                    <span className="records__calculated">
-                      {field.id in record.values ? String(record.values[field.id]) : 'Not set up'}
-                    </span>
                   ) : field.kind === 'list' ? (
                     <ListCell
                       count={listRecords(doc, { record: record.id, field: field.id }).length}
@@ -455,12 +483,13 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                       onToggle={() => toggle(`${record.id}:${field.id}`)}
                     />
                   ) : (
-                    <Cell
+                    <ValueCell
+                      doc={doc}
                       field={field}
-                      choices={field.kind === 'choice' ? listChoices(doc, field.id) : []}
-                      value={record.values[field.id] ?? null}
+                      record={record}
+                      records={records}
                       readOnly={readOnly}
-                      onChange={(value) => setValue(doc, record.id, field.id, value)}
+                      suggestions={suggested?.field === field.id ? suggested.values : undefined}
                     />
                   )}
                 </td>
@@ -471,6 +500,9 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (
                       <>
+                        <button type="button" onClick={() => { open(record.id); close() }}>
+                          Open as a page
+                        </button>
                         <button type="button" onClick={() => { addRecord(doc, { parent, under: record.id }); close() }}>
                           Add under
                         </button>
@@ -562,6 +594,330 @@ function RecordsTable({ handle, parent, synced = true }: { handle: DocHandle; pa
       </tbody>
     </table>
     </>
+  )
+}
+
+/** One record's value in a field whose kind is edited in place: everything but formatted text and lists. */
+function ValueCell({
+  doc,
+  field,
+  record,
+  records,
+  readOnly,
+  suggestions,
+}: {
+  doc: Y.Doc
+  field: Field
+  record: RecordItem
+  /** The records beside this one, which a relation picks from. */
+  records: RecordItem[]
+  readOnly: boolean
+  suggestions?: string[]
+}) {
+  switch (field.kind) {
+    case 'document':
+      return (
+        <DocumentLinkCell
+          value={(record.values[field.id] as string | undefined) ?? null}
+          readOnly={readOnly}
+          onChange={(value) => setValue(doc, record.id, field.id, value)}
+        />
+      )
+    case 'schedule':
+      return (
+        <ScheduleCell
+          value={(record.values[field.id] as string | undefined) ?? null}
+          outcomes={listOutcomes(doc, field.id, record.id)}
+          readOnly={readOnly}
+          onChange={(value) => setValue(doc, record.id, field.id, value)}
+          onOutcome={(outcome) => setOutcome(doc, field.id, record.id, outcome)}
+        />
+      )
+    case 'relation': {
+      const title = listFields(doc, field.parent).find((each) => each.kind === 'text')
+      const labelOf = (id: string) => {
+        const value = title && records.find((each) => each.id === id)?.values[title.id]
+        return typeof value === 'string' && value !== '' ? value : 'Untitled'
+      }
+      return (
+        <RelationCell
+          links={listLinks(doc, field.id).filter((link) => link.from === record.id)}
+          records={records}
+          labelOf={labelOf}
+          readOnly={readOnly}
+          onAdd={(to) => addLink(doc, field.id, record.id, to)}
+          onRemove={(to) => removeLink(doc, field.id, record.id, to)}
+        />
+      )
+    }
+    case 'person':
+      return (
+        <PersonCell
+          doc={doc}
+          name={field.name}
+          value={(record.values[field.id] as string | undefined) ?? null}
+          readOnly={readOnly}
+          onChange={(person) => setPerson(doc, record.id, field.id, person)}
+        />
+      )
+    case 'counter':
+      return (
+        <CounterCell
+          name={field.name}
+          value={(record.values[field.id] as number | undefined) ?? 0}
+          readOnly={readOnly}
+          onStep={(by) => countBy(doc, record.id, field.id, by)}
+        />
+      )
+    case 'calculated':
+      return <span className="records__calculated">{field.id in record.values ? String(record.values[field.id]) : 'Not set up'}</span>
+    default:
+      return (
+        <Cell
+          field={field}
+          choices={field.kind === 'choice' ? listChoices(doc, field.id) : []}
+          value={record.values[field.id] ?? null}
+          readOnly={readOnly}
+          suggestions={suggestions}
+          onChange={(value) => setValue(doc, record.id, field.id, value)}
+        />
+      )
+  }
+}
+
+/** What a row says about one field of its record, or nothing when the field is empty. */
+function summaryText(doc: Y.Doc, field: Field, record: RecordItem, members: Member[]): string {
+  const name = (field.name || 'Untitled').toLowerCase()
+  if (field.kind === 'list') {
+    const items = listRecords(doc, { record: record.id, field: field.id })
+    const ticks = listFields(doc, field.id).find((each) => each.kind === 'checkbox')
+    const ticked = ticks ? items.filter((item) => item.values[ticks.id] === true).length : 0
+    const count = `${items.length} ${name}`
+    return ticks && ticked > 0 ? `${count}, ${ticked} ${(ticks.name || 'ticked').toLowerCase()}` : count
+  }
+  const value = record.values[field.id]
+  if (value === undefined || value === null || value === '') return ''
+  if (field.kind === 'checkbox') return field.name || 'Ticked'
+  if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name ?? ''
+  if (field.kind === 'person') return personName(doc, members, String(value))
+  return String(value)
+}
+
+function recordTitle(doc: Y.Doc, record: RecordItem): string {
+  const list = record.parent?.field ?? null
+  const title = titleField(getLevel(doc, list), listFields(doc, list, { includeHidden: true }))
+  const value = title && record.values[title.id]
+  return typeof value === 'string' && value !== '' ? value : 'Untitled'
+}
+
+/** A level shown as rows that open as pages. */
+function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem['parent'] }) {
+  const doc = handle.doc
+  useDocVersion(doc)
+  const readOnly = useReadOnly()
+  const members = useContext(Members)
+  const open = useContext(OpenRecord)
+  const list = parent?.field ?? null
+  const level = getLevel(doc, list)
+  const fields = listFields(doc, list, { includeHidden: true })
+  const summary = summaryFields(level, fields)
+  const records = listRecords(doc, parent)
+  const groupField = fields.find((field) => field.id === level.group)
+  const sections = groupField
+    ? grouped(records, groupField.id, groupField.kind === 'choice' ? listChoices(doc, groupField.id).map((choice) => choice.id) : undefined).map(
+        (group) => ({ label: groupLabel(doc, groupField, group.value, members), rows: outline(group.records) }),
+      )
+    : [{ label: null, rows: outline(records) }]
+
+  return (
+    <div className="pages">
+      {sections.map((section, at) => (
+        <Fragment key={at}>
+          {section.label !== null && (
+            <div className="pages__group">
+              {section.label} <span className="records__count">{section.rows.length}</span>
+            </div>
+          )}
+          {section.rows.map(({ record, depth }) => (
+            <button
+              key={record.id}
+              type="button"
+              className="pages__row"
+              style={depth > 0 ? { paddingLeft: 12 + depth * 20 } : undefined}
+              onClick={() => open(record.id)}
+            >
+              <span className="pages__title">{recordTitle(doc, record)}</span>
+              <span className="pages__summary">
+                {summary
+                  .map((field) => summaryText(doc, field, record, members))
+                  .filter((text) => text !== '')
+                  .join(' · ')}
+              </span>
+              <span className="pages__open" aria-hidden="true">
+                ›
+              </span>
+            </button>
+          ))}
+        </Fragment>
+      ))}
+      {records.length === 0 && <p className="records__empty pages__empty">Nothing here yet.</p>}
+      {!readOnly && (
+        <button type="button" className="records__new" onClick={() => open(addRecord(doc, { parent }).id)}>
+          + New
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** One record opened on its own: its fields in order, and each of its lists as a section. */
+function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; record: RecordItem; documentTitle: string }) {
+  const doc = handle.doc
+  const readOnly = useReadOnly()
+  const open = useContext(OpenRecord)
+  const list = record.parent?.field ?? null
+  const fields = listFields(doc, list)
+  const title = titleField(getLevel(doc, list), fields)
+
+  const above: RecordItem[] = []
+  for (let at = record.parent && getRecord(doc, record.parent.record); at; at = at.parent && getRecord(doc, at.parent.record)) {
+    above.unshift(at)
+  }
+  const back = above[above.length - 1]?.id ?? null
+
+  return (
+    <article className="page">
+      <nav className="page__crumbs" aria-label="Where this record is">
+        <button type="button" onClick={() => open(null)}>
+          {documentTitle}
+        </button>
+        {above.map((each) => (
+          <Fragment key={each.id}>
+            <span aria-hidden="true">›</span>
+            <button type="button" onClick={() => open(each.id)}>
+              {recordTitle(doc, each)}
+            </button>
+          </Fragment>
+        ))}
+        <span aria-hidden="true">›</span>
+        <span aria-current="page">{recordTitle(doc, record)}</span>
+        {!readOnly && (
+          <Menu label="⋯" title="Record actions" align="right" className="page__actions">
+            {(close) => (
+              <button
+                type="button"
+                className="is-danger"
+                onClick={() => {
+                  close()
+                  if (!window.confirm(`Delete “${recordTitle(doc, record)}” and everything in it?`)) return
+                  deleteRecord(doc, record.id)
+                  open(back)
+                }}
+              >
+                Delete
+              </button>
+            )}
+          </Menu>
+        )}
+      </nav>
+
+      {fields.map((field) =>
+        field.kind === 'list' ? (
+          <section key={field.id} className="page__section">
+            <h3>
+              {field.name || 'Untitled'}
+              {!readOnly && <LevelMenu doc={doc} list={field.id} />}
+            </h3>
+            {getLevel(doc, field.id).layout === 'pages' ? (
+              <RecordList handle={handle} parent={{ record: record.id, field: field.id }} />
+            ) : (
+              <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} />
+            )}
+          </section>
+        ) : (
+          <div key={field.id} className={field.id === title?.id ? 'page__field page__field--title' : 'page__field'}>
+            {field.id !== title?.id && <div className="page__label">{field.name || 'Untitled'}</div>}
+            {field.kind === 'richtext' ? (
+              <div className="records__rich">
+                <RichTextEditor fragment={richText(doc, record.id, field.id)} handle={handle} placeholder={field.name || 'Write here'} compact />
+              </div>
+            ) : (
+              <ValueCell doc={doc} field={field} record={record} records={listRecords(doc, record.parent)} readOnly={readOnly} />
+            )}
+          </div>
+        ),
+      )}
+    </article>
+  )
+}
+
+/** How one level is shown: as a table or as pages, what names a row, what a row shows and what gathers the records. */
+function LevelMenu({ doc, list }: { doc: Y.Doc; list: string | null }) {
+  const level = getLevel(doc, list)
+  const fields = listFields(doc, list, { includeHidden: true })
+  const shown = new Set(summaryFields(level, fields).map((field) => field.id))
+  const change = (patch: Partial<LevelSettings>) => setLevel(doc, list, { ...level, ...patch })
+  const named = titleField(level, fields)
+  return (
+    <Menu label="Layout" title="How these records are shown" align="right" className="records__add level-menu">
+      {() => (
+        <div className="level">
+          <label>
+            Show as
+            <select value={level.layout} onChange={(event) => change({ layout: event.target.value === 'pages' ? 'pages' : 'table' })}>
+              <option value="table">Table</option>
+              <option value="pages">Pages</option>
+            </select>
+          </label>
+          <label>
+            Name a record by
+            <select value={named?.id ?? ''} onChange={(event) => change({ title: event.target.value || null })}>
+              {!named && <option value="">No text field</option>}
+              {fields
+                .filter((field) => field.kind === 'text')
+                .map((field) => (
+                  <option key={field.id} value={field.id}>
+                    {field.name || 'Untitled'}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Group by
+            <select value={fields.some((field) => field.id === level.group) ? level.group! : ''} onChange={(event) => change({ group: event.target.value || null })}>
+              <option value="">Nothing</option>
+              {fields
+                .filter((field) => GROUPABLE.includes(field.kind))
+                .map((field) => (
+                  <option key={field.id} value={field.id}>
+                    {field.name || 'Untitled'}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <div className="level__summary">
+            On each row
+            {fields
+              .filter((field) => field.id !== named?.id && canSummarise(field))
+              .map((field) => (
+                <label key={field.id}>
+                  <input
+                    type="checkbox"
+                    checked={shown.has(field.id)}
+                    onChange={(event) => {
+                      const next = new Set(shown)
+                      if (event.target.checked) next.add(field.id)
+                      else next.delete(field.id)
+                      change({ summary: [...next] })
+                    }}
+                  />
+                  {field.name || 'Untitled'}
+                </label>
+              ))}
+          </div>
+        </div>
+      )}
+    </Menu>
   )
 }
 
@@ -884,12 +1240,15 @@ function Cell({
   choices,
   value,
   readOnly,
+  suggestions,
   onChange,
 }: {
   field: Field
   choices: Choice[]
   value: Value
   readOnly: boolean
+  /** Values to offer while typing in a text field. */
+  suggestions?: string[]
   onChange: (value: Value) => void
 }) {
   switch (field.kind) {
@@ -970,6 +1329,9 @@ function Cell({
           label={field.name}
           value={typeof value === 'string' ? value : ''}
           readOnly={readOnly}
+          suggestions={suggestions}
+          // A box that offers suggestions cannot hold more than one line.
+          lines={field.kind === 'text' && !suggestions}
           parse={(text) => text}
           onChange={onChange}
         />
@@ -986,6 +1348,8 @@ function DraftInput({
   value,
   readOnly,
   inputMode,
+  suggestions,
+  lines = false,
   parse,
   onChange,
 }: {
@@ -993,6 +1357,9 @@ function DraftInput({
   value: string
   readOnly: boolean
   inputMode?: 'decimal' | 'url'
+  suggestions?: string[]
+  /** The text may run over several lines: Shift+Enter starts a new one. */
+  lines?: boolean
   parse: (text: string) => Value | undefined
   onChange: (value: Value) => void
 }) {
@@ -1011,23 +1378,44 @@ function DraftInput({
     else onChange(parsed)
   }
 
+  const listId = useId()
+  const editing = {
+    className: 'table__input',
+    value: draft,
+    disabled: readOnly,
+    'aria-label': label,
+    onFocus: () => setFocused(true),
+    onBlur: commit,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value),
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (event.key === 'Enter' && !(lines && event.shiftKey)) {
+        event.preventDefault()
+        event.currentTarget.blur()
+      }
+      if (event.key === 'Escape') {
+        setDraft(value)
+        event.currentTarget.blur()
+      }
+    },
+  }
+  // A textarea does not grow with its text, wrapped lines included, so its height is set from what it holds.
+  const area = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (!area.current) return
+    area.current.style.height = 'auto'
+    area.current.style.height = `${area.current.scrollHeight + 2}px`
+  }, [draft, lines])
+  if (lines) return <textarea {...editing} ref={area} rows={1} />
   return (
-    <input
-      className="table__input"
-      value={draft}
-      disabled={readOnly}
-      inputMode={inputMode}
-      aria-label={label}
-      onFocus={() => setFocused(true)}
-      onBlur={commit}
-      onChange={(event) => setDraft(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur()
-        if (event.key === 'Escape') {
-          setDraft(value)
-          event.currentTarget.blur()
-        }
-      }}
-    />
+    <>
+      <input {...editing} inputMode={inputMode} list={suggestions ? listId : undefined} />
+      {suggestions && (
+        <datalist id={listId}>
+          {suggestions.map((each) => (
+            <option key={each} value={each} />
+          ))}
+        </datalist>
+      )}
+    </>
   )
 }

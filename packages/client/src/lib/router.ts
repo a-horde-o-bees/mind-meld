@@ -8,6 +8,7 @@ import type { ItemType } from './types'
  *
  *   #/                           the overview
  *   #/<collectionId>/doc/<id>    a document, by collection and type
+ *   #/<collectionId>/doc/<id>/<recordId>   one record of it, opened as a page
  *   #/settings                   the signed-in person's settings
  */
 
@@ -15,6 +16,8 @@ export interface Route {
   collectionId: string | null
   type: ItemType | null
   id: string | null
+  /** The record opened as a page. Absent when the document itself is shown. */
+  record?: string
   /** A page that is not a document. Absent on every other route. */
   page?: 'settings'
 }
@@ -24,7 +27,7 @@ const TYPES: ItemType[] = ['doc']
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '')
   const [path = ''] = raw.split('?')
-  const [collectionId, type, id] = path.split('/')
+  const [collectionId, type, id, record] = path.split('/')
 
   if (path === 'settings') return { collectionId: null, type: null, id: null, page: 'settings' }
 
@@ -35,13 +38,15 @@ export function parseHash(hash: string): Route {
     collectionId: decodeURIComponent(collectionId),
     type: type as ItemType,
     id: decodeURIComponent(id),
+    ...(record ? { record: decodeURIComponent(record) } : {}),
   }
 }
 
 export function buildHash(route: Partial<Route>): string {
   if (route.page === 'settings') return '#/settings'
   if (!route.collectionId || !route.type || !route.id) return '#/'
-  return `#/${encodeURIComponent(route.collectionId)}/${route.type}/${encodeURIComponent(route.id)}`
+  const document = `#/${encodeURIComponent(route.collectionId)}/${route.type}/${encodeURIComponent(route.id)}`
+  return route.record ? `${document}/${encodeURIComponent(route.record)}` : document
 }
 
 export function useRoute(): [Route, (next: Partial<Route>) => void] {

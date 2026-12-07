@@ -1,9 +1,11 @@
 import type * as Y from 'yjs'
-import { addChoice, addField, type FieldKind } from './records'
+import { DEFAULT_LEVEL, type LevelSettings } from '../lib/level'
+import { DEFAULT_ICONS } from './collection-index'
+import { addChoice, addField, setLevel, type FieldKind } from './records'
 
 /**
- * Starting shapes for a document. A template only adds fields; afterwards the
- * document is reshaped like any other.
+ * Starting shapes for a document. A template adds fields and says how each
+ * level is presented; afterwards the document is reshaped like any other.
  *
  * Field and choice ids are fixed per template, so two people who pick the same
  * template for the same empty document while offline end up with one set of
@@ -14,6 +16,8 @@ interface TemplateField {
   name: string
   kind: FieldKind
   choices?: string[]
+  /** The list field of this template whose items the field describes. */
+  parent?: string
 }
 
 export interface Template {
@@ -24,6 +28,8 @@ export interface Template {
   icon: string
   hint: string
   fields: TemplateField[]
+  /** How the document's own records (`top`) and the items of its list fields are presented, where not as a plain table. */
+  levels?: { top?: Partial<LevelSettings>; lists?: Record<string, Partial<LevelSettings>> }
 }
 
 export const TEMPLATES: Template[] = [
@@ -72,6 +78,26 @@ export const TEMPLATES: Template[] = [
     ],
   },
   {
+    key: 'restaurants',
+    title: 'New restaurants',
+    icon: '🍽️',
+    label: 'Restaurants',
+    hint: 'Places to eat, each with what everyone orders there.',
+    fields: [
+      { id: 'r-name', name: 'Restaurant', kind: 'text' },
+      { id: 'r-contact', name: 'Phone or rewards number', kind: 'text' },
+      { id: 'r-notes', name: 'Notes', kind: 'richtext' },
+      { id: 'r-orders', name: 'Orders', kind: 'list' },
+      { id: 'o-who', name: 'Who', kind: 'text', parent: 'r-orders' },
+      { id: 'o-what', name: 'Order', kind: 'text', parent: 'r-orders' },
+      { id: 'o-active', name: 'Active', kind: 'checkbox', parent: 'r-orders' },
+    ],
+    levels: {
+      top: { layout: 'pages', title: 'r-name', summary: ['r-orders'] },
+      lists: { 'r-orders': { group: 'o-who', title: 'o-what' } },
+    },
+  },
+  {
     key: 'blank',
     title: 'New document',
     icon: '📄',
@@ -84,8 +110,19 @@ export const TEMPLATES: Template[] = [
 export function applyTemplate(doc: Y.Doc, template: Template): void {
   doc.transact(() => {
     for (const field of template.fields) {
-      addField(doc, { id: field.id, name: field.name, kind: field.kind })
+      addField(doc, { id: field.id, name: field.name, kind: field.kind, parent: field.parent ?? null })
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
     }
+    if (template.levels?.top) setLevel(doc, null, { ...DEFAULT_LEVEL, ...template.levels.top })
+    for (const [list, settings] of Object.entries(template.levels?.lists ?? {})) setLevel(doc, list, { ...DEFAULT_LEVEL, ...settings })
   })
+}
+
+/**
+ * The icon a document has once it takes a shape: the shape's own, unless
+ * someone has already picked one that no shape starts with.
+ */
+export function iconAfter(current: string, template: Template): string {
+  const untouched = Object.values(DEFAULT_ICONS).includes(current) || TEMPLATES.some((each) => each.icon === current)
+  return untouched ? template.icon : current
 }

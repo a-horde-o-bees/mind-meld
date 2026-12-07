@@ -2401,3 +2401,193 @@ a.records__chip:hover {
   font-size: 20px;
   cursor: pointer;
 }
+
+textarea.table__input {
+  display: block;
+  resize: none;
+  font: inherit;
+  overflow: hidden;
+}
+
+.level-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 8px 0;
+}
+
+.level-menu {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.level {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  min-width: 220px;
+  color: var(--text);
+}
+
+.level > label {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.level__summary {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.level__summary label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.pages {
+  display: grid;
+  padding: 4px 8px 16px;
+}
+
+.pages__group {
+  padding: 12px 8px 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-dim);
+}
+
+.pages__row {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pages__row:hover {
+  background: var(--bg-raised);
+}
+
+.pages__title {
+  font-weight: 600;
+}
+
+.pages__summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.pages__open {
+  color: var(--text-faint);
+}
+
+.pages__empty {
+  padding: 12px;
+}
+
+.pages > .records__new {
+  justify-self: start;
+  margin-top: 6px;
+}
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 10px 16px 40px;
+  max-width: 860px;
+}
+
+.page__crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.page__crumbs > button {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.page__actions {
+  margin-left: auto;
+}
+
+.page__label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-dim);
+  margin-bottom: 2px;
+}
+
+.page__field--title .table__input {
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.page__section h3 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 0;
+  font-size: 15px;
+}
+
+.page__section .records {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.page__section .records thead th {
+  position: static;
+}
+
+.table__group .records__new {
+  margin-left: 6px;
+  font-weight: 400;
+}
+
+.page__field .table__input {
+  border-color: var(--border);
+}
+
+.page__field--title .table__input {
+  border-color: transparent;
+}
+
+.records td textarea.table__input {
+  min-width: 150px;
+}
+
+.page > * {
+  min-width: 0;
+}
+
+.page__section {
+  overflow-x: auto;
+}

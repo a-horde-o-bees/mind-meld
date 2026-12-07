@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { listChoices, listFields } from './records'
-import { TEMPLATES, applyTemplate } from './templates'
+import { getLevel, listChoices, listFields } from './records'
+import { TEMPLATES, applyTemplate, iconAfter } from './templates'
+import { DEFAULT_ICONS } from './collection-index'
 
 describe('templates', () => {
   it('gives every starting shape its own icon and a name for the new document', () => {
@@ -16,9 +17,11 @@ describe('templates', () => {
   it.each(TEMPLATES)('$label adds its fields in order', (template) => {
     const doc = new Y.Doc()
     applyTemplate(doc, template)
-    expect(listFields(doc).map((field) => field.name)).toEqual(template.fields.map((field) => field.name))
+    const under = (parent: string | null) => template.fields.filter((field) => (field.parent ?? null) === parent).map((field) => field.name)
+    expect(listFields(doc).map((field) => field.name)).toEqual(under(null))
     for (const field of template.fields) {
       expect(listChoices(doc, field.id).map((choice) => choice.name)).toEqual(field.choices ?? [])
+      if (field.kind === 'list') expect(listFields(doc, field.id).map((each) => each.name)).toEqual(under(field.id))
     }
   })
 
@@ -40,5 +43,33 @@ describe('templates', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.label === 'Task list')!)
     expect(listFields(doc).find((field) => field.name === 'Assigned to')?.kind).toBe('person')
+  })
+
+  it('opens restaurants as pages named by the restaurant, with orders gathered by who they are for', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    expect(getLevel(doc)).toEqual({ layout: 'pages', title: 'r-name', summary: ['r-orders'], group: null })
+    expect(getLevel(doc, 'r-orders')).toMatchObject({ layout: 'table', group: 'o-who' })
+  })
+
+  it('takes who an order is for as plain text, so it can name someone with no account', () => {
+    const template = TEMPLATES.find((each) => each.key === 'restaurants')!
+    expect(template.fields.find((field) => field.id === 'o-who')?.kind).toBe('text')
+    expect(template.fields.some((field) => field.kind === 'person')).toBe(false)
+  })
+
+  it('leaves every other shape as a plain table', () => {
+    for (const template of TEMPLATES.filter((each) => each.key !== 'restaurants')) {
+      const doc = new Y.Doc()
+      applyTemplate(doc, template)
+      expect(getLevel(doc).layout).toBe('table')
+    }
+  })
+
+  it('gives a document its shape\'s icon unless someone picked one by hand', () => {
+    const restaurants = TEMPLATES.find((template) => template.key === 'restaurants')!
+    expect(iconAfter(DEFAULT_ICONS.doc, restaurants)).toBe(restaurants.icon)
+    expect(iconAfter(TEMPLATES[0]!.icon, restaurants)).toBe(restaurants.icon)
+    expect(iconAfter('🦆', restaurants)).toBe('🦆')
   })
 })
