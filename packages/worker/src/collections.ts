@@ -30,7 +30,7 @@ export class CollectionError extends Error {
 }
 
 const NAME_MAX = 80
-const PERSONAL_NAME = 'Personal'
+const PERSONAL_NAME = 'Private'
 
 export function canWrite(role: Role): boolean {
   return role !== 'reader'
@@ -174,16 +174,11 @@ export async function membership(
  * The caller's standing in a collection they mean to manage. A collection the
  * caller is not in answers exactly like one that does not exist.
  */
-async function owned(db: D1Database, userId: string, collectionId: string): Promise<{ personal: boolean }> {
+async function ownedShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
   const member = await membership(db, userId, collectionId)
   if (!member) throw new CollectionError(404, 'No such collection.')
   if (member.role !== 'owner') throw new CollectionError(403, 'Only an owner can do that.')
-  return member
-}
-
-async function ownedShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
-  const { personal } = await owned(db, userId, collectionId)
-  if (personal) throw new CollectionError(403, 'A personal collection cannot be deleted.')
+  if (member.personal) throw new CollectionError(403, 'The Private collection cannot be renamed or deleted.')
 }
 
 export async function renameCollection(
@@ -193,7 +188,7 @@ export async function renameCollection(
   name: unknown,
 ): Promise<void> {
   const cleaned = cleanName(name)
-  await owned(db, userId, collectionId)
+  await ownedShared(db, userId, collectionId)
   await db.prepare(`update "collection" set "name" = ? where "id" = ?`).bind(cleaned, collectionId).run()
 }
 

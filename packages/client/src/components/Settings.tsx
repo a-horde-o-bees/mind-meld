@@ -317,7 +317,7 @@ function DeleteAccount({ self }: { self: Person }) {
         <form className="settings__form" onSubmit={(event) => void remove(event)}>
           <p>
             This deletes your account for good: your sign-in (including the link to Google), every session, every
-            agent approval, your personal collection, and any collection that has no other members, with all their
+            agent approval, your Private collection, and any collection that has no other members, with all their
             documents. It cannot be undone.
           </p>
           <p>

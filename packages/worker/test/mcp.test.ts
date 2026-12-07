@@ -154,7 +154,7 @@ describe('what an agent may reach', () => {
 
   it('answers someone outside the collection as if nothing were there', async () => {
     const id = await newTasks()
-    expect((await call('cy', 'list_collections')).result).toMatchObject([{ name: 'Personal' }])
+    expect((await call('cy', 'list_collections')).result).toMatchObject([{ name: 'Private' }])
     expect((await call('cy', 'list_documents', { collection: shared })).error).toBe('No such collection.')
     expect((await call('cy', 'list_members', { collection: shared })).error).toBe('No such collection.')
     for (const name of ['read_schema', 'read_records']) {

@@ -83,7 +83,7 @@ function Approve({ email }: { email: string }) {
               <strong>{app?.name ?? '…'}</strong> is asking to work in Mind Meld as you ({email}).
             </p>
             <p className="auth__footnote">
-              It will be able to read and change everything you can, in your personal collection and in every collection
+              It will be able to read and change everything you can, in your Private collection and in every collection
               you belong to, with the role you have in each. Allow it only if you started connecting this app yourself.
               {app?.returnsTo && <> You will be sent back to {app.returnsTo}.</>}
             </p>

@@ -46,7 +46,7 @@ async function standing(db: D1Database, userId: string, collectionId: string) {
 
 async function ownerOfShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
   const member = await standing(db, userId, collectionId)
-  if (member.personal) throw new CollectionError(403, 'A personal collection has no other members.')
+  if (member.personal) throw new CollectionError(403, 'The Private collection has no other members.')
   if (member.role !== 'owner') throw new CollectionError(403, 'Only an owner can do that.')
 }
 
@@ -176,7 +176,7 @@ export async function removeMember(
   targetUserId: string,
 ): Promise<void> {
   const member = await standing(db, userId, collectionId)
-  if (member.personal) throw new CollectionError(403, 'A personal collection cannot be left.')
+  if (member.personal) throw new CollectionError(403, 'The Private collection cannot be left.')
   if (targetUserId !== userId && member.role !== 'owner') {
     throw new CollectionError(403, 'Only an owner can remove someone else.')
   }
