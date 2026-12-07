@@ -47,6 +47,16 @@ export function tabOf(params: Record<string, unknown> | undefined): Tab | null {
     : null
 }
 
+/**
+ * A layout as it is saved: without the pane a phone has filled the workbench
+ * with. That pane is not part of the arrangement, and dockview fails to
+ * restore a layout that names one, which would drop every open tab.
+ */
+export function arrangementOf<Layout extends { grid: object }>(layout: Layout): Layout {
+  const { maximizedNode: _, ...grid } = layout.grid as { maximizedNode?: unknown }
+  return { ...layout, grid }
+}
+
 /** One of `palette` for a collection, the same one on every device and every visit. */
 export function colorFor(collectionId: string, palette: readonly string[]): string | undefined {
   let sum = 0

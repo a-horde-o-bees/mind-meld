@@ -6,6 +6,7 @@ import { Sidebar } from './components/Sidebar'
 import { Workbench } from './components/Workbench'
 import { useSession } from './lib/auth-client'
 import { useCollections, type Collection } from './lib/collections'
+import { phonePane, usePhone } from './lib/phone'
 import { useRoute } from './lib/router'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
 import type { Tab } from './lib/workbench'
@@ -61,6 +62,7 @@ function Workspace({ self }: { self: Person }) {
   if (active) lastTab.current = active
 
   const sidebar = useSidebarWidth()
+  const phone = usePhone() ? phonePane(route) : null
 
   if (!collections) {
     return (
@@ -72,7 +74,7 @@ function Workspace({ self }: { self: Person }) {
   }
 
   return (
-    <div className="shell" style={{ '--sidebar-width': `${sidebar.width}px` } as React.CSSProperties}>
+    <div className={phone ? `shell shell--phone shell--${phone}` : 'shell'} style={{ '--sidebar-width': `${sidebar.width}px` } as React.CSSProperties}>
       <Sidebar
         collections={collections}
         self={self}
@@ -101,6 +103,8 @@ function Workspace({ self }: { self: Person }) {
           self={self}
           collections={collections}
           active={active}
+          phone={phone}
+          onBack={() => navigate({})}
           onActive={(tab) => {
             lastTab.current = tab
             // The workbench stays mounted under settings, and must not take the address back.
