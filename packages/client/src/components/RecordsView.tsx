@@ -10,6 +10,8 @@ import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
 import { useLastEdit } from '../collab/last-edit'
 import { useReadOnly } from '../collab/read-only'
+import { sameValue, useVersion, withGone } from '../collab/version'
+import { diffWords } from '../lib/text-diff'
 import {
   addChoice,
   addLink,
@@ -236,10 +238,23 @@ function Lit({ glow, named = false }: { glow: Glow | undefined; named?: boolean 
       // A further change starts the fade again.
       key={glow.at}
       className={glow.author ? 'lit' : 'lit lit--unnamed'}
+      // What a version's steps through its changes find them by.
+      data-change={`${glow.record ?? ''}|${glow.field ?? ''}`}
       style={{ '--lit-hue': hueOf(glow.author), animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
     >
       {named && glow.author && <span className="lit__tag">{glow.author.name}</span>}
     </span>
+  )
+}
+
+/** A text as a changeset left it, with what it took out struck through and what it put in tinted. */
+function TextDiff({ before, after, hue }: { before: string; after: string; hue: number }) {
+  return (
+    <div className="diff" style={{ '--lit-hue': hue } as CSSProperties}>
+      {diffWords(before, after).map((stretch, index) =>
+        stretch.kind === 'same' ? <Fragment key={index}>{stretch.text}</Fragment> : stretch.kind === 'added' ? <ins key={index}>{stretch.text}</ins> : <del key={index}>{stretch.text}</del>,
+      )}
+    </div>
   )
 }
 
@@ -328,6 +343,8 @@ function valueOrder(doc: Y.Doc, field: Field): string[] | undefined {
  */
 type Through = Record<string, Value>
 
+const NO_RECORDS: ReadonlySet<string> = new Set()
+
 const pointing = (records: RecordItem[], through?: Through) =>
   through ? records.filter((record) => Object.entries(through).every(([field, value]) => (record.values[field] ?? null) === value)) : records
 const pointed = (through?: Through): Record<string, Value> => through ?? {}
@@ -364,6 +381,8 @@ function RecordsTable({
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
   const records = pointing(listRecords(doc, parent), through)
+  const version = useVersion()
+  const listed = version ? withGone(records, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records, gone: NO_RECORDS }
   const views = parent === null && !through ? listViews(doc) : []
   const [viewId, setViewId] = useState<string | null>(null)
   const view = views.find((each) => each.id === viewId) ?? null
@@ -375,7 +394,7 @@ function RecordsTable({
   const totals = (rows: OutlineRow[]) =>
     totalled.map((field) => `${field.name || 'Untitled'} ${total(rows.map((row) => row.record), field.id)}`).join(' · ')
   const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : [])))
-  const shown = settings ? filtered(records, settings.filters, every) : records
+  const shown = settings ? filtered(listed.records, settings.filters, every) : listed.records
   const compare = settings && settings.sorts.length > 0 ? sorter(settings.sorts, choiceOrder) : undefined
   const groupField = settings?.group ? every.find((field) => field.id === settings.group) : undefined
   const sections = groupField
@@ -389,7 +408,8 @@ function RecordsTable({
   const suggested = groupField?.kind === 'text' ? { field: groupField.id, values: valuesOf(doc, groupField.id) } : null
   const rows = sections.flatMap((section) => section.rows)
   const repeated = new Map(fields.filter((field) => field.unique).map((field) => [field.id, duplicates(records, field.id)]))
-  const lit = showIn(useGlows(handle), {
+  const glows = useGlows(handle)
+  const lit = showIn(glows, {
     parent,
     parentOf: (id) => getRecord(doc, id)?.parent ?? null,
     showsField: (id) => fields.some((field) => field.id === id),
@@ -467,17 +487,25 @@ function RecordsTable({
                 </th>
               </tr>
             )}
-        {section.rows.map(({ record, depth, index, siblings }) => (
+        {section.rows.map(({ record, depth, index, siblings }) => {
+          // A record the changeset deleted is drawn from the copy that still holds it.
+          const gone = version && listed.gone.has(record.id) ? version : null
+          const source = gone ? gone.before : doc
+          const rowGlow = gone ? { record: record.id, field: null, author: gone.author, at: gone.at } : lit.rows.get(record.id)
+          const was = version && !gone ? getRecord(version.before, record.id) : null
+          return (
           <Fragment key={record.id}>
-            <tr className="table__row">
-              {fields.map((field, column) => (
+            <tr className={gone ? 'table__row is-gone' : 'table__row'}>
+              {fields.map((field, column) => {
+                const changed = version && was && glows.has(`${record.id}|${field.id}`) && !sameValue(field, record.id, { doc: version.before, record: was }, { doc, record })
+                return (
                 <td
                   key={field.id}
                   className={
                     [
                       column === 0 && record.flag ? 'is-flagged' : '',
                       repeated.get(field.id)?.has(record.id) ? 'is-duplicate' : '',
-                      lit.rows.has(record.id) || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
+                      rowGlow || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
                     ]
                       .join(' ')
                       .trim() || undefined
@@ -485,7 +513,7 @@ function RecordsTable({
                   title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
                   style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
                 >
-                  <Lit glow={lit.rows.get(record.id)} named={column === 0} />
+                  <Lit glow={rowGlow} named={column === 0} />
                   <Lit glow={lit.cells.get(`${record.id}:${field.id}`)} named />
                   {column === 0 && record.flag && (
                     <span className="records__flag" title={FLAG_TITLES[record.flag]}>
@@ -500,28 +528,38 @@ function RecordsTable({
                       onClick={() => toggle(`${record.id}:${field.id}`)}
                     >
                       {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
-                      {preview(richText(doc, record.id, field.id)) || 'Empty'}
+                      {preview(richText(source, record.id, field.id)) || 'Empty'}
                     </button>
                   ) : field.kind === 'list' ? (
                     <ListCell
-                      count={listRecords(doc, { record: record.id, field: field.id }).length}
+                      count={listRecords(source, { record: record.id, field: field.id }).length}
                       open={expanded.has(`${record.id}:${field.id}`)}
                       onToggle={() => toggle(`${record.id}:${field.id}`)}
                     />
+                  ) : changed && field.kind === 'text' ? (
+                    <TextDiff before={String(was.values[field.id] ?? '')} after={String(record.values[field.id] ?? '')} hue={hueOf(version.author)} />
                   ) : (
-                    <ValueCell
-                      doc={doc}
-                      field={field}
-                      record={record}
-                      records={records}
-                      readOnly={readOnly}
-                      suggestions={suggested?.field === field.id ? suggested.values : undefined}
-                    />
+                    <>
+                      {changed && (
+                        <span className="was">
+                          <ValueCell doc={version.before} field={field} record={was} records={records} readOnly />
+                        </span>
+                      )}
+                      <ValueCell
+                        doc={source}
+                        field={field}
+                        record={record}
+                        records={records}
+                        readOnly={readOnly}
+                        suggestions={suggested?.field === field.id ? suggested.values : undefined}
+                      />
+                    </>
                   )}
                 </td>
-              ))}
-              <td className={lit.rows.has(record.id) ? 'records__tools is-lit' : 'records__tools'}>
-                <Lit glow={lit.rows.get(record.id)} />
+                )
+              })}
+              <td className={rowGlow ? 'records__tools is-lit' : 'records__tools'}>
+                <Lit glow={rowGlow} />
                 {!readOnly && (
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (
@@ -572,7 +610,7 @@ function RecordsTable({
               </td>
             </tr>
             {fields
-              .filter((field) => ['list', 'richtext'].includes(field.kind) && expanded.has(`${record.id}:${field.id}`))
+              .filter((field) => !gone && ['list', 'richtext'].includes(field.kind) && expanded.has(`${record.id}:${field.id}`))
               .map((field) => (
                 <tr key={field.id} className="records__nested-row">
                   <td colSpan={fields.length + 1}>
@@ -593,7 +631,8 @@ function RecordsTable({
                 </tr>
               ))}
           </Fragment>
-        ))}
+          )
+        })}
           </Fragment>
         ))}
         {totalled.length > 0 && (

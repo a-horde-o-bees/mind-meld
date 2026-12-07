@@ -3075,6 +3075,45 @@ textarea.table__input {
   animation: none;
 }
 
+/* The one of a changeset's changes the Change stepper stands on. */
+.history .lit[data-current] {
+  box-shadow: inset 0 0 0 2.5px hsl(var(--lit-hue) 70% 42%);
+}
+
+/* What a changeset took out: struck through, and left out of what is copied. */
+.history .was,
+.history .diff del,
+.history .is-gone td {
+  color: var(--text-faint);
+  text-decoration: line-through;
+  user-select: none;
+}
+
+.history .was {
+  display: block;
+}
+
+.history .was :is(input, textarea, select),
+.history .is-gone :is(input, textarea, select, button) {
+  color: inherit;
+  text-decoration: line-through;
+}
+
+.history .diff {
+  position: relative;
+  z-index: 2;
+  padding: 4px 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What a changeset put in: tinted, and not underlined. */
+.history .diff ins {
+  border-radius: 2px;
+  background: hsl(var(--lit-hue) 85% 55% / 30%);
+  text-decoration: none;
+}
+
 .history__notice {
   display: grid;
   gap: 12px;

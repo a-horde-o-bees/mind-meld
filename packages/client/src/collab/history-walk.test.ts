@@ -40,6 +40,24 @@ describe('walking a history', () => {
     expect(walk.at(1).spots).toEqual([[record, null]])
   })
 
+  it('holds the document as it stood just before the changeset too, so the two can be told apart', () => {
+    const { doc, download, edit } = recorded()
+    let field = ''
+    let record = ''
+    edit(() => (field = addField(doc, { name: 'Title', kind: 'text' }).id))
+    edit(() => (record = addRecord(doc).id))
+    edit(() => setValue(doc, record, field, 'one'))
+    edit(() => setValue(doc, record, field, 'two'))
+
+    const walk = openWalk(download)
+    expect(getRecord(walk.at(3).before, record)?.values[field]).toBe('one')
+    expect(getRecord(walk.at(1).before, record)).toBeNull()
+    expect(listRecords(walk.at(0).before)).toEqual([])
+    const third = walk.at(2)
+    expect(getRecord(third.before, record)?.values[field]).toBeUndefined()
+    expect(getRecord(third.doc, record)?.values[field]).toBe('one')
+  })
+
   it('steps back to an earlier version, and to the same one again without losing what it touched', () => {
     const { doc, download, edit } = recorded()
     let field = ''
