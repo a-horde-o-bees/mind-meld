@@ -13,13 +13,17 @@ import { useDoc, useYValue } from '../collab/hooks'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { canWrite, type Collection } from '../lib/collections'
 import type { PhonePane } from '../lib/phone'
+import { captureThumbnail, pruneThumbnails, useThumbnail } from '../lib/thumbnails'
 import type { Person } from '../lib/types'
-import { arrangementOf, panelId, settleTabGroups, tabOf, type Tab } from '../lib/workbench'
+import { arrangementOf, byCollection, panelId, settleTabGroups, tabOf, type Tab } from '../lib/workbench'
 import { Overview } from './Overview'
 import { RecordsView } from './RecordsView'
 import { RenameInput } from './ui'
 
 const Workspace = createContext<{ collections: Collection[] }>({ collections: [] })
+
+/** A marker inside each rendered document, by panel id. Its parent is the pane a thumbnail is taken of. */
+const paneMarkers = new Map<string, HTMLElement>()
 
 const layoutKey = (userId: string) => `mind-meld:layout:${userId}`
 
@@ -72,6 +76,7 @@ export function Workbench({
     }
     const list = () => {
       const next = api.panels.flatMap((panel) => tabOf(panel.params) ?? [])
+      pruneThumbnails(localStorage, self.id, next.map(panelId))
       setTabs((before) => (before.map(panelId).join() === next.map(panelId).join() ? before : next))
     }
     list()
@@ -126,6 +131,26 @@ export function Workbench({
     return () => subscription.dispose()
   }, [api, isPhone])
 
+  // A thumbnail of the document on screen, for the open-documents view. Discarded if the screen moved on meanwhile.
+  const snap = async () => {
+    const { active: tab, phone: pane } = latest.current
+    const element = tab && pane === 'file' ? paneMarkers.get(panelId(tab))?.parentElement : null
+    if (!tab || !element) return
+    await captureThumbnail(element, self.id, panelId(tab), () => {
+      const now = latest.current
+      return now.phone === 'file' && now.active !== null && panelId(now.active) === panelId(tab)
+    })
+  }
+  const snapNow = useRef(snap)
+  snapNow.current = snap
+  const activeId = active ? panelId(active) : null
+  // Leaving by the system back gesture gives no chance to take one, so one is taken once a document has settled.
+  useEffect(() => {
+    if (phone !== 'file' || !activeId) return
+    const timer = setTimeout(() => void snapNow.current(), 1200)
+    return () => clearTimeout(timer)
+  }, [phone, activeId])
+
   // A collection this account has left takes its tabs with it; a renamed one renames its label.
   useEffect(() => {
     if (!api) return
@@ -147,6 +172,8 @@ export function Workbench({
           pane={phone}
           tabs={tabs}
           active={active}
+          userId={self.id}
+          onSnap={snap}
           onBack={onBack}
           onShow={(tab) => {
             api?.getPanel(panelId(tab))?.api.setActive()
@@ -204,6 +231,8 @@ function PhoneBar({
   pane,
   tabs,
   active,
+  userId,
+  onSnap,
   onBack,
   onShow,
   onClose,
@@ -211,6 +240,8 @@ function PhoneBar({
   pane: PhonePane
   tabs: Tab[]
   active: Tab | null
+  userId: string
+  onSnap: () => Promise<void>
   onBack: () => void
   onShow: (tab: Tab) => void
   onClose: (tab: Tab) => void
@@ -236,7 +267,15 @@ function PhoneBar({
     <div className={`phone-bar phone-bar--${pane}`}>
       {pane === 'file' && (
         <>
-          <button type="button" className="phone-bar__back" onClick={onBack} aria-label="Back to all documents">
+          <button
+            type="button"
+            className="phone-bar__back"
+            aria-label="Back to all documents"
+            onClick={() => {
+              // The thumbnail is of this screen, so it is taken before leaving, but never holds the way back up for long.
+              void Promise.race([onSnap(), new Promise((resolve) => setTimeout(resolve, 250))]).then(onBack)
+            }}
+          >
             <span aria-hidden="true">‹</span> All
           </button>
           <span className="phone-bar__title">{active && <TabName tab={active} />}</span>
@@ -246,14 +285,16 @@ function PhoneBar({
         <button
           type="button"
           className="phone-bar__open"
-          onClick={() => setListing(true)}
+          onClick={() => {
+            void onSnap()
+            setListing(true)
+          }}
           aria-haspopup="dialog"
           aria-label={`${label}. Show them.`}
         >
           <span className="phone-bar__count" aria-hidden="true">
             {count}
           </span>
-          {pane === 'tree' && <span>{label}</span>}
         </button>
       )}
       {listing && (
@@ -271,33 +312,45 @@ function PhoneBar({
                 Done
               </button>
             </header>
-            <ul className="phone-sheet__list">
-              {tabs.map((tab) => (
-                <li
-                  key={panelId(tab)}
-                  className={active && panelId(active) === panelId(tab) ? 'is-active' : undefined}
-                >
-                  <button
-                    type="button"
-                    className="phone-sheet__show"
-                    onClick={() => {
-                      setListing(false)
-                      onShow(tab)
-                    }}
-                  >
-                    <TabName tab={tab} withCollection />
-                  </button>
-                  <button
-                    type="button"
-                    className="phone-sheet__close"
-                    aria-label="Close this document"
-                    onClick={() => onClose(tab)}
-                  >
-                    ×
-                  </button>
-                </li>
+            <div className="phone-sheet__groups">
+              {byCollection(tabs).map((group) => (
+                <section key={group.collectionId}>
+                  <h2 className="phone-sheet__collection">
+                    <CollectionName id={group.collectionId} />
+                  </h2>
+                  <ul className="phone-sheet__grid">
+                    {group.tabs.map((tab) => (
+                      <li
+                        key={panelId(tab)}
+                        className={active && panelId(active) === panelId(tab) ? 'tab-card is-active' : 'tab-card'}
+                      >
+                        <button
+                          type="button"
+                          className="tab-card__show"
+                          onClick={() => {
+                            setListing(false)
+                            onShow(tab)
+                          }}
+                        >
+                          <span className="tab-card__title">
+                            <TabName tab={tab} />
+                          </span>
+                          <Thumbnail userId={userId} tab={tab} />
+                        </button>
+                        <button
+                          type="button"
+                          className="tab-card__close"
+                          aria-label="Close this document"
+                          onClick={() => onClose(tab)}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           </div>
         </div>
       )}
@@ -305,14 +358,31 @@ function PhoneBar({
   )
 }
 
-function TabName({ tab, withCollection = false }: { tab: Tab; withCollection?: boolean }) {
-  const { collection, item } = useItem(tab)
+function TabName({ tab }: { tab: Tab }) {
+  const { item } = useItem(tab)
   return (
     <>
       <span aria-hidden="true">{item?.icon ?? '…'}</span>
       <span className="phone-bar__name">{item ? item.title || 'Untitled' : 'Loading…'}</span>
-      {withCollection && collection && <span className="phone-bar__collection">{collection.name}</span>}
     </>
+  )
+}
+
+function CollectionName({ id }: { id: string }) {
+  const { collections } = useContext(Workspace)
+  return <>{collections.find((each) => each.id === id)?.name ?? ''}</>
+}
+
+/** The document as it was last seen on this device, or its icon if it has not been seen here. */
+function Thumbnail({ userId, tab }: { userId: string; tab: Tab }) {
+  const image = useThumbnail(userId, panelId(tab))
+  const { item } = useItem(tab)
+  return image ? (
+    <img className="tab-card__picture" src={image} alt="" />
+  ) : (
+    <span className="tab-card__picture tab-card__picture--none" aria-hidden="true">
+      {item?.icon ?? '…'}
+    </span>
   )
 }
 
@@ -330,8 +400,16 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
       </div>
     )
   }
+  const id = panelId(params)
   return (
     <ReadOnlyProvider value={readOnly}>
+      <span
+        hidden
+        ref={(marker) => {
+          if (marker) paneMarkers.set(id, marker)
+          else paneMarkers.delete(id)
+        }}
+      />
       <RecordsView collectionId={collection.id} item={item} handle={handle} indexDoc={indexDoc} />
     </ReadOnlyProvider>
   )

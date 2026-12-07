@@ -57,6 +57,13 @@ export function arrangementOf<Layout extends { grid: object }>(layout: Layout): 
   return { ...layout, grid }
 }
 
+/** Open documents under their collections, each collection where its first document sits. */
+export function byCollection(tabs: readonly Tab[]): { collectionId: string; tabs: Tab[] }[] {
+  const groups = new Map<string, Tab[]>()
+  for (const tab of tabs) groups.set(tab.collectionId, [...(groups.get(tab.collectionId) ?? []), tab])
+  return [...groups].map(([collectionId, grouped]) => ({ collectionId, tabs: grouped }))
+}
+
 /** One of `palette` for a collection, the same one on every device and every visit. */
 export function colorFor(collectionId: string, palette: readonly string[]): string | undefined {
   let sum = 0

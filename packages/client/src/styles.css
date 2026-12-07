@@ -2266,10 +2266,13 @@ a.records__chip:hover {
   background: var(--bg-raised);
 }
 
+/* Over the tree the count sits where it does over a document: the top right corner. */
 .phone-bar--tree {
-  border-top: 1px solid var(--border);
-  border-bottom: 0;
-  padding-bottom: max(4px, env(safe-area-inset-bottom));
+  position: fixed;
+  top: 0;
+  right: 0;
+  border: 0;
+  background: none;
 }
 
 .phone-bar__back,
@@ -2292,11 +2295,6 @@ a.records__chip:hover {
   line-height: 1;
 }
 
-.phone-bar--tree .phone-bar__open {
-  flex: 1;
-  color: var(--text);
-}
-
 .phone-bar__title {
   display: flex;
   flex: 1;
@@ -2310,14 +2308,6 @@ a.records__chip:hover {
 .phone-bar__name {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.phone-bar__collection {
-  margin-left: auto;
-  padding-left: 8px;
-  color: var(--text-faint);
-  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -2338,52 +2328,65 @@ a.records__chip:hover {
   inset: 0;
   z-index: 20;
   display: flex;
-  align-items: flex-end;
-  background: rgb(0 0 0 / 0.35);
+  background: var(--bg-sunken);
 }
 
 .phone-sheet__panel {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-height: 75vh;
   padding-bottom: env(safe-area-inset-bottom);
-  border-radius: 14px 14px 0 0;
-  background: var(--bg);
 }
 
 .phone-sheet__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 12px 8px 16px;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
 }
 
-.phone-sheet__list {
-  margin: 0;
-  padding: 0 8px 8px;
+.phone-sheet__groups {
+  flex: 1;
+  padding: 4px 12px 16px;
   overflow-y: auto;
+}
+
+.phone-sheet__collection {
+  margin: 14px 2px 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.phone-sheet__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
 
-.phone-sheet__list li {
-  display: flex;
-  align-items: center;
-  border-radius: 8px;
+.tab-card {
+  position: relative;
+  overflow: hidden;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
 }
 
-.phone-sheet__list li.is-active {
-  background: var(--accent-soft);
+.tab-card.is-active {
+  border-color: var(--accent);
 }
 
-.phone-sheet__show {
-  display: flex;
-  flex: 1;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 8px;
+.tab-card__show {
+  display: block;
+  width: 100%;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--text);
@@ -2392,12 +2395,40 @@ a.records__chip:hover {
   cursor: pointer;
 }
 
-.phone-sheet__close {
-  width: 44px;
-  height: 44px;
+.tab-card__title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 36px;
+  padding: 0 36px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tab-card__picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1.15;
+  object-fit: cover;
+  object-position: top;
+  background: var(--bg);
+}
+
+.tab-card__picture--none {
+  display: grid;
+  place-items: center;
+  font-size: 40px;
+}
+
+.tab-card__close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 36px;
+  height: 36px;
   border: 0;
   background: none;
   color: var(--text-faint);
-  font-size: 20px;
+  font-size: 18px;
   cursor: pointer;
 }
