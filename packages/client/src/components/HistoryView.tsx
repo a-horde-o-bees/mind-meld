@@ -5,6 +5,7 @@ import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
 import { hueOf, type Author } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
+import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
@@ -28,6 +29,7 @@ interface Shown {
   index: number
   doc: Y.Doc
   handle: DocHandle
+  version: Version
 }
 
 /**
@@ -48,10 +50,11 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
     (from: History, index: number) => {
       const changeset = from.walk.changesets[index]
       if (!changeset) return
-      const { doc, spots } = from.walk.at(index)
+      const { doc, before, spots } = from.walk.at(index)
+      const author = authorsOf(from.people, changeset.by)
       if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc)
-      standing.current.show(glowsOf(spots, authorsOf(from.people, changeset.by), changeset.to))
-      setShown({ index, doc, handle: standing.current.handle })
+      standing.current.show(glowsOf(spots, author, changeset.to))
+      setShown({ index, doc, handle: standing.current.handle, version: { before, author, at: changeset.to } })
     },
     [room],
   )
@@ -88,6 +91,27 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
   }, [room, go])
 
   useReadOnlyGuard(shown?.doc ?? null, true)
+
+  // Each thing the changeset on screen changed that this screen shows, in reading order.
+  const body = useRef<HTMLDivElement>(null)
+  const [changes, setChanges] = useState<string[]>([])
+  const [change, setChange] = useState(0)
+  const toChange = useCallback((keys: string[], index: number) => {
+    setChange(index)
+    const marks = body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? []
+    let first: HTMLElement | null = null
+    for (const mark of marks) {
+      const here = mark.dataset.change === keys[index]
+      mark.toggleAttribute('data-current', here)
+      if (here) first ??= mark
+    }
+    first?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [])
+  useLayoutEffect(() => {
+    const keys = [...new Set([...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])].map((mark) => mark.dataset.change!))]
+    setChanges(keys)
+    toChange(keys, 0)
+  }, [shown, toChange])
 
   // The arrow keys work from the moment there is a version to step from.
   const ready = shown !== null
@@ -135,7 +159,7 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
   return (
     <div className="doc history" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="doc__body doc__body--table">
-        <div className="table__scroll" inert={picking}>
+        <div className="table__scroll" ref={body} inert={picking}>
           <div className="doc__meta history__meta">
             <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
               <span className="status__dot" aria-hidden="true" />
@@ -144,8 +168,10 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
             <span>{dayAndTime(changeset.to)}</span>
           </div>
           <ReadOnlyProvider value={true}>
-            {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
-            <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />
+            <VersionProvider value={shown.version}>
+              {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
+              <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />
+            </VersionProvider>
           </ReadOnlyProvider>
         </div>
         {picking && <div className="history__veil" onClick={() => setPicking(false)} />}
@@ -179,6 +205,13 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
           >
             {shown.index - session.first + 1} of {session.last - session.first + 1}
             {author ? ` · ${author.name}` : ''}, {TIME.format(changeset.to)}
+          </Stepper>
+          <Stepper
+            name="Change"
+            onBack={change > 0 ? () => toChange(changes, change - 1) : null}
+            onForward={change < changes.length - 1 ? () => toChange(changes, change + 1) : null}
+          >
+            {changes.length === 0 ? 'Not on this screen' : `${change + 1} of ${changes.length}`}
           </Stepper>
           <span className="history__spacer" />
           <button type="button" className="button history__close" aria-label="Close history" title="Close history" onClick={close}>

@@ -55,11 +55,11 @@ export interface Walk {
   changesets: Changeset[]
   sessions: Session[]
   /**
-   * The document as it stood after a changeset, and the records and fields that
-   * changeset touched. The document is the same object for as long as the walk
-   * only moves forward, and a new one after a move back.
+   * The document as it stood after a changeset and just before it, and the
+   * records and fields that changeset touched. Each copy is the same object for
+   * as long as the walk only moves forward, and a new one after a move back.
    */
-  at(index: number): { doc: Y.Doc; spots: Spot[] }
+  at(index: number): { doc: Y.Doc; before: Y.Doc; spots: Spot[] }
   destroy(): void
 }
 
@@ -93,55 +93,65 @@ export function openWalk(download: Download): Walk {
 
   // The state after changeset `key`; -1 is the state history starts from.
   const points = new Map<number, Uint8Array>([[-1, bytesOf(download.base)]])
-  let doc: Y.Doc | null = null
-  let through = -1
+
+  /** A copy of the document that stands after one changeset and moves to stand after another. */
+  const copy = () => {
+    let doc: Y.Doc | null = null
+    let through = -2
+    return {
+      /** Stand after changeset `to`, and say what that changeset touched when it was applied on the way. */
+      stand(to: number): { doc: Y.Doc; spots: Spot[] | null } {
+        if (!doc || through > to) {
+          let from = to
+          while (!points.has(from)) from -= 1
+          doc?.destroy()
+          doc = new Y.Doc()
+          const state = points.get(from)!
+          // An empty update is not one Yjs can read.
+          if (state.length > 0) Y.applyUpdate(doc, state)
+          through = from
+        }
+        let spots: Spot[] | null = null
+        const seen = (transaction: Y.Transaction) => {
+          spots = spotsOf(transaction)
+        }
+        while (through < to) {
+          const next = through + 1
+          if (next === to) doc.on('afterTransaction', seen)
+          Y.applyUpdate(doc, updates[next]!)
+          through = next
+          if (next % POINT_EVERY === POINT_EVERY - 1 && !points.has(next)) points.set(next, Y.encodeStateAsUpdate(doc))
+        }
+        doc.off('afterTransaction', seen)
+        return { doc, spots }
+      },
+      destroy() {
+        doc?.destroy()
+        doc = null
+      },
+    }
+  }
+
+  const after = copy()
+  const before = copy()
   let shown: { index: number; spots: Spot[] } | null = null
-
-  const start = (from: number) => {
-    doc?.destroy()
-    doc = new Y.Doc()
-    const state = points.get(from)!
-    // An empty update is not one Yjs can read.
-    if (state.length > 0) Y.applyUpdate(doc, state)
-    through = from
-  }
-
-  const advance = (to: number): Spot[] => {
-    let spots: Spot[] = []
-    const seen = (transaction: Y.Transaction) => {
-      spots = spotsOf(transaction)
-    }
-    while (through < to) {
-      const next = through + 1
-      if (next === to) doc!.on('afterTransaction', seen)
-      Y.applyUpdate(doc!, updates[next]!)
-      through = next
-      if (next % POINT_EVERY === POINT_EVERY - 1 && !points.has(next)) points.set(next, Y.encodeStateAsUpdate(doc!))
-    }
-    doc!.off('afterTransaction', seen)
-    return spots
-  }
 
   return {
     changesets,
     sessions,
     at(index) {
       if (index < 0 || index >= changesets.length) throw new RangeError(`no changeset ${index}`)
-      if (!doc || shown?.index !== index) {
+      if (shown?.index !== index) {
         // What a changeset touched is only known while applying it, so the
-        // document has to stand just before it first.
-        if (!doc || through >= index) {
-          let from = index - 1
-          while (!points.has(from)) from -= 1
-          start(from)
-        }
-        shown = { index, spots: advance(index) }
+        // copy has to stand just before it first.
+        after.stand(index - 1)
+        shown = { index, spots: after.stand(index).spots ?? [] }
       }
-      return { doc: doc!, spots: shown!.spots }
+      return { doc: after.stand(index).doc, before: before.stand(index - 1).doc, spots: shown.spots }
     },
     destroy() {
-      doc?.destroy()
-      doc = null
+      after.destroy()
+      before.destroy()
     },
   }
 }
