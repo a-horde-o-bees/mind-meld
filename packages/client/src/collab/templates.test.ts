@@ -194,4 +194,12 @@ describe('templates', () => {
     addRecord(nested, { under: top.id, values: { 'e-item': 'Under' } })
     expect(inferBase(nested)).toBe('tree')
   })
+
+  it('always lists food orders alphabetically: restaurants by name, and a person\'s orders by what they are', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((each) => each.key === 'restaurants')!)
+    const { byId } = readScreens(doc)
+    expect(byId.get('restaurants')).toMatchObject({ sort: [{ field: 'r-name', descending: false }] })
+    expect(byId.get('orders-for-person')).toMatchObject({ sort: [{ field: 'o-what', descending: false }] })
+  })
 })

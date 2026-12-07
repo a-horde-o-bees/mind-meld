@@ -9,6 +9,8 @@
  * already a saved set of filters over a table.
  */
 
+import type { Sort } from './view'
+
 export const SCREEN_KINDS = ['list', 'table', 'checklist', 'record', 'tabs', 'text'] as const
 export type ScreenKind = (typeof SCREEN_KINDS)[number]
 
@@ -37,6 +39,8 @@ interface Many extends Named {
   where?: Narrow
   /** Whether records can be added here. */
   add?: boolean
+  /** The order the records are always drawn in, first key first, in place of the order set by hand. */
+  sort?: Sort[]
 }
 
 export interface ListScreen extends Many {
@@ -142,7 +146,8 @@ export function parseScreen(input: unknown): Screen | null {
   if (raw.kind === 'record') return { kind: 'record', name, of, show: items(raw.show, showItem) }
   const where = narrow(raw.where)
   const groupBy = text(raw.groupBy)
-  const many = { name, of, ...(where ? { where } : {}), ...(raw.add === true ? { add: true as const } : {}) }
+  const sort = items(raw.sort, (each): Sort | null => (isObject(each) && typeof each.field === 'string' && each.field !== '' ? { field: each.field, descending: each.descending === true } : null))
+  const many = { name, of, ...(where ? { where } : {}), ...(raw.add === true ? { add: true as const } : {}), ...(sort.length > 0 ? { sort } : {}) }
   if (raw.kind === 'table') {
     return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}) }
   }
@@ -167,7 +172,7 @@ export function fieldsUsedBy(screen: Screen): string[] {
   if (screen.kind === 'tabs') return []
   if (screen.kind === 'text') return [screen.field]
   if (screen.kind === 'record') return screen.show.flatMap((item) => ('field' in item ? [item.field] : Object.keys(item.where ?? {})))
-  const narrowed = Object.keys(screen.where ?? {})
+  const narrowed = [...Object.keys(screen.where ?? {}), ...(screen.sort ?? []).map((sort) => sort.field)]
   if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]
   if (screen.kind === 'checklist') return [...screen.row.map((item) => item.field), ...(screen.tick ? [screen.tick] : []), ...narrowed]
   return [...screen.row.flatMap((item) => ('field' in item ? [item.field] : [item.collect, ...Object.keys(item.where ?? {})])), ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]

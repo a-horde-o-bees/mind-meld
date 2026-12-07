@@ -10,6 +10,9 @@ import { GROUPABLE } from './ViewBar'
 type ScreenKind = Exclude<AnyKind, 'text'>
 const KINDS = SCREEN_KINDS.filter((kind): kind is ScreenKind => kind !== 'text')
 
+// Kinds whose values have an order to sort by.
+const SORTABLE = ['text', 'number', 'checkbox', 'date', 'choice', 'link']
+
 const KIND_NAMES: Record<ScreenKind, string> = {
   list: 'List',
   table: 'Table',
@@ -263,6 +266,35 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
                   </option>
                 ))}
             </select>
+          </label>
+        )}
+        {screen.kind !== 'tabs' && screen.kind !== 'record' && (
+          <label>
+            Always sorted by
+            <span className="views__sort">
+              <select
+                value={screen.sort?.[0]?.field ?? ''}
+                onChange={(event) => {
+                  const { sort: _, ...rest } = screen
+                  save(event.target.value ? { ...rest, sort: [{ field: event.target.value, descending: screen.sort?.[0]?.descending ?? false }] } : rest)
+                }}
+              >
+                <option value="">The order set by hand</option>
+                {fields
+                  .filter((field) => SORTABLE.includes(field.kind))
+                  .map((field) => (
+                    <option key={field.id} value={field.id}>
+                      {nameOf(field)}
+                    </option>
+                  ))}
+              </select>
+              {screen.sort?.[0] && (
+                <select aria-label="Direction" value={screen.sort[0].descending ? 'down' : 'up'} onChange={(event) => save({ ...screen, sort: [{ field: screen.sort![0]!.field, descending: event.target.value === 'down' }] })}>
+                  <option value="up">A to Z, lowest first</option>
+                  <option value="down">Z to A, highest first</option>
+                </select>
+              )}
+            </span>
           </label>
         )}
         {screen.kind !== 'tabs' && screen.kind !== 'record' && (

@@ -2609,6 +2609,12 @@ textarea.table__input {
   color: var(--text-dim);
 }
 
+.views__sort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .numbering__level {
   display: flex;
   flex-wrap: wrap;

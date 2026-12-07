@@ -8,6 +8,7 @@ describe('a screen read from storage', () => {
       { kind: 'list', name: 'Active', of: 'o', groupBy: 'who', row: [{ field: 'who' }, { collect: 'what', where: { active: true } }], open: 'person' },
       { kind: 'table', name: 'All', of: null, where: { done: false }, columns: ['a', 'b'], groupBy: 'a' },
       { kind: 'checklist', name: 'Orders', of: 'o', add: true, tick: 'active', row: [{ field: 'what' }] },
+      { kind: 'list', name: 'By name', of: 'r', sort: [{ field: 'name', descending: false }, { field: 'rating', descending: true }], row: [{ field: 'name' }] },
       { kind: 'record', name: 'Restaurant', of: 'r', show: [{ field: 'name' }, { view: 'active', where: { restaurant: THIS_RECORD } }] },
       { kind: 'text', name: 'Text', record: 'body', field: 'p-text', plain: true },
       { kind: 'tabs', name: 'Home', views: ['restaurants', 'all'] },
@@ -53,5 +54,11 @@ describe('searching a list', () => {
   it('is kept on a list screen only when switched on', () => {
     expect(parseScreen({ kind: 'list', of: 't', row: [], search: true })).toMatchObject({ search: true })
     expect(parseScreen({ kind: 'list', of: 't', row: [], search: 'yes' })).not.toHaveProperty('search')
+  })
+
+  it('keeps a sort it can read and counts its fields among those the screen names', () => {
+    const screen = parseScreen({ kind: 'table', name: 'All', of: null, columns: ['a'], sort: [{ field: 'b' }, { descending: true }, 'c'] })!
+    expect(screen).toMatchObject({ sort: [{ field: 'b', descending: false }] })
+    expect(fieldsUsedBy(screen)).toContain('b')
   })
 })
