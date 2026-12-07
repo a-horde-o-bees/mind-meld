@@ -1,6 +1,6 @@
 import type * as Y from 'yjs'
 import { summaryFields, titleField } from '../lib/level'
-import { getLevel, listChoices, listFields, listRecords, rememberedName, type Field, type RecordItem } from './records'
+import { getLevel, getRecord, listChoices, listFields, listRecords, rememberedName, type Field, type RecordItem } from './records'
 
 /**
  * What stands for a record where its level is listed: the name its level
@@ -32,6 +32,10 @@ export function summaryText(doc: Y.Doc, field: Field, record: RecordItem, person
   if (field.kind === 'checkbox') return field.name || 'Ticked'
   if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name ?? ''
   if (field.kind === 'person') return personName(String(value))
+  if (field.kind === 'reference') {
+    const target = getRecord(doc, String(value))
+    return target ? recordTitle(doc, target).replace(/\s*\n\s*/g, ' ') : ''
+  }
   return String(value)
 }
 

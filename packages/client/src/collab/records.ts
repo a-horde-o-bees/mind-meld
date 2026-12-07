@@ -19,7 +19,7 @@ import { makeId } from '../lib/id'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list', 'counter', 'calculated', 'person'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list', 'counter', 'calculated', 'person', 'reference'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -30,7 +30,7 @@ export interface Field {
   kind: FieldKind
   order: string
   hidden: boolean
-  /** The list field this field describes the items of, or null at the top level. */
+  /** The list field whose items, or the table whose records, this field describes; null for the document's own records. */
   parent: string | null
   /** On a relation field: links that close a loop are refused, and flagged when a merge makes one. */
   noLoops: boolean
@@ -38,6 +38,15 @@ export interface Field {
   unique: boolean
   /** On a calculated field: the list it counts, and the number field of that list it adds up instead when one is named. */
   calc: Calculation | null
+  /** On a reference field: whose records it points at. `level` is a table or a list field, or null for the document's own records. */
+  target: { level: string | null } | null
+}
+
+/** One of the things a document keeps records of, beside its own: a flat set of records with fields. */
+export interface Table {
+  id: string
+  name: string
+  order: string
 }
 
 export interface Calculation {
@@ -124,6 +133,25 @@ const linkKey = (field: string, from: string, to: string) => `${field}|${from}|$
 
 // Record entries hold their own bookkeeping beside the values, so the
 // bookkeeping keys carry a prefix no field id can have.
+const tablesMap = (doc: Y.Doc) => doc.getMap<Entry>('tables')
+
+// A record of a table has no record above it. It is stored like a list's item
+// whose owner is this name, which no record id can be, so everything that
+// finds a record's level by its parent's field finds the table the same way.
+const TABLE_OWNER = '$table'
+// A reference to the document's own records names them by this, as their level has no id.
+const OWN_RECORDS = '$top'
+
+/** The `parent` of the records of a table, for listing them and adding to them. */
+export function inTable(table: string): { record: string; field: string } {
+  return { record: TABLE_OWNER, field: table }
+}
+
+/** The table a record belongs to, or null when it is one of the document's own or a list's item. */
+export function tableOf(record: { parent: RecordItem['parent'] }): string | null {
+  return record.parent?.record === TABLE_OWNER ? record.parent.field : null
+}
+
 const PARENT_RECORD = '$parent'
 const PARENT_FIELD = '$field'
 const ORDER = '$order'
@@ -150,6 +178,7 @@ function readField(id: string, entry: Entry): Field | null {
   const parent = entry.get('parent')
   const over = entry.get('over')
   const sum = entry.get('sum')
+  const target = entry.get('target')
   return {
     id,
     kind,
@@ -160,6 +189,7 @@ function readField(id: string, entry: Entry): Field | null {
     noLoops: entry.get('noLoops') === true,
     unique: entry.get('unique') === true,
     calc: kind === 'calculated' && typeof over === 'string' ? { over, sum: typeof sum === 'string' ? sum : null } : null,
+    target: kind === 'reference' && typeof target === 'string' ? { level: target === OWN_RECORDS ? null : target } : null,
   }
 }
 
@@ -205,9 +235,7 @@ export function addField(
 ): Field {
   if (!isKind(input.kind)) throw new SchemaError(`unknown field kind ${String(input.kind)}`)
   const parent = input.parent ?? null
-  if (parent !== null && requireField(doc, parent).kind !== 'list') {
-    throw new SchemaError('only a list field has fields of its own')
-  }
+  if (parent !== null && !isLevel(doc, parent)) throw new SchemaError('only a list field or a table has fields of its own')
   const id = input.id ?? makeId()
   const order = keyBetween(lastOrder(listFields(doc, parent, { includeHidden: true })), null)
   doc.transact(() => {
@@ -218,7 +246,59 @@ export function addField(
     if (parent !== null) entry.set('parent', parent)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null }
+}
+
+/** Whether `id` names something that has records and fields of its own: a list field or a table. */
+function isLevel(doc: Y.Doc, id: string): boolean {
+  return tablesMap(doc).has(id) || getField(doc, id)?.kind === 'list'
+}
+
+export function listTables(doc: Y.Doc): Table[] {
+  const tables: Table[] = []
+  for (const [id, entry] of tablesMap(doc)) {
+    const order = entry.get('order')
+    if (typeof order !== 'string') continue
+    const name = entry.get('name')
+    tables.push({ id, order, name: typeof name === 'string' ? name : '' })
+  }
+  return tables.sort(byOrder)
+}
+
+export function addTable(doc: Y.Doc, name: string, givenId?: string): Table {
+  const id = givenId ?? makeId()
+  const order = keyBetween(lastOrder(listTables(doc)), null)
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    entry.set('name', name)
+    entry.set('order', order)
+    tablesMap(doc).set(id, entry)
+  })
+  return { id, name, order }
+}
+
+export function renameTable(doc: Y.Doc, id: string, name: string): void {
+  const entry = tablesMap(doc).get(id)
+  if (!entry) throw new SchemaError(`no table ${id}`)
+  entry.set('name', name)
+}
+
+/** Remove a table with its fields and its records. A reference that pointed into it reads as empty afterwards. */
+export function deleteTable(doc: Y.Doc, id: string): void {
+  if (!tablesMap(doc).has(id)) throw new SchemaError(`no table ${id}`)
+  doc.transact(() => {
+    for (const record of listRecords(doc, inTable(id))) deleteRecord(doc, record.id)
+    for (const field of listFields(doc, id, { includeHidden: true })) deleteField(doc, field.id)
+    levelsMap(doc).delete(id)
+    tablesMap(doc).delete(id)
+  })
+}
+
+/** Say whose records a reference field points at: a table, a list field's items, or with null the document's own records. */
+export function setFieldTarget(doc: Y.Doc, fieldId: string, level: string | null): void {
+  if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
+  if (level !== null && !isLevel(doc, level)) throw new SchemaError(`${level} is neither a table nor a list field`)
+  fieldsMap(doc).get(fieldId)!.set('target', level ?? OWN_RECORDS)
 }
 
 export function renameField(doc: Y.Doc, id: string, name: string): void {
@@ -335,6 +415,13 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
       return isDocumentLink(value)
     case 'schedule':
       return typeof value === 'string' && parseSchedule(value) !== null
+    case 'reference': {
+      // The id of a record of the level the field points at. A record deleted
+      // since, or a field pointed elsewhere, leaves a value that no longer fits.
+      if (typeof value !== 'string' || !field.target) return false
+      const parent = recordsMap(doc).get(value) && readParent(recordsMap(doc).get(value)!)
+      return parent !== undefined && (parent?.field ?? null) === field.target.level
+    }
     case 'person':
       // An account id. Who may open the collection changes outside the
       // document, so membership is not something a stored value can be held to.
@@ -463,7 +550,7 @@ function settleTree(records: RecordItem[]): void {
  */
 export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): RecordItem[] {
   const fields = allFields(doc)
-  if (parent && (!recordsMap(doc).has(parent.record) || fields.get(parent.field)?.kind !== 'list')) return []
+  if (parent && !(parent.record === TABLE_OWNER ? tablesMap(doc).has(parent.field) : recordsMap(doc).has(parent.record) && fields.get(parent.field)?.kind === 'list')) return []
   const records: RecordItem[] = []
   const derive = deriver(doc, fields)
   for (const [id, entry] of recordsMap(doc)) {
@@ -506,7 +593,9 @@ export function addRecord(
 ): RecordItem {
   const parent = input.parent ?? null
   const under = input.under ?? null
-  if (parent) {
+  if (parent?.record === TABLE_OWNER) {
+    if (!tablesMap(doc).has(parent.field)) throw new SchemaError(`no table ${parent.field}`)
+  } else if (parent) {
     const owner = requireRecord(doc, parent.record)
     const list = requireField(doc, parent.field)
     if (list.kind !== 'list' || list.parent !== (owner.parent?.field ?? null)) {
@@ -586,6 +675,38 @@ export function valuesOf(doc: Y.Doc, fieldId: string): string[] {
     if (typeof value === 'string' && value.trim() !== '') found.add(value.trim())
   }
   return [...found].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+}
+
+/**
+ * Every record of one level, whoever owns it: the records a reference to that
+ * level picks from. A list's items come from all the records that have the list.
+ */
+export function levelRecords(doc: Y.Doc, level: string | null): RecordItem[] {
+  if (level === null) return listRecords(doc)
+  if (tablesMap(doc).has(level)) return listRecords(doc, inTable(level))
+  const fields = allFields(doc)
+  if (fields.get(level)?.kind !== 'list') return []
+  const derive = deriver(doc, fields)
+  const found: RecordItem[] = []
+  for (const [id, entry] of recordsMap(doc)) {
+    if (entry.get(PARENT_FIELD) !== level) continue
+    const record = readRecord(doc, fields, derive, id, entry)
+    if (record) found.push(record)
+  }
+  return found.sort(byOrder)
+}
+
+/** The records that point at `recordId` through a reference field, in their own order. */
+export function referrers(doc: Y.Doc, fieldId: string, recordId: string): RecordItem[] {
+  const field = getField(doc, fieldId)
+  if (!field || field.kind !== 'reference') return []
+  const found: RecordItem[] = []
+  for (const [id, entry] of recordsMap(doc)) {
+    if (entry.get(fieldId) !== recordId) continue
+    const record = getRecord(doc, id)
+    if (record && record.values[fieldId] === recordId) found.push(record)
+  }
+  return found.sort(byOrder)
 }
 
 /** Name a person in a person field, or clear it with null, remembering what they were called. */
@@ -891,7 +1012,7 @@ export function deleteView(doc: Y.Doc, id: string): void {
 const TOP_LEVEL = '$top'
 const levelsMap = (doc: Y.Doc) => doc.getMap<unknown>('levels')
 
-/** How the document's own records, or the items of one list field, are presented. */
+/** How the document's own records, the items of one list field, or the records of one table are presented. */
 export function getLevel(doc: Y.Doc, list: string | null = null): LevelSettings {
   const stored = levelsMap(doc).get(list ?? TOP_LEVEL)
   return stored === undefined ? DEFAULT_LEVEL : parseLevel(stored)
@@ -902,7 +1023,7 @@ export function listLevels(doc: Y.Doc): { list: string | null; settings: LevelSe
   const levels: { list: string | null; settings: LevelSettings }[] = []
   for (const [key, stored] of levelsMap(doc)) {
     if (key === TOP_LEVEL) levels.push({ list: null, settings: parseLevel(stored) })
-    else if (getField(doc, key)?.kind === 'list') levels.push({ list: key, settings: parseLevel(stored) })
+    else if (isLevel(doc, key)) levels.push({ list: key, settings: parseLevel(stored) })
   }
   return levels
 }
@@ -910,7 +1031,7 @@ export function listLevels(doc: Y.Doc): { list: string | null; settings: LevelSe
 // One value, as a view's settings are: two people changing a level at once
 // keep one person's settings whole.
 export function setLevel(doc: Y.Doc, list: string | null, settings: LevelSettings): void {
-  if (list !== null && requireField(doc, list).kind !== 'list') throw new SchemaError(`field ${list} is not a list`)
+  if (list !== null && !isLevel(doc, list)) throw new SchemaError(`${list} is neither a list field nor a table`)
   const within = new Set(listFields(doc, list, { includeHidden: true }).map((field) => field.id))
   for (const id of [settings.title, settings.group, ...(settings.summary ?? [])]) {
     if (id !== null && !within.has(id)) throw new SchemaError(`field ${id} is not a field of this level`)

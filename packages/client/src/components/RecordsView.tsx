@@ -17,11 +17,14 @@ import {
   duplicates,
   getLevel,
   getRecord,
+  inTable,
+  levelRecords,
   listChoices,
   listFields,
   listLinks,
   listOutcomes,
   listRecords,
+  listTables,
   listViews,
   moveRecord,
   moveUnder,
@@ -33,6 +36,7 @@ import {
   setOutcome,
   setPerson,
   setValue,
+  tableOf,
   valuesOf,
   type Choice,
   type Field,
@@ -79,6 +83,7 @@ export const KIND_LABELS: Record<FieldKind, string> = {
   counter: 'Counter',
   calculated: 'Calculated',
   person: 'Collection member',
+  reference: 'Reference',
 }
 
 /** Who can open the collection this document is in: the people a person field picks from. */
@@ -133,8 +138,19 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   // Several documents can be on screen at once, and the address names a record of only one of them.
   const routed = route.collectionId === collectionId && route.id === item.id ? route.record : undefined
   const opened = routed ? getRecord(doc, routed) : null
-  const level = getLevel(doc)
-  const shaped = listFields(doc, null, { includeHidden: true }).length > 0
+  const tables = listTables(doc)
+  const [tableId, setTableId] = useState<string | null>(null)
+  // A document that keeps everything in tables has no use for an empty set of records of its own.
+  const own = hasOwnRecords(doc)
+  const table = tables.find((each) => each.id === tableId) ?? (own ? null : tables[0]!)
+  // Going back from a record lands on the records it is one of, however it was reached.
+  const home = opened ? homeOf(doc, opened) : undefined
+  useEffect(() => {
+    if (home !== undefined) setTableId(home)
+  }, [home])
+  const parent = table ? inTable(table.id) : null
+  const level = getLevel(doc, table?.id ?? null)
+  const shaped = tables.length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
   const [shaping, setShaping] = useState(false)
 
   return (
@@ -160,14 +176,31 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
                 <RecordPage handle={handle} record={opened} documentTitle={item.title || 'Untitled'} />
               ) : (
                 <>
+                  {tables.length + (own ? 1 : 0) > 1 && (
+                    <div className="records__tables" role="tablist" aria-label="What this document holds">
+                      {[...(own ? [null] : []), ...tables].map((each) => (
+                        <button
+                          key={each?.id ?? ''}
+                          type="button"
+                          role="tab"
+                          aria-selected={(each?.id ?? null) === (table?.id ?? null)}
+                          className={(each?.id ?? null) === (table?.id ?? null) ? 'is-active' : ''}
+                          onClick={() => setTableId(each?.id ?? null)}
+                        >
+                          {each ? each.name || 'Untitled' : OWN_RECORDS_NAME}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {level.layout === 'pages' && shaped ? (
-                    <RecordList handle={handle} parent={null} />
+                    <RecordList key={table?.id} handle={handle} parent={parent} />
                   ) : level.layout === 'checklist' && shaped ? (
-                    <RecordChecklist handle={handle} parent={null} />
+                    <RecordChecklist key={table?.id} handle={handle} parent={parent} />
                   ) : (
                     <RecordsTable
+                      key={table?.id}
                       handle={handle}
-                      parent={null}
+                      parent={parent}
                       synced={synced}
                       onTemplate={(template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template) })}
                     />
@@ -181,6 +214,21 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
       </div>
     </div>
   )
+}
+
+/** What the document's own records are called beside its tables. */
+export const OWN_RECORDS_NAME = 'Records'
+
+/** Whether the document's own records are in use, or it holds nothing but tables. */
+export function hasOwnRecords(doc: Y.Doc): boolean {
+  return listTables(doc).length === 0 || listFields(doc, null, { includeHidden: true }).length > 0 || listRecords(doc).length > 0
+}
+
+/** The table whose records lead down to this one, or null when the document's own do. */
+function homeOf(doc: Y.Doc, record: RecordItem): string | null {
+  let top = record
+  for (let above = top.parent && getRecord(doc, top.parent.record); above; above = top.parent && getRecord(doc, top.parent.record)) top = above
+  return tableOf(top)
 }
 
 /** The fading mark over something another person just changed, in their colour and, where asked, under their name. */
@@ -203,6 +251,10 @@ function groupLabel(doc: Y.Doc, field: Field, value: Value, members: Member[]): 
   if (field.kind === 'checkbox') return 'Ticked'
   if (field.kind === 'person') return personName(doc, members, String(value))
   if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name || 'Untitled'
+  if (field.kind === 'reference') {
+    const target = getRecord(doc, String(value))
+    return target ? recordTitle(doc, target) : 'None'
+  }
   return String(value)
 }
 
@@ -607,6 +659,16 @@ function ValueCell({
           value={(record.values[field.id] as string | undefined) ?? null}
           readOnly={readOnly}
           onChange={(person) => setPerson(doc, record.id, field.id, person)}
+        />
+      )
+    case 'reference':
+      return (
+        <ReferenceCell
+          doc={doc}
+          field={field}
+          value={(record.values[field.id] as string | undefined) ?? null}
+          readOnly={readOnly}
+          onChange={(value) => setValue(doc, record.id, field.id, value)}
         />
       )
     case 'counter':
@@ -1068,6 +1130,42 @@ function PersonCell({
         </option>
       ))}
     </select>
+  )
+}
+
+/** One record of another table, picked by name, with a way through to it. */
+function ReferenceCell({
+  doc,
+  field,
+  value,
+  readOnly,
+  onChange,
+}: {
+  doc: Y.Doc
+  field: Field
+  value: string | null
+  readOnly: boolean
+  onChange: (value: string | null) => void
+}) {
+  const open = useContext(OpenRecord)
+  if (!field.target) return <span className="records__calculated">Not set up</span>
+  const targets = levelRecords(doc, field.target.level)
+  return (
+    <span className="records__reference">
+      <select aria-label={field.name || 'Reference'} value={value ?? ''} disabled={readOnly} onChange={(event) => onChange(event.target.value || null)}>
+        <option value="">None</option>
+        {targets.map((target) => (
+          <option key={target.id} value={target.id}>
+            {recordTitle(doc, target)}
+          </option>
+        ))}
+      </select>
+      {value !== null && (
+        <button type="button" className="records__through" title="Open it" onClick={() => open(value)}>
+          ›
+        </button>
+      )}
+    </span>
   )
 }
 

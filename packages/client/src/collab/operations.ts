@@ -27,6 +27,8 @@ export interface FieldShape {
   choices?: { id: string; name: string }[]
   /** The fields of a list field's items. */
   fields?: FieldShape[]
+  /** On a reference field that has been pointed somewhere: the table whose records it holds one of, or null for the document's own. */
+  target?: string | null
 }
 
 export interface DocumentShape {
@@ -34,6 +36,8 @@ export interface DocumentShape {
   views: { id: string; name: string; settings: ViewSettings }[]
   /** How each level is presented where it is not a plain table with default rows. `list` is the list field, or null for the document's own records. */
   levels: { list: string | null; settings: LevelSettings }[]
+  /** The tables the document keeps beside its own records. */
+  tables: { id: string; name: string; fields: FieldShape[] }[]
 }
 
 function shapeOf(doc: Y.Doc, field: Field): FieldShape {
@@ -47,6 +51,7 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.calc ? { calc: field.calc } : {}),
     ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
     ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id) } : {}),
+    ...(field.target ? { target: field.target.level } : {}),
   }
 }
 
@@ -59,6 +64,7 @@ export function readSchema(doc: Y.Doc): DocumentShape {
     fields: shapesUnder(doc, null),
     views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
     levels: records.listLevels(doc),
+    tables: records.listTables(doc).map(({ id, name }) => ({ id, name, fields: shapesUnder(doc, id) })),
   }
 }
 
@@ -71,6 +77,7 @@ export interface OutlineField {
   choices?: number
   /** A list field's own level. */
   level?: OutlineLevel
+  target?: string | null
 }
 
 export interface OutlineLevel {
@@ -83,6 +90,7 @@ export interface OutlineLevel {
 
 export interface DocumentOutline extends OutlineLevel {
   views: { id: string; name: string }[]
+  tables?: ({ id: string; name: string } & OutlineLevel)[]
 }
 
 function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
@@ -100,6 +108,7 @@ function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
       ...(field.hidden ? { hidden: true as const } : {}),
       ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).length } : {}),
       ...(field.kind === 'list' ? { level: outlineOf(doc, field.id) } : {}),
+      ...(field.target ? { target: field.target.level } : {}),
     })),
   }
 }
@@ -110,7 +119,8 @@ function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
  * settings and the rest come with `readSchema`.
  */
 export function readOutline(doc: Y.Doc): DocumentOutline {
-  return { ...outlineOf(doc, null), views: records.listViews(doc).map(({ id, name }) => ({ id, name })) }
+  const tables = records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) }))
+  return { ...outlineOf(doc, null), views: records.listViews(doc).map(({ id, name }) => ({ id, name })), ...(tables.length > 0 ? { tables } : {}) }
 }
 
 export type ReadValue = Value | string[] | Schedule
@@ -131,6 +141,8 @@ export interface ReadRecord {
 export interface RecordQuery {
   /** A list field of one record, to read its items. The document's own records when left out. */
   parent?: { record: string; field: string }
+  /** A table, to read its records. */
+  table?: string
   /** A saved view whose filters, sorts and hidden fields to apply. Top-level records only. */
   view?: string
   /** Read just this record, wherever it sits. */
@@ -179,7 +191,11 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
     parent = record.parent
     listed = [record]
   } else {
-    if (query.parent) {
+    if (query.table !== undefined) {
+      if (query.parent) throw new OperationError('give "table" or "parent", not both')
+      if (!records.listTables(doc).some((table) => table.id === query.table)) throw new OperationError(`no table ${query.table}`)
+      parent = records.inTable(query.table)
+    } else if (query.parent) {
       if (!records.getRecord(doc, query.parent.record)) throw new OperationError(`no record ${query.parent.record}`)
       if (records.getField(doc, query.parent.field)?.kind !== 'list') throw new OperationError(`field ${query.parent.field} is not a list`)
       parent = query.parent
@@ -339,6 +355,11 @@ function settingsFrom(raw: unknown): ViewSettings {
 }
 
 function parentOf(args: Args): RecordItem['parent'] {
+  const table = optionalText(args, 'table')
+  if (table !== undefined) {
+    if (args.parent !== undefined && args.parent !== null) throw new OperationError('give "table" or "parent", not both')
+    return records.inTable(table)
+  }
   if (args.parent === undefined || args.parent === null) return null
   const parent = object(args.parent, '"parent"')
   return { record: text(parent, 'record'), field: text(parent, 'field') }
@@ -350,6 +371,7 @@ function put(doc: Y.Doc, recordId: string, fieldId: string, value: unknown, cont
   if (!field) throw new OperationError(`no field ${fieldId}`)
   switch (field.kind) {
     case 'choice':
+    case 'reference':
       return records.setValue(doc, recordId, fieldId, resolve(value, context.named) as Value)
     case 'richtext':
       if (value !== null && typeof value !== 'string') throw new OperationError(`field ${fieldId} takes Markdown`)
@@ -387,8 +409,17 @@ function putAll(doc: Y.Doc, recordId: string, values: unknown, context: Making):
 /** Make one change, returning the id of what it created, if anything. */
 function make(doc: Y.Doc, op: string, args: Args, context: Making): string | null {
   switch (op) {
+    case 'add_table':
+      return records.addTable(doc, text(args, 'name')).id
+    case 'rename_table':
+      records.renameTable(doc, text(args, 'table'), text(args, 'name'))
+      return null
+    case 'delete_table':
+      records.deleteTable(doc, text(args, 'table'))
+      return null
     case 'add_field': {
-      const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: nullableText(args, 'parent') ?? null })
+      if (args.table !== undefined && args.parent !== undefined) throw new OperationError('give "table" or "parent", not both')
+      const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: optionalText(args, 'table') ?? nullableText(args, 'parent') ?? null })
       if (args.choices !== undefined) {
         if (!Array.isArray(args.choices) || args.choices.some((name) => typeof name !== 'string')) throw new OperationError('"choices" must be a list of names')
         for (const name of args.choices as string[]) records.addChoice(doc, field.id, name)
@@ -538,6 +569,8 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   if (unique !== undefined) records.setFieldUnique(doc, id, unique)
   const noLoops = optionalFlag(args, 'noLoops')
   if (noLoops !== undefined) records.setFieldNoLoops(doc, id, noLoops)
+  const target = nullableText(args, 'target')
+  if (target !== undefined) records.setFieldTarget(doc, id, target)
   if (args.calc !== undefined) {
     const calc = object(args.calc, '"calc"')
     records.setCalculation(doc, id, { over: text(calc, 'over'), sum: nullableText(calc, 'sum') ?? null })
