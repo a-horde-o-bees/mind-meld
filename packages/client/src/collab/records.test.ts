@@ -44,6 +44,7 @@ import {
   moveView,
   moveLink,
   moveRecord,
+  moveInOutline,
   moveShown,
   moveUnder,
   rememberedName,
@@ -1106,6 +1107,66 @@ describe('moving a record among the ones shown', () => {
     expect(named(doc)).toEqual(['a', 'e', 'b', 'c', 'd'])
     moveShown(doc, ids.c!, [ids.a!, ids.e!, ids.c!], 0)
     expect(named(doc)).toEqual(['c', 'a', 'e', 'b', 'd'])
+  })
+})
+
+describe('dragging a row of an outline', () => {
+  // a, a1, a2, b, b1, c — the outline as its rows run top to bottom.
+  const seed = () => {
+    const doc = new Y.Doc()
+    addField(doc, { id: 'name', name: 'Name', kind: 'text' })
+    const add = (name: string, under: string | null = null) => addRecord(doc, { under, values: { name } }).id
+    const a = add('a')
+    const b = add('b')
+    const c = add('c')
+    const ids = { a, b, c, a1: add('a1', a), a2: add('a2', a), b1: add('b1', b) }
+    return { doc, ids }
+  }
+  const rows = (doc: Y.Doc): string[] => {
+    const all = listRecords(doc)
+    const walk = (under: string | null): string[] => all.filter((record) => record.under === under).flatMap((record) => [record.id, ...walk(record.id)])
+    return walk(null)
+  }
+  const drawn = (doc: Y.Doc) => {
+    const all = new Map(listRecords(doc).map((record) => [record.id, record]))
+    const depth = (id: string): number => (all.get(id)!.under === null ? 0 : 1 + depth(all.get(id)!.under!))
+    return rows(doc).map((id) => `${'-'.repeat(depth(id))}${all.get(id)!.values.name}`)
+  }
+
+  it('takes the place and the depth of the row it is dropped on', () => {
+    const { doc, ids } = seed()
+    moveInOutline(doc, ids.c, rows(doc), 3)
+    expect(drawn(doc)).toEqual(['a', '-a1', '-a2', 'c', 'b', '-b1'])
+  })
+
+  it('becomes a first child when dropped on one', () => {
+    const { doc, ids } = seed()
+    moveInOutline(doc, ids.c, rows(doc), 1)
+    expect(drawn(doc)).toEqual(['a', '-c', '-a1', '-a2', 'b', '-b1'])
+  })
+
+  it('puts it among the children of a row when dropped between two of them', () => {
+    const { doc, ids } = seed()
+    moveInOutline(doc, ids.b1, rows(doc), 2)
+    expect(drawn(doc)).toEqual(['a', '-a1', '-b1', '-a2', 'b', 'c'])
+  })
+
+  it('brings everything under it along, and goes to the very top', () => {
+    const { doc, ids } = seed()
+    moveInOutline(doc, ids.b, rows(doc), 0)
+    expect(drawn(doc)).toEqual(['b', '-b1', 'a', '-a1', '-a2', 'c'])
+  })
+
+  it('changes nothing when dropped among its own children', () => {
+    const { doc, ids } = seed()
+    moveInOutline(doc, ids.a, rows(doc), 2)
+    expect(drawn(doc)).toEqual(['a', '-a1', '-a2', 'b', '-b1', 'c'])
+  })
+
+  it('follows the last row as its sibling when dropped after it', () => {
+    const { doc, ids } = seed()
+    moveInOutline(doc, ids.a1, rows(doc), 5)
+    expect(drawn(doc)).toEqual(['a', '-a2', 'b', '-b1', 'c', 'a1'])
   })
 })
 
