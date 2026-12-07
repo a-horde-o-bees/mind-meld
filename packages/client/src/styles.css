@@ -2888,3 +2888,13 @@ textarea.table__input {
   gap: 6px;
   margin-top: 6px;
 }
+
+.pages__within {
+  padding: 4px 0 10px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pages__start {
+  margin: 8px 4px 0;
+  max-width: 320px;
+}

@@ -1,7 +1,7 @@
 import type * as Y from 'yjs'
 import { DEFAULT_LEVEL, type LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS } from './collection-index'
-import { addChoice, addField, setLevel, type FieldKind } from './records'
+import { addChoice, addField, addTable, setFieldTarget, setLevel, type FieldKind } from './records'
 
 /**
  * Starting shapes for a document. A template adds fields and says how each
@@ -16,8 +16,10 @@ interface TemplateField {
   name: string
   kind: FieldKind
   choices?: string[]
-  /** The list field of this template whose items the field describes. */
+  /** The list field of this template whose items, or the table whose records, the field describes. */
   parent?: string
+  /** On a reference field: the table of this template it points into. */
+  target?: string
 }
 
 export interface Template {
@@ -27,8 +29,10 @@ export interface Template {
   title: string
   icon: string
   hint: string
+  /** The tables the document keeps, for a shape with more than one kind of thing. */
+  tables?: { id: string; name: string }[]
   fields: TemplateField[]
-  /** How the document's own records (`top`) and the items of its list fields are presented, where not as a plain table. */
+  /** How the document's own records (`top`) and the items of its list fields or records of its tables (`lists`) are presented, where not as a plain table. */
   levels?: { top?: Partial<LevelSettings>; lists?: Record<string, Partial<LevelSettings>> }
 }
 
@@ -82,22 +86,24 @@ export const TEMPLATES: Template[] = [
     title: 'New food orders',
     icon: '🍽️',
     label: 'Food orders',
-    hint: 'Places to eat, each with what everyone orders there, ticked for this time.',
+    hint: 'Places to eat and what each person orders there, ticked for this time.',
+    tables: [
+      { id: 'f-restaurants', name: 'Restaurants' },
+      { id: 'f-orders', name: 'Orders' },
+    ],
     fields: [
-      { id: 'r-name', name: 'Restaurant', kind: 'text' },
-      { id: 'r-contact', name: 'Phone or rewards number', kind: 'text' },
-      { id: 'r-notes', name: 'Notes', kind: 'text' },
-      { id: 'r-orders', name: 'Orders', kind: 'list' },
-      { id: 'o-who', name: 'Who', kind: 'text', parent: 'r-orders' },
-      { id: 'o-items', name: 'Orders', kind: 'list', parent: 'r-orders' },
-      { id: 'i-what', name: 'Order', kind: 'text', parent: 'o-items' },
-      { id: 'i-active', name: 'Active', kind: 'checkbox', parent: 'o-items' },
+      { id: 'r-name', name: 'Restaurant', kind: 'text', parent: 'f-restaurants' },
+      { id: 'r-contact', name: 'Phone or rewards number', kind: 'text', parent: 'f-restaurants' },
+      { id: 'r-notes', name: 'Notes', kind: 'text', parent: 'f-restaurants' },
+      { id: 'o-restaurant', name: 'Restaurant', kind: 'reference', parent: 'f-orders', target: 'f-restaurants' },
+      { id: 'o-who', name: 'Who', kind: 'text', parent: 'f-orders' },
+      { id: 'o-what', name: 'Order', kind: 'text', parent: 'f-orders' },
+      { id: 'o-active', name: 'Active', kind: 'checkbox', parent: 'f-orders' },
     ],
     levels: {
-      top: { layout: 'pages', title: 'r-name', summary: [] },
       lists: {
-        'r-orders': { layout: 'pages', title: 'o-who', summary: ['o-items'] },
-        'o-items': { layout: 'checklist', title: 'i-what' },
+        'f-restaurants': { layout: 'pages', title: 'r-name', summary: [] },
+        'f-orders': { layout: 'groups', title: 'o-what', group: 'o-who' },
       },
     },
   },
@@ -113,8 +119,10 @@ export const TEMPLATES: Template[] = [
 
 export function applyTemplate(doc: Y.Doc, template: Template): void {
   doc.transact(() => {
+    for (const table of template.tables ?? []) addTable(doc, table.name, table.id)
     for (const field of template.fields) {
       addField(doc, { id: field.id, name: field.name, kind: field.kind, parent: field.parent ?? null })
+      if (field.target) setFieldTarget(doc, field.id, field.target)
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
     }
     if (template.levels?.top) setLevel(doc, null, { ...DEFAULT_LEVEL, ...template.levels.top })

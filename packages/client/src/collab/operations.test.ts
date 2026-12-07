@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRow } from './operations'
+import { NESTED } from './nested-shape'
 import { applyTemplate, TEMPLATES } from './templates'
 
 const tasks = () => {
@@ -173,7 +174,7 @@ describe('changing a document through named operations', () => {
 
   it('reads how each level is presented and changes one setting without losing the others', () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    applyTemplate(doc, NESTED)
     expect(readSchema(doc).levels).toContainEqual({ list: null, settings: { layout: 'pages', title: 'r-name', summary: [], group: null } })
 
     applyChanges(doc, [{ op: 'set_level', list: 'o-items', settings: { layout: 'table' } }])
@@ -182,7 +183,7 @@ describe('changing a document through named operations', () => {
 
   it('refuses a level setting that names a field of another level, or a layout it does not know', () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    applyTemplate(doc, NESTED)
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-who' } }])).toThrow(OperationError)
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table, pages, checklist')
     expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('neither a list field nor a table')
@@ -193,7 +194,7 @@ describe('changing a document through named operations', () => {
 describe('reading a document the way a person moves through it', () => {
   const restaurants = () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    applyTemplate(doc, NESTED)
     const created = applyChanges(doc, [
       {
         op: 'add_record',
@@ -381,7 +382,8 @@ describe('tables and references as data', () => {
   it('opens a record with the start of the records that point at it, unless the reference is not listed', () => {
     const { doc, ids } = orders()
     const page = readPaged(doc, { record: ids.diner! }) as ReadPage
-    expect(page.referring).toEqual({ [ids.at!]: { records: [{ id: ids.pancakes, name: 'Pancakes', summary: 'Diner' }], total: 1 } })
+    // The row says nothing of the reference itself: every record listed here shares it.
+    expect(page.referring).toEqual({ [ids.at!]: { records: [{ id: ids.pancakes, name: 'Pancakes' }], total: 1 } })
     expect((readPaged(doc, { record: ids.pancakes! }) as ReadPage).referring).toBeUndefined()
 
     applyChanges(doc, [{ op: 'change_field', field: ids.at, listed: false }])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { getLevel, listChoices, listFields } from './records'
+import { getLevel, listChoices, listFields, listTables, referringFields } from './records'
 import { TEMPLATES, applyTemplate, iconAfter } from './templates'
 import { DEFAULT_ICONS } from './collection-index'
 
@@ -45,12 +45,37 @@ describe('templates', () => {
     expect(listFields(doc).find((field) => field.name === 'Assigned to')?.kind).toBe('person')
   })
 
-  it('lists restaurants by name alone, each with one row per person and that person\'s orders as a checklist', () => {
+  it('keeps food orders as two tables, an order pointing at its restaurant, and nothing of the document\'s own', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
-    expect(getLevel(doc)).toEqual({ layout: 'pages', title: 'r-name', summary: [], group: null })
-    expect(getLevel(doc, 'r-orders')).toEqual({ layout: 'pages', title: 'o-who', summary: ['o-items'], group: null })
-    expect(getLevel(doc, 'o-items')).toMatchObject({ layout: 'checklist', title: 'i-what' })
+    expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants', 'Orders'])
+    expect(listFields(doc)).toEqual([])
+    expect(listFields(doc, 'f-restaurants').map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes'])
+    expect(listFields(doc, 'f-orders').map((field) => field.name)).toEqual(['Restaurant', 'Who', 'Order', 'Active'])
+    expect(listFields(doc, 'f-orders')[0]).toMatchObject({ kind: 'reference', target: { level: 'f-restaurants' }, listed: true })
+    expect(referringFields(doc, 'f-restaurants').map((field) => field.id)).toEqual(['o-restaurant'])
+  })
+
+  it('lists restaurants by name alone, and orders as one row per person that opens to their checklist', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    expect(getLevel(doc, 'f-restaurants')).toEqual({ layout: 'pages', title: 'r-name', summary: [], group: null })
+    expect(getLevel(doc, 'f-orders')).toMatchObject({ layout: 'groups', title: 'o-what', group: 'o-who' })
+  })
+
+  it('merges into one pair of tables when two devices apply food orders to the same empty document', () => {
+    const template = TEMPLATES.find((each) => each.key === 'restaurants')!
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    applyTemplate(a, template)
+    applyTemplate(b, template)
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    for (const doc of [a, b]) {
+      expect(listTables(doc).map((table) => table.id)).toEqual(['f-restaurants', 'f-orders'])
+      expect(listFields(doc, 'f-orders')).toHaveLength(4)
+      expect(listFields(doc, 'f-orders')[0]!.target).toEqual({ level: 'f-restaurants' })
+    }
   })
 
   it('keeps a restaurant\'s notes as plain text', () => {

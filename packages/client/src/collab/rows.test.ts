@@ -3,11 +3,12 @@ import * as Y from 'yjs'
 import { applyChanges } from './operations'
 import { getRecord } from './records'
 import { rowFrames, rowSummary } from './rows'
-import { applyTemplate, TEMPLATES } from './templates'
+import { NESTED } from './nested-shape'
+import { applyTemplate } from './templates'
 
 function orders() {
   const doc = new Y.Doc()
-  applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+  applyTemplate(doc, NESTED)
   const created = applyChanges(doc, [
     { op: 'add_record', values: { 'r-name': 'Diner' }, as: 'diner' },
     {
@@ -34,7 +35,7 @@ describe('a row as frames', () => {
 
   it('leaves out a field with nothing to say, and the one the row is already listed under', () => {
     const { doc, sam } = orders()
-    expect(rowFrames(doc, sam, undefined, 'o-items')).toEqual([])
+    expect(rowFrames(doc, sam, undefined, ['o-items'])).toEqual([])
     const [riley] = applyChanges(doc, [{ op: 'add_record', parent: { record: sam.parent!.record, field: 'r-orders' }, values: { 'o-who': 'Riley' } }])
     expect(rowFrames(doc, getRecord(doc, riley!.id)!)).toEqual([])
   })
