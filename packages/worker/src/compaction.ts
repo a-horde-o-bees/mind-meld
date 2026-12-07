@@ -4,25 +4,29 @@
  * A change is saved as one row of history, never by rewriting the document. A
  * room that loads reads its last snapshot and replays the rows since, so those
  * rows are what a load costs, and a new snapshot is what brings that back
- * down. It is decided as the room loads, the one moment the cost is measured.
+ * down. It is decided as the room loads, by counting the rows: the clock a
+ * Worker reads stands still while it computes, so a load cannot time itself.
  * Kept apart from the room so the rules run without a Durable Object.
  */
 
 const MINUTE = 60 * 1000
 
-/** Replaying the pending rows for longer than this is a load someone waits for. */
-export const REPLAY_MS = 50
 /** Nobody has changed the document for this long, so the work the rows record is over. */
 export const QUIET_MS = 60 * MINUTE
-/** The most rows a load reads, however quickly they replay. */
-export const PENDING_ROWS = 1000
+const MB = 1024 * 1024
 
-export type CompactionRule = 'replay time' | 'quiet hour' | 'pending rows' | 'size check' | 'history failed'
+// A thousand small rows replay in about 20 ms and each megabyte adds about 2,
+// measured on a local Worker, so either line keeps a load to around 10 ms.
+/** The most rows a load replays. */
+export const PENDING_ROWS = 200
+/** The most bytes of changes a load replays. */
+export const PENDING_BYTES = 2 * MB
+
+export type CompactionRule = 'quiet hour' | 'pending rows' | 'pending bytes' | 'size check' | 'history failed'
 
 export interface Load {
   rows: number
-  /** How long reading and replaying the rows took. */
-  replayMs: number
+  bytes: number
   /** When the newest row was made. */
   newestAt: number
   now: number
@@ -32,12 +36,12 @@ export interface Load {
 export function compactionRule(load: Load): CompactionRule | null {
   if (load.rows === 0) return null
   if (load.rows > PENDING_ROWS) return 'pending rows'
-  if (load.replayMs > REPLAY_MS) return 'replay time'
+  if (load.bytes > PENDING_BYTES) return 'pending bytes'
   if (load.now - load.newestAt > QUIET_MS) return 'quiet hour'
   return null
 }
 
 /** What a room logs each time it saves a new snapshot, as one line Workers Logs can filter on. */
-export function compactionLog(room: string, rule: CompactionRule, pending: { rows: number; bytes: number; replayMs: number | null }, documentBytes: number): string {
-  return JSON.stringify({ event: 'compaction', room, rule, pendingRows: pending.rows, pendingBytes: pending.bytes, replayMs: pending.replayMs, documentBytes })
+export function compactionLog(room: string, rule: CompactionRule, pending: { rows: number; bytes: number }, documentBytes: number): string {
+  return JSON.stringify({ event: 'compaction', room, rule, pendingRows: pending.rows, pendingBytes: pending.bytes, documentBytes })
 }

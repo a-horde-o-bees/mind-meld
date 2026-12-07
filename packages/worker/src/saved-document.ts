@@ -60,19 +60,13 @@ export class SavedDocument {
     this.through = through ?? this.history.head
     if (through === undefined) await this.storage.put({ [SNAPSHOT_THROUGH_KEY]: this.through })
 
-    const started = clock()
     const pending = await this.history.changesSince(this.through)
     for (const update of pending.updates) Y.applyUpdate(doc, update)
-    // The clock a Worker reads stands still while it computes and moves on
-    // only when something is read or written, so the replay is timed across
-    // a read made after it.
-    await this.storage.get(SNAPSHOT_COUNT_KEY)
-    const replayMs = clock() - started
     this.pendingBytes = pending.bytes
     this.history.seal(this.through)
 
-    const rule = compactionRule({ rows: pending.rows, replayMs, newestAt: pending.newestAt, now: clock() })
-    if (rule) await this.saveSnapshot(doc, rule, { rows: pending.rows, bytes: pending.bytes, replayMs })
+    const rule = compactionRule({ rows: pending.rows, bytes: pending.bytes, newestAt: pending.newestAt, now: clock() })
+    if (rule) await this.saveSnapshot(doc, rule, { rows: pending.rows, bytes: pending.bytes })
   }
 
   /** Save the changes `doc` has taken since the last save. */
@@ -82,13 +76,13 @@ export class SavedDocument {
     } catch (err) {
       // The change is in memory and nowhere else, so the whole document is saved instead.
       console.error(`[room ${this.nameOf()}] change not stored as history:`, err)
-      await this.saveSnapshot(doc, 'history failed', { rows: 0, bytes: 0, replayMs: null })
+      await this.saveSnapshot(doc, 'history failed', { rows: 0, bytes: 0 })
     }
     // The size between snapshots is an upper bound, and a document is not
     // called full on a bound: it is measured first. One whose snapshot alone
     // is too large needs no measuring.
     if (this.pendingBytes > 0 && this.snapshotBytes <= CAPS.documentBytes && documentFull(this.bytes, 0)) {
-      await this.saveSnapshot(doc, 'size check', { rows: 0, bytes: this.pendingBytes, replayMs: null })
+      await this.saveSnapshot(doc, 'size check', { rows: 0, bytes: this.pendingBytes })
     }
   }
 
@@ -101,7 +95,7 @@ export class SavedDocument {
    * Save the whole document as the snapshot the next load starts from, and
    * say why in the log. The changes it now holds stay in the history.
    */
-  private async saveSnapshot(doc: Y.Doc, rule: CompactionRule, pending: { rows: number; bytes: number; replayMs: number | null }): Promise<void> {
+  private async saveSnapshot(doc: Y.Doc, rule: CompactionRule, pending: { rows: number; bytes: number }): Promise<void> {
     const update = Y.encodeStateAsUpdate(doc)
     const through = this.history.head
     await this.writeSnapshot(update)
