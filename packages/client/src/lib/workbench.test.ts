@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arrangementOf, colorFor, panelId, settleTabGroups, tabOf, type DockLike, type TabGroupLike } from './workbench'
+import { arrangementOf, byCollection, colorFor, panelId, settleTabGroups, tabOf, type DockLike, type TabGroupLike } from './workbench'
 
 interface FakeGroup extends TabGroupLike {
   panels: string[]
@@ -112,5 +112,15 @@ describe('arrangementOf', () => {
   it('saves a layout without the pane a phone has filled the workbench with', () => {
     const layout = { grid: { root: { type: 'branch' }, width: 390, maximizedNode: { location: [0] } }, panels: { a: {} } }
     expect(arrangementOf(layout)).toEqual({ grid: { root: { type: 'branch' }, width: 390 }, panels: { a: {} } })
+  })
+})
+
+describe('byCollection', () => {
+  it('gathers open documents under their collections, in the order the collections first appear', () => {
+    const tab = (collectionId: string, id: string) => ({ collectionId, type: 'doc' as const, id })
+    expect(byCollection([tab('b', '1'), tab('a', '2'), tab('b', '3')])).toEqual([
+      { collectionId: 'b', tabs: [tab('b', '1'), tab('b', '3')] },
+      { collectionId: 'a', tabs: [tab('a', '2')] },
+    ])
   })
 })
