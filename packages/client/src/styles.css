@@ -2516,12 +2516,16 @@ textarea.table__input {
   font-weight: 600;
 }
 
-.pages__summary {
-  flex: 1;
+.pages__title,
+.pages__frame {
+  flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pages__frame {
+  flex-grow: 2;
   color: var(--text-dim);
   font-size: 13px;
 }
@@ -2829,10 +2833,6 @@ textarea.table__input {
 
 .checklist__remove:hover {
   color: var(--danger);
-}
-
-.pages__summary {
-  white-space: normal;
 }
 
 .records__tables {

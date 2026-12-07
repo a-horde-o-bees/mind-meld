@@ -2,7 +2,7 @@ import { Fragment, createContext, useCallback, useContext, useEffect, useId, use
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
-import { recordTitle, rowSummary, tickField } from '../collab/rows'
+import { recordTitle, rowFrames, tickField } from '../collab/rows'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
@@ -750,9 +750,11 @@ function RecordList({ handle, parent, through }: { handle: DocHandle; parent: Re
               onClick={() => open(record.id)}
             >
               <span className="pages__title">{recordTitle(doc, record)}</span>
-              <span className="pages__summary">
-                {rowSummary(doc, record, (id) => personName(doc, members, id), through?.field)}
-              </span>
+              {rowFrames(doc, record, (id) => personName(doc, members, id), through?.field).map((frame) => (
+                <span key={frame.field} className="pages__frame" title={frame.name}>
+                  {frame.text}
+                </span>
+              ))}
               <span className="pages__open" aria-hidden="true">
                 ›
               </span>
@@ -847,6 +849,8 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
               <div className="records__rich">
                 <RichTextEditor fragment={richText(doc, record.id, field.id)} handle={handle} placeholder={field.name || 'Write here'} compact />
               </div>
+            ) : field.id === title?.id ? (
+              <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => setValue(doc, record.id, field.id, value)} />
             ) : (
               <ValueCell doc={doc} field={field} record={record} records={listRecords(doc, record.parent)} readOnly={readOnly} />
             )}
@@ -1243,12 +1247,15 @@ function Cell({
   value,
   readOnly,
   suggestions,
+  naming = false,
   onChange,
 }: {
   field: Field
   choices: Choice[]
   value: Value
   readOnly: boolean
+  /** The box is what names the record: it says so while empty, and a record not yet named is ready to be typed into. */
+  naming?: boolean
   /** Values to offer while typing in a text field. */
   suggestions?: string[]
   onChange: (value: Value) => void
@@ -1334,6 +1341,8 @@ function Cell({
           suggestions={suggestions}
           // A box that offers suggestions cannot hold more than one line.
           lines={field.kind === 'text' && !suggestions}
+          placeholder={naming ? field.name || 'Name' : undefined}
+          focus={naming && (value === null || value === '')}
           parse={(text) => text}
           onChange={onChange}
         />
@@ -1352,9 +1361,14 @@ function DraftInput({
   inputMode,
   suggestions,
   lines = false,
+  placeholder,
+  focus = false,
   parse,
   onChange,
 }: {
+  placeholder?: string
+  /** Start with the cursor in the box. */
+  focus?: boolean
   label: string
   value: string
   readOnly: boolean
@@ -1385,6 +1399,8 @@ function DraftInput({
     className: 'table__input',
     value: draft,
     disabled: readOnly,
+    placeholder,
+    autoFocus: focus && !readOnly,
     'aria-label': label,
     onFocus: () => setFocused(true),
     onBlur: commit,
