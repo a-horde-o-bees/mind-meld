@@ -68,10 +68,10 @@ export function rowSummary(doc: Y.Doc, record: RecordItem, personName: PersonNam
 }
 
 /** A row as frames, one for each summary field that has something to say, each keeping the line breaks of what it holds. */
-export function rowFrames(doc: Y.Doc, record: RecordItem, personName: PersonName = remembered(doc), without?: string): { field: string; name: string; text: string }[] {
+export function rowFrames(doc: Y.Doc, record: RecordItem, personName: PersonName = remembered(doc), without: string[] = []): { field: string; name: string; text: string }[] {
   const list = record.parent?.field ?? null
   return summaryFields(getLevel(doc, list), listFields(doc, list, { includeHidden: true }))
-    .filter((field) => field.id !== without)
+    .filter((field) => !without.includes(field.id))
     .map((field) => ({ field: field.id, name: field.name || 'Untitled', text: frameText(doc, field, record, personName) }))
     .filter((frame) => frame.text !== '')
 }

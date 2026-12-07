@@ -136,19 +136,21 @@ describe('the tools an agent has', () => {
     const made = await call('ana', 'change_document', {
       document: id,
       changes: [
-        { op: 'add_record', values: { 'r-name': 'Athens Pizza' }, items: { 'r-orders': [{ values: { 'o-who': 'Zach' }, items: { 'o-items': [{ values: { 'i-what': 'Pizza', 'i-active': true } }, { values: { 'i-what': 'Hummus' } }] } }] } },
-        { op: 'add_record', values: { 'r-name': 'Cava' } },
+        { op: 'add_record', table: 'f-restaurants', values: { 'r-name': 'Athens Pizza' }, as: 'athens' },
+        { op: 'add_record', table: 'f-restaurants', values: { 'r-name': 'Cava' } },
+        { op: 'add_record', table: 'f-orders', values: { 'o-restaurant': '@athens', 'o-who': 'Zach', 'o-what': 'Pizza', 'o-active': true } },
+        { op: 'add_record', table: 'f-orders', values: { 'o-restaurant': '@athens', 'o-who': 'Zach', 'o-what': 'Hummus' } },
       ],
     })
     const athens = (made.result as unknown as { id: string }[])[0]!.id
-    expect((await call('ana', 'read_records', { document: id, limit: 1 })).result).toEqual({
+    expect((await call('ana', 'read_records', { document: id, table: 'f-restaurants', limit: 1 })).result).toEqual({
       records: [{ id: athens, name: 'Athens Pizza' }],
       total: 2,
       next: '1',
     })
     expect((await call('ana', 'read_records', { document: id, record: athens })).result).toMatchObject({
       name: 'Athens Pizza',
-      lists: { 'r-orders': { total: 1, records: [{ name: 'Zach', summary: 'Pizza' }] } },
+      referring: { 'o-restaurant': { total: 2, records: [{ name: 'Pizza', summary: 'Zach · Active' }, { name: 'Hummus', summary: 'Zach' }] } },
     })
   })
 

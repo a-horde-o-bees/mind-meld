@@ -6,11 +6,11 @@
  * section presented by that list's level.
  */
 
-export const LEVEL_LAYOUTS = ['table', 'pages', 'checklist'] as const
+export const LEVEL_LAYOUTS = ['table', 'pages', 'checklist', 'groups'] as const
 export type LevelLayout = (typeof LEVEL_LAYOUTS)[number]
 
 export interface LevelSettings {
-  /** A table of cells edited in place, rows that open as pages, or names to tick off. */
+  /** A table of cells edited in place, rows that open as pages, names to tick off, or one row for each group of records, opening to that group's checklist. */
   layout: LevelLayout
   /** The field a row is named by, or null for the first short text field. */
   title: string | null

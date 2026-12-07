@@ -49,6 +49,7 @@ export function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
           <option value="table">Table: every field, edited in place</option>
           <option value="pages">List: a row per record, opening as a page</option>
           <option value="checklist">Checklist: names to tick off</option>
+          <option value="groups">Groups: a row per group, opening as a checklist</option>
         </select>
       </label>
       <label>

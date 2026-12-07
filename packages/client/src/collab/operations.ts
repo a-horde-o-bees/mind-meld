@@ -268,9 +268,9 @@ function paged<T>(all: T[], query: { limit?: number; cursor?: string }, most = P
   return { records: all.slice(start, end), total: all.length, ...(end < all.length ? { next: String(end) } : {}) }
 }
 
-function rowOf(doc: Y.Doc, record: { id: string; under?: string | null }): ReadRow {
+function rowOf(doc: Y.Doc, record: { id: string; under?: string | null }, without?: string): ReadRow {
   const item = records.getRecord(doc, record.id)!
-  const summary = rowSummary(doc, item)
+  const summary = rowSummary(doc, item, undefined, without)
   return { id: item.id, name: recordTitle(doc, item), ...(summary === '' ? {} : { summary }), ...(item.under === null ? {} : { under: item.under }) }
 }
 
@@ -292,7 +292,7 @@ export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRow> 
     }
     const referring: NonNullable<ReadPage['referring']> = {}
     for (const field of records.referringFields(doc, item.parent?.field ?? null)) {
-      referring[field.id] = paged(records.referrers(doc, field.id, item.id).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
+      referring[field.id] = paged(records.referrers(doc, field.id, item.id).map((each) => rowOf(doc, each, field.id)), {}, PAGE_LIST)
     }
     return { ...record!, name: recordTitle(doc, item), lists, ...(Object.keys(referring).length > 0 ? { referring } : {}) }
   }

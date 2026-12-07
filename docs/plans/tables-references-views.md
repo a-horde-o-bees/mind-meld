@@ -14,11 +14,11 @@ The data describes what is real: one table for each kind of thing, each fact sto
 | How far a reference reaches | Records of the same document only | Decided by the user. A document is the unit of permission and of sync, so a reference can always be read by whoever can read the record holding it |
 | Where a shape is changed | Only in the shape editor. A page shows records and has no controls for fields or layout | Decided by the user |
 | Order of the work | Tables and references first, then views over them, then the Food orders template and the documents made from it | Each step is usable on the dev site before the next begins |
-| Nested lists meanwhile | They keep working unchanged until the last step, which reads each as a table referring to its owner | Nothing a person has entered is lost or hidden along the way |
+| Documents made with nested lists | They keep working as they are and are not converted. The one Food orders document in use is imported again into the tables shape | Decided by the user: the older documents are dropped, so a converter would serve a single document |
+| Summing up a group | A layout, "groups": one row for each value of the level's group field, showing what is ticked in it and opening in place to those records as a checklist | Chosen by the user for a restaurant's orders: one row per person, as the person placing the order needs to read it |
 
 ## Open questions
 
 - What a view is made of once it can draw on more than one table: which table it lists, which fields of referenced records it shows, and whether it is shared by the document or kept per person.
-- Rollups over referring records (a person's active orders on one row), which today's calculated field does only over a nested list.
-- Whether the document's own records become a table like any other, with a name, once templates create tables.
-- How an existing document's nested lists are turned into tables: once, on open, by the first editor who opens it, or only when someone asks.
+- Whether a level can be shown differently in different places (orders under a restaurant, orders under a person, all orders), which one layout per table cannot do.
+- Whether nested list fields stay as a field kind people can add, now that no template uses them.
