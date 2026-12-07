@@ -8,9 +8,9 @@ describe("an account's appearance", () => {
     const ana = await addUser(db, 'ana')
     const ben = await addUser(db, 'ben')
     expect(await readAppearance(db, ana)).toEqual(DEFAULT_APPEARANCE)
-    expect(await setAppearance(db, ana, { diffMark: 'blue' })).toEqual({ diffMark: 'blue' })
+    expect(await setAppearance(db, ana, { diffMark: 'blue' })).toEqual({ diffMark: 'blue', palette: 'standard' })
     await setAppearance(db, ana, { diffMark: 'green' })
-    expect(await readAppearance(db, ana)).toEqual({ diffMark: 'green' })
+    expect(await readAppearance(db, ana)).toEqual({ diffMark: 'green', palette: 'standard' })
     expect(await readAppearance(db, ben)).toEqual(DEFAULT_APPEARANCE)
   })
 
@@ -22,10 +22,21 @@ describe("an account's appearance", () => {
     expect(await readAppearance(db, ana)).toEqual(DEFAULT_APPEARANCE)
   })
 
+  it('changes the palette and the marking each without disturbing the other', async () => {
+    const db = migratedDatabase()
+    const ana = await addUser(db, 'ana')
+    await setAppearance(db, ana, { diffMark: 'blue' })
+    expect(await setAppearance(db, ana, { palette: 'safe' })).toEqual({ diffMark: 'blue', palette: 'safe' })
+    expect(await setAppearance(db, ana, { diffMark: 'green' })).toEqual({ diffMark: 'green', palette: 'safe' })
+    await expect(setAppearance(db, ana, { palette: 'neon' })).rejects.toThrow('The palette is one of')
+    expect(await readAppearance(db, ana)).toEqual({ diffMark: 'green', palette: 'safe' })
+  })
+
   it('reads a stored marking the app no longer offers as the default', async () => {
     const db = migratedDatabase()
     const ana = await addUser(db, 'ana')
     await db.prepare(`insert into "appearance" ("userId", "diffMark") values (?, 'mauve')`).bind(ana).run()
+    await db.prepare(`update "appearance" set "palette" = 'neon'`).run()
     expect(await readAppearance(db, ana)).toEqual(DEFAULT_APPEARANCE)
   })
 

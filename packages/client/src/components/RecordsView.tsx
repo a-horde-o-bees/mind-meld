@@ -5,6 +5,7 @@ import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { derivedId, getScreen, readScreens, recordScreenOf } from '../collab/screens'
 import { rowMatches, type ListScreen, type RecordScreen } from '../lib/screen'
+import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
@@ -249,7 +250,7 @@ function Lit({ glow, named = false, exact = true, note, gone = false }: { glow: 
       // What a version's steps through its changes find them by.
       data-change={`${glow.record ?? ''}|${glow.field ?? ''}`}
       data-exact={exact ? '' : undefined}
-      style={{ '--lit-hue': glow.hue, animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
+      style={{ ...paint(glow.hue), animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
     >
       {named && glow.author && pick ? (
         <button type="button" className="lit__tag lit__tag--pick" title="Restore change" onClick={() => pick(glow.record, glow.field)}>

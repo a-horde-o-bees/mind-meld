@@ -2204,8 +2204,8 @@ a.records__chip:hover {
   inset: 0;
   z-index: 1;
   border-radius: 3px;
-  background: hsl(var(--lit-hue) 85% 55% / 16%);
-  box-shadow: inset 0 0 0 1.5px hsl(var(--lit-hue) 70% 52% / 75%);
+  background: hsl(var(--lit-hue) 85% calc(55% + var(--lit-shade, 0%)) / 16%);
+  box-shadow: inset 0 0 0 1.5px hsl(var(--lit-hue) 70% calc(52% + var(--lit-shade, 0%)) / 75%);
   pointer-events: none;
   animation: lit-fade 10s ease-in both;
 }
@@ -2223,7 +2223,7 @@ a.records__chip:hover {
   max-width: 14em;
   padding: 0 5px;
   border-radius: 3px;
-  background: hsl(var(--lit-hue) 65% 40%);
+  background: hsl(var(--lit-hue) 65% calc(40% + var(--lit-shade, 0%)));
   color: #fff;
   font-size: 10px;
   font-weight: 600;
@@ -2241,8 +2241,8 @@ a.records__chip:hover {
 
 .lit-text {
   border-radius: 2px;
-  background: hsl(var(--lit-hue) 85% 55% / 22%);
-  box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% 52% / 80%);
+  background: hsl(var(--lit-hue) 85% calc(55% + var(--lit-shade, 0%)) / 22%);
+  box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% calc(52% + var(--lit-shade, 0%)) / 80%);
   animation: lit-text-fade 10s ease-in both;
 }
 
@@ -2266,13 +2266,13 @@ a.records__chip:hover {
 @keyframes lit-text-fade {
   0%,
   35% {
-    background-color: hsl(var(--lit-hue) 85% 55% / 22%);
-    box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% 52% / 80%);
+    background-color: hsl(var(--lit-hue) 85% calc(55% + var(--lit-shade, 0%)) / 22%);
+    box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% calc(52% + var(--lit-shade, 0%)) / 80%);
   }
 
   100% {
-    background-color: hsl(var(--lit-hue) 85% 55% / 0%);
-    box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% 52% / 0%);
+    background-color: hsl(var(--lit-hue) 85% calc(55% + var(--lit-shade, 0%)) / 0%);
+    box-shadow: 0 1.5px 0 hsl(var(--lit-hue) 70% calc(52% + var(--lit-shade, 0%)) / 0%);
   }
 }
 
@@ -3081,7 +3081,7 @@ textarea.table__input {
 
 /* The one of a changeset's changes the Change stepper stands on. */
 .history .lit[data-current] {
-  box-shadow: inset 0 0 0 2.5px hsl(var(--lit-hue) 70% 42%);
+  box-shadow: inset 0 0 0 2.5px hsl(var(--lit-hue) 70% calc(42% + var(--lit-shade, 0%)));
 }
 
 /* What a changeset took out: struck through, and left out of what is copied. */
@@ -3126,6 +3126,19 @@ textarea.table__input {
   background: var(--diff-removed);
   color: var(--diff-removed-text);
   text-decoration: line-through;
+}
+
+.marks__swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.marks__swatches span {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: hsl(var(--lit-hue) 85% calc(55% + var(--lit-shade, 0%)) / 16%);
+  box-shadow: inset 0 0 0 2px hsl(var(--lit-hue) 70% calc(52% + var(--lit-shade, 0%)));
 }
 
 [data-diff='plain'] {
@@ -3187,7 +3200,8 @@ textarea.table__input {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .marks__sample {
+  .marks__sample,
+  .marks__swatches {
     grid-column: 2;
   }
 }
@@ -3221,7 +3235,7 @@ textarea.table__input {
 }
 
 .history .lit__tag--pick:hover {
-  background: hsl(var(--lit-hue) 65% 30%);
+  background: hsl(var(--lit-hue) 65% calc(30% + var(--lit-shade, 0%)));
 }
 
 .history__restore {
@@ -3261,7 +3275,7 @@ textarea.table__input {
   border-radius: 3px;
   background: var(--bg);
   box-shadow:
-    inset 0 0 0 1.5px hsl(var(--lit-hue) 70% 52% / 75%),
+    inset 0 0 0 1.5px hsl(var(--lit-hue) 70% calc(52% + var(--lit-shade, 0%)) / 75%),
     0 6px 20px rgb(0 0 0 / 10%);
   color: inherit;
   font: inherit;
@@ -3277,7 +3291,7 @@ button.history__bubble {
 
 .history__bubble.is-chosen {
   box-shadow:
-    inset 0 0 0 2.5px hsl(var(--lit-hue) 70% 42%),
+    inset 0 0 0 2.5px hsl(var(--lit-hue) 70% calc(42% + var(--lit-shade, 0%))),
     0 6px 20px rgb(0 0 0 / 14%);
 }
 
@@ -3296,7 +3310,7 @@ button.history__bubble {
   right: -1px;
   padding: 4px 6px;
   border-radius: 4px 4px 4px 0;
-  background: hsl(var(--lit-hue) 70% 42%);
+  background: hsl(var(--lit-hue) 70% calc(42% + var(--lit-shade, 0%)));
   color: #fff;
   font-size: 11px;
   line-height: 1;
@@ -3520,16 +3534,16 @@ button.history__bubble {
   padding: 0;
   border: 0;
   border-radius: 3px;
-  background: hsl(var(--hue) 62% 52% / 38%);
+  background: hsl(var(--hue) 62% calc(52% + var(--lit-shade, 0%)) / 38%);
   cursor: pointer;
 }
 
 .history__changeset:hover {
-  background: hsl(var(--hue) 62% 52% / 65%);
+  background: hsl(var(--hue) 62% calc(52% + var(--lit-shade, 0%)) / 65%);
 }
 
 .history__changeset.is-current {
-  background: hsl(var(--hue) 62% 48%);
+  background: hsl(var(--hue) 62% calc(48% + var(--lit-shade, 0%)));
   outline: 2px solid var(--text);
   outline-offset: 2px;
 }
@@ -3562,7 +3576,7 @@ button.history__bubble {
   height: 8px;
   margin-right: 5px;
   border-radius: 50%;
-  background: hsl(var(--hue) 62% 48%);
+  background: hsl(var(--hue) 62% calc(48% + var(--lit-shade, 0%)));
 }
 
 .history__picker {
