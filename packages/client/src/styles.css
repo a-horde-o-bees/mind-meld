@@ -2955,8 +2955,41 @@ textarea.table__input {
 }
 
 .pages__search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 4px 8px;
-  max-width: 320px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  cursor: text;
+}
+
+.pages__search:focus-within {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+.pages__search svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.pages__search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
 }
 
 .pages__start {
