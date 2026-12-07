@@ -659,6 +659,21 @@ export function moveRecord(doc: Y.Doc, id: string, index: number): void {
 }
 
 /**
+ * Put a record at `to` among `shown`, the records listed where it was dragged,
+ * which can be only some of its list. It lands straight after the one now
+ * above it there, so records not shown keep their places around it.
+ */
+export function moveShown(doc: Y.Doc, id: string, shown: string[], to: number): void {
+  const record = requireRecord(doc, id)
+  const siblings = listRecords(doc, record.parent).filter((other) => other.id !== id && other.under === record.under)
+  const others = shown.filter((other) => other !== id)
+  const place = (other: string | undefined) => (other === undefined ? -1 : siblings.findIndex((sibling) => sibling.id === other))
+  const above = others.slice(0, Math.max(0, to)).reverse().map(place).find((index) => index >= 0)
+  const below = others.slice(Math.max(0, to)).map(place).find((index) => index >= 0)
+  moveRecord(doc, id, above !== undefined ? above + 1 : (below ?? siblings.length))
+}
+
+/**
  * Put a record under another in the same list, or at the list's top with
  * null. Writing the position also settles a flagged record.
  */

@@ -409,6 +409,10 @@ button:focus-visible {
   padding: 20px 16px 60px;
 }
 
+.doc__text {
+  padding: 20px 16px 60px;
+}
+
 .doc__body--table {
   overflow: hidden;
 }
@@ -2961,6 +2965,21 @@ textarea.table__input {
 
 .checklist__row.is-ticked .table__input {
   font-weight: 600;
+}
+
+.checklist__grip {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  padding: 6px 2px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.checklist__row.is-dragging {
+  opacity: 0.5;
 }
 
 .checklist__row--new {
