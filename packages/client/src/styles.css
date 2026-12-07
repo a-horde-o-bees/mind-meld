@@ -766,10 +766,6 @@ button:focus-visible {
   line-height: 1.65;
 }
 
-.prose[contenteditable='true'] {
-  -webkit-user-modify: read-write-plaintext-only;
-}
-
 .prose:focus {
   outline: none;
 }
