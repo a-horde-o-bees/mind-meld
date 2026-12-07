@@ -22,9 +22,11 @@ interface Props {
   autoFocus?: boolean
   /** Typed and pasted without formatting: no toolbar, no shortcuts that format. */
   plain?: boolean
+  /** Drawn as a box that starts one line tall and grows with what is written, where the text is a document's whole body. */
+  framed?: boolean
 }
 
-export function RichTextEditor({ fragment, handle, placeholder, compact, autoFocus, plain }: Props) {
+export function RichTextEditor({ fragment, handle, placeholder, compact, autoFocus, plain, framed }: Props) {
   const mount = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const [version, setVersion] = useState(0)
@@ -81,7 +83,7 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
   }, [fragment, handle, placeholder, autoFocus, readOnly, plain])
 
   return (
-    <div className={`editor${compact ? ' editor--compact' : ''}${plain ? ' editor--plain' : ''}`}>
+    <div className={`editor${compact ? ' editor--compact' : ''}${plain ? ' editor--plain' : ''}${framed ? ' editor--framed' : ''}`}>
       {!readOnly && !plain && <Toolbar view={view} compact={compact} version={version} />}
       <div className="editor__surface" ref={mount} />
     </div>

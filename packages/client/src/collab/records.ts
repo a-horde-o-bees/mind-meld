@@ -674,6 +674,35 @@ export function moveShown(doc: Y.Doc, id: string, shown: string[], to: number): 
 }
 
 /**
+ * Put a record at `to` among `shown`, the rows of an outline top to bottom as
+ * it was dragged through them. It takes the place of the row it lands on, at
+ * that row's depth, or after the last row as its sibling, and everything
+ * under it comes along. A drop among its own children changes nothing.
+ */
+export function moveInOutline(doc: Y.Doc, id: string, shown: string[], to: number): void {
+  const record = requireRecord(doc, id)
+  const list = new Map(listRecords(doc, record.parent).map((other) => [other.id, other]))
+  const inside = (other: string): boolean => {
+    for (let at = list.get(other)?.under ?? null; at !== null; at = list.get(at)?.under ?? null) if (at === id) return true
+    return false
+  }
+  const others = shown.filter((other) => other !== id && list.has(other))
+  if (others[to - 1] !== undefined && inside(others[to - 1]!)) return
+  // Its own children follow it, so the rows that say where it lands are those outside it.
+  const rows = others.filter((other) => !inside(other))
+  const at = others.slice(0, Math.max(0, to)).length
+  const prev = rows[at - 1] === undefined ? undefined : list.get(rows[at - 1]!)
+  const next = rows[at] === undefined ? undefined : list.get(rows[at]!)
+  const under = next ? next.under : (prev?.under ?? null)
+  const siblings = [...list.values()].filter((other) => other.id !== id && other.under === under)
+  const index = next ? siblings.findIndex((sibling) => sibling.id === next.id) : siblings.length
+  doc.transact(() => {
+    if (record.under !== under || record.flag !== null) moveUnder(doc, id, under)
+    recordsMap(doc).get(id)!.set(ORDER, orderForIndex(siblings.map((other) => other.order), clamp(index, siblings.length)))
+  })
+}
+
+/**
  * Put a record under another in the same list, or at the list's top with
  * null. Writing the position also settles a flagged record.
  */

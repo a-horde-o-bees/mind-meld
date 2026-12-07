@@ -34,6 +34,7 @@ import {
   listTables,
   listViews,
   moveRecord,
+  moveInOutline,
   moveShown,
   moveUnder,
   rememberedName,
@@ -519,6 +520,9 @@ function RecordsTable({
     isOpen: (record, field) => expanded.has(`${record}:${field}`),
   })
 
+  // Where the rows are sorted or gathered, the order drawn is not the order stored, so there is no place to drop on.
+  const draggable = !readOnly && !version && !compare && !groupField
+
   const toggle = (key: string) =>
     setExpanded((current) => {
       const next = new Set(current)
@@ -557,6 +561,14 @@ function RecordsTable({
     {parent === null && !through && (
       <ViewBar doc={doc} fields={every} views={views} active={view} readOnly={readOnly} onSelect={setViewId} />
     )}
+    <DragDropProvider
+      sensors={DRAG_SENSORS}
+      onDragEnd={(event) => {
+        const source = event.operation.source
+        if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
+        moveInOutline(doc, String(source.id), rows.map((row) => row.record.id), source.sortable.index)
+      }}
+    >
     <table className={`table records ${parent ? 'records--nested' : ''}`}>
       <thead>
         <tr>
@@ -607,7 +619,7 @@ function RecordsTable({
           const moved = was && (was.order !== record.order || was.under !== record.under) ? 'moved' : undefined
           return (
           <Fragment key={record.id}>
-            <tr className={gone ? 'table__row is-gone' : 'table__row'}>
+            <SortableTr id={record.id} index={rows.findIndex((row) => row.record.id === record.id)} fixed={!draggable} className={gone ? 'table__row is-gone' : 'table__row'}>
               {fields.map((field, column) => {
                 const cellGlow = lit.cells.get(`${record.id}:${field.id}`)
                 return (
@@ -623,7 +635,7 @@ function RecordsTable({
                       .trim() || undefined
                   }
                   title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
-                  style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
+                  style={column === 0 ? { paddingLeft: 12 + depth * 20 } : undefined}
                 >
                   <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} part={column === 0 ? 'start' : 'middle'} />
                   <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
@@ -632,7 +644,8 @@ function RecordsTable({
                       ⚠
                     </span>
                   )}
-                  <div className={column === 0 && numbering ? 'records__numbered' : 'records__cell'}>
+                  <div className={column === 0 ? 'records__numbered' : 'records__cell'}>
+                  {column === 0 && <Grip />}
                   {column === 0 && numbering && <span className="records__number">{numberOf(path, numbering)}</span>}
                   {field.kind === 'richtext' ? (
                     <RichChange handle={handle} record={record.id} field={field.id}>
@@ -726,7 +739,7 @@ function RecordsTable({
                   </Menu>
                 )}
               </td>
-            </tr>
+            </SortableTr>
             {fields
               .filter((field) => !gone && ['list', 'richtext'].includes(field.kind) && expanded.has(`${record.id}:${field.id}`))
               .map((field) => (
@@ -778,6 +791,7 @@ function RecordsTable({
         )}
       </tbody>
     </table>
+    </DragDropProvider>
     </>
   )
 }
@@ -955,7 +969,7 @@ function ScreenBody({
     return (
       <div className="doc__text">
         <RichChange handle={handle} record={screen.record} field={screen.field}>
-          <RichTextEditor fragment={richText(doc, screen.record, screen.field)} handle={handle} placeholder={screen.name || 'Write here'} plain={screen.plain} />
+          <RichTextEditor fragment={richText(doc, screen.record, screen.field)} handle={handle} placeholder={screen.name || 'Write here'} plain={screen.plain} framed />
         </RichChange>
       </div>
     )
@@ -1288,6 +1302,31 @@ function Frame({ name, parts, gathered }: { name: string; parts: string[]; gathe
 }
 
 /** A checklist screen: each record as the fields the screen names, the first edited as its name, with the screen's checkbox to tick it off. */
+// Where a row's grip attaches, handed down to wherever in the row the grip is drawn. Null where the row stays put.
+const GripRef = createContext<((element: Element | null) => void) | null>(null)
+
+function Grip() {
+  const handleRef = useContext(GripRef)
+  if (!handleRef) return null
+  return (
+    <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label="Drag to reorder">
+      ⠿
+    </button>
+  )
+}
+
+/** A table row that is dragged to a new place by the grip in its first cell. */
+function SortableTr({ id, index, fixed, className, children }: { id: string; index: number; fixed: boolean; className: string; children: ReactNode }) {
+  const { ref, handleRef, isDragSource } = useSortable({ id, index, disabled: fixed })
+  return (
+    <GripRef.Provider value={fixed ? null : handleRef}>
+      <tr ref={ref} className={isDragSource ? `${className} is-dragging` : className}>
+        {children}
+      </tr>
+    </GripRef.Provider>
+  )
+}
+
 /** A row that is dragged to a new place by its grip. `fixed` leaves it where it is, with no grip. */
 function SortableRow({ id, index, fixed, className, children }: { id: string; index: number; fixed: boolean; className: string; children: ReactNode }) {
   const { ref, handleRef, isDragSource } = useSortable({ id, index, disabled: fixed })
