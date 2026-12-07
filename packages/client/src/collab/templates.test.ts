@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { getLevel, listChoices, listFields, listTables, referringFields } from './records'
-import { TEMPLATES, applyTemplate, iconAfter } from './templates'
-import { DEFAULT_ICONS } from './collection-index'
+import { addField, addRecord, getLevel, listChoices, listFields, listRecords, listTables, referringFields, richText } from './records'
+import { readScreens } from './screens'
+import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
+import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 
 describe('templates', () => {
   it('gives every starting shape its own icon and a name for the new document', () => {
@@ -26,7 +27,7 @@ describe('templates', () => {
   })
 
   it('merges into one set of fields when two devices apply it to the same empty document', () => {
-    const template = TEMPLATES[0]!
+    const template = TEMPLATES.find((each) => each.key === 'tasks')!
     const a = new Y.Doc()
     const b = new Y.Doc()
     applyTemplate(a, template)
@@ -92,7 +93,7 @@ describe('templates', () => {
   })
 
   it('leaves every other shape as a plain table', () => {
-    for (const template of TEMPLATES.filter((each) => each.key !== 'restaurants')) {
+    for (const template of TEMPLATES.filter((each) => !['restaurants', 'list', 'text', 'markdown'].includes(each.key))) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
       expect(getLevel(doc).layout).toBe('table')
@@ -104,5 +105,93 @@ describe('templates', () => {
     expect(iconAfter(DEFAULT_ICONS.doc, restaurants)).toBe(restaurants.icon)
     expect(iconAfter(TEMPLATES[0]!.icon, restaurants)).toBe(restaurants.icon)
     expect(iconAfter('🦆', restaurants)).toBe('🦆')
+  })
+
+  it('offers five plain kinds to start from: plain text, markdown, checklist, outline and table', () => {
+    expect(BASIC.map((template) => template.label)).toEqual(['Plain Text', 'Markdown', 'Checklist', 'Outline', 'Table'])
+    expect(BASIC.map((template) => template.base)).toEqual(['text', 'markdown', 'list', 'tree', 'table'])
+  })
+
+  it('files every customized shape under the plain kind it is a version of, food orders under checklist and the task list under outline', () => {
+    const saved = (id: string, base: SavedTemplate['base']): SavedTemplate => ({ id, base, title: id, icon: '📄', shape: '{}', order: id })
+    const groups = groupTemplates([saved('packing', 'list'), saved('journal', 'markdown')])
+    expect(groups.map((group) => [group.label, [...group.built.map((each) => each.label), ...group.saved.map((each) => each.title)]])).toEqual([
+      ['Markdown', ['journal']],
+      ['Checklist', ['Food orders', 'packing']],
+      ['Outline', ['Task list']],
+      ['Table', ['Notes']],
+    ])
+  })
+
+  it.each([
+    ['text', true],
+    ['markdown', false],
+  ])('makes a %s document one text that fills the page, not a table of texts', (key, plain) => {
+    const template = TEMPLATES.find((each) => each.key === key)!
+    const doc = new Y.Doc()
+    applyTemplate(doc, template)
+    const records = listRecords(doc)
+    expect(records).toHaveLength(1)
+    const { start, byId } = readScreens(doc)
+    expect(byId.get(start!)).toEqual({ kind: 'text', name: 'Text', record: records[0]!.id, field: template.fields[0]!.id, ...(plain ? { plain: true } : {}) })
+  })
+
+  it('keeps one text when two devices make the same text document apart', () => {
+    const template = TEMPLATES.find((each) => each.key === 'text')!
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    applyTemplate(a, template)
+    applyTemplate(b, template)
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    for (const doc of [a, b]) expect(listRecords(doc)).toHaveLength(1)
+  })
+
+  it('makes a checklist items to tick off, not a table', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((each) => each.key === 'list')!)
+    const { start, byId } = readScreens(doc)
+    expect(byId.get(start!)).toMatchObject({ kind: 'checklist', tick: 'l-done', row: [{ field: 'l-item' }] })
+  })
+
+  it('saves a document as a shape that keeps its fields, choices and views and none of its content', () => {
+    const source = new Y.Doc()
+    applyTemplate(source, TEMPLATES.find((each) => each.key === 'tasks')!)
+    const extra = addField(source, { name: 'Estimate', kind: 'number' })
+    addRecord(source, { values: { 't-title': 'Buy milk', 't-status': 't-status-0' } })
+
+    const made = new Y.Doc()
+    applyShape(made, JSON.parse(JSON.stringify(readShape(source))))
+    expect(listFields(made)).toEqual(listFields(source))
+    expect(listFields(made).at(-1)!.id).toBe(extra.id)
+    expect(listChoices(made, 't-status')).toEqual(listChoices(source, 't-status'))
+    expect(listRecords(made)).toEqual([])
+  })
+
+  it('starts a document made from a saved text shape with an empty text of its own', () => {
+    const source = new Y.Doc()
+    applyTemplate(source, TEMPLATES.find((each) => each.key === 'markdown')!)
+    const written = richText(source, listRecords(source)[0]!.id, 'm-text')
+    written.insert(0, [new Y.XmlText('private words')])
+
+    const made = new Y.Doc()
+    applyShape(made, readShape(source))
+    expect(readScreens(made).byId.get('text')).toMatchObject({ kind: 'text', field: 'm-text' })
+    expect(listRecords(made)).toHaveLength(1)
+    expect(richText(made, listRecords(made)[0]!.id, 'm-text').length).toBe(0)
+  })
+
+  it('reads the plain kind of a document made before kinds were recorded from what it opens on', () => {
+    const kindOf = (key: string) => {
+      const doc = new Y.Doc()
+      applyTemplate(doc, TEMPLATES.find((each) => each.key === key)!)
+      return inferBase(doc)
+    }
+    expect(['text', 'markdown', 'list', 'restaurants', 'table'].map(kindOf)).toEqual(['text', 'markdown', 'list', 'list', 'table'])
+    const nested = new Y.Doc()
+    applyTemplate(nested, TEMPLATES.find((each) => each.key === 'tree')!)
+    const top = addRecord(nested, { values: { 'e-item': 'Top' } })
+    addRecord(nested, { under: top.id, values: { 'e-item': 'Under' } })
+    expect(inferBase(nested)).toBe('tree')
   })
 })

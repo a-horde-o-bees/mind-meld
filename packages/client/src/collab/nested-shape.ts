@@ -7,6 +7,7 @@ import type { Template } from './templates'
  */
 export const NESTED: Template = {
   key: 'nested',
+  base: 'table',
   title: 'Nested',
   icon: '🧪',
   label: 'Nested',

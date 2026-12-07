@@ -1,7 +1,8 @@
 import * as Y from 'yjs'
 import type { CollectionItem } from '../lib/types'
-import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, updateItem } from './collection-index'
-import { applyTemplate, type Template } from './templates'
+import type { Base } from '../lib/types'
+import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, saveTemplate, updateItem, type SavedTemplate } from './collection-index'
+import { applyShape, applyTemplate, inferBase, readShape, type Shape, type Template } from './templates'
 import { acquireDoc, indexRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
 
 const SYNC_WAIT_MS = 10_000
@@ -110,7 +111,7 @@ async function copyInto(
   const source = acquireDoc(sourceRoom, fromCollectionId)
   try {
     await synced(source)
-    const created = createItem(index, item.type, title, authorId, place?.folder ?? null, item.icon)
+    const created = createItem(index, item.type, title, authorId, place?.folder ?? null, item.icon, item.base)
     if (place) updateItem(index, created.id, { order: place.order })
     const copyRoom = roomFor(created.type, created.id)
     const copy = acquireDoc(copyRoom, targetCollectionId)
@@ -139,21 +140,44 @@ export async function copyDocument(
   }
 }
 
+/** What a new document starts from: one of the app's starting shapes, or one saved in its collection. */
+export type Starter = { title: string; icon: string; base: Base; fill: (doc: Y.Doc) => void }
+
+export function starterOf(template: Template): Starter {
+  return { title: template.title, icon: template.icon, base: template.base, fill: (doc) => applyTemplate(doc, template) }
+}
+
+export function starterOfSaved(template: SavedTemplate): Starter {
+  return { title: template.title, icon: template.icon, base: template.base, fill: (doc) => applyShape(doc, JSON.parse(template.shape) as Shape) }
+}
+
 /**
  * Make a document that already has its starting shape, so nothing is ever
  * listed without one. The shape is written locally before the document is
- * first opened; its fixed field ids make that safe to do without the server.
+ * first opened; its fixed ids make that safe to do without the server.
  */
 export function createDocument(
   index: Y.Doc,
   collectionId: string,
-  template: Template,
+  starter: Starter,
   authorId: string,
   folder: string | null = null,
 ): CollectionItem {
-  const created = createItem(index, 'doc', template.title, authorId, folder, template.icon)
+  const created = createItem(index, 'doc', starter.title, authorId, folder, starter.icon, starter.base)
   const room = roomFor(created.type, created.id)
-  applyTemplate(acquireDoc(room, collectionId).doc, template)
+  starter.fill(acquireDoc(room, collectionId).doc)
   releaseDoc(room)
   return created
+}
+
+/** Offer a document's structure, without its content, as a starting shape to everyone in its collection. */
+export async function saveAsTemplate(item: CollectionItem, collectionId: string, index: Y.Doc): Promise<SavedTemplate> {
+  const room = roomFor(item.type, item.id)
+  const source = acquireDoc(room, collectionId)
+  try {
+    await synced(source)
+    return saveTemplate(index, { title: item.title || 'Untitled', icon: item.icon, base: item.base ?? inferBase(source.doc), shape: JSON.stringify(readShape(source.doc)) })
+  } finally {
+    releaseDoc(room)
+  }
 }

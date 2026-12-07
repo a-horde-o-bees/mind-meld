@@ -9,6 +9,7 @@ describe('a screen read from storage', () => {
       { kind: 'table', name: 'All', of: null, where: { done: false }, columns: ['a', 'b'], groupBy: 'a' },
       { kind: 'checklist', name: 'Orders', of: 'o', add: true, tick: 'active', row: [{ field: 'what' }] },
       { kind: 'record', name: 'Restaurant', of: 'r', show: [{ field: 'name' }, { view: 'active', where: { restaurant: THIS_RECORD } }] },
+      { kind: 'text', name: 'Text', record: 'body', field: 'p-text', plain: true },
       { kind: 'tabs', name: 'Home', views: ['restaurants', 'all'] },
     ]
     for (const screen of screens) expect(parseScreen(JSON.stringify(screen))).toEqual(screen)

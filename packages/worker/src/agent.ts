@@ -15,6 +15,7 @@ import {
   TEMPLATES,
   touchItem,
   updateItem,
+  type Base,
   type PageQuery,
 } from './typed-layer'
 
@@ -35,7 +36,7 @@ export type RoomCall =
   | { call: 'change'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
   | { call: 'items' }
-  | { call: 'create_item'; id: string; title: string; author: string; icon?: string }
+  | { call: 'create_item'; id: string; title: string; author: string; icon?: string; base?: Base }
   | { call: 'rename_item'; id: string; title: string }
   | { call: 'touch_item'; id: string }
 
@@ -106,7 +107,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       const icon = call.icon ?? DEFAULT_ICONS.doc
       // Listed under an id the Worker chose, because the document is
       // registered against its creator's storage before it is listed.
-      adoptItem(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now })
+      adoptItem(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
       return { id: call.id, title: call.title, icon }
     }
     case 'touch_item':
@@ -123,4 +124,8 @@ export const TEMPLATE_KEYS = TEMPLATES.map((template) => template.key)
 
 export function templateIcon(key: string): string | undefined {
   return TEMPLATES.find((template) => template.key === key)?.icon
+}
+
+export function templateBase(key: string): Base | undefined {
+  return TEMPLATES.find((template) => template.key === key)?.base
 }

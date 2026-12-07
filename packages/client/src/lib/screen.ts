@@ -1,7 +1,7 @@
 /**
  * What a document shows, written down. A screen is one view: a list, table or
- * checklist of one table's records, one record on its own, or tabs holding
- * other screens. Screens are flat and refer to each other by id; each names
+ * checklist of one table's records, one record on its own, tabs holding
+ * other screens, or one text that is the whole document. Screens are flat and refer to each other by id; each names
  * the fields it shows and the screen it opens, so nothing about what appears
  * where is left to be inferred from the data.
  *
@@ -9,7 +9,7 @@
  * already a saved set of filters over a table.
  */
 
-export const SCREEN_KINDS = ['list', 'table', 'checklist', 'record', 'tabs'] as const
+export const SCREEN_KINDS = ['list', 'table', 'checklist', 'record', 'tabs', 'text'] as const
 export type ScreenKind = (typeof SCREEN_KINDS)[number]
 
 export type ScreenValue = string | number | boolean | null
@@ -74,7 +74,16 @@ export interface TabsScreen extends Named {
   views: string[]
 }
 
-export type Screen = ListScreen | TableScreen | ChecklistScreen | RecordScreen | TabsScreen
+/** One formatted text field of one of the document's own records, filling the page. */
+export interface TextScreen extends Named {
+  kind: 'text'
+  record: string
+  field: string
+  /** Whether the text is typed and shown without formatting. */
+  plain?: boolean
+}
+
+export type Screen = ListScreen | TableScreen | ChecklistScreen | RecordScreen | TabsScreen | TextScreen
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isValue = (value: unknown): value is ScreenValue => value === null || ['string', 'number', 'boolean'].includes(typeof value)
@@ -124,6 +133,11 @@ export function parseScreen(input: unknown): Screen | null {
   if (!isObject(raw) || !SCREEN_KINDS.includes(raw.kind as ScreenKind)) return null
   const name = typeof raw.name === 'string' ? raw.name : ''
   if (raw.kind === 'tabs') return { kind: 'tabs', name, views: items(raw.views, (each) => text(each) ?? null) }
+  if (raw.kind === 'text') {
+    const record = text(raw.record)
+    const field = text(raw.field)
+    return record && field ? { kind: 'text', name, record, field, ...(raw.plain === true ? { plain: true as const } : {}) } : null
+  }
   const of = typeof raw.of === 'string' ? raw.of : null
   if (raw.kind === 'record') return { kind: 'record', name, of, show: items(raw.show, showItem) }
   const where = narrow(raw.where)
@@ -143,6 +157,7 @@ export function parseScreen(input: unknown): Screen | null {
 /** Every screen a screen refers to: what it opens, embeds or holds as a tab. */
 export function screensUsedBy(screen: Screen): string[] {
   if (screen.kind === 'tabs') return screen.views
+  if (screen.kind === 'text') return []
   if (screen.kind === 'record') return screen.show.flatMap((item) => ('view' in item ? [item.view] : []))
   return screen.kind === 'list' && screen.open ? [screen.open] : []
 }
@@ -150,6 +165,7 @@ export function screensUsedBy(screen: Screen): string[] {
 /** Every field a screen names. */
 export function fieldsUsedBy(screen: Screen): string[] {
   if (screen.kind === 'tabs') return []
+  if (screen.kind === 'text') return [screen.field]
   if (screen.kind === 'record') return screen.show.flatMap((item) => ('field' in item ? [item.field] : Object.keys(item.where ?? {})))
   const narrowed = Object.keys(screen.where ?? {})
   if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]

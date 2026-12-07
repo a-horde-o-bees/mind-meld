@@ -12,7 +12,7 @@ import type * as Y from 'yjs'
 import type { DocHandle } from '../collab/docs'
 import { useReadOnly } from '../collab/read-only'
 import { glowPlugin } from './editor-glow'
-import { editorKeymap, markdownInputRules, marks, nodes, schema } from './editor-schema'
+import { editorKeymap, markdownInputRules, marks, nodes, plainKeymap, schema } from './editor-schema'
 
 interface Props {
   fragment: Y.XmlFragment
@@ -20,9 +20,11 @@ interface Props {
   placeholder?: string
   compact?: boolean
   autoFocus?: boolean
+  /** Typed and pasted without formatting: no toolbar, no shortcuts that format. */
+  plain?: boolean
 }
 
-export function RichTextEditor({ fragment, handle, placeholder, compact, autoFocus }: Props) {
+export function RichTextEditor({ fragment, handle, placeholder, compact, autoFocus, plain }: Props) {
   const mount = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const [version, setVersion] = useState(0)
@@ -37,8 +39,7 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
         ySyncPlugin(fragment),
         yUndoPlugin(),
         glowPlugin(handle.highlights),
-        markdownInputRules(),
-        editorKeymap(),
+        ...(plain ? [plainKeymap()] : [markdownInputRules(), editorKeymap()]),
         keymap(baseKeymap),
         dropCursor(),
         gapCursor(),
@@ -55,6 +56,10 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
       state,
       attributes: { class: 'prose', 'aria-label': placeholder ?? 'Editor' },
       editable: () => !readOnly,
+      handlePaste(view, event) {
+        const text = plain ? event.clipboardData?.getData('text/plain') : undefined
+        return text ? view.pasteText(text) : false
+      },
       // ProseMirror invokes this with the view as `this`. Referring to the
       // `editorView` binding instead would throw during construction, because
       // the constructor can dispatch before the const is initialised.
@@ -73,11 +78,11 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
       setView(null)
     }
     // A different fragment means a different document: rebuild the view.
-  }, [fragment, handle, placeholder, autoFocus, readOnly])
+  }, [fragment, handle, placeholder, autoFocus, readOnly, plain])
 
   return (
-    <div className={compact ? 'editor editor--compact' : 'editor'}>
-      {!readOnly && <Toolbar view={view} compact={compact} version={version} />}
+    <div className={`editor${compact ? ' editor--compact' : ''}${plain ? ' editor--plain' : ''}`}>
+      {!readOnly && !plain && <Toolbar view={view} compact={compact} version={version} />}
       <div className="editor__surface" ref={mount} />
     </div>
   )

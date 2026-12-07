@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { TEMPLATE_KEYS, templateIcon, type RoomCall } from './agent'
+import { TEMPLATE_KEYS, templateBase, templateIcon, type RoomCall } from './agent'
 import { canWrite, CollectionError, listCollections, membership, resolveRoomAccess, type RoomAccess } from './collections'
 import { listPeople } from './members'
 import { indexRoomOf, isValidRoom } from './routing'
@@ -81,6 +81,7 @@ const CHANGE_REFERENCE = {
   { kind: "checklist", name, of, row, tick?, where?, add? } records to tick off. tick is a checkbox field id; row is { field } items, the first edited as the name.
   { kind: "record", name, of, show } one record. show is, in order, { field } items and { view: screen id, where: { field id: { this: "record" } } } items, which place another screen there narrowed to the records whose reference field points at this record.
   { kind: "tabs", name, views } other screens, by id, as tabs.
+  { kind: "text", name, record, field, plain? } one formatted text field of one of the document's own records, filling the page; plain true shows and takes it without formatting. It is what a text or markdown document opens on.
   where is { field id: value } and keeps only records holding those values; add true lets people add records there; search true puts a box above a list that narrows its rows to those holding what is typed. Example, orders under their restaurant: a list of restaurants opening a record screen that shows { view: "active-by-person", where: { order's restaurant field: { this: "record" } } }, which is a list of orders with groupBy the who field, row [{ field: who }, { collect: what, where: { active: true } }], opening a checklist of orders.
 - delete_screen { id }, set_start { screen } which says what the document opens on. A list of changes that leaves a screen naming one that does not exist is refused.
 - add_view { name, settings? }, change_view { view, name?, settings? }, delete_view { view } keep a saved set of filters over the document's own records. settings is { filters, sorts, group, hide, totals }: filters are { field, test, value? } with test one of empty, filled, contains, is, isNot, below, above; sorts are { field, descending }; group is a field id or null; hide and totals are lists of field ids.`,
@@ -153,7 +154,7 @@ export const TOOLS = [
     input: z.object({
       collection,
       title: z.string(),
-      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('tasks: a task list with status, assignee, schedule and notes. list: items to tick off. table: a name column to build on. notes: titled pages of text. restaurants: food orders, as a table of places to eat and a table of orders (restaurant, who, order, active), listed only under their restaurant, one row per person.'),
+      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('text, markdown: one page of plain or formatted text. list: a checklist. tree: an outline. table: a name column. tasks: an outline of tasks with status, assignee, schedule, notes. notes: titled text pages. restaurants: food orders: places to eat, each listing its orders (who, order, active) by person.'),
     }),
     readOnly: false,
     run: async (access, args) => {
@@ -167,7 +168,7 @@ export const TOOLS = [
       if (!(await resolveRoomAccess(access.db, access.userId, room, args.collection))) {
         throw new ToolError('This account has no storage left for another document.')
       }
-      const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template) } : {}) })
+      const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template), base: templateBase(args.template) } : {}) })
       if (args.template) await access.rooms(room, { call: 'template', key: args.template })
       return access.origin ? { ...(item as object), link: `${access.origin}/#/${encodeURIComponent(args.collection)}/doc/${id}` } : item
     },

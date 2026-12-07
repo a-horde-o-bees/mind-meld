@@ -12,12 +12,12 @@ const template = (key: string) => TEMPLATES.find((each) => each.key === key)!
 describe('a document without screens of its own', () => {
   it('shows its own records as a table of every field that is not hidden', () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, template('list'))
+    applyTemplate(doc, template('notes'))
     const { start, byId, stored } = readScreens(doc)
     expect(stored).toBe(false)
     expect(start).toBe('v-own')
-    expect(byId.get('v-own')).toEqual({ kind: 'table', name: 'Records', of: null, add: true, columns: ['l-item', 'l-done'] })
-    expect(byId.get('v-own-record')).toEqual({ kind: 'record', name: 'One of Records', of: null, show: [{ field: 'l-item' }, { field: 'l-done' }] })
+    expect(byId.get('v-own')).toEqual({ kind: 'table', name: 'Records', of: null, add: true, columns: ['n-title', 'n-body'] })
+    expect(byId.get('v-own-record')).toEqual({ kind: 'record', name: 'One of Records', of: null, show: [{ field: 'n-title' }, { field: 'n-body' }] })
   })
 
   it('turns each layout into the screens that show the same thing', () => {

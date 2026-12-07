@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { byOrder, keyBetween } from '../lib/fractional'
-import type { ItemType, CollectionItem } from '../lib/types'
+import { BASES, type Base, type ItemType, type CollectionItem } from '../lib/types'
 import { makeId } from '../lib/id'
 
 /**
@@ -34,6 +34,7 @@ function toItem(doc: Y.Doc, entry: Y.Map<unknown>): CollectionItem | null {
   const type = entry.get('type')
   if (typeof id !== 'string' || type !== 'doc') return null
   const folder = entry.get('folder')
+  const base = BASES.find((each) => each === entry.get('base'))
   return {
     id,
     type,
@@ -45,6 +46,7 @@ function toItem(doc: Y.Doc, entry: Y.Map<unknown>): CollectionItem | null {
     createdAt: (entry.get('createdAt') as number) ?? 0,
     createdBy: (entry.get('createdBy') as string) ?? '',
     updatedAt: (entry.get('updatedAt') as number) ?? 0,
+    ...(base ? { base } : {}),
   }
 }
 
@@ -71,6 +73,7 @@ export function createItem(
   authorId: string,
   folder: string | null = null,
   icon: string = DEFAULT_ICONS[type],
+  base?: Base,
 ): CollectionItem {
   const last = listChildren(doc, folder).at(-1)?.order ?? null
   const now = Date.now()
@@ -84,6 +87,7 @@ export function createItem(
     createdAt: now,
     createdBy: authorId,
     updatedAt: now,
+    ...(base ? { base } : {}),
   }
 
   doc.transact(() => {
@@ -106,7 +110,7 @@ export function adoptItem(doc: Y.Doc, item: CollectionItem, place?: { folder: st
     const entry = new Y.Map<unknown>()
     // The folder it was in belongs to the collection it came from.
     const { folder: _folder, ...kept } = item
-    for (const [key, value] of Object.entries({ ...kept, order: place?.order ?? keyBetween(last, null) })) entry.set(key, value)
+    for (const [key, value] of Object.entries({ ...kept, order: place?.order ?? keyBetween(last, null) })) if (value !== undefined) entry.set(key, value)
     if (place) entry.set('folder', place.folder)
     itemsMap(doc).set(item.id, entry)
   })
@@ -337,4 +341,46 @@ export function plantFolders(doc: Y.Doc, folders: Folder[]): Map<string, string>
     }
   })
   return ids
+}
+
+/** A starting shape someone saved from a document of this collection, offered to everyone in it. */
+export interface SavedTemplate {
+  id: string
+  title: string
+  icon: string
+  /** The plain kind it is a customized version of. */
+  base: Base
+  /** The document's structure as JSON. It holds no content, so the index stays small. */
+  shape: string
+  order: string
+}
+
+function templatesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
+  return doc.getMap<Y.Map<unknown>>('templates')
+}
+
+export function listTemplates(doc: Y.Doc): SavedTemplate[] {
+  const templates: SavedTemplate[] = []
+  for (const [id, entry] of templatesMap(doc)) {
+    const base = BASES.find((each) => each === entry.get('base'))
+    const shape = entry.get('shape')
+    const order = entry.get('order')
+    if (!base || typeof shape !== 'string' || typeof order !== 'string') continue
+    templates.push({ id, base, shape, order, title: (entry.get('title') as string) || 'Untitled', icon: (entry.get('icon') as string) || DEFAULT_ICONS.doc })
+  }
+  return templates.sort(byOrder)
+}
+
+export function saveTemplate(doc: Y.Doc, input: { title: string; icon: string; base: Base; shape: string }): SavedTemplate {
+  const template: SavedTemplate = { id: makeId(), ...input, order: keyBetween(listTemplates(doc).at(-1)?.order ?? null, null) }
+  doc.transact(() => {
+    const entry = new Y.Map<unknown>()
+    for (const [key, value] of Object.entries(template)) if (key !== 'id') entry.set(key, value)
+    templatesMap(doc).set(template.id, entry)
+  })
+  return template
+}
+
+export function deleteTemplate(doc: Y.Doc, id: string): void {
+  templatesMap(doc).delete(id)
 }

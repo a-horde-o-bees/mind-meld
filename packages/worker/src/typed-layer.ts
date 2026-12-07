@@ -11,6 +11,7 @@ export {
 } from '@mind-meld/client/src/collab/operations'
 export { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, touchItem, updateItem } from '@mind-meld/client/src/collab/collection-index'
 export { makeId } from '@mind-meld/client/src/lib/id'
+export type { Base } from '@mind-meld/client/src/lib/types'
 export { applyTemplate, TEMPLATES } from '@mind-meld/client/src/collab/templates'
 export { spotsOf } from '@mind-meld/client/src/collab/spots'
 export { SESSION_GAP_MS } from '@mind-meld/client/src/collab/history-walk'
