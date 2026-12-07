@@ -115,7 +115,7 @@ export const TEMPLATES: Template[] = [
     screens: {
       start: 'restaurants',
       views: {
-        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', add: true, row: [{ field: 'r-name' }], open: 'restaurant' },
+        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', add: true, search: true, row: [{ field: 'r-name' }], open: 'restaurant' },
         restaurant: {
           kind: 'record',
           name: 'Restaurant',

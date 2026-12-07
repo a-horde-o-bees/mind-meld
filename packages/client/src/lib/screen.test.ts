@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD } from './screen'
+import { fieldsUsedBy, parseScreen, rowMatches, screensUsedBy, THIS_RECORD } from './screen'
 
 describe('a screen read from storage', () => {
   it('reads each kind back as it was written', () => {
@@ -38,5 +38,19 @@ describe('a screen read from storage', () => {
     expect(screensUsedBy(list)).toEqual(['person'])
     expect(fieldsUsedBy(list).sort()).toEqual(['active', 'what', 'who', 'who'])
     expect(screensUsedBy(parseScreen({ kind: 'tabs', views: ['a', 'b'] })!)).toEqual(['a', 'b'])
+  })
+})
+
+describe('searching a list', () => {
+  it('keeps the rows that hold every word typed, whatever the case or order', () => {
+    expect(rowMatches(['Chick-fil-A', '555 0100'], 'chick')).toBe(true)
+    expect(rowMatches(['Chick-fil-A', '555 0100'], '0100 FIL')).toBe(true)
+    expect(rowMatches(['Chick-fil-A'], 'zax')).toBe(false)
+    expect(rowMatches(['Chick-fil-A'], '  ')).toBe(true)
+  })
+
+  it('is kept on a list screen only when switched on', () => {
+    expect(parseScreen({ kind: 'list', of: 't', row: [], search: true })).toMatchObject({ search: true })
+    expect(parseScreen({ kind: 'list', of: 't', row: [], search: 'yes' })).not.toHaveProperty('search')
   })
 })

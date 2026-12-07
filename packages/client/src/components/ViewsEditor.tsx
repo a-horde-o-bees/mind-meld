@@ -255,6 +255,19 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
             Records can be added here
           </label>
         )}
+        {screen.kind === 'list' && (
+          <label className="shape__check">
+            <input
+              type="checkbox"
+              checked={screen.search === true}
+              onChange={(event) => {
+                const { search: _, ...rest } = screen
+                save(event.target.checked ? { ...rest, search: true } : rest)
+              }}
+            />
+            Search box above the rows
+          </label>
+        )}
       </div>
 
       {screen.kind === 'table' && (
