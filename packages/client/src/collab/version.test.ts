@@ -78,6 +78,5 @@ describe('telling whether a field changed', () => {
 
 describe('what a version does not show yet', () => {
   it.todo('keeps the formatting of formatted text while marking what a changeset put in and took out')
-  it.todo('keeps a removed field in place as a struck-through column')
   it.todo('unfolds a list in place to show a change inside it, where today it opens the changed record')
 })
