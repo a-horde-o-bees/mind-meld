@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { authorOf, authorsOf, barHeight, glowsOf, openWalk, SESSION_GAP_MS, type Download } from './history-walk'
+import { createColours } from './colours'
 import { standingHandle } from './standing'
 import { addField, addRecord, getRecord, listRecords, setValue } from './records'
 
@@ -142,17 +143,17 @@ describe('naming who made a change', () => {
 describe('drawing a changeset', () => {
   it('lights each spot it touched in its author’s name', () => {
     const ada = { id: 'u-ada', name: 'Ada' }
-    expect([...glowsOf([['r1', 'f1'], [null, 'f2']], ada, 5)]).toEqual([
-      ['r1|f1', { record: 'r1', field: 'f1', author: ada, at: 5 }],
-      ['|f2', { record: null, field: 'f2', author: ada, at: 5 }],
+    expect([...glowsOf([['r1', 'f1'], [null, 'f2']], ada, 215, 5)]).toEqual([
+      ['r1|f1', { record: 'r1', field: 'f1', author: ada, hue: 215, at: 5 }],
+      ['|f2', { record: null, field: 'f2', author: ada, hue: 215, at: 5 }],
     ])
   })
 
   it('hands a standing copy its highlights, and tells whoever draws them when they change', () => {
-    const standing = standingHandle('records_x', new Y.Doc())
+    const standing = standingHandle('records_x', new Y.Doc(), createColours())
     let told = 0
     const stop = standing.handle.highlights.subscribe(() => (told += 1))
-    const glows = glowsOf([['r1', 'f1']], null, 1)
+    const glows = glowsOf([['r1', 'f1']], null, 0, 1)
     standing.show(glows)
     expect(standing.handle.highlights.glows()).toBe(glows)
     expect(told).toBe(1)

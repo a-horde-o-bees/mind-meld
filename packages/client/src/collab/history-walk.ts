@@ -177,9 +177,9 @@ export function authorsOf(people: Record<string, string>, by: string[]): Author 
 }
 
 /** A changeset's spots as the highlights a document view draws. */
-export function glowsOf(spots: Spot[], author: Author | null, at: number): ReadonlyMap<string, Glow> {
+export function glowsOf(spots: Spot[], author: Author | null, hue: number, at: number): ReadonlyMap<string, Glow> {
   const glows = new Map<string, Glow>()
-  for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, author, at })
+  for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, author, hue, at })
   return glows
 }
 

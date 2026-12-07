@@ -1,12 +1,13 @@
 import type * as Y from 'yjs'
 import type { DocHandle } from './docs'
+import type { Colours } from './colours'
 import type { Glow } from './highlights'
 
 /**
  * A handle on a copy of a document that stands at one version: no connection,
  * no cache, and lit by whatever it is told to show.
  */
-export function standingHandle(room: string, doc: Y.Doc): { handle: DocHandle; show(glows: ReadonlyMap<string, Glow>): void } {
+export function standingHandle(room: string, doc: Y.Doc, colours: Colours): { handle: DocHandle; show(glows: ReadonlyMap<string, Glow>): void } {
   let glows: ReadonlyMap<string, Glow> = new Map()
   const listeners = new Set<() => void>()
   const settled = Promise.resolve()
@@ -22,6 +23,7 @@ export function standingHandle(room: string, doc: Y.Doc): { handle: DocHandle; s
         }
       },
       arriving: () => null,
+      hueOf: colours.hueOf,
       hearAuthors() {},
       destroy() {},
     },

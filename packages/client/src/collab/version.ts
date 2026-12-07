@@ -11,6 +11,8 @@ import { listLinks, listOutcomes, type Field, type RecordItem } from './records'
 export interface Version {
   before: Y.Doc
   author: Author | null
+  /** The colour the author's changes show in. */
+  hue: number
   at: number
 }
 

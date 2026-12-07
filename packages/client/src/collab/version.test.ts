@@ -77,8 +77,7 @@ describe('telling whether a field changed', () => {
 })
 
 describe('what a version does not show yet', () => {
-  it.todo('marks what a changeset put into and took out of formatted text')
-  it.todo('marks a record a changeset moved within its list')
-  it.todo('keeps a deleted record in place in lists, checklists and record pages, as it does in tables')
+  it.todo('keeps the formatting of formatted text while marking what a changeset put in and took out')
   it.todo('keeps a removed field in place as a struck-through column')
+  it.todo('unfolds a list in place to show a change inside it, where today it opens the changed record')
 })

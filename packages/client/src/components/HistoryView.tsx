@@ -3,12 +3,14 @@ import type * as Y from 'yjs'
 import { roomFor } from '../collab/docs'
 import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
-import { hueOf, type Author } from '../collab/highlights'
+import { createColours, type Colours } from '../collab/colours'
+import type { Author } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
 import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
+import { buildHash, useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { DocumentBody } from './RecordsView'
 
@@ -21,6 +23,8 @@ interface History {
   people: Record<string, string>
   /** Everyone who made a change, in the order they first did. */
   authors: Author[]
+  /** The colour each of them shows in, handed out in that order when the history is opened. */
+  colours: Colours
   largest: number
 }
 
@@ -30,6 +34,8 @@ interface Shown {
   doc: Y.Doc
   handle: DocHandle
   version: Version
+  /** What the changeset touched, as the keys its marks carry. */
+  spots: string[]
 }
 
 /**
@@ -52,9 +58,10 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
       if (!changeset) return
       const { doc, before, spots } = from.walk.at(index)
       const author = authorsOf(from.people, changeset.by)
-      if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc)
-      standing.current.show(glowsOf(spots, author, changeset.to))
-      setShown({ index, doc, handle: standing.current.handle, version: { before, author, at: changeset.to } })
+      const hue = from.colours.hueOf(author)
+      if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc, from.colours)
+      standing.current.show(glowsOf(spots, author, hue, changeset.to))
+      setShown({ index, doc, handle: standing.current.handle, version: { before, author, hue, at: changeset.to }, spots: spots.map(([record, field]) => `${record ?? ''}|${field ?? ''}`) })
     },
     [room],
   )
@@ -72,11 +79,13 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
         const walk = openWalk(download)
         opened = walk
         const authors = new Map<string, Author>()
+        const colours = createColours()
         for (const changeset of walk.changesets) {
           const author = authorsOf(download.people, changeset.by)
           if (author && !authors.has(author.name)) authors.set(author.name, author)
+          colours.hueOf(author)
         }
-        const next = { walk, people: download.people, authors: [...authors.values()], largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
+        const next = { walk, people: download.people, authors: [...authors.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
         setHistory(next)
         if (walk.changesets.length > 0) go(next, walk.changesets.length - 1)
       },
@@ -107,11 +116,33 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
     }
     first?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [])
+  // The places this version has yet to look for its change. It looks in each once, then leaves the screen to the person.
+  const looking = useRef<{ index: number; places: string[] | null }>({ index: -1, places: [] })
+  const [route] = useRoute()
   useLayoutEffect(() => {
-    const keys = [...new Set([...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])].map((mark) => mark.dataset.change!))]
+    if (!shown) return
+    const marks = [...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])]
+    const keys = [...new Set(marks.map((mark) => mark.dataset.change!))]
     setChanges(keys)
     toChange(keys, 0)
-  }, [shown, toChange])
+
+    if (looking.current.index !== shown.index) looking.current = { index: shown.index, places: null }
+    const exact = new Set(marks.filter((mark) => mark.dataset.exact !== undefined).map((mark) => mark.dataset.change))
+    const missing = shown.spots.find((spot) => !exact.has(spot))
+    // A changeset that only deleted things touched nothing that is left, and shows by the marks on what it took.
+    if (missing === undefined && (shown.spots.length > 0 || marks.length > 0)) looking.current.places = []
+    if (looking.current.places === null) {
+      // The document's first screen, then the changed record's own.
+      const here = { collectionId, type: item.type, id: item.id }
+      const record = missing?.split('|')[0]
+      looking.current.places = [buildHash(here), ...(record ? [buildHash({ ...here, record })] : [])].filter((place) => place !== location.hash)
+    }
+    const next = looking.current.places.shift()
+    if (next === undefined) return
+    // Following a change is not somewhere the person went, so it leaves no step for the back button.
+    window.history.replaceState(null, '', next)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  }, [shown, route, toChange, collectionId, item.type, item.id])
 
   // The arrow keys work from the moment there is a version to step from.
   const ready = shown !== null
@@ -222,7 +253,7 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
         <div className="history__legend">
           {history.authors.map((each) => (
             <span key={each.name}>
-              <span className="history__who" style={{ '--hue': hueOf(each) } as CSSProperties} />
+              <span className="history__who" style={{ '--hue': history.colours.hueOf(each) } as CSSProperties} />
               {each.name}
             </span>
           ))}
@@ -359,7 +390,7 @@ function Bar({ history, changeset, index, current, onPick }: { history: History;
       tabIndex={-1}
       data-index={index}
       className={current ? 'history__changeset is-current' : 'history__changeset'}
-      style={{ '--hue': hueOf(author), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
+      style={{ '--hue': history.colours.hueOf(author), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
       aria-current={current}
       aria-label={`${author?.name ?? 'Unknown'}, ${dayAndTime(changeset.to)}${changeset.conflicts > 0 ? ', with a conflict' : ''}`}
       title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
@@ -405,7 +436,7 @@ function SessionRow({ history, session, current, onPick }: { history: History; s
         {changesets.length} {changesets.length === 1 ? 'changeset' : 'changesets'}
         {[...authors.values()].map((author) => (
           <span key={author.name} className="history__picker-who">
-            <span className="history__who" style={{ '--hue': hueOf(author) } as CSSProperties} />
+            <span className="history__who" style={{ '--hue': history.colours.hueOf(author) } as CSSProperties} />
             {author.name}
           </span>
         ))}
