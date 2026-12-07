@@ -47,7 +47,7 @@ export interface LevelField {
 }
 
 /** Kinds short enough to sit on a row beside its name. */
-const SUMMARY_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'person', 'counter', 'calculated', 'list']
+const SUMMARY_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'person', 'counter', 'calculated', 'list', 'reference']
 const DEFAULT_SUMMARY = 3
 
 /** The field that names a record of this level: the chosen one while it exists, otherwise the first short text. */

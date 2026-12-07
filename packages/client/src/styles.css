@@ -2834,3 +2834,50 @@ textarea.table__input {
 .pages__summary {
   white-space: normal;
 }
+
+.records__tables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.records__tables button {
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 4px 12px;
+  font-weight: 600;
+}
+
+.records__tables button.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.records__reference {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.records__reference select {
+  min-width: 0;
+  flex: 1;
+}
+
+.records__through {
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0 6px;
+  font-size: 16px;
+}
+
+.shape > .records__new {
+  align-self: flex-start;
+}

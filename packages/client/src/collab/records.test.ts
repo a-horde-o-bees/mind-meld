@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
+import { DEFAULT_LEVEL } from '../lib/level'
 import {
+  addTable,
+  deleteTable,
+  inTable,
+  levelRecords,
+  listTables,
+  referrers,
+  renameTable,
+  setFieldTarget,
+  tableOf,
   SchemaError,
   addChoice,
   addField,
@@ -894,5 +904,141 @@ describe('how a level is presented', () => {
     addRecord(doc, { parent: { record: second, field: orders }, values: { [who]: 'Zach ' } })
     expect(valuesOf(doc, who)).toEqual(['Andrell', 'Zach'])
     expect(valuesOf(doc, orders)).toEqual([])
+  })
+})
+
+describe('tables and references', () => {
+  const places = (doc: Y.Doc) => {
+    const restaurants = addTable(doc, 'Restaurants')
+    const orders = addTable(doc, 'Orders')
+    const name = addField(doc, { name: 'Name', kind: 'text', parent: restaurants.id })
+    const what = addField(doc, { name: 'What', kind: 'text', parent: orders.id })
+    const at = addField(doc, { name: 'Restaurant', kind: 'reference', parent: orders.id })
+    setFieldTarget(doc, at.id, restaurants.id)
+    return { restaurants, orders, name, what, at }
+  }
+
+  it('keeps each table\'s fields and records apart from the document\'s own and from each other\'s', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, name } = places(doc)
+    addField(doc, { name: 'Title', kind: 'text' })
+    const own = addRecord(doc)
+    const diner = addRecord(doc, { parent: inTable(restaurants.id) })
+    setValue(doc, diner.id, name.id, 'Diner')
+
+    expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants', 'Orders'])
+    expect(names(doc)).toEqual(['Title'])
+    expect(names(doc, restaurants.id)).toEqual(['Name'])
+    expect(listRecords(doc).map((record) => record.id)).toEqual([own.id])
+    expect(listRecords(doc, inTable(restaurants.id)).map((record) => record.values[name.id])).toEqual(['Diner'])
+    expect(listRecords(doc, inTable(orders.id))).toEqual([])
+    expect(tableOf(getRecord(doc, diner.id)!)).toBe(restaurants.id)
+    expect(tableOf(own)).toBeNull()
+  })
+
+  it('refuses a record for a table that does not exist, and a field for something that is neither a list nor a table', () => {
+    const doc = new Y.Doc()
+    expect(() => addRecord(doc, { parent: inTable('nowhere') })).toThrow(SchemaError)
+    expect(() => addField(doc, { name: 'Lost', kind: 'text', parent: 'nowhere' })).toThrow(SchemaError)
+  })
+
+  it('holds in a reference only a record of the table the field points at', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, at } = places(doc)
+    const diner = addRecord(doc, { parent: inTable(restaurants.id) })
+    const first = addRecord(doc, { parent: inTable(orders.id) })
+    const second = addRecord(doc, { parent: inTable(orders.id) })
+
+    setValue(doc, first.id, at.id, diner.id)
+    expect(getRecord(doc, first.id)!.values[at.id]).toBe(diner.id)
+    expect(() => setValue(doc, second.id, at.id, first.id)).toThrow(SchemaError)
+    expect(() => setValue(doc, second.id, at.id, 'no such record')).toThrow(SchemaError)
+  })
+
+  it('points a reference at the document\'s own records with null', () => {
+    const doc = new Y.Doc()
+    const { orders } = places(doc)
+    const own = addRecord(doc)
+    const about = addField(doc, { name: 'About', kind: 'reference', parent: orders.id })
+    const order = addRecord(doc, { parent: inTable(orders.id) })
+    expect(() => setValue(doc, order.id, about.id, own.id)).toThrow(SchemaError)
+
+    setFieldTarget(doc, about.id, null)
+    setValue(doc, order.id, about.id, own.id)
+    expect(listFields(doc, orders.id).find((field) => field.id === about.id)!.target).toEqual({ level: null })
+    expect(getRecord(doc, order.id)!.values[about.id]).toBe(own.id)
+  })
+
+  it('reads a reference as empty once the record it named is deleted', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, at } = places(doc)
+    const diner = addRecord(doc, { parent: inTable(restaurants.id) })
+    const order = addRecord(doc, { parent: inTable(orders.id) })
+    setValue(doc, order.id, at.id, diner.id)
+
+    deleteRecord(doc, diner.id)
+    expect(getRecord(doc, order.id)!.values).toEqual({})
+  })
+
+  it('finds the records that point at one, in their own order', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, at } = places(doc)
+    const [diner, cafe] = [addRecord(doc, { parent: inTable(restaurants.id) }), addRecord(doc, { parent: inTable(restaurants.id) })]
+    const [a, b, c] = [1, 2, 3].map(() => addRecord(doc, { parent: inTable(orders.id) }))
+    setValue(doc, a!.id, at.id, diner.id)
+    setValue(doc, b!.id, at.id, cafe.id)
+    setValue(doc, c!.id, at.id, diner.id)
+
+    expect(referrers(doc, at.id, diner.id).map((record) => record.id)).toEqual([a!.id, c!.id])
+    expect(referrers(doc, at.id, 'nobody')).toEqual([])
+  })
+
+  it('lists every item of a list, whichever record owns it, for a reference to pick from', () => {
+    const doc = new Y.Doc()
+    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const [one, two] = [addRecord(doc), addRecord(doc)]
+    const mine = addRecord(doc, { parent: { record: one.id, field: steps.id } })
+    const theirs = addRecord(doc, { parent: { record: two.id, field: steps.id } })
+    expect(levelRecords(doc, steps.id).map((record) => record.id).sort()).toEqual([mine.id, theirs.id].sort())
+    expect(levelRecords(doc, null).map((record) => record.id)).toEqual([one.id, two.id])
+  })
+
+  it('removes a table with its fields, its records and how it was shown', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, name, at } = places(doc)
+    const diner = addRecord(doc, { parent: inTable(restaurants.id) })
+    const order = addRecord(doc, { parent: inTable(orders.id) })
+    setValue(doc, order.id, at.id, diner.id)
+    setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, layout: 'pages', title: name.id })
+
+    deleteTable(doc, restaurants.id)
+    expect(listTables(doc).map((table) => table.name)).toEqual(['Orders'])
+    expect(getRecord(doc, diner.id)).toBeNull()
+    expect(listFields(doc, restaurants.id, { includeHidden: true })).toEqual([])
+    expect(listLevels(doc)).toEqual([])
+    expect(getRecord(doc, order.id)!.values).toEqual({})
+  })
+
+  it('presents a table\'s records as its own level', () => {
+    const doc = new Y.Doc()
+    const { restaurants, name, what } = places(doc)
+    setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, layout: 'pages', title: name.id })
+    expect(getLevel(doc, restaurants.id).layout).toBe('pages')
+    expect(() => setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, title: what.id })).toThrow(SchemaError)
+  })
+
+  it('keeps both tables when two people add one at the same time, and a rename made beside an added field', () => {
+    const [a, b] = pair()
+    const mine = addTable(a, 'People')
+    addTable(b, 'Places')
+    sync(a, b)
+    expect(listTables(a).map((table) => table.name).sort()).toEqual(['People', 'Places'])
+    expect(listTables(b)).toEqual(listTables(a))
+
+    renameTable(a, mine.id, 'Friends')
+    addField(b, { name: 'Name', kind: 'text', parent: mine.id })
+    sync(a, b)
+    expect(listTables(b).find((table) => table.id === mine.id)!.name).toBe('Friends')
+    expect(names(a, mine.id)).toEqual(['Name'])
   })
 })

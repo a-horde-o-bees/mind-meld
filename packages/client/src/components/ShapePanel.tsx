@@ -2,25 +2,36 @@ import type * as Y from 'yjs'
 import {
   FIELD_KINDS,
   addField,
+  addTable,
   deleteField,
+  deleteTable,
   deleteView,
   getLevel,
   listFields,
+  listRecords,
+  listTables,
   listViews,
+  inTable,
   moveField,
   renameField,
+  renameTable,
   renameView,
   canBeUnique,
   setFieldHidden,
   setFieldNoLoops,
+  setFieldTarget,
   setFieldUnique,
   setLevel,
   type Field,
+  type Table,
 } from '../collab/records'
 import { LEVEL_LAYOUTS, canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
-import { CalculationEditor, ChoiceEditor, KIND_LABELS, useDocVersion } from './RecordsView'
+import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, hasOwnRecords, useDocVersion } from './RecordsView'
 import { InlineText, Menu } from './ui'
 import { GROUPABLE } from './ViewBar'
+
+// Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
+const OWN = '$own'
 
 /** How one level is shown: as a table or as pages, what names a row, what a row shows and what gathers the records. */
 export function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
@@ -90,18 +101,26 @@ export function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
 }
 
 /**
- * A document's whole shape in one place: each level with how it is shown and
- * the fields its records have, a list's own level nested under the list.
+ * A document's whole shape in one place: its own records and each table, with
+ * how each is shown and the fields its records have. A list's own level is
+ * nested under the list.
  */
 export function ShapePanel({ doc }: { doc: Y.Doc }) {
   useDocVersion(doc)
   const views = listViews(doc)
+  const tables = listTables(doc)
   return (
     <div className="shape">
       <p className="shape__hint">
         What this document holds and how it is shown. Changes apply at once, for everyone, and never remove what is stored unless a field is deleted.
       </p>
-      <ShapeLevel doc={doc} list={null} name="Records" />
+      {hasOwnRecords(doc) && <ShapeLevel doc={doc} list={null} name={OWN_RECORDS_NAME} />}
+      {tables.map((table) => (
+        <ShapeLevel key={table.id} doc={doc} list={table.id} name={table.name} table={table} />
+      ))}
+      <button type="button" className="records__new" onClick={() => addTable(doc, 'New table')}>
+        + Table
+      </button>
       {views.length > 0 && (
         <section className="shape__level">
           <h3>Saved views</h3>
@@ -128,11 +147,27 @@ export function ShapePanel({ doc }: { doc: Y.Doc }) {
   )
 }
 
-function ShapeLevel({ doc, list, name }: { doc: Y.Doc; list: string | null; name: string }) {
+function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | null; name: string; table?: Table }) {
   const fields = listFields(doc, list, { includeHidden: true })
   return (
     <section className="shape__level">
-      <h3>{name}</h3>
+      {table ? (
+        <h3 className="shape__field">
+          <InlineText value={table.name} onChange={(next) => renameTable(doc, table.id, next)} placeholder="Untitled" ariaLabel="Table name" />
+          <button
+            type="button"
+            className="shape__tool is-danger"
+            onClick={() => {
+              const held = listRecords(doc, inTable(table.id)).length
+              if (window.confirm(`Delete the table “${table.name || 'Untitled'}”, its fields and its ${held === 1 ? 'one record' : `${held} records`}?`)) deleteTable(doc, table.id)
+            }}
+          >
+            Delete
+          </button>
+        </h3>
+      ) : (
+        <h3>{name}</h3>
+      )}
       <div className="shape__columns">
         <div>
           <div className="shape__label">Fields</div>
@@ -211,6 +246,26 @@ function ShapeField({ doc, field, index, last }: { doc: Y.Doc; field: Field; ind
       {field.kind === 'choice' && (
         <div className="shape__detail">
           <ChoiceEditor doc={doc} field={field} />
+        </div>
+      )}
+      {field.kind === 'reference' && (
+        <div className="shape__detail">
+          <label>
+            Points at one of{' '}
+            <select
+              value={field.target ? (field.target.level ?? OWN) : ''}
+              onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}
+            >
+              {!field.target && <option value="">Choose a table</option>}
+              {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
+              {listTables(doc).map((table) => (
+                <option key={table.id} value={table.id}>
+                  {table.name || 'Untitled'}
+                </option>
+              ))}
+              {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
+            </select>
+          </label>
         </div>
       )}
       {field.kind === 'calculated' && (

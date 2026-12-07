@@ -185,7 +185,7 @@ describe('changing a document through named operations', () => {
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-who' } }])).toThrow(OperationError)
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table, pages, checklist')
-    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('not a list')
+    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('neither a list field nor a table')
   })
 
 })
@@ -320,5 +320,61 @@ describe('reading a document the way a person moves through it', () => {
       { op: 'add_record', values: { '@name': 'Move house' }, items: { '@steps': [{}, {}] } },
     ])
     expect((readPaged(doc) as ReadList<ReadRow>).records).toEqual([{ id: project!.id, name: 'Move house', summary: '2 steps' }])
+  })
+})
+
+describe('tables and references as data', () => {
+  const orders = () => {
+    const doc = new Y.Doc()
+    const created = applyChanges(doc, [
+      { op: 'add_table', name: 'Restaurants', as: 'restaurants' },
+      { op: 'add_field', name: 'Name', kind: 'text', table: '@restaurants', as: 'name' },
+      { op: 'add_table', name: 'Orders', as: 'orders' },
+      { op: 'add_field', name: 'What', kind: 'text', table: '@orders', as: 'what' },
+      { op: 'add_field', name: 'Restaurant', kind: 'reference', table: '@orders', target: '@restaurants', as: 'at' },
+      { op: 'set_level', list: '@orders', settings: { summary: ['@at'] } },
+      { op: 'add_record', table: '@restaurants', values: { '@name': 'Diner' }, as: 'diner' },
+      { op: 'add_record', table: '@orders', values: { '@what': 'Pancakes', '@at': '@diner' }, as: 'pancakes' },
+    ])
+    return { doc, ids: Object.fromEntries(created.map((each) => [each.as!, each.id])) as Record<string, string> }
+  }
+
+  it('builds tables, a reference between them and their records in one list of changes', () => {
+    const { doc, ids } = orders()
+    const read = readPaged(doc, { table: ids.orders!, values: true }) as ReadList<{ id: string; values: Record<string, unknown> }>
+    expect(read.records).toEqual([{ id: ids.pancakes, values: { [ids.what!]: 'Pancakes', [ids.at!]: ids.diner } }])
+    expect(readRecords(doc)).toEqual([])
+  })
+
+  it('reads a table as rows, a reference showing as the name of the record it points at', () => {
+    const { doc, ids } = orders()
+    expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRow>).records).toEqual([{ id: ids.pancakes, name: 'Pancakes', summary: 'Diner' }])
+  })
+
+  it('outlines each table with its fields and where its references point', () => {
+    const { doc, ids } = orders()
+    const outline = readOutline(doc)
+    expect(outline.tables!.map((table) => [table.name, table.fields.map((field) => field.name)])).toEqual([
+      ['Restaurants', ['Name']],
+      ['Orders', ['What', 'Restaurant']],
+    ])
+    expect(outline.tables![1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
+    expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
+    expect(readOutline(tasks()).tables).toBeUndefined()
+  })
+
+  it('refuses a reference to a record of another table, a table that is not there, and both a table and a parent', () => {
+    const { doc, ids } = orders()
+    expect(() => applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [ids.at!]: ids.pancakes } }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'add_record', table: 'nowhere' }])).toThrow(OperationError)
+    expect(() => readPaged(doc, { table: 'nowhere' })).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'add_record', table: ids.orders, parent: { record: ids.diner, field: ids.name } }])).toThrow(OperationError)
+  })
+
+  it('renames a table, and deletes one with its records', () => {
+    const { doc, ids } = orders()
+    applyChanges(doc, [{ op: 'rename_table', table: ids.orders, name: 'Meals' }, { op: 'delete_table', table: ids.restaurants }])
+    expect(readOutline(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
+    expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRow>).records).toEqual([{ id: ids.pancakes, name: 'Pancakes' }])
   })
 })

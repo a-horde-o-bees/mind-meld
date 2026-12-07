@@ -20,7 +20,7 @@ import { InlineText, Menu, RenameInput } from './ui'
 /** Kinds whose values a view can test, order and gather by. */
 const FILTERABLE: FieldKind[] = ['text', 'number', 'counter', 'calculated', 'checkbox', 'date', 'choice', 'link', 'person']
 const NUMERIC: FieldKind[] = ['number', 'counter', 'calculated']
-export const GROUPABLE: FieldKind[] = ['choice', 'checkbox', 'date', 'text', 'person']
+export const GROUPABLE: FieldKind[] = ['choice', 'checkbox', 'date', 'text', 'person', 'reference']
 
 type Test = FilterTest['test']
 
