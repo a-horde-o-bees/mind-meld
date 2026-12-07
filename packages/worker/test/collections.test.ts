@@ -49,14 +49,13 @@ describe('personal collection', () => {
     expect(listed.map((collection) => collection.personal)).toEqual([true, false])
   })
 
-  it('can be renamed by its owner and stays the personal one', async () => {
-    const [personal] = await listCollections(db, ana)
-    await renameCollection(db, ana, personal!.id, 'Mine')
-    expect(await listCollections(db, ana)).toEqual([expect.objectContaining({ id: personal!.id, name: 'Mine', personal: true })])
+  it('is named Private', async () => {
+    expect((await listCollections(db, ana)).map((collection) => collection.name)).toEqual(['Private'])
   })
 
-  it('cannot be deleted, even by its owner', async () => {
+  it('cannot be renamed or deleted, even by its owner', async () => {
     const [personal] = await listCollections(db, ana)
+    expect(await status(renameCollection(db, ana, personal!.id, 'Mine'))).toBe(403)
     expect(await status(roomsToDelete(db, ana, personal!.id))).toBe(403)
     expect(await status(deleteCollection(db, ana, personal!.id))).toBe(403)
   })
@@ -282,12 +281,12 @@ describe('moving a document', () => {
 describe('sidebar order', () => {
   const names = async (userId: string) => (await listCollections(db, userId)).map((collection) => collection.name)
 
-  it('lists collections in the order the member chose, with Personal always first', async () => {
+  it('lists collections in the order the member chose, with Private always first', async () => {
     const trips = await createCollection(db, ana, 'Trips')
     const house = await createCollection(db, ana, 'House')
     const personal = (await listCollections(db, ana)).find((collection) => collection.personal)!
     await orderCollections(db, ana, { [house.id]: 'A', [trips.id]: 'B', [personal.id]: 'Z' })
-    expect(await names(ana)).toEqual(['Personal', 'House', 'Trips'])
+    expect(await names(ana)).toEqual(['Private', 'House', 'Trips'])
   })
 
   it('puts a collection the member has not placed after the placed ones', async () => {
@@ -295,7 +294,7 @@ describe('sidebar order', () => {
     await createCollection(db, ana, 'House')
     const work = await createCollection(db, ana, 'Work')
     await orderCollections(db, ana, { [work.id]: 'A', [trips.id]: 'B' })
-    expect(await names(ana)).toEqual(['Personal', 'Work', 'Trips', 'House'])
+    expect(await names(ana)).toEqual(['Private', 'Work', 'Trips', 'House'])
   })
 
   it("leaves another member's list alone", async () => {

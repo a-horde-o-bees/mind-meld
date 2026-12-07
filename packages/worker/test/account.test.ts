@@ -132,7 +132,7 @@ describe('deleting an account', () => {
     }
     expect(await agentApproved(db, 'ana', 'desk')).toBe(false)
     await addUser(db, 'ana')
-    expect((await listCollections(db, 'ana')).map((each) => each.name)).toEqual(['Personal'])
+    expect((await listCollections(db, 'ana')).map((each) => each.name)).toEqual(['Private'])
   })
 
   it('takes the collections nobody else is in, and their documents, with it', async () => {
