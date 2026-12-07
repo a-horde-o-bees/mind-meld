@@ -236,7 +236,22 @@ export const OWN_RECORDS_NAME = 'Records'
  * and, where asked, under their name. `exact` is false where the mark sits on
  * the nearest thing shown and not on what changed itself.
  */
-function Lit({ glow, named = false, exact = true, note, gone = false }: { glow: Glow | undefined; named?: boolean; exact?: boolean; note?: string; gone?: boolean }) {
+function Lit({
+  glow,
+  named = false,
+  exact = true,
+  note,
+  gone = false,
+  part,
+}: {
+  glow: Glow | undefined
+  named?: boolean
+  exact?: boolean
+  note?: string
+  gone?: boolean
+  /** Set where several marks side by side frame one thing, such as a table row across its cells: which part of the frame this one is. */
+  part?: 'start' | 'middle' | 'end'
+}) {
   const version = useVersion()
   if (!glow) return null
   const label = glow.author ? (note ? `${glow.author.name} · ${note}` : glow.author.name) : ''
@@ -246,7 +261,7 @@ function Lit({ glow, named = false, exact = true, note, gone = false }: { glow: 
     <span
       // A further change starts the fade again.
       key={glow.at}
-      className={glow.author ? 'lit' : 'lit lit--unnamed'}
+      className={`lit${glow.author ? '' : ' lit--unnamed'}${part ? ` lit--part lit--${part}` : ''}`}
       // What a version's steps through its changes find them by.
       data-change={`${glow.record ?? ''}|${glow.field ?? ''}`}
       data-exact={exact ? '' : undefined}
@@ -601,7 +616,7 @@ function RecordsTable({
                   title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
                   style={column === 0 ? { paddingLeft: 8 + depth * 20 } : undefined}
                 >
-                  <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} />
+                  <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} part={column === 0 ? 'start' : 'middle'} />
                   <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
                   {column === 0 && record.flag && (
                     <span className="records__flag" title={FLAG_TITLES[record.flag]}>
@@ -650,7 +665,7 @@ function RecordsTable({
                   )
                 })}
               <td className={rowGlow ? 'records__tools is-lit' : 'records__tools'}>
-                <Lit glow={rowGlow} exact={rowExact} />
+                <Lit glow={rowGlow} exact={rowExact} part="end" />
                 {!readOnly && (
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (

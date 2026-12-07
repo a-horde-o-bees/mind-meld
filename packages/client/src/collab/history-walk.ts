@@ -160,7 +160,9 @@ export function openWalk(download: Download): Walk {
         after.stand(index - 1)
         shown = { index, spots: after.stand(index).spots ?? [] }
       }
-      return { doc: after.stand(index).doc, before: before.stand(index - 1).doc, spots: shown.spots }
+      const doc = after.stand(index).doc
+      const was = before.stand(index - 1).doc
+      return { doc, before: was, spots: wholeRecords(shown.spots, was, doc) }
     },
     destroy() {
       after.destroy()
@@ -194,6 +196,21 @@ export function glowsOf(spots: Spot[], author: Author | null, hue: number, at: n
   const glows = new Map<string, Glow>()
   for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, author, hue, at })
   return glows
+}
+
+/**
+ * A changeset's spots with a record it added or deleted counted once, as the
+ * record: filling in a new record's fields is part of adding it, not a change
+ * to each field.
+ */
+export function wholeRecords(spots: Spot[], before: Y.Doc, after: Y.Doc): Spot[] {
+  const whole = new Set<string>()
+  for (const [record] of spots) {
+    if (record !== null && before.getMap('records').has(record) !== after.getMap('records').has(record)) whole.add(record)
+  }
+  const kept: Spot[] = spots.filter(([record, field]) => record === null || field === null || !whole.has(record))
+  for (const record of whole) if (!kept.some(([each, field]) => each === record && field === null)) kept.push([record, null])
+  return kept
 }
 
 /** How tall a changeset's bar stands, from 0.25 to 1: by how much it changed, on a scale that keeps a small one visible beside a huge one. */
