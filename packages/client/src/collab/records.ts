@@ -49,6 +49,8 @@ export interface Table {
   id: string
   name: string
   order: string
+  /** Whether the document lists the table's records on a tab of their own. A table reached only through another's pages has none. */
+  shown: boolean
 }
 
 export interface Calculation {
@@ -247,9 +249,11 @@ export function addField(
     entry.set('kind', input.kind)
     entry.set('order', order)
     if (parent !== null) entry.set('parent', parent)
+    // A page lists the records that point at it only once someone asks for that list.
+    if (input.kind === 'reference') entry.set('unlisted', true)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: true }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: input.kind !== 'reference' }
 }
 
 /** Whether `id` names something that has records and fields of its own: a list field or a table. */
@@ -263,7 +267,7 @@ export function listTables(doc: Y.Doc): Table[] {
     const order = entry.get('order')
     if (typeof order !== 'string') continue
     const name = entry.get('name')
-    tables.push({ id, order, name: typeof name === 'string' ? name : '' })
+    tables.push({ id, order, name: typeof name === 'string' ? name : '', shown: entry.get('offTabs') !== true })
   }
   return tables.sort(byOrder)
 }
@@ -277,7 +281,14 @@ export function addTable(doc: Y.Doc, name: string, givenId?: string): Table {
     entry.set('order', order)
     tablesMap(doc).set(id, entry)
   })
-  return { id, name, order }
+  return { id, name, order, shown: true }
+}
+
+export function setTableShown(doc: Y.Doc, id: string, shown: boolean): void {
+  const entry = tablesMap(doc).get(id)
+  if (!entry) throw new SchemaError(`no table ${id}`)
+  if (shown) entry.delete('offTabs')
+  else entry.set('offTabs', true)
 }
 
 export function renameTable(doc: Y.Doc, id: string, name: string): void {
@@ -683,7 +694,6 @@ export function valuesOf(doc: Y.Doc, fieldId: string): string[] {
 /** Whether the page of a record a reference field points at lists the records that point there. */
 export function setFieldListed(doc: Y.Doc, fieldId: string, listed: boolean): void {
   if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
-  // Stored as the exception, so a reference lists itself until someone says otherwise.
   if (listed) fieldsMap(doc).get(fieldId)!.delete('unlisted')
   else fieldsMap(doc).get(fieldId)!.set('unlisted', true)
 }

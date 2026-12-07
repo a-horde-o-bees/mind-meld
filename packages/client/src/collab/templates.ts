@@ -1,7 +1,7 @@
 import type * as Y from 'yjs'
 import { DEFAULT_LEVEL, type LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS } from './collection-index'
-import { addChoice, addField, addTable, setFieldTarget, setLevel, type FieldKind } from './records'
+import { addChoice, addField, addTable, setFieldListed, setFieldTarget, setLevel, setTableShown, type FieldKind } from './records'
 
 /**
  * Starting shapes for a document. A template adds fields and says how each
@@ -20,6 +20,8 @@ interface TemplateField {
   parent?: string
   /** On a reference field: the table of this template it points into. */
   target?: string
+  /** On a reference field: list its records on the page of the record they point at. */
+  listed?: true
 }
 
 export interface Template {
@@ -30,7 +32,7 @@ export interface Template {
   icon: string
   hint: string
   /** The tables the document keeps, for a shape with more than one kind of thing. */
-  tables?: { id: string; name: string }[]
+  tables?: { id: string; name: string; shown?: false }[]
   fields: TemplateField[]
   /** How the document's own records (`top`) and the items of its list fields or records of its tables (`lists`) are presented, where not as a plain table. */
   levels?: { top?: Partial<LevelSettings>; lists?: Record<string, Partial<LevelSettings>> }
@@ -89,13 +91,13 @@ export const TEMPLATES: Template[] = [
     hint: 'Places to eat and what each person orders there, ticked for this time.',
     tables: [
       { id: 'f-restaurants', name: 'Restaurants' },
-      { id: 'f-orders', name: 'Orders' },
+      { id: 'f-orders', name: 'Orders', shown: false },
     ],
     fields: [
       { id: 'r-name', name: 'Restaurant', kind: 'text', parent: 'f-restaurants' },
       { id: 'r-contact', name: 'Phone or rewards number', kind: 'text', parent: 'f-restaurants' },
       { id: 'r-notes', name: 'Notes', kind: 'text', parent: 'f-restaurants' },
-      { id: 'o-restaurant', name: 'Restaurant', kind: 'reference', parent: 'f-orders', target: 'f-restaurants' },
+      { id: 'o-restaurant', name: 'Restaurant', kind: 'reference', parent: 'f-orders', target: 'f-restaurants', listed: true },
       { id: 'o-who', name: 'Who', kind: 'text', parent: 'f-orders' },
       { id: 'o-what', name: 'Order', kind: 'text', parent: 'f-orders' },
       { id: 'o-active', name: 'Active', kind: 'checkbox', parent: 'f-orders' },
@@ -119,10 +121,14 @@ export const TEMPLATES: Template[] = [
 
 export function applyTemplate(doc: Y.Doc, template: Template): void {
   doc.transact(() => {
-    for (const table of template.tables ?? []) addTable(doc, table.name, table.id)
+    for (const table of template.tables ?? []) {
+      addTable(doc, table.name, table.id)
+      if (table.shown === false) setTableShown(doc, table.id, false)
+    }
     for (const field of template.fields) {
       addField(doc, { id: field.id, name: field.name, kind: field.kind, parent: field.parent ?? null })
       if (field.target) setFieldTarget(doc, field.id, field.target)
+      if (field.listed) setFieldListed(doc, field.id, true)
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
     }
     if (template.levels?.top) setLevel(doc, null, { ...DEFAULT_LEVEL, ...template.levels.top })

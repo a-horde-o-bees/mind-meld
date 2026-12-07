@@ -332,7 +332,7 @@ describe('tables and references as data', () => {
       { op: 'add_field', name: 'Name', kind: 'text', table: '@restaurants', as: 'name' },
       { op: 'add_table', name: 'Orders', as: 'orders' },
       { op: 'add_field', name: 'What', kind: 'text', table: '@orders', as: 'what' },
-      { op: 'add_field', name: 'Restaurant', kind: 'reference', table: '@orders', target: '@restaurants', as: 'at' },
+      { op: 'add_field', name: 'Restaurant', kind: 'reference', table: '@orders', target: '@restaurants', listed: true, as: 'at' },
       { op: 'set_level', list: '@orders', settings: { summary: ['@at'] } },
       { op: 'add_record', table: '@restaurants', values: { '@name': 'Diner' }, as: 'diner' },
       { op: 'add_record', table: '@orders', values: { '@what': 'Pancakes', '@at': '@diner' }, as: 'pancakes' },
@@ -374,12 +374,14 @@ describe('tables and references as data', () => {
 
   it('renames a table, and deletes one with its records', () => {
     const { doc, ids } = orders()
-    applyChanges(doc, [{ op: 'rename_table', table: ids.orders, name: 'Meals' }, { op: 'delete_table', table: ids.restaurants }])
+    applyChanges(doc, [{ op: 'change_table', table: ids.orders, name: 'Meals', shown: false }, { op: 'delete_table', table: ids.restaurants }])
+    expect(readSchema(doc).tables).toMatchObject([{ name: 'Meals', shown: false }])
+    expect(() => applyChanges(doc, [{ op: 'change_table', table: ids.orders }])).toThrow(OperationError)
     expect(readOutline(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
     expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRow>).records).toEqual([{ id: ids.pancakes, name: 'Pancakes' }])
   })
 
-  it('opens a record with the start of the records that point at it, unless the reference is not listed', () => {
+  it('opens a record with the start of the records that point at it, only where the reference is listed', () => {
     const { doc, ids } = orders()
     const page = readPaged(doc, { record: ids.diner! }) as ReadPage
     // The row says nothing of the reference itself: every record listed here shares it.
@@ -388,6 +390,21 @@ describe('tables and references as data', () => {
 
     applyChanges(doc, [{ op: 'change_field', field: ids.at, listed: false }])
     expect((readPaged(doc, { record: ids.diner! }) as ReadPage).referring).toBeUndefined()
-    expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ listed: false })
+    expect(readSchema(doc).tables[1]!.fields[1]).not.toHaveProperty('listed')
+  })
+
+  it('lists nothing on a page for a reference nobody asked to list', () => {
+    const doc = new Y.Doc()
+    const made = applyChanges(doc, [
+      { op: 'add_table', name: 'Places', as: 'places' },
+      { op: 'add_field', name: 'Name', kind: 'text', table: '@places', as: 'name' },
+      { op: 'add_field', name: 'Favourite', kind: 'reference', target: '@places', as: 'favourite' },
+      { op: 'add_record', table: '@places', values: { '@name': 'Diner' }, as: 'diner' },
+      { op: 'add_record', values: { '@favourite': '@diner' } },
+    ])
+    const diner = made.find((each) => each.as === 'diner')!.id
+    expect((readPaged(doc, { record: diner }) as ReadPage).referring).toBeUndefined()
+    applyChanges(doc, [{ op: 'change_field', field: made.find((each) => each.as === 'favourite')!.id, listed: true }])
+    expect((readPaged(doc, { record: diner }) as ReadPage).referring).toBeDefined()
   })
 })

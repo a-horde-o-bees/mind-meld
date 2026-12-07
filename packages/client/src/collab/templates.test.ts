@@ -49,6 +49,8 @@ describe('templates', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
     expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants', 'Orders'])
+    // Orders mean something only under their restaurant, so they get no tab of their own.
+    expect(listTables(doc).map((table) => table.shown)).toEqual([true, false])
     expect(listFields(doc)).toEqual([])
     expect(listFields(doc, 'f-restaurants').map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes'])
     expect(listFields(doc, 'f-orders').map((field) => field.name)).toEqual(['Restaurant', 'Who', 'Order', 'Active'])
