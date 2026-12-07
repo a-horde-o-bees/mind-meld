@@ -18,10 +18,13 @@ export function summaryText(doc: Y.Doc, field: Field, record: RecordItem, person
   const name = (field.name || 'Untitled').toLowerCase()
   if (field.kind === 'list') {
     const items = listRecords(doc, { record: record.id, field: field.id })
-    const ticks = listFields(doc, field.id).find((each) => each.kind === 'checkbox')
-    const ticked = ticks ? items.filter((item) => item.values[ticks.id] === true).length : 0
-    const count = `${items.length} ${name}`
-    return ticks && ticked > 0 ? `${count}, ${ticked} ${(ticks.name || 'ticked').toLowerCase()}` : count
+    const ticks = tickField(doc, field.id)
+    if (!ticks) return `${items.length} ${name}`
+    // A list that is ticked off is summed up by what is ticked: what a person has chosen, not how much there is to choose from.
+    return items
+      .filter((item) => item.values[ticks.id] === true)
+      .map((item) => recordTitle(doc, item).replace(/\s*\n\s*/g, ' '))
+      .join(', ')
   }
   const value = record.values[field.id]
   if (value === undefined || value === null || value === '') return ''
@@ -29,6 +32,11 @@ export function summaryText(doc: Y.Doc, field: Field, record: RecordItem, person
   if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name ?? ''
   if (field.kind === 'person') return personName(String(value))
   return String(value)
+}
+
+/** The checkbox a level's records are ticked off by: its first one that is not hidden. */
+export function tickField(doc: Y.Doc, list: string | null): Field | undefined {
+  return listFields(doc, list).find((each) => each.kind === 'checkbox')
 }
 
 export function recordTitle(doc: Y.Doc, record: RecordItem): string {

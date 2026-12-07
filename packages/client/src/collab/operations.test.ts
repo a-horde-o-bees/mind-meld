@@ -174,17 +174,17 @@ describe('changing a document through named operations', () => {
   it('reads how each level is presented and changes one setting without losing the others', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
-    expect(readSchema(doc).levels).toContainEqual({ list: null, settings: { layout: 'pages', title: 'r-name', summary: ['r-orders'], group: null } })
+    expect(readSchema(doc).levels).toContainEqual({ list: null, settings: { layout: 'pages', title: 'r-name', summary: [], group: null } })
 
-    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { layout: 'pages' } }])
-    expect(readSchema(doc).levels).toContainEqual({ list: 'r-orders', settings: { layout: 'pages', title: 'o-what', summary: null, group: 'o-who' } })
+    applyChanges(doc, [{ op: 'set_level', list: 'o-items', settings: { layout: 'table' } }])
+    expect(readSchema(doc).levels).toContainEqual({ list: 'o-items', settings: { layout: 'table', title: 'i-what', summary: null, group: null } })
   })
 
   it('refuses a level setting that names a field of another level, or a layout it does not know', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
-    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-what' } }])).toThrow(OperationError)
-    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table or pages')
+    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-who' } }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table, pages, checklist')
     expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('not a list')
   })
 
@@ -200,9 +200,17 @@ describe('reading a document the way a person moves through it', () => {
         values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' },
         items: {
           'r-orders': [
-            { values: { 'o-who': 'Zach', 'o-what': 'House special pizza', 'o-active': true } },
-            { values: { 'o-who': 'Zach', 'o-what': 'Hummus' } },
-            { values: { 'o-who': 'Deborah', 'o-what': 'Steak fries' } },
+            {
+              values: { 'o-who': 'Zach' },
+              items: {
+                'o-items': [
+                  { values: { 'i-what': 'House special pizza\n+ Hot peppers', 'i-active': true } },
+                  { values: { 'i-what': 'Hummus' } },
+                  { values: { 'i-what': 'Brownie', 'i-active': true } },
+                ],
+              },
+            },
+            { values: { 'o-who': 'Deborah' }, items: { 'o-items': [{ values: { 'i-what': 'Steak fries' } }] } },
           ],
         },
       },
@@ -214,16 +222,18 @@ describe('reading a document the way a person moves through it', () => {
 
   it('adds a record together with the items of its lists, and reports the record alone', () => {
     const { doc, athens } = restaurants()
-    expect(readRecords(doc, { parent: { record: athens, field: 'r-orders' } }).map((order) => order.values['o-what'])).toEqual([
-      'House special pizza',
+    const people = readRecords(doc, { parent: { record: athens, field: 'r-orders' } })
+    expect(people.map((person) => person.values['o-who'])).toEqual(['Zach', 'Deborah'])
+    expect(readRecords(doc, { parent: { record: people[0]!.id, field: 'o-items' } }).map((order) => order.values['i-what'])).toEqual([
+      'House special pizza\n+ Hot peppers',
       'Hummus',
-      'Steak fries',
+      'Brownie',
     ])
   })
 
   it('adds none of a record when one of its items cannot be made', () => {
     const { doc } = restaurants()
-    const bad = { op: 'add_record', values: { 'r-name': 'Denny\'s' }, items: { 'r-orders': [{ values: { 'o-active': 'yes' } }] } }
+    const bad = { op: 'add_record', values: { 'r-name': 'Denny\'s' }, items: { 'r-orders': [{ values: { 'o-who': 7 } }] } }
     expect(() => applyChanges(doc, [bad])).toThrow(OperationError)
     expect(() => applyChanges(doc, [{ op: 'add_record', items: { 'r-name': [{}] } }])).toThrow(OperationError)
     expect(readRecords(doc)).toHaveLength(3)
@@ -234,8 +244,9 @@ describe('reading a document the way a person moves through it', () => {
     const outline = readOutline(doc)
     expect(outline).toMatchObject({ layout: 'pages', title: 'r-name', views: [] })
     expect(outline.fields.map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes', 'Orders'])
-    expect(outline.fields[3]!.level).toMatchObject({ layout: 'table', title: 'o-what', group: 'o-who' })
-    expect(outline.fields[3]!.level!.fields.map((field) => field.kind)).toEqual(['text', 'text', 'checkbox'])
+    expect(outline.fields[3]!.level).toMatchObject({ layout: 'pages', title: 'o-who' })
+    expect(outline.fields[3]!.level!.fields[1]!.level).toMatchObject({ layout: 'checklist', title: 'i-what' })
+    expect(outline.fields[3]!.level!.fields[1]!.level!.fields.map((field) => field.kind)).toEqual(['text', 'checkbox'])
     expect(JSON.stringify(outline).length).toBeLessThan(JSON.stringify(readSchema(doc)).length)
   })
 
@@ -250,8 +261,8 @@ describe('reading a document the way a person moves through it', () => {
     expect(readPaged(doc)).toEqual({
       total: 3,
       records: [
-        { id: athens, name: 'Athens Pizza', summary: '3 orders, 1 active' },
-        expect.objectContaining({ name: 'Biscuitville', summary: '0 orders' }),
+        { id: athens, name: 'Athens Pizza' },
+        expect.objectContaining({ name: 'Biscuitville' }),
         expect.objectContaining({ name: 'Cava' }),
       ],
     })
@@ -284,6 +295,22 @@ describe('reading a document the way a person moves through it', () => {
     const { doc, athens } = restaurants()
     const page = readPaged(doc, { record: athens }) as ReadPage
     expect(page).toMatchObject({ id: athens, name: 'Athens Pizza', values: { 'r-name': 'Athens Pizza' } })
-    expect(page.lists['r-orders']).toMatchObject({ total: 3, records: [{ name: 'House special pizza', summary: 'Zach · Active' }, { name: 'Hummus', summary: 'Zach' }, { name: 'Steak fries' }] })
+    expect(page.lists['r-orders']).toEqual({
+      total: 2,
+      records: [
+        { id: expect.any(String), name: 'Zach', summary: 'House special pizza + Hot peppers, Brownie' },
+        { id: expect.any(String), name: 'Deborah' },
+      ],
+    })
+  })
+
+  it('sums up a list with no tick field by how many items it has', () => {
+    const doc = new Y.Doc()
+    const [, , project] = applyChanges(doc, [
+      { op: 'add_field', name: 'Project', kind: 'text', as: 'name' },
+      { op: 'add_field', name: 'Steps', kind: 'list', as: 'steps' },
+      { op: 'add_record', values: { '@name': 'Move house' }, items: { '@steps': [{}, {}] } },
+    ])
+    expect((readPaged(doc) as ReadList<ReadRow>).records).toEqual([{ id: project!.id, name: 'Move house', summary: '2 steps' }])
   })
 })

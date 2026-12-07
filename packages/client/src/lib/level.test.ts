@@ -16,6 +16,10 @@ describe('parseLevel', () => {
     expect(parseLevel(JSON.stringify(settings))).toEqual(settings)
   })
 
+  it('reads a checklist', () => {
+    expect(parseLevel(JSON.stringify({ layout: 'checklist' })).layout).toBe('checklist')
+  })
+
   it('falls back to a table with default rows for anything unreadable', () => {
     expect(parseLevel(undefined)).toEqual(DEFAULT_LEVEL)
     expect(parseLevel('{')).toEqual(DEFAULT_LEVEL)

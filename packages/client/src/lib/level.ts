@@ -6,10 +6,11 @@
  * section presented by that list's level.
  */
 
-export type LevelLayout = 'table' | 'pages'
+export const LEVEL_LAYOUTS = ['table', 'pages', 'checklist'] as const
+export type LevelLayout = (typeof LEVEL_LAYOUTS)[number]
 
 export interface LevelSettings {
-  /** A table of cells edited in place, or rows that open as pages. */
+  /** A table of cells edited in place, rows that open as pages, or names to tick off. */
   layout: LevelLayout
   /** The field a row is named by, or null for the first short text field. */
   title: string | null
@@ -32,7 +33,7 @@ export function parseLevel(text: unknown): LevelSettings {
   if (typeof raw !== 'object' || raw === null) return DEFAULT_LEVEL
   const { layout, title, summary, group } = raw as { layout?: unknown; title?: unknown; summary?: unknown; group?: unknown }
   return {
-    layout: layout === 'pages' ? 'pages' : 'table',
+    layout: LEVEL_LAYOUTS.includes(layout as LevelLayout) ? (layout as LevelLayout) : 'table',
     title: typeof title === 'string' ? title : null,
     summary: Array.isArray(summary) ? [...new Set(summary.filter((id): id is string => typeof id === 'string'))] : null,
     group: typeof group === 'string' ? group : null,

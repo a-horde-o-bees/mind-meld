@@ -2,21 +2,17 @@ import { Fragment, createContext, useCallback, useContext, useEffect, useId, use
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
-import { recordTitle, rowSummary } from '../collab/rows'
+import { recordTitle, rowSummary, tickField } from '../collab/rows'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
 import { useReadOnly } from '../collab/read-only'
 import {
-  FIELD_KINDS,
   addChoice,
-  addField,
   addLink,
   addRecord,
-  canBeUnique,
   countBy,
   deleteChoice,
-  deleteField,
   deleteRecord,
   duplicates,
   getLevel,
@@ -27,18 +23,13 @@ import {
   listOutcomes,
   listRecords,
   listViews,
-  moveField,
   moveRecord,
   moveUnder,
   rememberedName,
   removeLink,
   renameChoice,
-  renameField,
   richText,
   setCalculation,
-  setFieldHidden,
-  setFieldNoLoops,
-  setFieldUnique,
   setOutcome,
   setPerson,
   setValue,
@@ -52,7 +43,7 @@ import {
 } from '../collab/records'
 import { TEMPLATES, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
-import { summaryFields, titleField } from '../lib/level'
+import { titleField } from '../lib/level'
 import { useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
@@ -63,7 +54,7 @@ import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
-import { LevelForm, ShapePanel } from './ShapePanel'
+import { ShapePanel } from './ShapePanel'
 import { ViewBar } from './ViewBar'
 
 interface Props {
@@ -169,13 +160,10 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
                 <RecordPage handle={handle} record={opened} documentTitle={item.title || 'Untitled'} />
               ) : (
                 <>
-                  {shaped && !readOnly && (
-                    <div className="level-bar">
-                      <LevelMenu doc={doc} list={null} />
-                    </div>
-                  )}
                   {level.layout === 'pages' && shaped ? (
                     <RecordList handle={handle} parent={null} />
+                  ) : level.layout === 'checklist' && shaped ? (
+                    <RecordChecklist handle={handle} parent={null} />
                   ) : (
                     <RecordsTable
                       handle={handle}
@@ -297,7 +285,6 @@ function RecordsTable({
 
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
-  const hidden = every.filter((field) => field.hidden)
   const records = listRecords(doc, parent)
   const views = parent === null ? listViews(doc) : []
   const [viewId, setViewId] = useState<string | null>(null)
@@ -376,58 +363,10 @@ function RecordsTable({
           {fields.map((field) => (
             <th key={field.id}>
               <Lit glow={lit.headings.get(field.id)} named />
-              <FieldHeader doc={doc} field={field} index={every.indexOf(field)} readOnly={readOnly} />
+              <span className="table__header-name">{field.name || 'Untitled'}</span>
             </th>
           ))}
-          <th className="records__tools">
-            {!readOnly && (
-              <Menu
-                label="+ Field"
-                title="Add a field"
-                // With no fields yet this cell is the whole row and starts at the left edge.
-                align={fields.length === 0 ? 'left' : 'right'}
-                className="records__add"
-              >
-                {(close) => (
-                  <>
-                    {FIELD_KINDS.map((kind) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        onClick={() => {
-                          addField(doc, { name: KIND_LABELS[kind], kind, parent: fieldParent })
-                          close()
-                        }}
-                      >
-                        {KIND_LABELS[kind]}
-                      </button>
-                    ))}
-                  </>
-                )}
-              </Menu>
-            )}
-            {hidden.length > 0 && (
-              <Menu label={`${hidden.length} hidden`} title="Hidden fields" align="right" className="records__add">
-                {(close) => (
-                  <>
-                    {hidden.map((field) => (
-                      <button
-                        key={field.id}
-                        type="button"
-                        disabled={readOnly}
-                        onClick={() => {
-                          setFieldHidden(doc, field.id, false)
-                          close()
-                        }}
-                      >
-                        Show {field.name || 'Untitled'}
-                      </button>
-                    ))}
-                  </>
-                )}
-              </Menu>
-            )}
-          </th>
+          <th className="records__tools" />
         </tr>
       </thead>
       <tbody>
@@ -805,12 +744,11 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
       {fields.map((field) =>
         field.kind === 'list' ? (
           <section key={field.id} className="page__section">
-            <h3>
-              {field.name || 'Untitled'}
-              {!readOnly && <LevelMenu doc={doc} list={field.id} />}
-            </h3>
+            <h3>{field.name || 'Untitled'}</h3>
             {getLevel(doc, field.id).layout === 'pages' ? (
               <RecordList handle={handle} parent={{ record: record.id, field: field.id }} />
+            ) : getLevel(doc, field.id).layout === 'checklist' ? (
+              <RecordChecklist handle={handle} parent={{ record: record.id, field: field.id }} />
             ) : (
               <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} />
             )}
@@ -832,12 +770,70 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
   )
 }
 
-/** The settings of one level, a click away from where its records are shown. */
-function LevelMenu({ doc, list }: { doc: Y.Doc; list: string | null }) {
+/** A level shown as names to tick off, each edited where it stands. */
+function RecordChecklist({ handle, parent }: { handle: DocHandle; parent: RecordItem['parent'] }) {
+  const doc = handle.doc
+  useDocVersion(doc)
+  const readOnly = useReadOnly()
+  const list = parent?.field ?? null
+  const fields = listFields(doc, list, { includeHidden: true })
+  const title = titleField(getLevel(doc, list), fields)
+  const tick = tickField(doc, list)
+  const records = listRecords(doc, parent)
+  const [draft, setDraft] = useState('')
+  const add = () => {
+    const text = draft.trim()
+    if (text === '' || !title) return
+    addRecord(doc, { parent, values: { [title.id]: text } })
+    setDraft('')
+  }
+
   return (
-    <Menu label="Layout" title="How these records are shown" align="right" className="records__add level-menu">
-      {() => <LevelForm doc={doc} list={list} />}
-    </Menu>
+    <div className="checklist">
+      {records.map((record) => (
+        <div key={record.id} className={tick && record.values[tick.id] === true ? 'checklist__row is-ticked' : 'checklist__row'}>
+          {tick && (
+            <input
+              type="checkbox"
+              checked={record.values[tick.id] === true}
+              disabled={readOnly}
+              aria-label={`${tick.name || 'Ticked'}: ${recordTitle(doc, record)}`}
+              onChange={(event) => setValue(doc, record.id, tick.id, event.target.checked ? true : null)}
+            />
+          )}
+          {title ? (
+            <Cell field={title} choices={[]} value={record.values[title.id] ?? null} readOnly={readOnly} onChange={(value) => setValue(doc, record.id, title.id, value)} />
+          ) : (
+            <span className="records__empty">Untitled</span>
+          )}
+          {!readOnly && (
+            <button type="button" className="checklist__remove" title="Remove" onClick={() => deleteRecord(doc, record.id)}>
+              ✕
+            </button>
+          )}
+        </div>
+      ))}
+      {records.length === 0 && readOnly && <p className="records__empty">Nothing here yet.</p>}
+      {!readOnly && title && (
+        <div className="checklist__row checklist__row--new">
+          <textarea
+            className="table__input"
+            rows={1}
+            value={draft}
+            placeholder={`Add ${(title.name || 'one').toLowerCase()}`}
+            aria-label={`Add ${title.name || 'one'}`}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={add}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                add()
+              }
+            }}
+          />
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -898,60 +894,6 @@ function UpcomingList({ doc }: { doc: Y.Doc }) {
         ))}
       </ul>
     </section>
-  )
-}
-
-function FieldHeader({ doc, field, index, readOnly }: { doc: Y.Doc; field: Field; index: number; readOnly: boolean }) {
-  if (readOnly) return <span className="table__header-name">{field.name || 'Untitled'}</span>
-  return (
-    <div className="table__header-cell">
-      <InlineText
-        value={field.name}
-        onChange={(name) => renameField(doc, field.id, name)}
-        placeholder="Untitled"
-        className="table__header-name"
-        ariaLabel="Field name"
-      />
-      <Menu label="▾" title={`${field.name || 'Untitled'} (${KIND_LABELS[field.kind]})`} align="left">
-        {(close) => (
-          <>
-            {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
-            {field.kind === 'calculated' && <CalculationEditor doc={doc} field={field} />}
-            {canBeUnique(field) && (
-              <button type="button" onClick={() => { setFieldUnique(doc, field.id, !field.unique); close() }}>
-                {field.unique ? 'Stop flagging duplicates' : 'Flag duplicates'}
-              </button>
-            )}
-            {field.kind === 'relation' && (
-              <button type="button" onClick={() => { setFieldNoLoops(doc, field.id, !field.noLoops); close() }}>
-                {field.noLoops ? 'Allow loops' : 'Forbid loops'}
-              </button>
-            )}
-            <button type="button" onClick={() => { moveField(doc, field.id, index - 1); close() }}>
-              Move left
-            </button>
-            <button type="button" onClick={() => { moveField(doc, field.id, index + 1); close() }}>
-              Move right
-            </button>
-            <button type="button" onClick={() => { setFieldHidden(doc, field.id, true); close() }}>
-              Hide
-            </button>
-            <button
-              type="button"
-              className="is-danger"
-              onClick={() => {
-                if (window.confirm(`Delete the field “${field.name || 'Untitled'}” and everything stored in it?`)) {
-                  deleteField(doc, field.id)
-                }
-                close()
-              }}
-            >
-              Delete
-            </button>
-          </>
-        )}
-      </Menu>
-    </div>
   )
 }
 

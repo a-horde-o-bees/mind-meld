@@ -2783,3 +2783,54 @@ textarea.table__input {
   padding: 0 6px;
   background: var(--bg-sunken);
 }
+
+.checklist {
+  display: grid;
+  gap: 2px;
+  padding: 2px 0 8px;
+}
+
+.checklist__row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-height: 40px;
+  padding: 4px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.checklist__row > input[type='checkbox'] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 6px;
+}
+
+.checklist__row .table__input {
+  flex: 1;
+}
+
+.checklist__row.is-ticked .table__input {
+  font-weight: 600;
+}
+
+.checklist__row--new {
+  border-bottom: 0;
+}
+
+.checklist__remove {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  padding: 6px;
+  cursor: pointer;
+}
+
+.checklist__remove:hover {
+  color: var(--danger);
+}
+
+.pages__summary {
+  white-space: normal;
+}

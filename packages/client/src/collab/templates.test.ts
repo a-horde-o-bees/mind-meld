@@ -45,11 +45,17 @@ describe('templates', () => {
     expect(listFields(doc).find((field) => field.name === 'Assigned to')?.kind).toBe('person')
   })
 
-  it('opens restaurants as pages named by the restaurant, with orders gathered by who they are for', () => {
+  it('lists restaurants by name alone, each with one row per person and that person\'s orders as a checklist', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
-    expect(getLevel(doc)).toEqual({ layout: 'pages', title: 'r-name', summary: ['r-orders'], group: null })
-    expect(getLevel(doc, 'r-orders')).toMatchObject({ layout: 'table', group: 'o-who' })
+    expect(getLevel(doc)).toEqual({ layout: 'pages', title: 'r-name', summary: [], group: null })
+    expect(getLevel(doc, 'r-orders')).toEqual({ layout: 'pages', title: 'o-who', summary: ['o-items'], group: null })
+    expect(getLevel(doc, 'o-items')).toMatchObject({ layout: 'checklist', title: 'i-what' })
+  })
+
+  it('keeps a restaurant\'s notes as plain text', () => {
+    const template = TEMPLATES.find((each) => each.key === 'restaurants')!
+    expect(template.fields.find((field) => field.id === 'r-notes')?.kind).toBe('text')
   })
 
   it('takes who an order is for as plain text, so it can name someone with no account', () => {
