@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readRecords, readSchema } from './operations'
+import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRow } from './operations'
 import { applyTemplate, TEMPLATES } from './templates'
 
 const tasks = () => {
@@ -186,5 +186,104 @@ describe('changing a document through named operations', () => {
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-what' } }])).toThrow(OperationError)
     expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table or pages')
     expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('not a list')
+  })
+
+})
+
+describe('reading a document the way a person moves through it', () => {
+  const restaurants = () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    const created = applyChanges(doc, [
+      {
+        op: 'add_record',
+        values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' },
+        items: {
+          'r-orders': [
+            { values: { 'o-who': 'Zach', 'o-what': 'House special pizza', 'o-active': true } },
+            { values: { 'o-who': 'Zach', 'o-what': 'Hummus' } },
+            { values: { 'o-who': 'Deborah', 'o-what': 'Steak fries' } },
+          ],
+        },
+      },
+      { op: 'add_record', values: { 'r-name': 'Biscuitville' } },
+      { op: 'add_record', values: { 'r-name': 'Cava' } },
+    ])
+    return { doc, athens: created[0]!.id }
+  }
+
+  it('adds a record together with the items of its lists, and reports the record alone', () => {
+    const { doc, athens } = restaurants()
+    expect(readRecords(doc, { parent: { record: athens, field: 'r-orders' } }).map((order) => order.values['o-what'])).toEqual([
+      'House special pizza',
+      'Hummus',
+      'Steak fries',
+    ])
+  })
+
+  it('adds none of a record when one of its items cannot be made', () => {
+    const { doc } = restaurants()
+    const bad = { op: 'add_record', values: { 'r-name': 'Denny\'s' }, items: { 'r-orders': [{ values: { 'o-active': 'yes' } }] } }
+    expect(() => applyChanges(doc, [bad])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'add_record', items: { 'r-name': [{}] } }])).toThrow(OperationError)
+    expect(readRecords(doc)).toHaveLength(3)
+  })
+
+  it('outlines the levels with their fields, leaving the detail to the full schema', () => {
+    const { doc } = restaurants()
+    const outline = readOutline(doc)
+    expect(outline).toMatchObject({ layout: 'pages', title: 'r-name', views: [] })
+    expect(outline.fields.map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes', 'Orders'])
+    expect(outline.fields[3]!.level).toMatchObject({ layout: 'table', title: 'o-what', group: 'o-who' })
+    expect(outline.fields[3]!.level!.fields.map((field) => field.kind)).toEqual(['text', 'text', 'checkbox'])
+    expect(JSON.stringify(outline).length).toBeLessThan(JSON.stringify(readSchema(doc)).length)
+  })
+
+  it('counts a choice field\'s choices in the outline without listing them', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
+    expect(readOutline(doc).fields.find((field) => field.id === 't-status')).toEqual({ id: 't-status', name: 'Status', kind: 'choice', choices: 4 })
+  })
+
+  it('reads a level as rows: each record by name, with the summary its level shows', () => {
+    const { doc, athens } = restaurants()
+    expect(readPaged(doc)).toEqual({
+      total: 3,
+      records: [
+        { id: athens, name: 'Athens Pizza', summary: '3 orders, 1 active' },
+        expect.objectContaining({ name: 'Biscuitville', summary: '0 orders' }),
+        expect.objectContaining({ name: 'Cava' }),
+      ],
+    })
+  })
+
+  it('gives a page at a time and says where the next one starts', () => {
+    const { doc } = restaurants()
+    const first = readPaged(doc, { limit: 2 }) as ReadList<ReadRow>
+    expect(first.records.map((row) => row.name)).toEqual(['Athens Pizza', 'Biscuitville'])
+    expect(first.next).toBe('2')
+    const second = readPaged(doc, { limit: 2, cursor: first.next }) as ReadList<ReadRow>
+    expect(second.records.map((row) => row.name)).toEqual(['Cava'])
+    expect(second.next).toBeUndefined()
+  })
+
+  it('refuses a limit or cursor it cannot use', () => {
+    const { doc } = restaurants()
+    expect(() => readPaged(doc, { limit: 0 })).toThrow(OperationError)
+    expect(() => readPaged(doc, { limit: 201 })).toThrow(OperationError)
+    expect(() => readPaged(doc, { cursor: 'x' })).toThrow(OperationError)
+  })
+
+  it('gives every value when asked, still a page at a time', () => {
+    const { doc } = restaurants()
+    const read = readPaged(doc, { values: true, limit: 1 }) as ReadList<{ values: Record<string, unknown> }>
+    expect(read).toMatchObject({ total: 3, next: '1', records: [{ values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } }] })
+  })
+
+  it('opens one record as its page: its values and the start of each of its lists', () => {
+    const { doc, athens } = restaurants()
+    const page = readPaged(doc, { record: athens }) as ReadPage
+    expect(page).toMatchObject({ id: athens, name: 'Athens Pizza', values: { 'r-name': 'Athens Pizza' } })
+    expect(page.lists['r-orders']).toMatchObject({ total: 3, records: [{ name: 'House special pizza', summary: 'Zach · Active' }, { name: 'Hummus', summary: 'Zach' }, { name: 'Steak fries' }] })
   })
 })

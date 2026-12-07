@@ -8,11 +8,12 @@ import {
   listFolders,
   listItems,
   OperationError,
-  readRecords,
+  readOutline,
+  readPaged,
   readSchema,
   TEMPLATES,
   updateItem,
-  type RecordQuery,
+  type PageQuery,
 } from './typed-layer'
 
 /**
@@ -24,8 +25,8 @@ import {
  * tests.
  */
 export type RoomCall =
-  | { call: 'schema' }
-  | { call: 'records'; query: RecordQuery }
+  | { call: 'schema'; full?: boolean }
+  | { call: 'records'; query: PageQuery }
   | { call: 'change'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
   | { call: 'items' }
@@ -43,9 +44,9 @@ export { OperationError }
 export function answerRoomCall(doc: Y.Doc, call: RoomCall): unknown {
   switch (call.call) {
     case 'schema':
-      return readSchema(doc)
+      return call.full ? readSchema(doc) : readOutline(doc)
     case 'records':
-      return readRecords(doc, call.query)
+      return readPaged(doc, call.query)
     case 'change':
       return applyChanges(doc, call.changes, { people: call.people })
     case 'template': {

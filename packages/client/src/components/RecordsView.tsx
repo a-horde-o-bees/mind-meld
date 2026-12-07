@@ -2,6 +2,7 @@ import { Fragment, createContext, useCallback, useContext, useEffect, useId, use
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
+import { recordTitle, rowSummary } from '../collab/rows'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, hueOf, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
@@ -694,31 +695,6 @@ function ValueCell({
   }
 }
 
-/** What a row says about one field of its record, or nothing when the field is empty. */
-function summaryText(doc: Y.Doc, field: Field, record: RecordItem, members: Member[]): string {
-  const name = (field.name || 'Untitled').toLowerCase()
-  if (field.kind === 'list') {
-    const items = listRecords(doc, { record: record.id, field: field.id })
-    const ticks = listFields(doc, field.id).find((each) => each.kind === 'checkbox')
-    const ticked = ticks ? items.filter((item) => item.values[ticks.id] === true).length : 0
-    const count = `${items.length} ${name}`
-    return ticks && ticked > 0 ? `${count}, ${ticked} ${(ticks.name || 'ticked').toLowerCase()}` : count
-  }
-  const value = record.values[field.id]
-  if (value === undefined || value === null || value === '') return ''
-  if (field.kind === 'checkbox') return field.name || 'Ticked'
-  if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name ?? ''
-  if (field.kind === 'person') return personName(doc, members, String(value))
-  return String(value)
-}
-
-function recordTitle(doc: Y.Doc, record: RecordItem): string {
-  const list = record.parent?.field ?? null
-  const title = titleField(getLevel(doc, list), listFields(doc, list, { includeHidden: true }))
-  const value = title && record.values[title.id]
-  return typeof value === 'string' && value !== '' ? value : 'Untitled'
-}
-
 /** A level shown as rows that open as pages. */
 function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem['parent'] }) {
   const doc = handle.doc
@@ -729,7 +705,6 @@ function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem[
   const list = parent?.field ?? null
   const level = getLevel(doc, list)
   const fields = listFields(doc, list, { includeHidden: true })
-  const summary = summaryFields(level, fields)
   const records = listRecords(doc, parent)
   const groupField = fields.find((field) => field.id === level.group)
   const sections = groupField
@@ -757,10 +732,7 @@ function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem[
             >
               <span className="pages__title">{recordTitle(doc, record)}</span>
               <span className="pages__summary">
-                {summary
-                  .map((field) => summaryText(doc, field, record, members))
-                  .filter((text) => text !== '')
-                  .join(' · ')}
+                {rowSummary(doc, record, (id) => personName(doc, members, id))}
               </span>
               <span className="pages__open" aria-hidden="true">
                 ›

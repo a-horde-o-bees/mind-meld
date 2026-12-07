@@ -81,6 +81,77 @@ describe('the tools an agent has', () => {
     ])
   })
 
+  // Every agent pays for the tool list in every conversation, whether or not it uses this app.
+  it('keeps what an agent is told up front within a budget, with the change reference left for when it asks', async () => {
+    const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask }))
+    const response = await handler.fetch(
+      new Request('https://planner.example.com/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      }),
+    )
+    const text = await response.text()
+    const listed = text.startsWith('{') ? text : text.slice(text.indexOf('data: ') + 6)
+    expect(listed.length).toBeLessThan(7500)
+    expect(listed).not.toContain('set_outcome')
+  })
+
+  it('describes the changes of one kind when asked', async () => {
+    const records = (await call('ana', 'describe_changes', { group: 'records' })).result as unknown as { how: string; operations: string }
+    expect(records.how).toContain('"@name"')
+    expect(records.operations).toContain('add_record')
+    expect(records.operations).not.toContain('add_field')
+    const shape = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
+    expect(shape.operations).toContain('set_level')
+  })
+
+  it('gives an outline of a document, and every detail only when asked', async () => {
+    const id = await newTasks()
+    const outline = (await call('ana', 'read_schema', { document: id })).result as unknown as { fields: { id: string; choices?: unknown }[] }
+    expect(outline.fields.find((field) => field.id === 't-status')!.choices).toBe(4)
+    const full = (await call('ana', 'read_schema', { document: id, full: true })).result as unknown as { fields: { id: string; choices?: unknown[] }[] }
+    expect(full.fields.find((field) => field.id === 't-status')!.choices).toHaveLength(4)
+  })
+
+  it('returns a link a person can open to the document it creates', async () => {
+    const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', origin: 'https://planner.example.com', rooms: world.ask }))
+    const response = await handler.fetch(
+      new Request('https://planner.example.com/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_document', arguments: { collection: shared, title: 'Places', template: 'restaurants' } } }),
+      }),
+    )
+    const text = await response.text()
+    const message = JSON.parse(text.startsWith('{') ? text : text.slice(text.indexOf('data: ') + 6)) as { result: { content: { text: string }[] } }
+    const made = JSON.parse(message.result.content[0]!.text) as { id: string; link: string; icon: string }
+    expect(made.link).toBe(`https://planner.example.com/#/${shared}/doc/${made.id}`)
+    expect(made.icon).toBe('🍽️')
+  })
+
+  it('reads a level as rows with summaries, a page at a time, and one record as its page', async () => {
+    const { result } = await call('ana', 'create_document', { collection: shared, title: 'Places', template: 'restaurants' })
+    const id = (result as unknown as { id: string }).id
+    const made = await call('ana', 'change_document', {
+      document: id,
+      changes: [
+        { op: 'add_record', values: { 'r-name': 'Athens Pizza' }, items: { 'r-orders': [{ values: { 'o-who': 'Zach', 'o-what': 'Pizza', 'o-active': true } }] } },
+        { op: 'add_record', values: { 'r-name': 'Cava' } },
+      ],
+    })
+    const athens = (made.result as unknown as { id: string }[])[0]!.id
+    expect((await call('ana', 'read_records', { document: id, limit: 1 })).result).toEqual({
+      records: [{ id: athens, name: 'Athens Pizza', summary: '1 orders, 1 active' }],
+      total: 2,
+      next: '1',
+    })
+    expect((await call('ana', 'read_records', { document: id, record: athens })).result).toMatchObject({
+      name: 'Athens Pizza',
+      lists: { 'r-orders': { total: 1, records: [{ name: 'Pizza', summary: 'Zach · Active' }] } },
+    })
+  })
+
   it('creates a document from a template, lists it and works with its records', async () => {
     const id = await newTasks()
     expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([{ id, title: 'Chores', icon: '✅' }])
@@ -93,9 +164,11 @@ describe('the tools an agent has', () => {
       changes: [{ op: 'add_record', values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } }],
     })
     expect(changed.result).toMatchObject([{ change: 0 }])
-    expect((await call('ana', 'read_records', { document: id })).result).toMatchObject([
-      { values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } },
-    ])
+    expect((await call('ana', 'read_records', { document: id, values: true })).result).toMatchObject({
+      total: 1,
+      records: [{ values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } }],
+    })
+    expect((await call('ana', 'read_records', { document: id })).result).toMatchObject({ records: [{ name: 'Bins' }] })
 
     await call('ana', 'rename_document', { document: id, title: 'Jobs' })
     expect((await call('ben', 'list_documents', { collection: shared })).result).toMatchObject([{ title: 'Jobs' }])
@@ -130,7 +203,7 @@ describe('the tools an agent has', () => {
     })
     expect(refused.error).toContain('change 1 (add_record)')
     expect(refused.error).toContain('member of this collection')
-    expect((await call('ana', 'read_records', { document: id })).result).toEqual([])
+    expect((await call('ana', 'read_records', { document: id })).result).toEqual({ records: [], total: 0 })
   })
 })
 
@@ -138,7 +211,7 @@ describe('what an agent may reach', () => {
   it('lets a reader read and refuses every change', async () => {
     const id = await newTasks()
     expect((await call('ben', 'read_schema', { document: id })).result).toBeDefined()
-    expect((await call('ben', 'read_records', { document: id })).result).toEqual([])
+    expect((await call('ben', 'read_records', { document: id })).result).toEqual({ records: [], total: 0 })
 
     const before = Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)
     for (const [name, args] of [

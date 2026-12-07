@@ -1,9 +1,10 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { DEFAULT_LEVEL, parseLevel, type LevelSettings } from '../lib/level'
+import { DEFAULT_LEVEL, parseLevel, titleField, type LevelSettings } from '../lib/level'
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import * as records from './records'
+import { recordTitle, rowSummary } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
 /**
@@ -59,6 +60,57 @@ export function readSchema(doc: Y.Doc): DocumentShape {
     views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
     levels: records.listLevels(doc),
   }
+}
+
+export interface OutlineField {
+  id: string
+  name: string
+  kind: FieldKind
+  hidden?: true
+  /** How many choices a choice field has. Their ids come with the full schema. */
+  choices?: number
+  /** A list field's own level. */
+  level?: OutlineLevel
+}
+
+export interface OutlineLevel {
+  layout: LevelSettings['layout']
+  /** The field a record of this level is named by. */
+  title?: string
+  group?: string
+  fields: OutlineField[]
+}
+
+export interface DocumentOutline extends OutlineLevel {
+  views: { id: string; name: string }[]
+}
+
+function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
+  const level = records.getLevel(doc, list)
+  const fields = records.listFields(doc, list, { includeHidden: true })
+  const title = titleField(level, fields)
+  return {
+    layout: level.layout,
+    ...(title ? { title: title.id } : {}),
+    ...(level.group !== null && fields.some((field) => field.id === level.group) ? { group: level.group } : {}),
+    fields: fields.map((field) => ({
+      id: field.id,
+      name: field.name,
+      kind: field.kind,
+      ...(field.hidden ? { hidden: true as const } : {}),
+      ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).length } : {}),
+      ...(field.kind === 'list' ? { level: outlineOf(doc, field.id) } : {}),
+    })),
+  }
+}
+
+/**
+ * A document's shape at a glance: each level's fields by id, name and kind,
+ * and how the level is shown. Enough to find one's way around; choices, view
+ * settings and the rest come with `readSchema`.
+ */
+export function readOutline(doc: Y.Doc): DocumentOutline {
+  return { ...outlineOf(doc, null), views: records.listViews(doc).map(({ id, name }) => ({ id, name })) }
 }
 
 export type ReadValue = Value | string[] | Schedule
@@ -149,6 +201,78 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
 
   const linked = new Map(fields.filter((field) => field.kind === 'relation').map((field) => [field.id, records.listLinks(doc, field.id)]))
   return listed.map((record) => describe(doc, record, fields, linked))
+}
+
+/** A record as it stands in a list: its name and the line its level shows beside it. */
+export interface ReadRow {
+  id: string
+  name: string
+  summary?: string
+  under?: string
+}
+
+export interface PageQuery extends RecordQuery {
+  /** Give every value of each record, not its row. */
+  values?: boolean
+  limit?: number
+  /** Where the page before this one stopped. */
+  cursor?: string
+}
+
+export interface ReadList<T> {
+  records: T[]
+  /** How many records there are in all. */
+  total: number
+  /** Pass as `cursor` for the records after these. Absent on the last page. */
+  next?: string
+}
+
+/** One record opened: all its values, and the start of each of its lists. */
+export interface ReadPage extends ReadRecord {
+  name: string
+  lists: Record<string, ReadList<ReadRow>>
+}
+
+export const PAGE_DEFAULT = 50
+export const PAGE_MOST = 200
+/** How many items of each list a record's page starts with. */
+const PAGE_LIST = 20
+
+function paged<T>(all: T[], query: { limit?: number; cursor?: string }, most = PAGE_MOST): ReadList<T> {
+  const limit = query.limit ?? Math.min(PAGE_DEFAULT, most)
+  if (!Number.isInteger(limit) || limit < 1 || limit > most) throw new OperationError(`"limit" is a whole number from 1 to ${most}`)
+  const start = query.cursor === undefined ? 0 : Number(query.cursor)
+  if (!Number.isInteger(start) || start < 0) throw new OperationError('"cursor" is not one this document gave')
+  const end = start + limit
+  return { records: all.slice(start, end), total: all.length, ...(end < all.length ? { next: String(end) } : {}) }
+}
+
+function rowOf(doc: Y.Doc, record: { id: string; under?: string | null }): ReadRow {
+  const item = records.getRecord(doc, record.id)!
+  const summary = rowSummary(doc, item)
+  return { id: item.id, name: recordTitle(doc, item), ...(summary === '' ? {} : { summary }), ...(item.under === null ? {} : { under: item.under }) }
+}
+
+/**
+ * Read a document the way a person moves through it. A level reads as a page
+ * of rows, each a record's name and summary; one record reads as its page,
+ * with all its values and the first rows of each of its lists. Asking for
+ * `values` gives a level's records in full instead, still a page at a time.
+ */
+export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRow> | ReadList<ReadRecord> | ReadPage {
+  const { values, limit, cursor, ...which } = query
+  if (which.record !== undefined) {
+    const [record] = readRecords(doc, which)
+    const item = records.getRecord(doc, which.record)!
+    const lists: ReadPage['lists'] = {}
+    for (const field of records.listFields(doc, item.parent?.field ?? null, { includeHidden: true })) {
+      if (field.kind !== 'list') continue
+      lists[field.id] = paged(records.listRecords(doc, { record: item.id, field: field.id }).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
+    }
+    return { ...record!, name: recordTitle(doc, item), lists }
+  }
+  const listed = paged(readRecords(doc, which), { limit, cursor })
+  return values ? listed : { ...listed, records: listed.records.map((record) => rowOf(doc, record)) }
 }
 
 export interface ChangeContext {
@@ -320,6 +444,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'add_record': {
       const record = records.addRecord(doc, { parent: parentOf(args), under: nullableText(args, 'under') ?? null })
       if (args.values !== undefined) putAll(doc, record.id, args.values, context)
+      if (args.items !== undefined) addItems(doc, record.id, args.items, context)
       return record.id
     }
     case 'set_values':
@@ -390,6 +515,19 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     }
     default:
       throw new OperationError(`unknown operation "${op}"`)
+  }
+}
+
+/** Fill a new record's lists: `items` is { list field id: [{ values?, items? }] }, to any depth. */
+function addItems(doc: Y.Doc, recordId: string, items: unknown, context: Making): void {
+  for (const [field, list] of Object.entries(object(items, '"items"'))) {
+    if (!Array.isArray(list)) throw new OperationError(`"items" gives a list of records for field ${field}`)
+    for (const raw of list) {
+      const item = object(raw, 'an item')
+      const record = records.addRecord(doc, { parent: { record: recordId, field } })
+      if (item.values !== undefined) putAll(doc, record.id, item.values, context)
+      if (item.items !== undefined) addItems(doc, record.id, item.items, context)
+    }
   }
 }
 
