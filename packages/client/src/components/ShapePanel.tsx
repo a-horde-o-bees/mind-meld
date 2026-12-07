@@ -18,6 +18,7 @@ import {
   renameView,
   canBeUnique,
   setFieldHidden,
+  setFieldListed,
   setFieldNoLoops,
   setFieldTarget,
   setFieldUnique,
@@ -266,6 +267,12 @@ function ShapeField({ doc, field, index, last }: { doc: Y.Doc; field: Field; ind
               {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
             </select>
           </label>
+          {field.target && (
+            <label className="shape__check">
+              <input type="checkbox" checked={field.listed} onChange={(event) => setFieldListed(doc, field.id, event.target.checked)} />
+              List these on the page of the record they point at
+            </label>
+          )}
         </div>
       )}
       {field.kind === 'calculated' && (

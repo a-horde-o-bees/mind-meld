@@ -19,7 +19,6 @@ The data describes what is real: one table for each kind of thing, each fact sto
 ## Open questions
 
 - What a view is made of once it can draw on more than one table: which table it lists, which fields of referenced records it shows, and whether it is shared by the document or kept per person.
-- How a record's page shows the records that refer to it (a restaurant's orders), and whether adding one there fills in the reference.
 - Rollups over referring records (a person's active orders on one row), which today's calculated field does only over a nested list.
 - Whether the document's own records become a table like any other, with a name, once templates create tables.
 - How an existing document's nested lists are turned into tables: once, on open, by the first editor who opens it, or only when someone asks.

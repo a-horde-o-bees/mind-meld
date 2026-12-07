@@ -27,6 +27,7 @@ import {
   listTables,
   listViews,
   moveRecord,
+  referringFields,
   moveUnder,
   rememberedName,
   removeLink,
@@ -317,14 +318,32 @@ export function useDocVersion(doc: Y.Doc): number {
   return useSyncExternalStore(store.subscribe, store.read, store.read)
 }
 
+/** The order a field's values come in where it is not their own: a choice field's choices, and the records a reference picks from. */
+function valueOrder(doc: Y.Doc, field: Field): string[] | undefined {
+  if (field.kind === 'choice') return listChoices(doc, field.id).map((choice) => choice.id)
+  if (field.kind === 'reference' && field.target) return levelRecords(doc, field.target.level).map((record) => record.id)
+  return undefined
+}
+
+/** Narrows a level to the records that point at one record through a reference field. */
+interface Through {
+  field: string
+  record: string
+}
+
+const pointing = (records: RecordItem[], through?: Through) => (through ? records.filter((record) => record.values[through.field] === through.record) : records)
+const pointed = (through?: Through): Record<string, Value> => (through ? { [through.field]: through.record } : {})
+
 function RecordsTable({
   handle,
   parent,
+  through,
   synced = true,
   onTemplate,
 }: {
   handle: DocHandle
   parent: RecordItem['parent']
+  through?: Through
   synced?: boolean
   onTemplate?: (template: Template) => void
 }) {
@@ -337,19 +356,18 @@ function RecordsTable({
 
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
-  const records = listRecords(doc, parent)
-  const views = parent === null ? listViews(doc) : []
+  const records = pointing(listRecords(doc, parent), through)
+  const views = parent === null && !through ? listViews(doc) : []
   const [viewId, setViewId] = useState<string | null>(null)
   const view = views.find((each) => each.id === viewId) ?? null
   const level = getLevel(doc, fieldParent)
-  const settings: ViewSettings | null = view?.settings ?? (level.group ? { ...NO_SETTINGS, group: level.group } : null)
-  const fields = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id))
+  // Under the record they all point at, gathering by that reference or showing it would say the same thing on every row.
+  const settings: ViewSettings | null = view?.settings ?? (level.group && level.group !== through?.field ? { ...NO_SETTINGS, group: level.group } : null)
+  const fields = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id) && field.id !== through?.field)
   const totalled = (settings?.totals ?? []).flatMap((id) => every.filter((field) => field.id === id))
   const totals = (rows: OutlineRow[]) =>
     totalled.map((field) => `${field.name || 'Untitled'} ${total(rows.map((row) => row.record), field.id)}`).join(' · ')
-  const choiceOrder = Object.fromEntries(
-    every.filter((field) => field.kind === 'choice').map((field) => [field.id, listChoices(doc, field.id).map((choice) => choice.id)]),
-  )
+  const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : [])))
   const shown = settings ? filtered(records, settings.filters, every) : records
   const compare = settings && settings.sorts.length > 0 ? sorter(settings.sorts, choiceOrder) : undefined
   const groupField = settings?.group ? every.find((field) => field.id === settings.group) : undefined
@@ -378,7 +396,7 @@ function RecordsTable({
       return next
     })
 
-  if (parent === null && every.length === 0 && records.length === 0 && !readOnly) {
+  if (parent === null && !through && every.length === 0 && records.length === 0 && !readOnly) {
     if (!synced) return <div className="records__start">Checking for the latest version…</div>
     return (
       <div className="records__start">
@@ -406,7 +424,7 @@ function RecordsTable({
 
   return (
     <>
-    {parent === null && (
+    {parent === null && !through && (
       <ViewBar doc={doc} fields={every} views={views} active={view} readOnly={readOnly} onSelect={setViewId} />
     )}
     <table className={`table records ${parent ? 'records--nested' : ''}`}>
@@ -434,7 +452,7 @@ function RecordsTable({
                       type="button"
                       className="records__new"
                       title={`Add to ${section.label}`}
-                      onClick={() => addRecord(doc, { parent, values: { [groupField.id]: section.value } })}
+                      onClick={() => addRecord(doc, { parent, values: { ...pointed(through), [groupField.id]: section.value } })}
                     >
                       + Add
                     </button>
@@ -504,7 +522,7 @@ function RecordsTable({
                         <button type="button" onClick={() => { open(record.id); close() }}>
                           Open as a page
                         </button>
-                        <button type="button" onClick={() => { addRecord(doc, { parent, under: record.id }); close() }}>
+                        <button type="button" onClick={() => { addRecord(doc, { parent, under: record.id, values: pointed(through) }); close() }}>
                           Add under
                         </button>
                         <button type="button" disabled={index === 0 || compare !== undefined} onClick={() => { moveRecord(doc, record.id, index - 1); close() }}>
@@ -579,7 +597,7 @@ function RecordsTable({
         {!readOnly && (
           <tr>
             <td colSpan={fields.length + 1}>
-              <button type="button" className="records__new" onClick={() => addRecord(doc, { parent })}>
+              <button type="button" className="records__new" onClick={() => addRecord(doc, { parent, values: pointed(through) })}>
                 + New
               </button>
             </td>
@@ -697,7 +715,7 @@ function ValueCell({
 }
 
 /** A level shown as rows that open as pages. */
-function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem['parent'] }) {
+function RecordList({ handle, parent, through }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through }) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
@@ -706,10 +724,10 @@ function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem[
   const list = parent?.field ?? null
   const level = getLevel(doc, list)
   const fields = listFields(doc, list, { includeHidden: true })
-  const records = listRecords(doc, parent)
-  const groupField = fields.find((field) => field.id === level.group)
+  const records = pointing(listRecords(doc, parent), through)
+  const groupField = fields.find((field) => field.id === level.group && field.id !== through?.field)
   const sections = groupField
-    ? grouped(records, groupField.id, groupField.kind === 'choice' ? listChoices(doc, groupField.id).map((choice) => choice.id) : undefined).map(
+    ? grouped(records, groupField.id, valueOrder(doc, groupField)).map(
         (group) => ({ label: groupLabel(doc, groupField, group.value, members), rows: outline(group.records) }),
       )
     : [{ label: null, rows: outline(records) }]
@@ -733,7 +751,7 @@ function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem[
             >
               <span className="pages__title">{recordTitle(doc, record)}</span>
               <span className="pages__summary">
-                {rowSummary(doc, record, (id) => personName(doc, members, id))}
+                {rowSummary(doc, record, (id) => personName(doc, members, id), through?.field)}
               </span>
               <span className="pages__open" aria-hidden="true">
                 ›
@@ -744,12 +762,19 @@ function RecordList({ handle, parent }: { handle: DocHandle; parent: RecordItem[
       ))}
       {records.length === 0 && <p className="records__empty pages__empty">Nothing here yet.</p>}
       {!readOnly && (
-        <button type="button" className="records__new" onClick={() => open(addRecord(doc, { parent }).id)}>
+        <button type="button" className="records__new" onClick={() => open(addRecord(doc, { parent, values: pointed(through) }).id)}>
           + New
         </button>
       )}
     </div>
   )
+}
+
+/** What a page calls the records that point at it: their table, and the field too when the table points here more than once. */
+function referringName(doc: Y.Doc, field: Field, level: string | null): string {
+  const table = field.parent === null ? OWN_RECORDS_NAME : listTables(doc).find((each) => each.id === field.parent)?.name || 'Untitled'
+  const same = referringFields(doc, level).filter((each) => each.parent === field.parent)
+  return same.length > 1 ? `${table} · ${field.name || 'Untitled'}` : table
 }
 
 /** One record opened on its own: its fields in order, and each of its lists as a section. */
@@ -828,12 +853,29 @@ function RecordPage({ handle, record, documentTitle }: { handle: DocHandle; reco
           </div>
         ),
       )}
+      {referringFields(doc, list).map((field) => {
+        const from = field.parent === null ? null : inTable(field.parent)
+        const through = { field: field.id, record: record.id }
+        const layout = getLevel(doc, field.parent).layout
+        return (
+          <section key={field.id} className="page__section">
+            <h3>{referringName(doc, field, list)}</h3>
+            {layout === 'pages' ? (
+              <RecordList handle={handle} parent={from} through={through} />
+            ) : layout === 'checklist' ? (
+              <RecordChecklist handle={handle} parent={from} through={through} />
+            ) : (
+              <RecordsTable handle={handle} parent={from} through={through} />
+            )}
+          </section>
+        )
+      })}
     </article>
   )
 }
 
 /** A level shown as names to tick off, each edited where it stands. */
-function RecordChecklist({ handle, parent }: { handle: DocHandle; parent: RecordItem['parent'] }) {
+function RecordChecklist({ handle, parent, through }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through }) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
@@ -841,12 +883,12 @@ function RecordChecklist({ handle, parent }: { handle: DocHandle; parent: Record
   const fields = listFields(doc, list, { includeHidden: true })
   const title = titleField(getLevel(doc, list), fields)
   const tick = tickField(doc, list)
-  const records = listRecords(doc, parent)
+  const records = pointing(listRecords(doc, parent), through)
   const [draft, setDraft] = useState('')
   const add = () => {
     const text = draft.trim()
     if (text === '' || !title) return
-    addRecord(doc, { parent, values: { [title.id]: text } })
+    addRecord(doc, { parent, values: { ...pointed(through), [title.id]: text } })
     setDraft('')
   }
 

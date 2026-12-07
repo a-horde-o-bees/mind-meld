@@ -51,10 +51,11 @@ export function recordTitle(doc: Y.Doc, record: RecordItem): string {
   return typeof value === 'string' && value !== '' ? value : 'Untitled'
 }
 
-/** The line a row shows beside its name: each summary field that has something to say, in the level's field order. */
-export function rowSummary(doc: Y.Doc, record: RecordItem, personName: PersonName = remembered(doc)): string {
+/** The line a row shows beside its name: each summary field that has something to say, in the level's field order. `without` leaves one field out, where the row is already listed under what it holds. */
+export function rowSummary(doc: Y.Doc, record: RecordItem, personName: PersonName = remembered(doc), without?: string): string {
   const list = record.parent?.field ?? null
   return summaryFields(getLevel(doc, list), listFields(doc, list, { includeHidden: true }))
+    .filter((field) => field.id !== without)
     .map((field) => summaryText(doc, field, record, personName))
     .filter((text) => text !== '')
     .join(' · ')

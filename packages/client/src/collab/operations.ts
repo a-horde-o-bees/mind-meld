@@ -29,6 +29,8 @@ export interface FieldShape {
   fields?: FieldShape[]
   /** On a reference field that has been pointed somewhere: the table whose records it holds one of, or null for the document's own. */
   target?: string | null
+  /** On a reference field that the pages it points at do not list. */
+  listed?: false
 }
 
 export interface DocumentShape {
@@ -52,6 +54,7 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
     ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id) } : {}),
     ...(field.target ? { target: field.target.level } : {}),
+    ...(field.kind === 'reference' && !field.listed ? { listed: false as const } : {}),
   }
 }
 
@@ -247,6 +250,8 @@ export interface ReadList<T> {
 export interface ReadPage extends ReadRecord {
   name: string
   lists: Record<string, ReadList<ReadRow>>
+  /** The start of the records that point at this one, by the reference field they do it through. */
+  referring?: Record<string, ReadList<ReadRow>>
 }
 
 export const PAGE_DEFAULT = 50
@@ -285,7 +290,11 @@ export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRow> 
       if (field.kind !== 'list') continue
       lists[field.id] = paged(records.listRecords(doc, { record: item.id, field: field.id }).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
     }
-    return { ...record!, name: recordTitle(doc, item), lists }
+    const referring: NonNullable<ReadPage['referring']> = {}
+    for (const field of records.referringFields(doc, item.parent?.field ?? null)) {
+      referring[field.id] = paged(records.referrers(doc, field.id, item.id).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
+    }
+    return { ...record!, name: recordTitle(doc, item), lists, ...(Object.keys(referring).length > 0 ? { referring } : {}) }
   }
   const listed = paged(readRecords(doc, which), { limit, cursor })
   return values ? listed : { ...listed, records: listed.records.map((record) => rowOf(doc, record)) }
@@ -569,6 +578,8 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   if (unique !== undefined) records.setFieldUnique(doc, id, unique)
   const noLoops = optionalFlag(args, 'noLoops')
   if (noLoops !== undefined) records.setFieldNoLoops(doc, id, noLoops)
+  const listed = optionalFlag(args, 'listed')
+  if (listed !== undefined) records.setFieldListed(doc, id, listed)
   const target = nullableText(args, 'target')
   if (target !== undefined) records.setFieldTarget(doc, id, target)
   if (args.calc !== undefined) {
