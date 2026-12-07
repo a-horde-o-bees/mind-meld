@@ -2075,6 +2075,12 @@ a.records__chip:hover {
   outline-offset: -2px;
 }
 
+.modal__note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
 .modal__panel--narrow {
   width: min(420px, 100%);
 }

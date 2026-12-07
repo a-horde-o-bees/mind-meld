@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import type { CollectionItem } from '../lib/types'
-import { adoptItem, createItem, deleteItem, updateItem } from './collection-index'
+import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, updateItem } from './collection-index'
 import { applyTemplate, type Template } from './templates'
 import { acquireDoc, indexRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
 
@@ -24,12 +24,8 @@ export function seedCopy(source: Y.Doc, target: Y.Doc): void {
   Y.applyUpdate(target, Y.encodeStateAsUpdate(source))
 }
 
-/**
- * Move a document to another collection. The server repoints it first, and the
- * two sidebar lists follow as two writes: a failure between them leaves the
- * document listed twice, never unlisted.
- */
-export async function moveDocument(item: CollectionItem, fromIndex: Y.Doc, targetCollectionId: string): Promise<void> {
+/** Have the server hand a document to another collection. Until it has, that collection's members cannot open it. */
+async function repoint(item: CollectionItem, targetCollectionId: string): Promise<void> {
   const response = await fetch(`/api/rooms/${encodeURIComponent(roomFor(item.type, item.id))}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
@@ -39,6 +35,15 @@ export async function moveDocument(item: CollectionItem, fromIndex: Y.Doc, targe
     const payload = (await response.json().catch(() => ({}))) as { error?: string }
     throw new Error(payload.error ?? 'The server refused that.')
   }
+}
+
+/**
+ * Move a document to another collection. The server repoints it first, and the
+ * two sidebar lists follow as two writes: a failure between them leaves the
+ * document listed twice, never unlisted.
+ */
+export async function moveDocument(item: CollectionItem, fromIndex: Y.Doc, targetCollectionId: string): Promise<void> {
+  await repoint(item, targetCollectionId)
   const room = indexRoomFor(targetCollectionId)
   const target = acquireDoc(room, targetCollectionId)
   try {
@@ -50,6 +55,73 @@ export async function moveDocument(item: CollectionItem, fromIndex: Y.Doc, targe
   }
 }
 
+/**
+ * Move or copy a folder to another collection with every folder and document
+ * under it. The folders are made there first and the documents follow one at a
+ * time, so a failure part-way leaves what has not gone yet where it was. A
+ * moved folder is removed from its old collection only once it is empty.
+ * Returns the documents as they are listed in the target.
+ */
+export async function transferFolder(
+  kind: 'move' | 'copy',
+  folderId: string,
+  fromIndex: Y.Doc,
+  fromCollectionId: string,
+  targetCollectionId: string,
+  authorId: string,
+): Promise<CollectionItem[]> {
+  const room = indexRoomFor(targetCollectionId)
+  const target = acquireDoc(room, targetCollectionId)
+  try {
+    await synced(target)
+    const { folders, items } = folderContents(fromIndex, folderId)
+    const ids = plantFolders(target.doc, folders)
+    const arrived: CollectionItem[] = []
+    for (const item of items) {
+      const place = { folder: ids.get(item.folder!)!, order: item.order }
+      if (kind === 'move') {
+        await repoint(item, targetCollectionId)
+        adoptItem(target.doc, item, place)
+        deleteItem(fromIndex, item.id)
+        arrived.push({ ...item, ...place })
+      } else {
+        arrived.push(await copyInto(target.doc, item, fromCollectionId, targetCollectionId, authorId, item.title, place))
+      }
+    }
+    // Deepest first, so no folder is lifted out of one that is about to go.
+    if (kind === 'move') for (const folder of [...folders].reverse()) deleteFolder(fromIndex, folder.id)
+    return arrived
+  } finally {
+    releaseDoc(room)
+  }
+}
+
+/** List a new document in `index` and fill it with what `item` holds now. */
+async function copyInto(
+  index: Y.Doc,
+  item: CollectionItem,
+  fromCollectionId: string,
+  targetCollectionId: string,
+  authorId: string,
+  title: string,
+  place?: { folder: string; order: string },
+): Promise<CollectionItem> {
+  const sourceRoom = roomFor(item.type, item.id)
+  const source = acquireDoc(sourceRoom, fromCollectionId)
+  try {
+    await synced(source)
+    const created = createItem(index, item.type, title, authorId, place?.folder ?? null, item.icon)
+    if (place) updateItem(index, created.id, { order: place.order })
+    const copyRoom = roomFor(created.type, created.id)
+    const copy = acquireDoc(copyRoom, targetCollectionId)
+    seedCopy(source.doc, copy.doc)
+    releaseDoc(copyRoom)
+    return { ...created, ...(place ? { order: place.order } : {}) }
+  } finally {
+    releaseDoc(sourceRoom)
+  }
+}
+
 /** Make a separate document in `targetCollectionId` that starts as a copy of `item`. */
 export async function copyDocument(
   item: CollectionItem,
@@ -57,21 +129,12 @@ export async function copyDocument(
   targetCollectionId: string,
   authorId: string,
 ): Promise<CollectionItem> {
-  const sourceRoom = roomFor(item.type, item.id)
   const indexRoom = indexRoomFor(targetCollectionId)
-  const source = acquireDoc(sourceRoom, fromCollectionId)
   const index = acquireDoc(indexRoom, targetCollectionId)
   try {
-    await Promise.all([synced(source), synced(index)])
-    const created = createItem(index.doc, item.type, `${item.title || 'Untitled'} copy`, authorId)
-    updateItem(index.doc, created.id, { icon: item.icon })
-    const copyRoom = roomFor(created.type, created.id)
-    const copy = acquireDoc(copyRoom, targetCollectionId)
-    seedCopy(source.doc, copy.doc)
-    releaseDoc(copyRoom)
-    return { ...created, icon: item.icon }
+    await synced(index)
+    return await copyInto(index.doc, item, fromCollectionId, targetCollectionId, authorId, `${item.title || 'Untitled'} copy`)
   } finally {
-    releaseDoc(sourceRoom)
     releaseDoc(indexRoom)
   }
 }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
+import type { Folder } from '../collab/collection-index'
 import type { CollectionItem } from './types'
 
 /**
@@ -9,9 +10,13 @@ import type { CollectionItem } from './types'
  */
 export interface TreeDrag {
   collectionId: string
-  /** The dragged document with its collection's index, or null while a folder is dragged. */
-  document: { item: CollectionItem; index: Y.Doc } | null
+  /** The index of the collection it is dragged out of. */
+  index: Y.Doc
+  entry: Entry
 }
+
+/** A document, or a folder standing for itself and everything under it. */
+export type Entry = { kind: 'doc'; item: CollectionItem } | { kind: 'folder'; folder: Folder }
 
 let current: TreeDrag | null = null
 const listeners = new Set<() => void>()
@@ -39,10 +44,10 @@ export function useTreeDrag(): TreeDrag | null {
 /**
  * What a collection does with a drag that is over it. `own` leaves the drag to
  * the collection's tree, which reorders and files into folders. A drag from
- * another collection never reaches the tree: a document can land on the
- * collection as a whole, and nothing can land on one of its rows.
+ * another collection never reaches the tree: a document or a folder can land
+ * on the collection as a whole, and nothing can land on one of its rows.
  */
 export function dropVerdict(drag: TreeDrag | null, over: { id: string; writable: boolean }): 'own' | 'accept' | 'refuse' {
   if (!drag || drag.collectionId === over.id) return 'own'
-  return drag.document && over.writable ? 'accept' : 'refuse'
+  return over.writable ? 'accept' : 'refuse'
 }

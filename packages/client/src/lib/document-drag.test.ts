@@ -4,8 +4,9 @@ import { dropVerdict, type TreeDrag } from './document-drag'
 import type { CollectionItem } from './types'
 
 const item = { id: 'd1', type: 'doc', title: 'Plan' } as CollectionItem
-const documentDrag: TreeDrag = { collectionId: 'a', document: { item, index: new Y.Doc() } }
-const folderDrag: TreeDrag = { collectionId: 'a', document: null }
+const folder = { id: 'f1', title: 'Trips', order: 'a', parent: null, flag: null }
+const documentDrag: TreeDrag = { collectionId: 'a', index: new Y.Doc(), entry: { kind: 'doc', item } }
+const folderDrag: TreeDrag = { collectionId: 'a', index: new Y.Doc(), entry: { kind: 'folder', folder } }
 
 describe('dropVerdict', () => {
   it('leaves a drag inside its own collection to the tree', () => {
@@ -14,15 +15,13 @@ describe('dropVerdict', () => {
     expect(dropVerdict(null, { id: 'b', writable: true })).toBe('own')
   })
 
-  it('takes a document dragged onto another collection the account can write in', () => {
+  it('takes a document or a folder dragged onto another collection the account can write in', () => {
     expect(dropVerdict(documentDrag, { id: 'b', writable: true })).toBe('accept')
+    expect(dropVerdict(folderDrag, { id: 'b', writable: true })).toBe('accept')
   })
 
-  it('refuses a document over a collection the account can only read', () => {
+  it('refuses either over a collection the account can only read', () => {
     expect(dropVerdict(documentDrag, { id: 'b', writable: false })).toBe('refuse')
-  })
-
-  it('refuses a folder dragged to another collection', () => {
-    expect(dropVerdict(folderDrag, { id: 'b', writable: true })).toBe('refuse')
+    expect(dropVerdict(folderDrag, { id: 'b', writable: false })).toBe('refuse')
   })
 })

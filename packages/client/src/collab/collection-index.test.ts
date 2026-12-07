@@ -5,11 +5,14 @@ import {
   createFolder,
   createItem,
   deleteFolder,
+  folderContents,
+  getItem,
   listChildren,
   listFolders,
   listItems,
   moveFolder,
   moveItem,
+  plantFolders,
 } from './collection-index'
 
 function pair(seed: (doc: Y.Doc) => void): [Y.Doc, Y.Doc] {
@@ -165,5 +168,43 @@ describe('folders in a collection', () => {
     const doc = new Y.Doc()
     const made = createItem(doc, 'doc', 'New task list', 'u1', null, '✅')
     expect(listItems(doc).find((item) => item.id === made.id)?.icon).toBe('✅')
+  })
+})
+
+describe('carrying a folder to another collection', () => {
+  const tree = () => {
+    const from = new Y.Doc()
+    const trips = createFolder(from, 'Trips')
+    const spain = createFolder(from, 'Spain', trips.id)
+    createFolder(from, 'Elsewhere')
+    const plan = createItem(from, 'doc', 'Plan', 'u1', trips.id)
+    const hotels = createItem(from, 'doc', 'Hotels', 'u1', spain.id)
+    createItem(from, 'doc', 'Loose', 'u1')
+    return { from, trips, spain, plan, hotels }
+  }
+
+  it('finds every folder and document under it, at any depth, and nothing beside it', () => {
+    const { from, trips } = tree()
+    const { folders, items } = folderContents(from, trips.id)
+    expect(folders.map((folder) => folder.title)).toEqual(['Trips', 'Spain'])
+    expect(items.map((item) => item.title).sort()).toEqual(['Hotels', 'Plan'])
+  })
+
+  it('recreates the folders with their names and nesting, last at the top of the other collection', () => {
+    const { from, trips, spain } = tree()
+    const to = new Y.Doc()
+    createFolder(to, 'Already here')
+    const ids = plantFolders(to, folderContents(from, trips.id).folders)
+    const planted = listFolders(to)
+    expect(listChildren(to, null).map((child) => child.id)).toEqual([planted.find((folder) => folder.title === 'Already here')!.id, ids.get(trips.id)])
+    expect(planted.find((folder) => folder.id === ids.get(spain.id))).toMatchObject({ title: 'Spain', parent: ids.get(trips.id) })
+  })
+
+  it('files an arriving document in the folder that came with it, where it was', () => {
+    const { from, trips, plan } = tree()
+    const to = new Y.Doc()
+    const ids = plantFolders(to, folderContents(from, trips.id).folders)
+    adoptItem(to, plan, { folder: ids.get(trips.id)!, order: plan.order })
+    expect(getItem(to, plan.id)).toMatchObject({ title: 'Plan', folder: ids.get(trips.id), order: plan.order })
   })
 })

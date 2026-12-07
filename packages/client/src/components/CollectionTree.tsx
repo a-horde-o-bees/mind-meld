@@ -166,7 +166,7 @@ export function CollectionTree({
                 title={writable ? 'Double-click to rename, drag to move' : undefined}
                 onDoubleClick={rename}
                 onDragStartCapture={() =>
-                  writable && setTreeDrag({ collectionId, document: node.kind === 'doc' ? { item: node.item, index: doc } : null })
+                  writable && setTreeDrag({ collectionId, index: doc, entry: node.kind === 'doc' ? { kind: 'doc', item: node.item } : { kind: 'folder', folder: node.folder } })
                 }
                 onDragEndCapture={() => setTreeDrag(null)}
               >
