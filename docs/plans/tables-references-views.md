@@ -16,7 +16,6 @@ The data describes what is real: one table for each kind of thing, each fact sto
 | Order of the work | Tables and references first, then views over them, then the Food orders template and the documents made from it | Each step is usable on the dev site before the next begins |
 | Documents made with nested lists | They keep working as they are and are not converted. The one Food orders document in use is imported again into the tables shape | Decided by the user: the older documents are dropped, so a converter would serve a single document |
 | Summing up a group | A layout, "groups": one row for each value of the level's group field, showing a bubble for each record ticked in it and opening as a page of those records to tick off | Chosen by the user for a restaurant's orders: one row per person, as the person placing the order needs to read it |
-
 | What is shown where | Nothing is shown because it could be: a table has a tab only while it is switched on, and a record's page lists the records pointing at it only where that reference is switched on | Decided by the user after seeing every order on a tab of its own: a list that only means something under its restaurant is noise anywhere else |
 
 ## Open questions
