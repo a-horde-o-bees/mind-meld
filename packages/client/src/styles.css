@@ -16,7 +16,9 @@
   --danger: #b3261e;
   --danger-soft: #fbe6e4;
   --shadow: 0 6px 24px rgb(20 22 28 / 12%);
-  --diff-added: #aceebb;
+  --diff-added: #d9dce3;
+  --diff-removed: transparent;
+  --diff-removed-text: var(--text-faint);
   --radius: 8px;
   --sidebar-width: 268px;
   --detail-width: 380px;
@@ -42,7 +44,7 @@
     --danger: #ff8a80;
     --danger-soft: #2e1715;
     --shadow: 0 8px 28px rgb(0 0 0 / 45%);
-    --diff-added: #1f6f3a;
+    --diff-added: #3a4150;
   }
 }
 
@@ -3107,11 +3109,87 @@ textarea.table__input {
   overflow-wrap: anywhere;
 }
 
-/* What a changeset put in: highlighted in one colour whoever wrote it, and not underlined. */
-.history .diff ins {
+/* What a changeset put in and took out: marked one way whoever wrote it, as the account chose. */
+.history .diff ins,
+.history__bubble ins,
+.marks__sample ins {
   border-radius: 2px;
   background: var(--diff-added);
   text-decoration: none;
+}
+
+.history .diff del,
+.history__bubble del,
+.marks__sample del,
+.history .was {
+  border-radius: 2px;
+  background: var(--diff-removed);
+  color: var(--diff-removed-text);
+  text-decoration: line-through;
+}
+
+[data-diff='plain'] {
+  --diff-added: #d9dce3;
+  --diff-removed: transparent;
+  --diff-removed-text: var(--text-faint);
+}
+
+[data-diff='green'] {
+  --diff-added: #aceebb;
+  --diff-removed: #ffd7d5;
+  --diff-removed-text: var(--text-dim);
+}
+
+[data-diff='blue'] {
+  --diff-added: #b6d7ff;
+  --diff-removed: #ffd8b5;
+  --diff-removed-text: var(--text-dim);
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-diff='plain'] {
+    --diff-added: #3a4150;
+  }
+
+  [data-diff='green'] {
+    --diff-added: #1f6f3a;
+    --diff-removed: #6e2a2a;
+  }
+
+  [data-diff='blue'] {
+    --diff-added: #1d4f91;
+    --diff-removed: #7a4a1c;
+  }
+}
+
+.marks {
+  display: grid;
+  gap: 8px;
+}
+
+.marks__choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.marks__choice > span:nth-of-type(1) {
+  display: grid;
+}
+
+@media (max-width: 640px) {
+  .marks__choice {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .marks__sample {
+    grid-column: 2;
+  }
 }
 
 .history__notice {
@@ -3208,15 +3286,7 @@ button.history__bubble {
   box-shadow: inset 0 0 0 1.5px var(--border-strong);
 }
 
-.history__bubble ins {
-  border-radius: 2px;
-  background: var(--diff-added);
-  text-decoration: none;
-}
-
 .history__bubble del {
-  color: var(--text-faint);
-  text-decoration: line-through;
   user-select: none;
 }
 

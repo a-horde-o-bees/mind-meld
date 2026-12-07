@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
 import { Settings } from './components/Settings'
 import { Sidebar } from './components/Sidebar'
 import { Workbench } from './components/Workbench'
+import { applyKeptAppearance, readAppearance } from './lib/appearance'
 import { useSession } from './lib/auth-client'
 import { useCollections, type Collection } from './lib/collections'
 import { phonePane, usePhone } from './lib/phone'
@@ -44,6 +45,11 @@ export function App() {
 
 function Workspace({ self }: { self: Person }) {
   const [route, navigate] = useRoute()
+  useEffect(() => {
+    applyKeptAppearance()
+    // Offline, what this device last knew stands.
+    readAppearance().catch(() => {})
+  }, [self.id])
   const { collections, refresh } = useCollections(self.id)
   const collection = collections?.find((candidate) => candidate.id === route.collectionId) ?? null
   const collectionId = collection?.id ?? null
