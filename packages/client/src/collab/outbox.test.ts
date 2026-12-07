@@ -27,7 +27,7 @@ afterEach(() => {
 describe('a copy nobody else has open', () => {
   it('sends nothing while typing continues', () => {
     const { sent, type } = pair()
-    for (let second = 0; second < 30; second += 1) {
+    for (let second = 0; second < 14; second += 1) {
       type('a')
       vi.advanceTimersByTime(1000)
     }
@@ -47,13 +47,17 @@ describe('a copy nobody else has open', () => {
     expect(received()).toBe('one two three')
   })
 
-  it('sends about once a minute through typing that never pauses', () => {
+  it('waits for a 2 second pause, and no longer than 15 seconds', () => {
+    expect(SOLO).toEqual({ pauseMs: 2_000, maxWaitMs: 15_000 })
+  })
+
+  it('sends every 15 seconds through typing that never pauses', () => {
     const { sent, type } = pair()
-    for (let second = 0; second < 150; second += 1) {
+    for (let second = 0; second < 60; second += 1) {
       type('a')
       vi.advanceTimersByTime(1000)
     }
-    expect(sent).toHaveLength(2)
+    expect(sent).toHaveLength(4)
   })
 
   it('sends at once when asked, as on leaving a field or the tab', () => {

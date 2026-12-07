@@ -15,7 +15,7 @@ export interface Pace {
   maxWaitMs: number
 }
 
-export const SOLO: Pace = { pauseMs: 5_000, maxWaitMs: 60_000 }
+export const SOLO: Pace = { pauseMs: 2_000, maxWaitMs: 15_000 }
 export const SHARED: Pace = { pauseMs: 1_000, maxWaitMs: 1_000 }
 
 const COPIES_PREFIX = 'copies:'
