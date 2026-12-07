@@ -810,14 +810,13 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
       return field ? (frameOf(doc, field, record, name)?.parts ?? []) : []
     })
   const search = screen.search && (
-    <input
-      type="search"
-      className="table__input pages__search"
-      value={typed}
-      placeholder={`Search ${(screen.name || 'these').toLowerCase()}`}
-      aria-label={`Search ${screen.name || 'these'}`}
-      onChange={(event) => setTyped(event.target.value)}
-    />
+    <label className="pages__search">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="M20 20l-3.5-3.5" />
+      </svg>
+      <input type="search" value={typed} placeholder="Search" aria-label={`Search ${screen.name || 'these'}`} onChange={(event) => setTyped(event.target.value)} />
+    </label>
   )
   const nothing = typed.trim() === '' ? 'Nothing here yet.' : 'Nothing matches.'
 
