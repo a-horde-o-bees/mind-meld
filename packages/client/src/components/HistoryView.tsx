@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
+import { touchItem } from '../collab/collection-index'
 import { roomFor } from '../collab/docs'
 import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
 import { createColours, type Colours } from '../collab/colours'
 import type { Author } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
+import { restoreInto } from '../collab/restore'
 import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
+import { makeId } from '../lib/id'
 import { buildHash, useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { DocumentBody } from './RecordsView'
@@ -42,12 +45,27 @@ interface Shown {
  * A document's history, in the document's own place. The whole of it is
  * fetched once on opening, and every version after that is worked out here.
  */
-export function HistoryView({ collectionId, item }: { collectionId: string; item: CollectionItem }) {
+export function HistoryView({
+  collectionId,
+  item,
+  live,
+  indexDoc,
+  canRestore,
+}: {
+  collectionId: string
+  item: CollectionItem
+  /** The document as it is now, which a restore changes. */
+  live: DocHandle
+  indexDoc: Y.Doc
+  /** Whether this account may change the document. */
+  canRestore: boolean
+}) {
   const room = roomFor(item.type, item.id)
   const [history, setHistory] = useState<History | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
   const [picking, setPicking] = useState(false)
+  const [restoring, setRestoring] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const standing = useRef<ReturnType<typeof standingHandle> | null>(null)
   const close = useCallback(() => setHistoryOpen(item.id, false), [item.id])
@@ -174,10 +192,12 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && picking) {
+    if (event.key === 'Escape' && (picking || restoring)) {
       setPicking(false)
+      setRestoring(false)
       return
     }
+    if (restoring) return
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     const target = event.target as HTMLElement
     if (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return
@@ -190,7 +210,7 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
   return (
     <div className="doc history" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="doc__body doc__body--table">
-        <div className="table__scroll" ref={body} inert={picking}>
+        <div className="table__scroll" ref={body} inert={picking || restoring}>
           <div className="doc__meta history__meta">
             <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
               <span className="status__dot" aria-hidden="true" />
@@ -205,7 +225,38 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
             </VersionProvider>
           </ReadOnlyProvider>
         </div>
-        {picking && <div className="history__veil" onClick={() => setPicking(false)} />}
+        {(picking || restoring) && (
+          <div
+            className="history__veil"
+            onClick={() => {
+              setPicking(false)
+              setRestoring(false)
+            }}
+          />
+        )}
+        {restoring && (
+          <div className="history__confirm" role="alertdialog" aria-label="Restore this version?">
+            <h2>Restore the version of {dayAndTime(changeset.to)}?</h2>
+            <p>The whole document, its shape and everything in it, goes back to how it was then, for everyone in it.</p>
+            <p>Nothing is lost. The restore is saved as a new change on top of the history, so every version since, including the one live now, can still be opened and restored.</p>
+            <div className="modal__actions">
+              <button
+                type="button"
+                className="button button--primary"
+                autoFocus
+                onClick={() => {
+                  if (restoreInto(live.doc, shown.doc, { id: makeId(), of: changeset.to })) touchItem(indexDoc, item.id)
+                  close()
+                }}
+              >
+                Restore version
+              </button>
+              <button type="button" className="button button--ghost" onClick={() => setRestoring(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="history__foot">
@@ -245,6 +296,11 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
             {changes.length === 0 ? 'Not on this screen' : `${change + 1} of ${changes.length}`}
           </Stepper>
           <span className="history__spacer" />
+          {canRestore && (
+            <button type="button" className="button" title="Put the whole document back the way this version had it" onClick={() => setRestoring(true)}>
+              Restore version
+            </button>
+          )}
           <button type="button" className="button history__close" aria-label="Close history" title="Close history" onClick={close}>
             ✕
           </button>
@@ -257,6 +313,11 @@ export function HistoryView({ collectionId, item }: { collectionId: string; item
               {each.name}
             </span>
           ))}
+          {walk.changesets.some((each) => each.restored !== undefined) && (
+            <span>
+              <span className="history__restored">↺</span> Restored an earlier version
+            </span>
+          )}
           {walk.sessions.some((each) => each.conflicts > 0) && (
             <span>
               <ConflictMark /> Conflict: two edits collided, one was kept
@@ -393,10 +454,10 @@ function Bar({ history, changeset, index, current, onPick }: { history: History;
       style={{ '--hue': history.colours.hueOf(author), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
       aria-current={current}
       aria-label={`${author?.name ?? 'Unknown'}, ${dayAndTime(changeset.to)}${changeset.conflicts > 0 ? ', with a conflict' : ''}`}
-      title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
+      title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}${changeset.restored !== undefined ? ` · restored the version of ${dayAndTime(changeset.restored)}` : ''}`}
       onClick={() => onPick(index)}
     >
-      {changeset.conflicts > 0 && <ConflictMark />}
+      {changeset.conflicts > 0 ? <ConflictMark /> : changeset.restored !== undefined && <span className="history__restored">↺</span>}
     </button>
   )
 }

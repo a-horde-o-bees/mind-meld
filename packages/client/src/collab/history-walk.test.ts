@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { authorOf, authorsOf, barHeight, glowsOf, openWalk, SESSION_GAP_MS, type Download } from './history-walk'
 import { createColours } from './colours'
+import { restoreInto } from './restore'
 import { standingHandle } from './standing'
 import { addField, addRecord, getRecord, listRecords, setValue } from './records'
 
@@ -113,6 +114,22 @@ describe('walking a history', () => {
       [0, 2],
       [1, 1],
     ])
+  })
+
+  it('knows which changesets brought an earlier version back, and which version', () => {
+    const { doc, download, edit } = recorded()
+    let record = ''
+    edit(() => (record = addRecord(doc).id))
+    const version = new Y.Doc()
+    Y.applyUpdate(version, Y.encodeStateAsUpdate(doc))
+    edit(() => addRecord(doc))
+    const before = Y.encodeStateVector(doc)
+    restoreInto(doc, version, { id: 'r1', of: 777 })
+    download.steps.push({ version: 3, from: 2_000_000, to: 2_000_000, by: ['u-ada'], shape: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
+
+    const walk = openWalk(download)
+    expect(walk.changesets.map((changeset) => changeset.restored)).toEqual([undefined, undefined, 777])
+    expect(listRecords(walk.at(2).doc).map((each) => each.id)).toEqual([record])
   })
 
   it('refuses a version the history does not hold', () => {

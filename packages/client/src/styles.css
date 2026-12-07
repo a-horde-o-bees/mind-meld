@@ -3132,6 +3132,51 @@ textarea.table__input {
   background: color-mix(in srgb, var(--bg-raised) 88%, transparent);
 }
 
+.history__confirm {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 7;
+  display: grid;
+  gap: 10px;
+  width: min(440px, calc(100% - 32px));
+  padding: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  transform: translate(-50%, -50%);
+}
+
+.history__confirm h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.history__confirm p {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.history__restored {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.history__changeset .history__restored {
+  position: absolute;
+  top: -20px;
+  left: 50%;
+  margin-left: -8px;
+}
+
 .history__foot {
   position: relative;
   flex: none;
