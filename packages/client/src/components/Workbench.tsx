@@ -12,8 +12,9 @@ import { indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { canWrite, type Collection } from '../lib/collections'
+import type { PhonePane } from '../lib/phone'
 import type { Person } from '../lib/types'
-import { panelId, settleTabGroups, tabOf, type Tab } from '../lib/workbench'
+import { arrangementOf, panelId, settleTabGroups, tabOf, type Tab } from '../lib/workbench'
 import { Overview } from './Overview'
 import { RecordsView } from './RecordsView'
 import { RenameInput } from './ui'
@@ -32,15 +33,21 @@ export function Workbench({
   collections,
   active,
   onActive,
+  phone,
+  onBack,
 }: {
   self: Person
   collections: Collection[]
   active: Tab | null
   onActive: (tab: Tab | null) => void
+  /** Which pane a phone is showing, or null on a screen wide enough for tabs and splits. */
+  phone: PhonePane | null
+  onBack: () => void
 }) {
   const [api, setApi] = useState<DockviewApi | null>(null)
-  const latest = useRef({ collections, onActive, active })
-  latest.current = { collections, onActive, active }
+  const [tabs, setTabs] = useState<Tab[]>([])
+  const latest = useRef({ collections, onActive, active, phone })
+  latest.current = { collections, onActive, active, phone }
 
   useEffect(() => {
     if (!api) return
@@ -60,15 +67,23 @@ export function Workbench({
         } finally {
           settling = false
         }
-        localStorage.setItem(layoutKey(self.id), JSON.stringify(api.toJSON()))
+        localStorage.setItem(layoutKey(self.id), JSON.stringify(arrangementOf(api.toJSON())))
       })
     }
+    const list = () => {
+      const next = api.panels.flatMap((panel) => tabOf(panel.params) ?? [])
+      setTabs((before) => (before.map(panelId).join() === next.map(panelId).join() ? before : next))
+    }
+    list()
     const subscriptions = [
       api.onDidLayoutChange(settle),
+      api.onDidLayoutChange(list),
       api.onDidAddPanelToTabGroup(settle),
       api.onDidRemovePanelFromTabGroup(settle),
       api.onDidActivePanelChange((event) => {
         const tab = tabOf(event.panel?.params)
+        // dockview picks an active tab as it restores and rearranges; that must not pull a phone off the tree.
+        if (tab && latest.current.phone === 'tree') return
         // An empty workbench is reported once the last tab closes, not while panes are rearranged.
         if (tab || api.totalPanels === 0) latest.current.onActive(tab)
       }),
@@ -94,6 +109,23 @@ export function Workbench({
     })
   }, [api, active])
 
+  // A phone has no room for panes side by side: the active document's pane fills
+  // the workbench, and the arrangement underneath comes back on a wider screen.
+  const isPhone = phone !== null
+  useEffect(() => {
+    if (!api) return
+    if (!isPhone) {
+      if (api.hasMaximizedGroup()) api.exitMaximizedGroup()
+      return
+    }
+    const fill = () => {
+      if (api.activePanel) api.maximizeGroup(api.activePanel)
+    }
+    fill()
+    const subscription = api.onDidActivePanelChange(fill)
+    return () => subscription.dispose()
+  }, [api, isPhone])
+
   // A collection this account has left takes its tabs with it; a renamed one renames its label.
   useEffect(() => {
     if (!api) return
@@ -110,8 +142,21 @@ export function Workbench({
 
   return (
     <Workspace.Provider value={{ collections }}>
+      {phone && (
+        <PhoneBar
+          pane={phone}
+          tabs={tabs}
+          active={active}
+          onBack={onBack}
+          onShow={(tab) => {
+            api?.getPanel(panelId(tab))?.api.setActive()
+            onActive(tab)
+          }}
+          onClose={(tab) => api?.getPanel(panelId(tab))?.api.close()}
+        />
+      )}
       <DockviewReact
-        className="workbench"
+        className={phone ? `workbench workbench--phone workbench--${phone}` : 'workbench'}
         theme={themeLight}
         components={{ doc: DocPane }}
         tabComponents={{ doc: DocTab }}
@@ -120,7 +165,7 @@ export function Workbench({
         onReady={(event) => {
           restore(event.api, self.id)
           const shown = tabOf(event.api.activePanel?.params)
-          if (!latest.current.active && shown) latest.current.onActive(shown)
+          if (!latest.current.active && shown && !latest.current.phone) latest.current.onActive(shown)
           setApi(event.api)
         }}
       />
@@ -149,6 +194,126 @@ function useItem(tab: Tab) {
     [indexDoc, tab.id],
   )
   return { collection, index, indexDoc, item }
+}
+
+/**
+ * What a phone shows in place of the tab strip: the way back to the tree, the
+ * open document's name, and a count of open documents that opens a list of them.
+ */
+function PhoneBar({
+  pane,
+  tabs,
+  active,
+  onBack,
+  onShow,
+  onClose,
+}: {
+  pane: PhonePane
+  tabs: Tab[]
+  active: Tab | null
+  onBack: () => void
+  onShow: (tab: Tab) => void
+  onClose: (tab: Tab) => void
+}) {
+  const [listing, setListing] = useState(false)
+  const count = tabs.length
+  useEffect(() => {
+    if (count === 0) setListing(false)
+  }, [count])
+  useEffect(() => {
+    if (!listing) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setListing(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [listing])
+
+  if (pane === 'tree' && count === 0) return null
+  const label = count === 1 ? '1 open document' : `${count} open documents`
+
+  return (
+    <div className={`phone-bar phone-bar--${pane}`}>
+      {pane === 'file' && (
+        <>
+          <button type="button" className="phone-bar__back" onClick={onBack} aria-label="Back to all documents">
+            <span aria-hidden="true">‹</span> All
+          </button>
+          <span className="phone-bar__title">{active && <TabName tab={active} />}</span>
+        </>
+      )}
+      {count > 0 && (
+        <button
+          type="button"
+          className="phone-bar__open"
+          onClick={() => setListing(true)}
+          aria-haspopup="dialog"
+          aria-label={`${label}. Show them.`}
+        >
+          <span className="phone-bar__count" aria-hidden="true">
+            {count}
+          </span>
+          {pane === 'tree' && <span>{label}</span>}
+        </button>
+      )}
+      {listing && (
+        <div className="phone-sheet" onClick={() => setListing(false)}>
+          <div
+            className="phone-sheet__panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Open documents"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="phone-sheet__header">
+              <strong>Open documents</strong>
+              <button type="button" className="button button--ghost" onClick={() => setListing(false)}>
+                Done
+              </button>
+            </header>
+            <ul className="phone-sheet__list">
+              {tabs.map((tab) => (
+                <li
+                  key={panelId(tab)}
+                  className={active && panelId(active) === panelId(tab) ? 'is-active' : undefined}
+                >
+                  <button
+                    type="button"
+                    className="phone-sheet__show"
+                    onClick={() => {
+                      setListing(false)
+                      onShow(tab)
+                    }}
+                  >
+                    <TabName tab={tab} withCollection />
+                  </button>
+                  <button
+                    type="button"
+                    className="phone-sheet__close"
+                    aria-label="Close this document"
+                    onClick={() => onClose(tab)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TabName({ tab, withCollection = false }: { tab: Tab; withCollection?: boolean }) {
+  const { collection, item } = useItem(tab)
+  return (
+    <>
+      <span aria-hidden="true">{item?.icon ?? '…'}</span>
+      <span className="phone-bar__name">{item ? item.title || 'Untitled' : 'Loading…'}</span>
+      {withCollection && collection && <span className="phone-bar__collection">{collection.name}</span>}
+    </>
+  )
 }
 
 function DocPane({ params }: IDockviewPanelProps<Tab>) {
