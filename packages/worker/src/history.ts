@@ -7,7 +7,9 @@ import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
  * and never inside it.
  *
  * Every change a room applies is stored as one entry, in the order the room
- * applied it, with who sent it. That order is the history's clock: an entry
+ * applied it, with who sent it. This is also how the room saves: its document
+ * is a snapshot and the entries made since, so nothing that keeps a change may
+ * fail quietly here. That order is the history's clock: an entry
  * only ever builds on the ones before it. A run of one person's changes is
  * kept as a single entry, entries past the detailed period are merged into
  * one a day, and those past the whole period are folded into the base, the
@@ -64,6 +66,31 @@ export interface Flag {
   dropped: { by: string; value: unknown }
 }
 
+/** An entry as stored: its changes ride in the same row when they fit one, so a change that joins a run writes one row for it. */
+type StoredEntry = Entry & { inline?: ArrayBuffer }
+
+const entryOf = ({ inline: _inline, ...entry }: StoredEntry): Entry => entry
+
+/** Changes stored after a point, for a room to bring its snapshot up to date with. */
+export interface Pending {
+  rows: number
+  bytes: number
+  /** When the newest of them was made. */
+  newestAt: number
+  updates: Uint8Array[]
+}
+
+/** Steps that read as one stretch of work: no gap between them as long as `SESSION_GAP_MS`. */
+export interface Session {
+  from: number
+  to: number
+  by: string[]
+  shape: boolean
+  steps: Step[]
+}
+
+export type Step = Omit<Entry, 'bytes' | 'parts' | 'flags'>
+
 interface Meta {
   next: number
   /** Every entry up to this one is folded into the base. */
@@ -76,7 +103,7 @@ interface Meta {
   compactedAt: number
 }
 
-interface Pending {
+interface Recorded {
   at: number
   by: string
   shape: boolean
@@ -100,14 +127,17 @@ const baseKey = (generation: number, part: number) => `${BASE}${pad(generation)}
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 
+/** A quiet stretch this long separates one stretch of work from the next. */
+export const SESSION_GAP_MS = 60 * MINUTE
+
 /** A person's changes join their run while they keep coming this close together. */
 export const RUN_GAP_MS = 5 * MINUTE
 /** However steadily they come, a run ends after this long, so a day of work is more than one step. */
 export const RUN_SPAN_MS = 60 * MINUTE
 /**
  * A run is rewritten whole each time it grows, and storage bills by the row
- * written: kept to one chunk, a change costs the history three rows (the run,
- * its entry and the totals) however long the run has become.
+ * written: kept to one chunk, a change costs two rows (the run and the
+ * totals) however long the run has become.
  */
 export const RUN_BYTES = CHUNK_BYTES
 
@@ -123,7 +153,9 @@ export class History {
   private authors: Record<string, string> = {}
   private authorsChanged = false
   private tail: { entry: Entry; update: Uint8Array } | null = null
-  private pending: Pending[] = []
+  private pending: Recorded[] = []
+  /** No entry up to this one takes further changes: a room's snapshot already holds them. */
+  private sealed = 0
   private late: Found[] = []
   private readonly seen = new WeakMap<Y.Transaction, { shape: boolean; found: Found[] }>()
   private queue: Promise<unknown> = Promise.resolve()
@@ -144,6 +176,21 @@ export class History {
     const parts = splitSnapshot(state ?? new Uint8Array())
     this.meta = { next: 1, base: 0, baseGeneration: 0, baseParts: parts.length, baseBytes: state?.byteLength ?? 0, bytes: state?.byteLength ?? 0, compactedAt: now }
     await this.putAll({ ...chunks(parts, (part) => baseKey(0, part)), [META_KEY]: this.meta })
+  }
+
+  /** The newest entry's version, whether or not it is stored yet. */
+  get head(): number {
+    return this.meta.next - 1
+  }
+
+  /** The oldest state still kept. */
+  get oldest(): number {
+    return this.meta.base
+  }
+
+  /** Start a new entry with the next change, leaving every entry up to `version` as it is. */
+  seal(version: number): void {
+    this.sealed = Math.max(this.sealed, version)
   }
 
   /** What the history takes in storage. */
@@ -192,9 +239,21 @@ export class History {
     }
   }
 
-  /** Store what has been recorded since the last call. */
-  flush(): Promise<void> {
+  /** Store what has been recorded since the last call. Answers with the bytes of changes stored. */
+  flush(): Promise<number> {
     return this.inTurn(() => this.write())
+  }
+
+  /** Every change stored after `version`, oldest first. */
+  changesSince(version: number): Promise<Pending> {
+    return this.inTurn(async () => {
+      const updates: Uint8Array[] = []
+      // Entries a snapshot never saw were folded away: the base holds them.
+      if (version < this.meta.base && this.meta.baseParts > 0) updates.push(await this.readBase())
+      const stored = await this.stored(Math.max(version, this.meta.base) + 1, this.meta.next)
+      for (const entry of stored) updates.push(await this.readUpdate(entry))
+      return { rows: stored.length, bytes: stored.reduce((sum, entry) => sum + entry.bytes, 0), newestAt: stored[stored.length - 1]?.to ?? 0, updates }
+    })
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -203,10 +262,10 @@ export class History {
     return turn
   }
 
-  private async write(): Promise<void> {
+  private async write(): Promise<number> {
     const pending = this.pending
     this.pending = []
-    if (pending.length === 0) return
+    if (pending.length === 0) return 0
 
     const puts: Record<string, unknown> = {}
     const stale: string[] = []
@@ -215,6 +274,7 @@ export class History {
       const tail = await this.loadTail()
       const joins =
         tail !== null &&
+        tail.entry.version > this.sealed &&
         tail.entry.by.length === 1 &&
         tail.entry.by[0] === each.by &&
         tail.entry.shape === each.shape &&
@@ -222,7 +282,7 @@ export class History {
         each.at - tail.entry.from <= RUN_SPAN_MS &&
         tail.entry.bytes + each.update.byteLength <= RUN_BYTES
       const update = joins ? Y.mergeUpdates([tail.update, each.update]) : each.update
-      const parts = splitSnapshot(update)
+      const parts = partsOf(update)
       const entry: Entry = joins
         ? { ...tail.entry, to: each.at, bytes: update.byteLength, parts: parts.length }
         : { version: this.meta.next++, from: each.at, to: each.at, by: [each.by], shape: each.shape, bytes: update.byteLength, parts: parts.length, flags: 0 }
@@ -246,8 +306,7 @@ export class History {
         puts[flagKey(entry.version, entry.flags++)] = flag
       }
 
-      Object.assign(puts, chunks(parts, (part) => updateKey(entry.version, part)))
-      puts[entryKey(entry.version)] = entry
+      Object.assign(puts, rowsOf(entry, update, parts))
       this.tail = { entry, update }
     }
     puts[META_KEY] = this.meta
@@ -255,19 +314,21 @@ export class History {
     this.authorsChanged = false
     await this.putAll(puts)
     await this.deleteAll(stale.filter((key) => !(key in puts)))
+    return pending.reduce((sum, each) => sum + each.update.byteLength, 0)
   }
 
   private async loadTail(): Promise<{ entry: Entry; update: Uint8Array } | null> {
     if (this.tail) return this.tail
     const version = this.meta.next - 1
     if (version <= this.meta.base) return null
-    const entry = await this.storage.get<Entry>(entryKey(version))
+    const entry = await this.storage.get<StoredEntry>(entryKey(version))
     if (!entry) return null
-    this.tail = { entry, update: await this.readUpdate(entry) }
+    this.tail = { entry: entryOf(entry), update: await this.readUpdate(entry) }
     return this.tail
   }
 
-  private async readUpdate(entry: Entry): Promise<Uint8Array> {
+  private async readUpdate(entry: StoredEntry): Promise<Uint8Array> {
+    if (entry.inline) return new Uint8Array(entry.inline)
     return this.readChunks(Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part)))
   }
 
@@ -305,8 +366,8 @@ export class History {
     await Promise.all(calls)
   }
 
-  private async entries(from: number, to: number): Promise<Entry[]> {
-    const stored = await this.storage.list<Entry>({ prefix: ENTRY, start: entryKey(from), end: entryKey(to + 1) })
+  private async stored(from: number, to: number): Promise<StoredEntry[]> {
+    const stored = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(from), end: entryKey(to + 1) })
     return [...stored.values()].filter((entry) => entry.version > this.meta.base)
   }
 
@@ -319,7 +380,7 @@ export class History {
     const doc = new Y.Doc({ gc: forgets })
     const base = await this.readBase()
     if (base.byteLength > 0) Y.applyUpdate(doc, base)
-    for (const entry of await this.entries(this.meta.base + 1, version)) Y.applyUpdate(doc, await this.readUpdate(entry))
+    for (const entry of await this.stored(this.meta.base + 1, version)) Y.applyUpdate(doc, await this.readUpdate(entry))
     return doc
   }
 
@@ -327,22 +388,25 @@ export class History {
   at(version: number): Promise<Y.Doc> {
     return this.inTurn(async () => {
       await this.write()
-      if (version !== this.meta.base && !(version > this.meta.base && (await this.storage.get<Entry>(entryKey(version))))) {
+      if (version !== this.meta.base && !(version > this.meta.base && (await this.storage.get<StoredEntry>(entryKey(version))))) {
         throw new HistoryError(`There is no version ${version}. Versions are listed by read_history, and the oldest state still kept is version ${this.meta.base}.`)
       }
       return this.build(version, true)
     })
   }
 
-  /** The history's steps, newest first. */
-  versions(query: { before?: number; limit?: number } = {}): Promise<{ versions: Omit<Entry, 'bytes' | 'parts' | 'flags'>[]; next?: number; oldest: number }> {
+  /**
+   * The history, newest first, as stretches of work with their steps inside.
+   * A page holds `limit` steps, so a stretch can run on into the next page.
+   */
+  versions(query: { before?: number; limit?: number } = {}): Promise<{ sessions: Session[]; next?: number; oldest: number }> {
     return this.inTurn(async () => {
       await this.write()
       const limit = pageSize(query.limit)
-      const stored = await this.storage.list<Entry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(query.before ?? this.meta.next), reverse: true, limit: limit + 1 })
+      const stored = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(query.before ?? this.meta.next), reverse: true, limit: limit + 1 })
       const found = [...stored.values()]
       const page = found.slice(0, limit).map(({ version, from, to, by, shape }) => ({ version, from, to, by, shape }))
-      return { versions: page, ...(found.length > limit ? { next: page[page.length - 1]!.version } : {}), oldest: this.meta.base }
+      return { sessions: sessionsOf(page), ...(found.length > limit ? { next: page[page.length - 1]!.version } : {}), oldest: this.meta.base }
     })
   }
 
@@ -354,7 +418,7 @@ export class History {
       const end = query.cursor?.startsWith(FLAG) ? query.cursor : flagKey(this.meta.next, 0)
       const stored = await this.storage.list<Flag>({ prefix: FLAG, start: flagKey(this.meta.base + 1, 0), end, reverse: true, limit: limit + 1 })
       const found = [...stored]
-      const versions = (await this.entries(this.meta.base + 1, this.meta.next)).map((entry) => entry.version)
+      const versions = (await this.stored(this.meta.base + 1, this.meta.next)).map((entry) => entry.version)
       const page = found.slice(0, limit).map(([, flag]) => ({ ...flag, version: versions.find((version) => version >= flag.version) ?? flag.version }))
       return { flags: page, ...(found.length > limit ? { next: found[limit - 1]![0] } : {}) }
     })
@@ -362,24 +426,26 @@ export class History {
 
   /**
    * Merge what has aged out of the detailed period into one entry a day, and
-   * fold what has aged out of the history into the base.
+   * fold what has aged out of the history into the base. Nothing after
+   * `through` is folded: a room's snapshot holds only what came before it,
+   * and reads the rest from here.
    */
-  compact(now: number, retention: Retention): Promise<void> {
+  compact(now: number, retention: Retention, through: number): Promise<void> {
     return this.inTurn(async () => {
       await this.write()
-      const all = await this.entries(this.meta.base + 1, this.meta.next)
+      const all = await this.stored(this.meta.base + 1, this.meta.next)
       // Left by a fold that was stopped before it finished clearing up.
-      const stray = await this.storage.list<Entry>({ prefix: ENTRY, end: entryKey(this.meta.base + 1) })
+      const stray = await this.storage.list<StoredEntry>({ prefix: ENTRY, end: entryKey(this.meta.base + 1) })
       await this.deleteAll([...stray.values()].flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]))
       const dropBefore = now - (retention.detailDays + retention.snapshotDays) * DAY
       const mergeBefore = now - retention.detailDays * DAY
 
-      const folded = all.filter((entry) => entry.to < dropBefore)
+      const folded = all.filter((entry) => entry.to < dropBefore && entry.version <= through)
       if (folded.length > 0) await this.fold(folded)
 
-      const aged = all.filter((entry) => entry.to >= dropBefore && entry.to < mergeBefore)
-      let group: Entry[] = []
-      const groups: Entry[][] = []
+      const aged = all.filter((entry) => !folded.includes(entry) && entry.to < mergeBefore)
+      let group: StoredEntry[] = []
+      const groups: StoredEntry[][] = []
       for (const entry of aged) {
         const first = group[0]
         // A change of shape stays a step of its own, so the state on either side of it can still be read.
@@ -393,7 +459,7 @@ export class History {
     })
   }
 
-  private async fold(entries: Entry[]): Promise<void> {
+  private async fold(entries: StoredEntry[]): Promise<void> {
     const last = entries[entries.length - 1]!
     const doc = await this.build(last.version, true)
     const base = Y.encodeStateAsUpdate(doc)
@@ -417,12 +483,12 @@ export class History {
     ])
   }
 
-  private async mergeEntries(entries: Entry[]): Promise<void> {
+  private async mergeEntries(entries: StoredEntry[]): Promise<void> {
     const last = entries[entries.length - 1]!
     const update = Y.mergeUpdates(await Promise.all(entries.map((entry) => this.readUpdate(entry))))
-    const parts = splitSnapshot(update)
+    const parts = partsOf(update)
     const merged: Entry = {
-      ...last,
+      ...entryOf(last),
       from: entries[0]!.from,
       by: [...new Set(entries.flatMap((entry) => entry.by))],
       bytes: update.byteLength,
@@ -433,12 +499,39 @@ export class History {
     // The merged entry takes the last one's place before the others go, and
     // applying a change twice changes nothing, so a room stopped between the
     // two reads the same history.
-    await this.putAll({ ...chunks(parts, (part) => updateKey(merged.version, part)), [entryKey(merged.version)]: merged, [META_KEY]: this.meta })
+    await this.putAll({ ...rowsOf(merged, update, parts), [META_KEY]: this.meta })
     await this.deleteAll([
       ...Array.from({ length: Math.max(0, last.parts - parts.length) }, (_, index) => updateKey(last.version, parts.length + index)),
       ...entries.slice(0, -1).flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]),
     ])
   }
+}
+
+/** The rows of its own an entry's changes need: none when they fit beside the entry. */
+function partsOf(update: Uint8Array): Uint8Array[] {
+  return update.byteLength <= CHUNK_BYTES ? [] : splitSnapshot(update)
+}
+
+function rowsOf(entry: Entry, update: Uint8Array, parts: Uint8Array[]): Record<string, unknown> {
+  const stored: StoredEntry = parts.length === 0 ? { ...entry, inline: update.slice().buffer as ArrayBuffer } : entry
+  return { ...chunks(parts, (part) => updateKey(entry.version, part)), [entryKey(entry.version)]: stored }
+}
+
+/** Gather steps, given newest first, into stretches of work. */
+export function sessionsOf(steps: Step[]): Session[] {
+  const sessions: Session[] = []
+  for (const step of steps) {
+    const current = sessions[sessions.length - 1]
+    if (current && current.from - step.to < SESSION_GAP_MS) {
+      current.from = step.from
+      current.by = [...new Set([...current.by, ...step.by])]
+      current.shape ||= step.shape
+      current.steps.push(step)
+    } else {
+      sessions.push({ from: step.from, to: step.to, by: [...step.by], shape: step.shape, steps: [step] })
+    }
+  }
+  return sessions
 }
 
 const PAGE_DEFAULT = 50

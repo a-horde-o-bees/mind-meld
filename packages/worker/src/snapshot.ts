@@ -10,6 +10,8 @@
 export const CHUNK_BYTES = 48 * 1024
 
 export const SNAPSHOT_COUNT_KEY = 'snapshot:chunks'
+/** The last history entry the snapshot holds: a load replays the ones after it. */
+export const SNAPSHOT_THROUGH_KEY = 'snapshot:through'
 
 export function snapshotKey(index: number): string {
   return `snapshot:${index}`

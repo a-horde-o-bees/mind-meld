@@ -274,7 +274,10 @@ describe('reading the past', () => {
     await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', values: { [dish!]: 'Soup' } }] })
     await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }, { op: 'add_field', name: 'Meal', kind: 'text' }] })
 
-    const history = (await call('ben', 'read_history', { document: id })).result as unknown as { versions: { version: number; shape: boolean; by: string[] }[]; oldest: number }
+    const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[]; shape: boolean; steps: { version: number; shape: boolean; by: string[] }[] }[]; oldest: number }
+    expect(read.sessions).toHaveLength(1)
+    expect(read.sessions[0]).toMatchObject({ by: ['agent:ana'], shape: true })
+    const history = { versions: read.sessions[0]!.steps }
     expect(history.versions.map((step) => step.shape)).toEqual([true, false, true])
     expect(history.versions[0]!.by).toEqual(['agent:ana'])
     const before = history.versions[1]!.version
@@ -289,10 +292,10 @@ describe('reading the past', () => {
     expect((await call('ben', 'read_schema', { document: id, version: 99 })).error).toMatch(/no version 99/)
     expect((await call('ben', 'read_history', { document: id, lost: true })).result).toEqual({ flags: [] })
 
-    const paged = (await call('ben', 'read_history', { document: id, limit: 2 })).result as unknown as { versions: { version: number }[]; next: string }
-    expect(paged.versions).toHaveLength(2)
-    const rest = (await call('ben', 'read_history', { document: id, limit: 2, cursor: paged.next })).result as unknown as { versions: { version: number }[]; next?: string }
-    expect(rest.versions.map((step) => step.version)).toEqual([history.versions[2]!.version])
+    const paged = (await call('ben', 'read_history', { document: id, limit: 2 })).result as unknown as { sessions: { steps: { version: number }[] }[]; next: string }
+    expect(paged.sessions.flatMap((session) => session.steps)).toHaveLength(2)
+    const rest = (await call('ben', 'read_history', { document: id, limit: 2, cursor: paged.next })).result as unknown as { sessions: { steps: { version: number }[] }[]; next?: string }
+    expect(rest.sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([history.versions[2]!.version])
     expect(rest.next).toBeUndefined()
   })
 })
