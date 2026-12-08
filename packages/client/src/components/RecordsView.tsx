@@ -1,12 +1,13 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
-import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
+import { deletePrompt } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
 import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingBlocks, openingOn, recordBlockOf } from '../collab/blocks'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
+import { channelOf, type Change, type Channel } from '../collab/channel'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
@@ -16,15 +17,8 @@ import { ReadOnlyProvider, useReadOnly } from '../collab/read-only'
 import { sameValue, useVersion, withGone } from '../collab/version'
 import { diffWords } from '../lib/text-diff'
 import {
-  addChoice,
-  addLink,
-  addRecord,
-  countBy,
-  deleteChoice,
   lossOf,
   holds,
-  calculationSources,
-  deleteRecord,
   duplicates,
   getField,
   nameField,
@@ -36,17 +30,9 @@ import {
   listOutcomes,
   listRecords,
   listTables,
-  moveInOutline,
-  moveShown,
   nests,
   rememberedName,
-  removeLink,
-  renameChoice,
   richText,
-  setCalculation,
-  setOutcome,
-  setPerson,
-  setValue,
   valuesOf,
   type Candidate,
   type Choice,
@@ -75,7 +61,7 @@ import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
-import { InlineText, Menu, Sized } from './ui'
+import { Menu, Sized } from './ui'
 import { chosenLabel } from '../lib/sizing'
 import { ShapePanel } from './ShapePanel'
 import { AddBlock, AllBlocks, BlockSetup, KIND_NAMES, called } from './BlocksEditor'
@@ -125,11 +111,37 @@ const OpenBlock = createContext<(block: string, at: At) => void>(() => {})
 // Whether the document is being changed where it is used: each block then stands in its outline with its setup to hand, and no value in it can be changed.
 const Editing = createContext(false)
 
+// What every block of the document on show changes records through.
+const Data = createContext<Channel | null>(null)
+
+function useData(): Channel {
+  const data = useContext(Data)
+  if (!data) throw new Error('a block is drawn inside a document')
+  return data
+}
+
+// A block still holds a record's values as storage keeps them, and a change gives a value as the typed layer reads
+// it back: a schedule as its pattern, and a reference that holds several as the list it points at.
+function given(field: Field | null | undefined, value: Value): unknown {
+  if (value === null || !field) return value
+  if (field.kind === 'schedule') return typeof value === 'string' ? parseSchedule(value) : null
+  return field.several ? [value] : value
+}
+
+const setting = (record: string, field: Field, value: Value): Change => ({ op: 'set_values', record, values: { [field.id]: given(field, value) } })
+
+const adding = (doc: Y.Doc, parent: NonNullable<RecordItem['parent']>, values: Record<string, Value> = {}): Change => ({
+  op: 'add_record',
+  table: parent.field,
+  values: Object.fromEntries(Object.entries(values).map(([field, value]) => [field, given(getField(doc, field), value)])),
+})
+
 /** Delete a record, asking first when it takes with it something anyone filled in. Says whether it went. */
-function removeRecord(doc: Y.Doc, record: RecordItem): boolean {
+function removeRecord(data: Channel, doc: Y.Doc, record: RecordItem): boolean {
   const ask = deletePrompt(recordTitle(doc, record), lossOf(doc, { record: record.id }))
   if (ask !== null && !window.confirm(ask)) return false
-  deleteRecord(doc, record.id)
+  // Asked or not, whoever deletes it here has seen what goes with it.
+  data.change([{ op: 'delete_record', record: record.id, confirm: true }])
   return true
 }
 
@@ -292,6 +304,10 @@ export function DocumentBody({
 
   const doc = handle.doc
   useDocVersion(doc)
+  // Asked for at each change, so a person picked just after the list of members arrives is known by name.
+  const people = useRef(members)
+  people.current = members
+  const data = useMemo(() => channelOf(doc, () => ({ people: Object.fromEntries(people.current.map((member) => [member.userId, member.name])) })), [doc])
   const [route, navigate] = useRoute()
   const open = useCallback(
     (record: string | null) => navigate({ collectionId, type: item.type, id: item.id, ...(record ? { record } : {}) }),
@@ -316,21 +332,23 @@ export function DocumentBody({
 
   return (
     <Members.Provider value={members}>
-      <OpenRecord.Provider value={open}>
-        <OpenBlock.Provider value={openBlock}>
-          {blank ? (
-            <StartChooser doc={doc} synced={first.synced} onTemplate={first.onTemplate} />
-          ) : page ? (
-            <BlockPage handle={handle} id={page.block} record={named} where={page.where} documentTitle={documentTitle} />
-          ) : opening ? (
-            <BlockBody key={opening.id} handle={handle} id={opening.id} />
-          ) : listBlocks(doc).length > 0 ? (
-            <p className="records__start">This document opens on nothing yet: every block at its top is one a row opens.</p>
-          ) : (
-            <p className="records__start">This document holds no blocks, so it shows nothing. Choose Edit, then add one under All blocks.</p>
-          )}
-        </OpenBlock.Provider>
-      </OpenRecord.Provider>
+      <Data.Provider value={data}>
+        <OpenRecord.Provider value={open}>
+          <OpenBlock.Provider value={openBlock}>
+            {blank ? (
+              <StartChooser doc={doc} synced={first.synced} onTemplate={first.onTemplate} />
+            ) : page ? (
+              <BlockPage handle={handle} id={page.block} record={named} where={page.where} documentTitle={documentTitle} />
+            ) : opening ? (
+              <BlockBody key={opening.id} handle={handle} id={opening.id} />
+            ) : listBlocks(doc).length > 0 ? (
+              <p className="records__start">This document opens on nothing yet: every block at its top is one a row opens.</p>
+            ) : (
+              <p className="records__start">This document holds no blocks, so it shows nothing. Choose Edit, then add one under All blocks.</p>
+            )}
+          </OpenBlock.Provider>
+        </OpenRecord.Provider>
+      </Data.Provider>
     </Members.Provider>
   )
 }
@@ -458,6 +476,7 @@ function FieldValue({
  * value is shown and none stands as the record's until someone keeps one.
  */
 function ConflictCell({ doc, field, record, rivals, readOnly }: { doc: Y.Doc; field: Field; record: RecordItem; rivals: Candidate[]; readOnly: boolean }) {
+  const data = useData()
   return (
     <div className="records__conflict" role="group" aria-label={`${field.name}: edits in conflict`}>
       <span className="records__conflict-note" title="These were entered at the same time, each without seeing the other. Neither counts until one is kept.">
@@ -470,7 +489,7 @@ function ConflictCell({ doc, field, record, rivals, readOnly }: { doc: Y.Doc; fi
           </div>
           {each.by !== null && <span className="records__candidate-by">{each.by}</span>}
           {!readOnly && (
-            <button type="button" className="records__candidate-keep" aria-label={`Keep ${each.value === null ? 'it empty' : String(each.value)}`} onClick={() => setValue(doc, record.id, field.id, each.value)}>
+            <button type="button" className="records__candidate-keep" aria-label={`Keep ${each.value === null ? 'it empty' : String(each.value)}`} onClick={() => data.change([setting(record.id, field, each.value)])}>
               Keep
             </button>
           )}
@@ -610,6 +629,7 @@ function RecordsTable({
   canAdd?: boolean
 }) {
   const doc = handle.doc
+  const data = useData()
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const members = useContext(Members)
@@ -731,7 +751,7 @@ function RecordsTable({
       onDragEnd={(event) => {
         const source = event.operation.source
         if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
-        moveShown(doc, String(source.id), rows.map((row) => row.record.id), source.sortable.index)
+        data.change([{ op: 'move_record', record: String(source.id), among: rows.map((row) => row.record.id), index: source.sortable.index }])
       }}
     >
     <table className="table records records--nested">
@@ -769,7 +789,7 @@ function RecordsTable({
                       type="button"
                       className="records__new"
                       title={`Add to ${section.label}`}
-                      onClick={() => addRecord(doc, { parent, values: { ...placed, ...startsWith(section.values) } })}
+                      onClick={() => data.change([adding(doc, parent, { ...placed, ...startsWith(section.values) })])}
                     >
                       + Add
                     </button>
@@ -836,7 +856,7 @@ function RecordsTable({
                     <span className="records__unfit" title={`Left from before this field became ${KIND_LABELS[field.kind].toLowerCase()}. Enter a value that fits, or discard it.`}>
                       ⚠ {String(unfit)}
                       {!readOnly && (
-                        <button type="button" aria-label="Discard what does not fit" onClick={() => setValue(doc, record.id, field.id, null)}>
+                        <button type="button" aria-label="Discard what does not fit" onClick={() => data.change([setting(record.id, field, null)])}>
                           ✕
                         </button>
                       )}
@@ -883,29 +903,29 @@ function RecordsTable({
                         <button
                           type="button"
                           disabled={index === 0 || compare !== undefined}
-                          onClick={() => { moveShown(doc, record.id, siblings.map((each) => each.id), index - 1); close() }}
+                          onClick={() => { data.change([{ op: 'move_record', record: record.id, among: siblings.map((each) => each.id), index: index - 1 }]); close() }}
                         >
                           Move up
                         </button>
                         <button
                           type="button"
                           disabled={index === siblings.length - 1 || compare !== undefined}
-                          onClick={() => { moveShown(doc, record.id, siblings.map((each) => each.id), index + 1); close() }}
+                          onClick={() => { data.change([{ op: 'move_record', record: record.id, among: siblings.map((each) => each.id), index: index + 1 }]); close() }}
                         >
                           Move down
                         </button>
                         {nestField && (
-                          <button type="button" disabled={index === 0} onClick={() => { setValue(doc, record.id, nestField.id, siblings[index - 1]!.id); close() }}>
+                          <button type="button" disabled={index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
                             Move under the row above
                           </button>
                         )}
                         {nestField && (
                           // A record a circle is drawn from stands at the top while pointing at another, and this takes it out of the circle.
-                          <button type="button" disabled={here.at === null && record.closes === null} onClick={() => { setValue(doc, record.id, nestField.id, here.at?.under ?? null); close() }}>
+                          <button type="button" disabled={here.at === null && record.closes === null} onClick={() => { data.change([setting(record.id, nestField, here.at?.under ?? null)]); close() }}>
                             Move up a level
                           </button>
                         )}
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(doc, record) }}>
+                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, doc, record) }}>
                           Delete
                         </button>
                       </>
@@ -955,7 +975,7 @@ function RecordsTable({
         {!readOnly && canAdd && (
           <tr>
             <td colSpan={span}>
-              <button type="button" className="records__new" onClick={() => addRecord(doc, { parent, values: placed })}>
+              <button type="button" className="records__new" onClick={() => data.change([adding(doc, parent, placed)])}>
                 + New
               </button>
             </td>
@@ -989,13 +1009,15 @@ function ValueCell({
   readOnly: boolean
   suggestions?: string[]
 }) {
+  const data = useData()
+  const set = (value: Value) => data.change([setting(record.id, field, value)])
   switch (field.kind) {
     case 'document':
       return (
         <DocumentLinkCell
           value={(record.values[field.id] as string | undefined) ?? null}
           readOnly={readOnly}
-          onChange={(value) => setValue(doc, record.id, field.id, value)}
+          onChange={set}
         />
       )
     case 'schedule':
@@ -1004,8 +1026,8 @@ function ValueCell({
           value={(record.values[field.id] as string | undefined) ?? null}
           outcomes={listOutcomes(doc, field.id, record.id)}
           readOnly={readOnly}
-          onChange={(value) => setValue(doc, record.id, field.id, value)}
-          onOutcome={(outcome) => setOutcome(doc, field.id, record.id, outcome)}
+          onChange={set}
+          onOutcome={(outcome) => data.change([{ op: 'set_outcome', record: record.id, field: field.id, ...outcome }])}
         />
       )
     case 'person':
@@ -1015,12 +1037,12 @@ function ValueCell({
           name={field.name}
           value={(record.values[field.id] as string | undefined) ?? null}
           readOnly={readOnly}
-          onChange={(person) => setPerson(doc, record.id, field.id, person)}
+          onChange={(person) => set(person?.id ?? null)}
         />
       )
     case 'reference':
       if (field.several) {
-        return <LinksCell doc={doc} field={field} held={record.links?.[field.id] ?? []} readOnly={readOnly} onAdd={(to) => addLink(doc, field.id, record.id, to)} onRemove={(to) => removeLink(doc, field.id, record.id, to)} />
+        return <LinksCell doc={doc} field={field} held={record.links?.[field.id] ?? []} readOnly={readOnly} onAdd={(to) => data.change([{ op: 'add_link', field: field.id, from: record.id, to }])} onRemove={(to) => data.change([{ op: 'remove_link', field: field.id, from: record.id, to }])} />
       }
       return (
         <ReferenceCell
@@ -1028,7 +1050,7 @@ function ValueCell({
           field={field}
           value={(record.values[field.id] as string | undefined) ?? null}
           readOnly={readOnly}
-          onChange={(value) => setValue(doc, record.id, field.id, value)}
+          onChange={set}
         />
       )
     case 'counter':
@@ -1037,7 +1059,7 @@ function ValueCell({
           name={field.name}
           value={(record.values[field.id] as number | undefined) ?? 0}
           readOnly={readOnly}
-          onStep={(by) => countBy(doc, record.id, field.id, by)}
+          onStep={(by) => data.change([{ op: 'count', record: record.id, field: field.id, by }])}
         />
       )
     case 'calculated':
@@ -1050,7 +1072,7 @@ function ValueCell({
           value={record.values[field.id] ?? null}
           readOnly={readOnly}
           suggestions={suggestions}
-          onChange={(value) => setValue(doc, record.id, field.id, value)}
+          onChange={set}
         />
       )
   }
@@ -1215,6 +1237,7 @@ function GroupedList({ handle, list, parent, through }: ListProps) {
 /** A record opened as a page: where it is, what can be done with it, and under that whatever lays it out. */
 function RecordFrame({ handle, record, documentTitle, children }: { handle: DocHandle; record: RecordItem; documentTitle: string; children: ReactNode }) {
   const doc = handle.doc
+  const data = useData()
   // Nothing about a record is changed while the document is being changed, its deletion included.
   const readOnly = useReadOnly() || useContext(Editing)
   const glows = useGlows(handle)
@@ -1251,7 +1274,7 @@ function RecordFrame({ handle, record, documentTitle, children }: { handle: DocH
                 className="is-danger"
                 onClick={() => {
                   close()
-                  if (removeRecord(doc, record)) open(back)
+                  if (removeRecord(data, doc, record)) open(back)
                 }}
               >
                 Delete
@@ -1268,6 +1291,7 @@ function RecordFrame({ handle, record, documentTitle, children }: { handle: DocH
 /** One field of one record where a record is laid out: its name, and its value to read and change. The field the record is named by stands as the heading. */
 function FieldRow({ handle, record, field }: { handle: DocHandle; record: RecordItem; field: Field }) {
   const doc = handle.doc
+  const data = useData()
   const readOnly = useReadOnly()
   const version = useVersion()
   const glows = useGlows(handle)
@@ -1283,7 +1307,7 @@ function FieldRow({ handle, record, field }: { handle: DocHandle; record: Record
           </div>
         </RichChange>
       ) : field.id === title?.id && !version ? (
-        <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => setValue(doc, record.id, field.id, value)} />
+        <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => data.change([setting(record.id, field, value)])} />
       ) : (
         <FieldValue handle={handle} field={field} record={record} readOnly={readOnly} />
       )}
@@ -1593,6 +1617,7 @@ function Frame({ name, parts, gathered }: { name: string; parts: string[]; gathe
  */
 function RecordLines({ handle, list, parent, through }: ListProps) {
   const doc = handle.doc
+  const data = useData()
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const members = useContext(Members)
@@ -1623,7 +1648,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const add = () => {
     const text = draft.trim()
     if (text === '' || !title) return
-    addRecord(doc, { parent, values: { ...pointed(through), [title.id]: text } })
+    data.change([adding(doc, parent, { ...pointed(through), [title.id]: text })])
     setDraft('')
   }
   const still = readOnly || version !== null || compare !== undefined || searching
@@ -1635,8 +1660,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
       onDragEnd={(event) => {
         const source = event.operation.source
         if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
-        if (nestField) moveInOutline(doc, String(source.id), shownIds, source.sortable.index, nestField.id)
-        else moveShown(doc, String(source.id), shownIds, source.sortable.index)
+        data.change([{ op: 'move_record', record: String(source.id), among: shownIds, index: source.sortable.index, ...(nestField ? { nestBy: nestField.id } : {}) }])
       }}
     >
       <div className="checklist">
@@ -1662,7 +1686,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                     checked={record.values[tick.id] === true}
                     disabled={readOnly}
                     aria-label={`${tick.name || 'Ticked'}: ${recordTitle(source, record)}`}
-                    onChange={(event) => setValue(doc, record.id, tick.id, event.target.checked ? true : null)}
+                    onChange={(event) => data.change([setting(record.id, tick, event.target.checked ? true : null)])}
                   />
                 )}
                 {title ? <FieldValue handle={handle} field={title} record={record} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
@@ -1675,7 +1699,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                   </button>
                 )}
                 {!readOnly && !nestField && (
-                  <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(doc, record)}>
+                  <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(data, doc, record)}>
                     ✕
                   </button>
                 )}
@@ -1683,10 +1707,10 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                   <Menu label="⋯" title="Line actions" align="right">
                     {(close) => (
                       <>
-                        <button type="button" onClick={() => { addRecord(doc, { parent, values: { ...pointed(through), [nestField.id]: record.id } }); close() }}>
+                        <button type="button" onClick={() => { data.change([adding(doc, parent, { ...pointed(through), [nestField.id]: record.id })]); close() }}>
                           Add under
                         </button>
-                        <button type="button" disabled={index === 0} onClick={() => { setValue(doc, record.id, nestField.id, siblings[index - 1]!.id); close() }}>
+                        <button type="button" disabled={index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
                           Indent
                         </button>
                         <button
@@ -1695,13 +1719,13 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                           onClick={() => {
                             // A line a circle is drawn from is taken out of it; any other moves beside the one it was under.
                             const above = rows.find((row) => row.record.id === record.under)
-                            setValue(doc, record.id, nestField.id, above?.record.under ?? null)
+                            data.change([setting(record.id, nestField, above?.record.under ?? null)])
                             close()
                           }}
                         >
                           Outdent
                         </button>
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(doc, record) }}>
+                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, doc, record) }}>
                           Delete
                         </button>
                       </>
@@ -1740,7 +1764,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
           // What a line is called cannot be typed here, so a new one is made empty and opened where its list opens one.
           !readOnly &&
           target && (
-            <button type="button" className="records__new" onClick={() => open(target, { record: addRecord(doc, { parent, values: pointed(through) }).id })}>
+            <button type="button" className="records__new" onClick={() => open(target, { record: data.change([adding(doc, parent, pointed(through))])[0]!.id })}>
               + New
             </button>
           )
@@ -1758,6 +1782,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
 function UpcomingLines({ doc, field, records, days, opens }: { doc: Y.Doc; field: Field; records: RecordItem[]; days: number; opens?: string }) {
   const readOnly = useReadOnly()
   const openBlock = useContext(OpenBlock)
+  const data = useData()
   const lines = forecast(
     records.flatMap((record) => {
       const value = record.values[field.id]
@@ -1786,7 +1811,7 @@ function UpcomingLines({ doc, field, records, days, opens }: { doc: Y.Doc; field
                 </span>
               )}
               {line.due && !readOnly && (
-                <button type="button" className="upcoming__done" title="Mark done" aria-label={`Mark ${title} done`} onClick={() => setOutcome(doc, field.id, record.id, { scheduled: line.scheduled, state: 'done', on: line.today })}>
+                <button type="button" className="upcoming__done" title="Mark done" aria-label={`Mark ${title} done`} onClick={() => data.change([{ op: 'set_outcome', record: record.id, field: field.id, scheduled: line.scheduled, state: 'done', on: line.today }])}>
                   ✓
                 </button>
               )}
@@ -1799,48 +1824,6 @@ function UpcomingLines({ doc, field, records, days, opens }: { doc: Y.Doc; field
           )
         })}
       </ul>
-    </div>
-  )
-}
-
-export function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
-  useDocVersion(doc)
-  const [draft, setDraft] = useState('')
-  const choices = listChoices(doc, field.id)
-  const add = () => {
-    const name = draft.trim()
-    if (name === '') return
-    addChoice(doc, field.id, name)
-    setDraft('')
-  }
-  return (
-    <div className="records__choices">
-      {choices.map((choice) => (
-        <div key={choice.id} className="records__choice">
-          <InlineText value={choice.name} onChange={(name) => renameChoice(doc, choice.id, name)} ariaLabel="Choice name" />
-          <button
-            type="button"
-            title="Remove choice"
-            onClick={() => {
-              const ask = choicePrompt(choice.name || 'Untitled', lossOf(doc, { choice: choice.id }))
-              if (ask === null || window.confirm(ask)) deleteChoice(doc, choice.id)
-            }}
-          >
-            ✕
-          </button>
-        </div>
-      ))}
-      <input
-        className="table__input"
-        value={draft}
-        placeholder="Add a choice"
-        aria-label="Add a choice"
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') add()
-        }}
-        onBlur={add}
-      />
     </div>
   )
 }
@@ -1881,47 +1864,6 @@ function LinksCell({ doc, field, held, readOnly, onAdd, onRemove }: { doc: Y.Doc
         </select>
       )}
     </span>
-  )
-}
-
-/** Which records a calculated field reads, and whether it counts them or adds up one of their numbers. */
-export function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
-  const sources = calculationSources(doc, field.parent)
-  const over = sources.find((source) => source.id === field.calc?.over)
-  const numbers = over ? listFields(doc, over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
-  const label = (source: Field) => `${listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
-  if (sources.length === 0) return <p className="records__hint">Nothing points at these records yet. Add a reference field to another table that points here; this field counts or adds up the records that do.</p>
-  return (
-    <div className="records__calculation">
-      <select
-        aria-label="Records to read"
-        value={over?.id ?? ''}
-        onChange={(event) => {
-          if (event.target.value !== '') setCalculation(doc, field.id, { over: event.target.value, sum: null })
-        }}
-      >
-        {!over && <option value="">Pick what to read</option>}
-        {sources.map((source) => (
-          <option key={source.id} value={source.id}>
-            {label(source)}
-          </option>
-        ))}
-      </select>
-      {over && (
-        <select
-          aria-label="What to work out"
-          value={numbers.some((number) => number.id === field.calc?.sum) ? field.calc!.sum! : ''}
-          onChange={(event) => setCalculation(doc, field.id, { over: over.id, sum: event.target.value === '' ? null : event.target.value })}
-        >
-          <option value="">Count them</option>
-          {numbers.map((number) => (
-            <option key={number.id} value={number.id}>
-              Add up {number.name || 'Untitled'}
-            </option>
-          ))}
-        </select>
-      )}
-    </div>
   )
 }
 
