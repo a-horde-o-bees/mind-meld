@@ -339,15 +339,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
               <div className="views__ordered">
                 <div className="shape__label">Nest by</div>
                 <div className="shape__field">
-                  <select
-                    aria-label="Field to nest by"
-                    value={over.nestBy ?? ''}
-                    onChange={(event) => {
-                      const nestBy = event.target.value || undefined
-                      // A table that starts nesting gets the column that leads down a level, since without one only its top level can be reached.
-                      set(block.kind === 'table' && nestBy && !block.nestBy && !block.children ? { nestBy, children: 'Children' } : { nestBy })
-                    }}
-                  >
+                  <select aria-label="Field to nest by" value={over.nestBy ?? ''} onChange={(event) => set({ nestBy: event.target.value || undefined })}>
                     <option value="">Nothing</option>
                     {over.nestBy && !nesting.some((field) => field.id === over.nestBy) && <option value={over.nestBy}>{nameOf(getField(doc, over.nestBy))}</option>}
                     {nesting.map((field) => (
@@ -366,7 +358,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
                 <div className="shape__field">
                   <InlineText value={block.children ?? ''} onChange={(children) => set({ children: children.trim() === '' ? undefined : children.trim() })} placeholder="None" ariaLabel="Children column" />
                 </div>
-                <p className="shape__hint">A table shows one level at a time. This column counts the records under each row and shows them when clicked. Without a name there is no such column, and the table shows its top level only.</p>
+                <p className="shape__hint">A table shows one level at a time, and each row has a button that shows the records under it. Named, this column takes the button's place and counts them.</p>
               </div>
             )}
             {block.kind === 'list' && (

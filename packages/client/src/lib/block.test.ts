@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldsNamedBy, parseBlock, settle, handedOn, refined, rowMatches } from './block'
+import { fieldsNamedBy, parseBlock, settle, handedOn, refined, rowMatches, rowActions } from './block'
 
 describe('a block read from storage', () => {
   it('reads each kind back with what it is wired to and how it is set up', () => {
@@ -115,5 +115,26 @@ describe('searching a list', () => {
     expect(rowMatches(['Chick-fil-A', '555 0100'], '0100 FIL')).toBe(true)
     expect(rowMatches(['Chick-fil-A'], 'zax')).toBe(false)
     expect(rowMatches(['Chick-fil-A'], '  ')).toBe(true)
+  })
+})
+
+describe('the buttons on a row', () => {
+  it('adds a button to open the row where its block says what a row opens, on a list and on a table alike', () => {
+    expect(rowActions({ kind: 'list', nests: false })).toEqual([])
+    expect(rowActions({ kind: 'list', nests: false, opens: 'page' })).toEqual(['open'])
+    expect(rowActions({ kind: 'table', nests: false, opens: 'page' })).toEqual(['open'])
+  })
+
+  it('leads from every row of a table that nests to the records under it, with no column needed', () => {
+    expect(rowActions({ kind: 'table', nests: true })).toEqual(['under'])
+    expect(rowActions({ kind: 'table', nests: true, opens: 'page' })).toEqual(['under', 'open'])
+  })
+
+  it('leaves that to the children column where the table has one', () => {
+    expect(rowActions({ kind: 'table', nests: true, children: 'Subtasks', opens: 'page' })).toEqual(['open'])
+  })
+
+  it('has no such button on a list, which shows everything under a line already', () => {
+    expect(rowActions({ kind: 'list', nests: true, opens: 'page' })).toEqual(['open'])
   })
 })

@@ -62,6 +62,16 @@ export function handedOn(outer: Passed | undefined, own: Passed): Passed {
   return refined(outer, own, () => true)
 }
 
+/**
+ * The buttons a row carries beside what it shows. What a row shows is edited
+ * where it is whether or not the row opens anything, so opening is a button
+ * of its own and never the row itself. A row of a table that nests leads to
+ * the records under it, by a button here unless a column of the table does.
+ */
+export function rowActions(block: { kind: 'table' | 'list'; nests: boolean; children?: string; opens?: string }): ('under' | 'open')[] {
+  return [...(block.kind === 'table' && block.nests && !block.children ? (['under'] as const) : []), ...(block.opens ? (['open'] as const) : [])]
+}
+
 /** Whether what a row says holds everything typed into a search box: each word, in any order and any case. */
 export function rowMatches(said: string[], typed: string): boolean {
   const row = said.join(' ').toLowerCase()
