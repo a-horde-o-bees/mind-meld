@@ -20,7 +20,7 @@ import { makeId } from '../lib/id'
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'counter', 'calculated', 'person', 'reference'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'counter', 'calculated', 'person', 'reference'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -33,8 +33,6 @@ export interface Field {
   hidden: boolean
   /** The table whose records this field describes; null for the document's own records. */
   parent: string | null
-  /** On a relation field: links that close a loop are refused, and flagged when a merge makes one. */
-  noLoops: boolean
   /** Values are expected to differ between the records of a list. Never enforced: duplicates are flagged when read. */
   unique: boolean
   /** On a calculated field: what it counts, or adds up when a number field is named. */
@@ -45,6 +43,8 @@ export interface Field {
   listed: boolean
   /** On a reference field: its record belongs to the record it points at, and is deleted with it. */
   owned: boolean
+  /** On a reference field: it holds any number of records, each as a link of its own, where it otherwise holds one as a value. */
+  several: boolean
   /** A value is expected on every record. Like every rule here, flagged when read and never enforced. */
   required: boolean
   /** What the field is for, in the words of whoever set it up. */
@@ -69,15 +69,13 @@ export interface Calculation {
   sum: string | null
 }
 
-/** One edge of the graph a relation field draws between the records of a list. */
+/** One of the records a record points at through a reference field that holds several. */
 export interface Link {
   field: string
   from: string
   to: string
   /** Where this link sorts among the links from the same record. */
   order: string
-  /** True when the field allows no loops and this link is part of one. */
-  looped: boolean
 }
 
 export interface Choice {
@@ -101,6 +99,8 @@ export interface RecordItem {
    */
   flag: 'loop' | 'orphan' | null
   values: Record<string, Value>
+  /** By field id, for each reference field that holds several: the records this one points at, in the order they were arranged. */
+  links?: Record<string, string[]>
   /**
    * What is stored under a field whose kind it does not fit, as a change of
    * kind leaves a value it could not convert. It is no value of the record,
@@ -227,10 +227,10 @@ function readField(id: string, entry: Entry): Field | null {
     name: typeof name === 'string' ? name : '',
     hidden: entry.get('hidden') === true,
     parent: typeof parent === 'string' ? parent : null,
-    noLoops: entry.get('noLoops') === true,
     unique: entry.get('unique') === true,
     listed: entry.get('unlisted') !== true,
     owned: kind === 'reference' && entry.get('owned') === true,
+    several: kind === 'reference' && entry.get('several') === true,
     required: entry.get('required') === true,
     description: typeof description === 'string' ? description : '',
     defaultValue: typeof preset === 'string' || typeof preset === 'number' || typeof preset === 'boolean' ? preset : null,
@@ -295,7 +295,7 @@ export function addField(
     if (input.kind === 'reference') entry.set('unlisted', true)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: input.kind !== 'reference', owned: false, required: false, description: '', defaultValue: null, limits: null }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, unique: false, calc: null, target: null, listed: input.kind !== 'reference', owned: false, several: false, required: false, description: '', defaultValue: null, limits: null }
 }
 
 export function listTables(doc: Y.Doc): Table[] {
@@ -460,11 +460,10 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
       // document, so membership is not something a stored value can be held to.
       return typeof value === 'string' && value !== '' && value.length <= 200
     case 'richtext':
-    case 'relation':
     case 'counter':
     case 'calculated':
-      // Formatted text, links and a counter's subtotals are stored beside
-      // the record, and a calculated value is stored nowhere.
+      // Formatted text and a counter's subtotals are stored beside the
+      // record, and a calculated value is stored nowhere.
       return false
   }
 }
@@ -479,6 +478,31 @@ function readParent(entry: Entry): RecordItem['parent'] | undefined {
 
 type Derive = (field: Field, record: string) => number | undefined
 
+/** What each record points at through each reference field that holds several, by `field|record`, in the order arranged. */
+type Linked = ReadonlyMap<string, string[]>
+
+const NO_LINKS: Linked = new Map()
+
+// A link to a record that is gone, or that is no longer of the table its field points at, is left out.
+function linkedTargets(doc: Y.Doc, fields: Map<string, Field>): Linked {
+  const found = new Map<string, { id: string; order: string }[]>()
+  for (const [key, value] of linksMap(doc)) {
+    const [fieldId, from, to] = key.split('|')
+    const field = fields.get(fieldId!)
+    if (!field?.several || !from || !to || !fits(doc, field, to)) continue
+    const at = `${fieldId}|${from}`
+    found.set(at, [...(found.get(at) ?? []), { id: to, order: typeof value === 'string' ? value : FIRST_KEY }])
+  }
+  return new Map([...found].map(([at, links]) => [at, links.sort(byOrder).map((link) => link.id)]))
+}
+
+/** The records a stored record points at through a reference field: all it holds, or its one value. */
+function targetsOf(doc: Y.Doc, linked: Linked, field: Field, id: string, entry: Entry): string[] {
+  if (field.several) return linked.get(`${field.id}|${id}`) ?? []
+  const value = entry.get(field.id)
+  return typeof value === 'string' && fits(doc, field, value) ? [value] : []
+}
+
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
 /**
@@ -487,7 +511,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  * record through a reference field. A counter nobody has counted on has no
  * value; a calculation always has one.
  */
-function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
+function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked): Derive {
   const tallies = new Map<string, number>()
   for (const [key, value] of countsMap(doc)) {
     if (!isNumber(value)) continue
@@ -501,12 +525,13 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
       const level = readParent(entry)?.field ?? null
       for (const field of calculations) {
         const over = fields.get(field.calc!.over)!
-        const owner = level === over.parent ? entry.get(over.id) : undefined
-        if (typeof owner !== 'string' || !fits(doc, over, owner)) continue
+        if (level !== over.parent) continue
         const sum = field.calc!.sum
         const stored = sum === null ? 1 : fields.get(sum)!.kind === 'counter' ? tallies.get(`${sum}|${id}`) : entry.get(sum)
-        const key = `${field.id}|${owner}`
-        results.set(key, (results.get(key) ?? 0) + (isNumber(stored) ? stored : 0))
+        for (const owner of targetsOf(doc, linked, over, id, entry)) {
+          const key = `${field.id}|${owner}`
+          results.set(key, (results.get(key) ?? 0) + (isNumber(stored) ? stored : 0))
+        }
       }
     }
   }
@@ -552,15 +577,21 @@ function flaggedValues(doc: Y.Doc): Map<string, Candidate[]> {
 
 const isStored = (value: unknown): value is Value => value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
 
-function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flagged: Map<string, Candidate[]>, id: string, entry: Entry): RecordItem | null {
+function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flagged: Map<string, Candidate[]>, linked: Linked, id: string, entry: Entry): RecordItem | null {
   const order = entry.get(ORDER)
   const parent = readParent(entry)
   if (typeof order !== 'string' || parent === undefined) return null
   const values: Record<string, Value> = {}
   const unfit: Record<string, Value> = {}
   const conflicts: Record<string, Candidate[]> = {}
+  const links: Record<string, string[]> = {}
   for (const field of fields.values()) {
-    if (field.parent !== (parent?.field ?? null) || ['relation', 'richtext'].includes(field.kind)) continue
+    if (field.parent !== (parent?.field ?? null) || field.kind === 'richtext') continue
+    if (field.several) {
+      const held = linked.get(`${field.id}|${id}`)
+      if (held) links[field.id] = held
+      continue
+    }
     if (field.kind === 'counter' || field.kind === 'calculated') {
       const derived = derive(field, id)
       if (derived !== undefined) values[field.id] = derived
@@ -587,7 +618,7 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flag
     else if (CHANGEABLE_KINDS.includes(field.kind) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && field.kind !== 'choice'))) unfit[field.id] = value
   }
   const under = entry.get(UNDER)
-  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values, ...(Object.keys(unfit).length > 0 ? { unfit } : {}), ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}) }
+  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values, ...(Object.keys(links).length > 0 ? { links } : {}), ...(Object.keys(unfit).length > 0 ? { unfit } : {}), ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}) }
 }
 
 /**
@@ -632,10 +663,11 @@ export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): Re
   const fields = allFields(doc)
   if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) return []
   const records: RecordItem[] = []
-  const derive = deriver(doc, fields)
+  const linked = linkedTargets(doc, fields)
+  const derive = deriver(doc, fields, linked)
   const flagged = flaggedValues(doc)
   for (const [id, entry] of recordsMap(doc)) {
-    const record = readRecord(doc, fields, derive, flagged, id, entry)
+    const record = readRecord(doc, fields, derive, flagged, linked, id, entry)
     if (!record) continue
     if (parent === null ? record.parent === null : sameParent(record.parent, parent)) records.push(record)
   }
@@ -649,7 +681,7 @@ function sameParent(a: RecordItem['parent'], b: { record: string; field: string 
 
 export function getRecord(doc: Y.Doc, id: string): RecordItem | null {
   const entry = recordsMap(doc).get(id)
-  const raw = entry ? readRecord(doc, allFields(doc), () => undefined, new Map(), id, entry) : null
+  const raw = entry ? readRecord(doc, allFields(doc), () => undefined, new Map(), NO_LINKS, id, entry) : null
   if (!raw) return null
   return listRecords(doc, raw.parent).find((record) => record.id === id) ?? null
 }
@@ -665,7 +697,14 @@ function checkValue(doc: Y.Doc, record: { parent: RecordItem['parent'] }, fieldI
   if (field.parent !== (record.parent?.field ?? null)) {
     throw new SchemaError(`field ${fieldId} does not belong to this record`)
   }
+  if (field.several) throw new SchemaError(`field ${fieldId} holds several records: add and remove its links`)
   if (!fits(doc, field, value)) throw new SchemaError(`value does not fit ${field.kind} field ${fieldId}`)
+}
+
+/** Whether a record points at `value` through a field: among all a reference that holds several points at, or as the one value any other field holds. */
+export function holds(record: RecordItem, fieldId: string, value: Value): boolean {
+  const held = record.links?.[fieldId]
+  return held ? typeof value === 'string' && held.includes(value) : (record.values[fieldId] ?? null) === value
 }
 
 export function addRecord(
@@ -676,11 +715,19 @@ export function addRecord(
   const parent = input.parent ?? null
   const under = input.under ?? null
   if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) throw new SchemaError(`no table ${parent.field}`)
-  const given = input.values ?? {}
+  // A record made among those that point at one through a field that holds several starts with that link.
+  const fields = allFields(doc)
+  const pointed = Object.entries(input.values ?? {}).filter(([fieldId, value]) => fields.get(fieldId)?.several && value !== null)
+  const given = Object.fromEntries(Object.entries(input.values ?? {}).filter(([fieldId]) => !fields.get(fieldId)?.several))
   for (const [fieldId, value] of Object.entries(given)) checkValue(doc, { parent }, fieldId, value)
+  for (const [fieldId, value] of pointed) {
+    const field = fields.get(fieldId)!
+    if (field.parent !== (parent?.field ?? null)) throw new SchemaError(`field ${fieldId} does not belong to this record`)
+    if (typeof value !== 'string' || !fits(doc, field, value)) throw new SchemaError(`value does not fit ${field.kind} field ${fieldId}`)
+  }
   // A field's default fills in only what was not said: a value given as null stays empty.
   const values: Record<string, Value> = {}
-  for (const field of allFields(doc).values()) {
+  for (const field of fields.values()) {
     if (field.parent === (parent?.field ?? null) && field.defaultValue !== null && !(field.id in given) && fits(doc, field, field.defaultValue)) values[field.id] = field.defaultValue
   }
   Object.assign(values, given)
@@ -701,8 +748,9 @@ export function addRecord(
     }
     for (const [fieldId, value] of Object.entries(values)) if (value !== null) entry.set(fieldId, value)
     recordsMap(doc).set(id, entry)
+    for (const [fieldId, to] of pointed) linksMap(doc).set(linkKey(fieldId, id, to as string), FIRST_KEY)
   })
-  return { id, order, parent, under, flag: null, values: { ...values } }
+  return { id, order, parent, under, flag: null, values: { ...values }, ...(pointed.length > 0 ? { links: Object.fromEntries(pointed.map(([fieldId, to]) => [fieldId, [to as string]])) } : {}) }
 }
 
 /** How many records hold something under this field that its kind cannot read. */
@@ -711,7 +759,7 @@ export function countUnfit(doc: Y.Doc, fieldId: string): number {
   const field = fields.get(fieldId)
   if (!field) return 0
   let count = 0
-  for (const [id, entry] of recordsMap(doc)) if (entry.has(fieldId) && readRecord(doc, new Map([[fieldId, field]]), () => undefined, new Map(), id, entry)?.unfit) count += 1
+  for (const [id, entry] of recordsMap(doc)) if (entry.has(fieldId) && readRecord(doc, new Map([[fieldId, field]]), () => undefined, new Map(), NO_LINKS, id, entry)?.unfit) count += 1
   return count
 }
 
@@ -750,7 +798,7 @@ export function listConflicts(doc: Y.Doc): { record: RecordItem; field: Field; c
 export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, candidates: { value: unknown; by: string | null }[]): boolean {
   const field = allFields(doc).get(fieldId)
   const entry = recordsMap(doc).get(recordId)
-  if (!field || !entry || ['relation', 'richtext', 'counter', 'calculated'].includes(field.kind)) return false
+  if (!field || !entry || field.several || ['richtext', 'counter', 'calculated'].includes(field.kind)) return false
   if (field.parent !== (readParent(entry)?.field ?? null)) return false
   const held = candidates.filter((each): each is Candidate => isStored(each.value))
   if (held.length === 0) return false
@@ -887,13 +935,15 @@ export function levelRecords(doc: Y.Doc, level: string | null): RecordItem[] {
 export function referrers(doc: Y.Doc, fieldId: string, recordId: string): RecordItem[] {
   const field = getField(doc, fieldId)
   if (!field || field.kind !== 'reference') return []
-  const found: RecordItem[] = []
-  for (const [id, entry] of recordsMap(doc)) {
-    if (entry.get(fieldId) !== recordId) continue
-    const record = getRecord(doc, id)
-    if (record && record.values[fieldId] === recordId) found.push(record)
-  }
-  return found.sort(byOrder)
+  const from = field.several
+    ? listLinks(doc, fieldId).flatMap((link) => (link.to === recordId ? [link.from] : []))
+    : [...recordsMap(doc)].flatMap(([id, entry]) => (entry.get(fieldId) === recordId ? [id] : []))
+  return from
+    .flatMap((id) => {
+      const record = getRecord(doc, id)
+      return record && holds(record, fieldId, recordId) ? [record] : []
+    })
+    .sort(byOrder)
 }
 
 /** Name a person in a person field, or clear it with null, remembering what they were called. */
@@ -927,27 +977,42 @@ export function countBy(doc: Y.Doc, recordId: string, fieldId: string, by: numbe
   countsMap(doc).set(key, (isNumber(mine) ? mine : 0) + by)
 }
 
-/**
- * For each record, the records that go when it is deleted: what is nested
- * under it, and whatever points at it through a reference field that says its
- * record is owned.
- */
-function belongings(doc: Y.Doc): Map<string, string[]> {
-  const owning = [...allFields(doc).values()].filter((field) => field.kind === 'reference' && field.owned)
-  const held = new Map<string, string[]>()
-  const hold = (owner: unknown, recordId: string) => {
-    if (typeof owner === 'string' && owner !== recordId && !held.get(owner)?.includes(recordId)) held.set(owner, [...(held.get(owner) ?? []), recordId])
-  }
+/** What ties records to the ones they go with when those are deleted. */
+interface Belonging {
+  /** For each record, the records nested under it. */
+  under: Map<string, string[]>
+  /** For each record, the records that point at it through a reference field that says its record is owned. */
+  owned: Map<string, string[]>
+  /** For each record that is owned, what it points at through each such field. */
+  owners: Map<string, string[][]>
+}
+
+function belonging(doc: Y.Doc): Belonging {
+  const fields = allFields(doc)
+  const linked = linkedTargets(doc, fields)
+  const owning = [...fields.values()].filter((field) => field.owned)
+  const tied: Belonging = { under: new Map(), owned: new Map(), owners: new Map() }
+  const add = <T>(into: Map<string, T[]>, key: string, item: T) => into.set(key, [...(into.get(key) ?? []), item])
   for (const [recordId, entry] of recordsMap(doc)) {
-    hold(entry.get(UNDER), recordId)
+    const above = entry.get(UNDER)
+    if (typeof above === 'string' && above !== recordId) add(tied.under, above, recordId)
     const level = readParent(entry)?.field ?? null
     for (const field of owning) {
-      const owner = entry.get(field.id)
       // A value left from before the field was pointed elsewhere names a record this one does not belong to.
-      if (field.parent === level && fits(doc, field, owner)) hold(owner, recordId)
+      const targets = field.parent === level ? targetsOf(doc, linked, field, recordId, entry).filter((target) => target !== recordId) : []
+      if (targets.length === 0) continue
+      add(tied.owners, recordId, targets)
+      for (const target of targets) if (!tied.owned.get(target)?.includes(recordId)) add(tied.owned, target, recordId)
     }
   }
-  return held
+  return tied
+}
+
+// What goes once the records in `gone` have: what is nested under one of them, and what belongs to one of them
+// and, where its field holds several, to nothing else still there.
+function taken(tied: Belonging, gone: ReadonlySet<string>, id: string): string[] {
+  const freed = (tied.owned.get(id) ?? []).filter((each) => tied.owners.get(each)!.some((targets) => targets.every((target) => gone.has(target))))
+  return [...(tied.under.get(id) ?? []), ...freed].filter((each) => !gone.has(each))
 }
 
 /**
@@ -955,21 +1020,21 @@ function belongings(doc: Y.Doc): Map<string, string[]> {
  * it directly, and whether any of those has records of its own.
  */
 export function belongingTo(doc: Y.Doc, id: string): { direct: number; deeper: boolean } {
-  const held = belongings(doc)
-  const direct = (held.get(id) ?? []).filter((each) => recordsMap(doc).has(each))
-  return { direct: direct.length, deeper: direct.some((each) => (held.get(each) ?? []).some((below) => below !== id && recordsMap(doc).has(below))) }
+  const direct = new Set(taken(belonging(doc), new Set([id]), id).filter((each) => recordsMap(doc).has(each)))
+  return { direct: direct.size, deeper: withBelongings(doc, id).size > direct.size + 1 }
 }
 
 /** A record and, at every depth, the records that belong to it. */
 export function withBelongings(doc: Y.Doc, id: string): Set<string> {
-  const children = belongings(doc)
+  const tied = belonging(doc)
   const found = new Set<string>()
-  const collect = (recordId: string) => {
-    if (found.has(recordId)) return
-    found.add(recordId)
-    for (const child of children.get(recordId) ?? []) collect(child)
+  const queue = [id]
+  while (queue.length > 0) {
+    const at = queue.pop()!
+    if (found.has(at)) continue
+    found.add(at)
+    queue.push(...taken(tied, found, at))
   }
-  collect(id)
   return found
 }
 
@@ -989,64 +1054,34 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
   })
 }
 
-function requireRelation(doc: Y.Doc, fieldId: string): Field {
+function requireSeveral(doc: Y.Doc, fieldId: string): Field {
   const field = requireField(doc, fieldId)
-  if (field.kind !== 'relation') throw new SchemaError(`field ${fieldId} is not a relation`)
+  if (!field.several) throw new SchemaError(`field ${fieldId} is not a reference that holds several records`)
   return field
 }
 
-/** Whether `to` can be reached from `from` by following links. */
-function reaches(edges: Map<string, string[]>, from: string, to: string): boolean {
-  const seen = new Set<string>()
-  const queue = [from]
-  while (queue.length > 0) {
-    const at = queue.pop()!
-    if (at === to) return true
-    if (seen.has(at)) continue
-    seen.add(at)
-    queue.push(...(edges.get(at) ?? []))
-  }
-  return false
-}
-
 /**
- * The links of a relation field: a graph over the records of one list, where
- * loops and several links into one record are allowed. A link whose record is
- * gone is not listed. Links are ordered within the record they lead from, so
- * what a record points at can be arranged by hand. When the field allows no loops, every link that is part
- * of a loop a merge produced is marked, so a person can pick which to remove.
+ * The links of a reference field that holds several: one for each record a
+ * record points at, ordered within the record they lead from so what it
+ * points at can be arranged by hand. A link whose record is gone, or that
+ * leads to a record of a table the field no longer points at, is not listed.
  */
 export function listLinks(doc: Y.Doc, fieldId: string): Link[] {
   const field = getField(doc, fieldId)
-  if (!field || field.kind !== 'relation') return []
+  if (!field?.several) return []
   const links: Link[] = []
-  const edges = new Map<string, string[]>()
   for (const [key, value] of linksMap(doc)) {
     const [owner, from, to] = key.split('|')
-    if (owner !== fieldId || !from || !to || !recordsMap(doc).has(from) || !recordsMap(doc).has(to)) continue
-    links.push({ field: fieldId, from, to, order: typeof value === 'string' ? value : FIRST_KEY, looped: false })
-    edges.set(from, [...(edges.get(from) ?? []), to])
+    if (owner !== fieldId || !from || !to || !recordsMap(doc).has(from) || !fits(doc, field, to)) continue
+    links.push({ field: fieldId, from, to, order: typeof value === 'string' ? value : FIRST_KEY })
   }
-  links.sort((a, b) =>
-    a.from !== b.from ? (a.from < b.from ? -1 : 1) : byOrder({ id: a.to, order: a.order }, { id: b.to, order: b.order }),
-  )
-  if (field.noLoops) for (const link of links) link.looped = reaches(edges, link.to, link.from)
-  return links
+  return links.sort((a, b) => (a.from !== b.from ? (a.from < b.from ? -1 : 1) : byOrder({ id: a.to, order: a.order }, { id: b.to, order: b.order })))
 }
 
 export function addLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
-  const field = requireRelation(doc, fieldId)
-  const source = requireRecord(doc, from)
-  const target = requireRecord(doc, to)
-  const list = field.parent
-  if ((source.parent?.field ?? null) !== list || (target.parent?.field ?? null) !== list) {
-    throw new SchemaError('a relation links records of the list its field belongs to')
-  }
-  if (field.noLoops) {
-    const edges = new Map<string, string[]>()
-    for (const link of listLinks(doc, fieldId)) edges.set(link.from, [...(edges.get(link.from) ?? []), link.to])
-    if (reaches(edges, to, from)) throw new SchemaError('That link would close a loop, and this field allows none.')
-  }
+  const field = requireSeveral(doc, fieldId)
+  if ((requireRecord(doc, from).parent?.field ?? null) !== field.parent) throw new SchemaError(`field ${fieldId} does not belong to record ${from}`)
+  if (!fits(doc, field, to)) throw new SchemaError(`record ${to} is not one field ${fieldId} points at`)
   if (linksMap(doc).has(linkKey(fieldId, from, to))) return
   const siblings = listLinks(doc, fieldId).filter((link) => link.from === from)
   linksMap(doc).set(linkKey(fieldId, from, to), keyBetween(lastOrder(siblings), null))
@@ -1064,9 +1099,40 @@ export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string
   linksMap(doc).delete(linkKey(fieldId, from, to))
 }
 
-export function setFieldNoLoops(doc: Y.Doc, fieldId: string, noLoops: boolean): void {
-  requireRelation(doc, fieldId)
-  fieldsMap(doc).get(fieldId)!.set('noLoops', noLoops)
+/** How many records point at more than one through a reference field: those that lose links if it goes back to holding one. */
+export function countSeveral(doc: Y.Doc, fieldId: string): number {
+  const held = new Map<string, number>()
+  for (const link of listLinks(doc, fieldId)) held.set(link.from, (held.get(link.from) ?? 0) + 1)
+  return [...held.values()].filter((count) => count > 1).length
+}
+
+/**
+ * Say whether a reference field holds one record or several. Going to
+ * several, the one each record held becomes its only link. Going back to one,
+ * each record keeps the first it pointed at and the rest are removed.
+ */
+export function setFieldSeveral(doc: Y.Doc, fieldId: string, several: boolean): void {
+  const field = requireField(doc, fieldId)
+  if (field.kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
+  if (field.several === several) return
+  const entry = fieldsMap(doc).get(fieldId)!
+  const mine = [...recordsMap(doc)].filter(([, record]) => (readParent(record)?.field ?? null) === field.parent)
+  doc.transact(() => {
+    const first = new Map<string, string>()
+    for (const link of listLinks(doc, fieldId)) if (!first.has(link.from)) first.set(link.from, link.to)
+    // What the field holds is stored one way or the other, never both: whatever it does not read is cleared.
+    for (const key of [...linksMap(doc).keys()]) if (key.split('|')[0] === fieldId) linksMap(doc).delete(key)
+    for (const [id, record] of mine) {
+      const value = record.get(fieldId)
+      if (several) {
+        if (typeof value === 'string' && fits(doc, field, value)) linksMap(doc).set(linkKey(fieldId, id, value), FIRST_KEY)
+        if (record.has(fieldId)) record.delete(fieldId)
+      } else if (first.has(id)) record.set(fieldId, first.get(id)!)
+    }
+    if (several) entry.set('several', true)
+    else entry.delete('several')
+    for (const key of [...conflictsMap(doc).keys()]) if (key.split('|')[0] === fieldId) conflictsMap(doc).delete(key)
+  })
 }
 
 const UNIQUE_KINDS: FieldKind[] = ['text', 'number', 'date', 'link', 'document']

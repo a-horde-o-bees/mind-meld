@@ -1816,11 +1816,6 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.records__chip.is-looped {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
 .records__chip button {
   border: 0;
   background: none;

@@ -337,7 +337,7 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
     opens: opens ? pageName(opens) : null,
     numbered: screen.kind === 'table' && screen.numbering !== undefined,
   })
-  const groupable = (field: Field) => GROUPABLE.includes(field.kind) && !groups.includes(field.id)
+  const groupable = (field: Field) => GROUPABLE.includes(field.kind) && !field.several && !groups.includes(field.id)
   const sortable = (field: Field) => SORTABLE.includes(field.kind) && !sorts.some((sort) => sort.field === field.id)
   const filterable = (field: Field) => FILTERABLE.includes(field.kind) && TESTS[field.kind] !== undefined
 

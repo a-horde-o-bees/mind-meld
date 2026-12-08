@@ -13,7 +13,6 @@ A table is the only thing that holds records, and a reference is the only tie be
 | What a record belongs to | Exactly one table. Records that belong to the document itself are removed once a Text block holds its own text: until then a text document keeps its text in one such record, and no other shipped shape makes any | Decided by the user, for orphan control and so nothing is implicit |
 | Nesting | Any reference field that points at its own table, named by the person. Nothing on the table switches nesting on, and a list or a table block names the field it nests by | Decided by the user |
 | Loops in a nesting field | Allowed in the data and handled where drawn: a list shows a pointer back to the record already above, a table steps back up its trail, and a loop with no top is drawn once from its first record in stored order | Decided by the user |
-| How many records a reference holds | One or several, chosen on the field. Several are stored as one entry per link, which replaces the relation field kind. A bridge table is for a link that needs fields of its own | Decided by the user. An array on the record would lose one of two links added at once |
 | Order | A hidden key on the record, kept among records with the same parent. Rows cannot be dragged where a block is sorted, grouped or searched | Decided by the user |
 | Older documents | Not converted. Food orders is the one document carried over, and it already has the shape | Decided by the user |
 | What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
@@ -31,7 +30,7 @@ A table is the only thing that holds records, and a reference is the only tie be
 
 ## Order of work
 
-1. Tables own all records: one or several records in a reference, and nesting through a self-reference.
+1. Tables own all records: nesting through a self-reference.
 2. Blocks stored one by one, rebuilding today's screens. Records outside a table are removed with the Text block.
 3. Editing in place, and the Columns block.
 4. Built-in blocks on the typed layer.

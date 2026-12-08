@@ -58,7 +58,9 @@ import {
   renameField,
   richText,
   setFieldHidden,
-  setFieldNoLoops,
+  setFieldSeveral,
+  countSeveral,
+  holds,
   setOutcome,
   setPerson,
   setValue,
@@ -379,14 +381,21 @@ describe('trees', () => {
   })
 })
 
-describe('relations', () => {
+describe('references that hold several', () => {
   const edges = (doc: Y.Doc, field: string) => listLinks(doc, field).map((link) => `${link.from}>${link.to}`).sort()
 
-  function graph(noLoops = false) {
+  /** A reference field of the document's own records that points back at them and holds several. */
+  const severalField = (doc: Y.Doc, name: string, parent: string | null = null, target: string | null = null) => {
+    const field = addField(doc, { name, kind: 'reference', parent }).id
+    setFieldTarget(doc, field, target)
+    setFieldSeveral(doc, field, true)
+    return field
+  }
+
+  function graph() {
     const ids = { field: '', a: '', b: '', c: '' }
     const docs = pair((doc) => {
-      ids.field = addField(doc, { name: 'Depends on', kind: 'relation' }).id
-      if (noLoops) setFieldNoLoops(doc, ids.field, true)
+      ids.field = severalField(doc, 'Depends on')
       ids.a = addRecord(doc).id
       ids.b = addRecord(doc).id
       ids.c = addRecord(doc).id
@@ -401,7 +410,26 @@ describe('relations', () => {
     addLink(doc, ids.field, ids.c, ids.a)
     addLink(doc, ids.field, ids.a, ids.a)
     expect(listLinks(doc, ids.field)).toHaveLength(4)
-    expect(listLinks(doc, ids.field).some((link) => link.looped)).toBe(false)
+  })
+
+  it('reads on the record as the records it points at, in order, and is no single value', () => {
+    const { ids, docs: [doc] } = graph()
+    addLink(doc, ids.field, ids.a, ids.c)
+    addLink(doc, ids.field, ids.a, ids.b)
+    const a = getRecord(doc, ids.a)!
+    expect(a.links).toEqual({ [ids.field]: [ids.c, ids.b] })
+    expect(ids.field in a.values).toBe(false)
+    expect([holds(a, ids.field, ids.b), holds(a, ids.field, ids.a)]).toEqual([true, false])
+    expect(getRecord(doc, ids.b)!.links).toBeUndefined()
+    expect(() => setValue(doc, ids.a, ids.field, ids.b)).toThrow(SchemaError)
+  })
+
+  it('starts a new record with a link where one is given as its value', () => {
+    const { ids, docs: [doc] } = graph()
+    const made = addRecord(doc, { values: { [ids.field]: ids.a } })
+    expect(made.links).toEqual({ [ids.field]: [ids.a] })
+    expect(getRecord(doc, made.id)!.links).toEqual({ [ids.field]: [ids.a] })
+    expect(() => addRecord(doc, { values: { [ids.field]: 'nowhere' } })).toThrow(SchemaError)
   })
 
   it('keeps links added offline on two devices, and merges the same link into one', () => {
@@ -416,29 +444,6 @@ describe('relations', () => {
     expect(edges(b, ids.field)).toEqual([`${ids.a}>${ids.c}`])
   })
 
-  it('refuses a link that would close a loop when the field allows none', () => {
-    const { ids, docs: [doc] } = graph(true)
-    addLink(doc, ids.field, ids.a, ids.b)
-    addLink(doc, ids.field, ids.b, ids.c)
-    expect(() => addLink(doc, ids.field, ids.c, ids.a)).toThrow(SchemaError)
-    expect(() => addLink(doc, ids.field, ids.a, ids.a)).toThrow(SchemaError)
-  })
-
-  it('marks every link of a loop two offline devices made, and clears when one is removed', () => {
-    const { ids, docs: [a, b] } = graph(true)
-    addLink(a, ids.field, ids.c, ids.a)
-    addLink(a, ids.field, ids.a, ids.b)
-    addLink(b, ids.field, ids.b, ids.a)
-    sync(a, b)
-    const looped = (doc: Y.Doc) =>
-      listLinks(doc, ids.field).filter((link) => link.looped).map((link) => `${link.from}>${link.to}`).sort()
-    expect(looped(a)).toEqual([`${ids.a}>${ids.b}`, `${ids.b}>${ids.a}`].sort())
-    expect(looped(b)).toEqual(looped(a))
-    removeLink(b, ids.field, ids.b, ids.a)
-    sync(a, b)
-    expect(looped(a)).toEqual([])
-  })
-
   it('drops the links of a deleted record, and hides one linked offline to a record deleted meanwhile', () => {
     const { ids, docs: [a, b] } = graph()
     addLink(a, ids.field, ids.a, ids.b)
@@ -448,6 +453,7 @@ describe('relations', () => {
     sync(a, b)
     expect(a.getMap('links').size).toBe(1)
     expect(listLinks(a, ids.field)).toEqual([])
+    expect(getRecord(a, ids.c)!.links).toBeUndefined()
   })
 
   it('orders the links from one record, and keeps the order through a concurrent add', () => {
@@ -466,15 +472,113 @@ describe('relations', () => {
   })
 
   it.todo('orders the links arriving at one record, with a second key owned by the target')
+  it.todo('groups, filters and sorts records by a reference that holds several')
 
-  it('links only records of the table the field belongs to', () => {
+  it('links a record of its own table to records of the table it points at, and nothing else', () => {
     const doc = new Y.Doc()
-    const relation = addField(doc, { name: 'Related', kind: 'relation' })
-    const title = addField(doc, { name: 'Title', kind: 'text' })
-    const task = addRecord(doc)
-    const step = addRecord(doc, { parent: inTable(addTable(doc, 'Steps').id) })
-    expect(() => addLink(doc, relation.id, task.id, step.id)).toThrow(SchemaError)
-    expect(() => addLink(doc, title.id, task.id, task.id)).toThrow(SchemaError)
+    const steps = addTable(doc, 'Steps').id
+    const tools = addTable(doc, 'Tools').id
+    const uses = severalField(doc, 'Uses', steps, tools)
+    const one = addField(doc, { name: 'Main tool', kind: 'reference', parent: steps }).id
+    setFieldTarget(doc, one, tools)
+    const step = addRecord(doc, { parent: inTable(steps) }).id
+    const tool = addRecord(doc, { parent: inTable(tools) }).id
+    addLink(doc, uses, step, tool)
+    expect(edges(doc, uses)).toEqual([`${step}>${tool}`])
+    expect(() => addLink(doc, uses, step, step)).toThrow(SchemaError)
+    expect(() => addLink(doc, uses, tool, tool)).toThrow(SchemaError)
+    expect(() => addLink(doc, one, step, tool)).toThrow(SchemaError)
+  })
+
+  it('lists who points at a record, and counts and adds them up, once for each link', () => {
+    const doc = new Y.Doc()
+    const people = addTable(doc, 'People').id
+    const tasks = addTable(doc, 'Tasks').id
+    const who = severalField(doc, 'Assigned to', tasks, people)
+    const hours = addField(doc, { name: 'Hours', kind: 'number', parent: tasks }).id
+    const count = addField(doc, { name: 'Tasks', kind: 'calculated', parent: people }).id
+    const total = addField(doc, { name: 'Hours', kind: 'calculated', parent: people }).id
+    setCalculation(doc, count, { over: who, sum: null })
+    setCalculation(doc, total, { over: who, sum: hours })
+    const [ada, bo] = [addRecord(doc, { parent: inTable(people) }).id, addRecord(doc, { parent: inTable(people) }).id]
+    const both = addRecord(doc, { parent: inTable(tasks), values: { [hours]: 3 } }).id
+    const hers = addRecord(doc, { parent: inTable(tasks), values: { [hours]: 2 } }).id
+    addLink(doc, who, both, ada)
+    addLink(doc, who, both, bo)
+    addLink(doc, who, hers, ada)
+
+    expect(referrers(doc, who, ada).map((record) => record.id)).toEqual([both, hers])
+    expect(referrers(doc, who, bo).map((record) => record.id)).toEqual([both])
+    expect(getRecord(doc, ada)!.values).toMatchObject({ [count]: 2, [total]: 5 })
+    expect(getRecord(doc, bo)!.values).toMatchObject({ [count]: 1, [total]: 3 })
+  })
+
+  it('deletes a record that belongs to several only once the last of them is deleted', () => {
+    const doc = new Y.Doc()
+    const people = addTable(doc, 'People').id
+    const tasks = addTable(doc, 'Tasks').id
+    const who = severalField(doc, 'Assigned to', tasks, people)
+    setFieldOwned(doc, who, true)
+    const [ada, bo] = [addRecord(doc, { parent: inTable(people) }).id, addRecord(doc, { parent: inTable(people) }).id]
+    const both = addRecord(doc, { parent: inTable(tasks) }).id
+    const hers = addRecord(doc, { parent: inTable(tasks) }).id
+    addLink(doc, who, both, ada)
+    addLink(doc, who, both, bo)
+    addLink(doc, who, hers, ada)
+
+    expect(belongingTo(doc, ada)).toEqual({ direct: 1, deeper: false })
+    deleteRecord(doc, ada)
+    expect(listRecords(doc, inTable(tasks)).map((record) => [record.id, record.links?.[who]])).toEqual([[both, [bo]]])
+    expect(belongingTo(doc, bo)).toEqual({ direct: 1, deeper: false })
+    deleteRecord(doc, bo)
+    expect(listRecords(doc, inTable(tasks))).toEqual([])
+  })
+
+  it('turns the one record each held into its only link when the field starts holding several', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Depends on', kind: 'reference' }).id
+    setFieldTarget(doc, field, null)
+    const a = addRecord(doc).id
+    const b = addRecord(doc, { values: { [field]: a } }).id
+    setFieldSeveral(doc, field, true)
+    expect(getField(doc, field)!.several).toBe(true)
+    expect(getRecord(doc, b)).toMatchObject({ values: {}, links: { [field]: [a] } })
+    expect(getRecord(doc, a)!.links).toBeUndefined()
+  })
+
+  it('keeps the first each pointed at and removes the rest when the field goes back to holding one', () => {
+    const { ids, docs: [doc] } = graph()
+    addLink(doc, ids.field, ids.a, ids.c)
+    addLink(doc, ids.field, ids.a, ids.b)
+    addLink(doc, ids.field, ids.b, ids.a)
+    expect(countSeveral(doc, ids.field)).toBe(1)
+
+    setFieldSeveral(doc, ids.field, false)
+    expect(getRecord(doc, ids.a)).toMatchObject({ values: { [ids.field]: ids.c } })
+    expect(getRecord(doc, ids.b)).toMatchObject({ values: { [ids.field]: ids.a } })
+    expect(getRecord(doc, ids.c)!.values).toEqual({})
+    expect(getRecord(doc, ids.a)!.links).toBeUndefined()
+
+    // What was removed does not come back with the setting.
+    setFieldSeveral(doc, ids.field, true)
+    expect(edges(doc, ids.field)).toEqual([`${ids.a}>${ids.c}`, `${ids.b}>${ids.a}`].sort())
+    expect(countSeveral(doc, ids.field)).toBe(0)
+  })
+
+  it('is a setting of reference fields only', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' }).id
+    expect(() => setFieldSeveral(doc, title, true)).toThrow(SchemaError)
+  })
+
+  it('reads a relation field an older document still stores as no field', () => {
+    const doc = new Y.Doc()
+    doc.getMap('fields').set('related', new Y.Map<unknown>([['name', 'Related'], ['kind', 'relation'], ['order', 'a1']]))
+    const a = addRecord(doc).id
+    doc.getMap('links').set(`related|${a}|${a}`, 'a0')
+    expect(names(doc)).toEqual([])
+    expect(listLinks(doc, 'related')).toEqual([])
+    expect(getRecord(doc, a)!.links).toBeUndefined()
   })
 })
 

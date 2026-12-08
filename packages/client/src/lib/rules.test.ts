@@ -47,7 +47,7 @@ describe('a value that breaks a rule', () => {
 
 describe("a field's rules in a few words", () => {
   it('names the default first, then each condition as its panel labels it', () => {
-    expect(summarise({ unique: true, required: true, noLoops: false, defaultValue: 'x', limits: { maxLength: 3 } })).toEqual(['Default', 'Required', 'Unique', 'Limits'])
-    expect(summarise({ unique: false, required: false, noLoops: true, defaultValue: null, limits: null })).toEqual(['No loops'])
+    expect(summarise({ unique: true, required: true, defaultValue: 'x', limits: { maxLength: 3 } })).toEqual(['Default', 'Required', 'Unique', 'Limits'])
+    expect(summarise({ unique: false, required: false, defaultValue: null, limits: null })).toEqual([])
   })
 })

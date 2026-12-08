@@ -21,6 +21,7 @@ import {
   countBy,
   deleteChoice,
   belongingTo,
+  holds,
   calculationSources,
   deleteRecord,
   duplicates,
@@ -31,7 +32,6 @@ import {
   levelRecords,
   listChoices,
   listFields,
-  listLinks,
   listOutcomes,
   listRecords,
   listTables,
@@ -51,7 +51,6 @@ import {
   type Candidate,
   type Choice,
   type Field,
-  type Link,
   type FieldKind,
   type RecordItem,
   type Value,
@@ -97,7 +96,6 @@ export const KIND_LABELS: Record<FieldKind, string> = {
   link: 'URL',
   document: 'Document link',
   schedule: 'Schedule',
-  relation: 'Relation',
   counter: 'Counter',
   calculated: 'Calculated',
   person: 'Collection member',
@@ -341,7 +339,6 @@ function FieldValue({
   handle,
   field,
   record,
-  records,
   readOnly,
   suggestions,
   gone = false,
@@ -349,7 +346,6 @@ function FieldValue({
   handle: DocHandle
   field: Field
   record: RecordItem
-  records: RecordItem[]
   readOnly: boolean
   suggestions?: string[]
   /** The record is one the version's changeset deleted, drawn from the copy that still holds it. */
@@ -359,7 +355,7 @@ function FieldValue({
   const glows = useGlows(handle)
   const doc = handle.doc
   const rivals = gone ? undefined : record.conflicts?.[field.id]
-  if (rivals) return <ConflictCell doc={doc} field={field} record={record} records={records} rivals={rivals} readOnly={readOnly} />
+  if (rivals) return <ConflictCell doc={doc} field={field} record={record} rivals={rivals} readOnly={readOnly} />
   const was = version && !gone && glows.has(`${record.id}|${field.id}`) ? getRecord(version.before, record.id) : null
   const changed = version && was && !sameValue(field, record.id, { doc: version.before, record: was }, { doc, record })
   if (changed && field.kind === 'text') {
@@ -369,10 +365,10 @@ function FieldValue({
     <>
       {changed && (
         <span className="was">
-          <ValueCell doc={version.before} field={field} record={was} records={records} readOnly />
+          <ValueCell doc={version.before} field={field} record={was} readOnly />
         </span>
       )}
-      <ValueCell doc={gone && version ? version.before : doc} field={field} record={record} records={records} readOnly={readOnly || gone} suggestions={suggestions} />
+      <ValueCell doc={gone && version ? version.before : doc} field={field} record={record} readOnly={readOnly || gone} suggestions={suggestions} />
     </>
   )
 }
@@ -381,7 +377,7 @@ function FieldValue({
  * A field two or more people set without seeing each other's value. Every
  * value is shown and none stands as the record's until someone keeps one.
  */
-function ConflictCell({ doc, field, record, records, rivals, readOnly }: { doc: Y.Doc; field: Field; record: RecordItem; records: RecordItem[]; rivals: Candidate[]; readOnly: boolean }) {
+function ConflictCell({ doc, field, record, rivals, readOnly }: { doc: Y.Doc; field: Field; record: RecordItem; rivals: Candidate[]; readOnly: boolean }) {
   return (
     <div className="records__conflict" role="group" aria-label={`${field.name}: edits in conflict`}>
       <span className="records__conflict-note" title="These were entered at the same time, each without seeing the other. Neither counts until one is kept.">
@@ -390,7 +386,7 @@ function ConflictCell({ doc, field, record, records, rivals, readOnly }: { doc: 
       {rivals.map((each, at) => (
         <div className="records__candidate" key={at}>
           <div className="records__candidate-value">
-            {each.value === null ? <em>Empty</em> : <ValueCell doc={doc} field={field} record={{ ...record, values: { ...record.values, [field.id]: each.value } }} records={records} readOnly />}
+            {each.value === null ? <em>Empty</em> : <ValueCell doc={doc} field={field} record={{ ...record, values: { ...record.values, [field.id]: each.value } }} readOnly />}
           </div>
           {each.by !== null && <span className="records__candidate-by">{each.by}</span>}
           {!readOnly && (
@@ -524,7 +520,7 @@ function sortOf(doc: Y.Doc, fields: Field[], sort: Sort[] | undefined): ((a: Rec
 }
 
 const pointing = (records: RecordItem[], through?: Through) =>
-  through ? records.filter((record) => Object.entries(through).every(([field, value]) => (record.values[field] ?? null) === value)) : records
+  through ? records.filter((record) => Object.entries(through).every(([field, value]) => holds(record, field, value))) : records
 const pointed = (through?: Through): Record<string, Value> => through ?? {}
 const fixed = (through: Through | undefined, field: string | null) => field !== null && through !== undefined && field in through
 
@@ -726,7 +722,7 @@ function RecordsTable({
             <SortableTr id={record.id} index={rows.findIndex((row) => row.record.id === record.id)} fixed={!draggable} className={gone ? 'table__row is-gone' : 'table__row'}>
               {fields.map((field, column) => {
                 const cellGlow = lit.cells.get(`${record.id}:${field.id}`)
-                const wrong = gone ? null : broken(field, record.values[field.id])
+                const wrong = gone ? null : broken(field, record.links?.[field.id]?.[0] ?? record.values[field.id])
                 const unfit = gone ? undefined : record.unfit?.[field.id]
                 return (
                 <td
@@ -770,7 +766,6 @@ function RecordsTable({
                       handle={handle}
                       field={field}
                       record={record}
-                      records={records}
                       readOnly={readOnly}
                       suggestions={suggested?.field === field.id ? suggested.values : undefined}
                       gone={gone !== null}
@@ -795,7 +790,7 @@ function RecordsTable({
                   const held = getRecord(version.before, record.id)
                   return (
                     <td key={field.id} className="is-gone">
-                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : <ValueCell doc={version.before} field={field} record={held} records={records} readOnly />)}
+                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : <ValueCell doc={version.before} field={field} record={held} readOnly />)}
                     </td>
                   )
                 })}
@@ -904,20 +899,17 @@ function RecordsTable({
   )
 }
 
-/** One record's value in a field whose kind is edited in place: everything but formatted text and lists. */
+/** One record's value in a field whose kind is edited in place: everything but formatted text. */
 function ValueCell({
   doc,
   field,
   record,
-  records,
   readOnly,
   suggestions,
 }: {
   doc: Y.Doc
   field: Field
   record: RecordItem
-  /** The records beside this one, which a relation picks from. */
-  records: RecordItem[]
   readOnly: boolean
   suggestions?: string[]
 }) {
@@ -940,23 +932,6 @@ function ValueCell({
           onOutcome={(outcome) => setOutcome(doc, field.id, record.id, outcome)}
         />
       )
-    case 'relation': {
-      const title = listFields(doc, field.parent).find((each) => each.kind === 'text')
-      const labelOf = (id: string) => {
-        const value = title && records.find((each) => each.id === id)?.values[title.id]
-        return typeof value === 'string' && value !== '' ? value : 'Untitled'
-      }
-      return (
-        <RelationCell
-          links={listLinks(doc, field.id).filter((link) => link.from === record.id)}
-          records={records}
-          labelOf={labelOf}
-          readOnly={readOnly}
-          onAdd={(to) => addLink(doc, field.id, record.id, to)}
-          onRemove={(to) => removeLink(doc, field.id, record.id, to)}
-        />
-      )
-    }
     case 'person':
       return (
         <PersonCell
@@ -968,6 +943,9 @@ function ValueCell({
         />
       )
     case 'reference':
+      if (field.several) {
+        return <LinksCell doc={doc} field={field} held={record.links?.[field.id] ?? []} readOnly={readOnly} onAdd={(to) => addLink(doc, field.id, record.id, to)} onRemove={(to) => removeLink(doc, field.id, record.id, to)} />
+      }
       return (
         <ReferenceCell
           doc={doc}
@@ -1395,7 +1373,7 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
             ) : field.id === title?.id && !version ? (
               <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => setValue(doc, record.id, field.id, value)} />
             ) : (
-              <FieldValue handle={handle} field={field} record={record} records={listRecords(doc, record.parent)} readOnly={readOnly} />
+              <FieldValue handle={handle} field={field} record={record} readOnly={readOnly} />
             )}
           </div>
         )
@@ -1514,9 +1492,9 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, fil
               onChange={(event) => setValue(doc, record.id, tick.id, event.target.checked ? true : null)}
             />
           )}
-          {title ? <FieldValue handle={handle} field={title} record={record} records={live} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
+          {title ? <FieldValue handle={handle} field={title} record={record} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
           {rest.map((field) => (
-            <FieldValue key={field.id} handle={handle} field={field} record={record} records={live} readOnly={readOnly} gone={left !== null} />
+            <FieldValue key={field.id} handle={handle} field={field} record={record} readOnly={readOnly} gone={left !== null} />
           ))}
           {!readOnly && (
             <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(doc, record)}>
@@ -1646,59 +1624,37 @@ export function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
   )
 }
 
-function RelationCell({
-  links,
-  records,
-  labelOf,
-  readOnly,
-  onAdd,
-  onRemove,
-}: {
-  links: Link[]
-  records: RecordItem[]
-  labelOf: (id: string) => string
-  readOnly: boolean
-  onAdd: (to: string) => void
-  onRemove: (to: string) => void
-}) {
-  const linked = new Set(links.map((link) => link.to))
+/** Every record a reference field that holds several points at, each opened by its name and taken away by its ✕, with the rest of the table it points at to add from. */
+function LinksCell({ doc, field, held, readOnly, onAdd, onRemove }: { doc: Y.Doc; field: Field; held: string[]; readOnly: boolean; onAdd: (to: string) => void; onRemove: (to: string) => void }) {
+  const open = useContext(OpenRecord)
+  if (!field.target) return <span className="records__calculated">Not set up</span>
+  const targets = levelRecords(doc, field.target.level)
+  const labelOf = (id: string) => {
+    const target = targets.find((each) => each.id === id)
+    return target ? recordTitle(doc, target) : 'Untitled'
+  }
   return (
     <span className="records__links">
-      {links.map((link) => (
-        <span
-          key={link.to}
-          className={`records__chip ${link.looped ? 'is-looped' : ''}`}
-          title={link.looped ? 'This link is part of a loop, and this field allows none. Remove one of the links in the loop.' : undefined}
-        >
-          {link.looped && '⚠ '}
-          {labelOf(link.to)}
+      {held.map((to) => (
+        <span key={to} className="records__chip">
+          <button type="button" title="Open it" onClick={() => open(to)}>
+            {labelOf(to)}
+          </button>
           {!readOnly && (
-            <button type="button" title="Remove link" onClick={() => onRemove(link.to)}>
+            <button type="button" title="Remove" aria-label={`Remove ${labelOf(to)}`} onClick={() => onRemove(to)}>
               ✕
             </button>
           )}
         </span>
       ))}
       {!readOnly && (
-        <select
-          value=""
-          aria-label="Add a link"
-          onChange={(event) => {
-            if (event.target.value === '') return
-            try {
-              onAdd(event.target.value)
-            } catch (error) {
-              // The layer refuses a link that would close a loop on a field that allows none.
-              window.alert(error instanceof Error ? error.message : String(error))
-            }
-          }}
-        >
+        <select value="" aria-label={`Add to ${field.name || 'Reference'}`} onChange={(event) => event.target.value !== '' && onAdd(event.target.value)}>
           <option value="">+</option>
-          {records
-            .filter((record) => !linked.has(record.id))
-            .map((record) => (
-              <option key={record.id} value={record.id}>
-                {labelOf(record.id)}
+          {targets
+            .filter((target) => !held.includes(target.id))
+            .map((target) => (
+              <option key={target.id} value={target.id}>
+                {recordTitle(doc, target)}
               </option>
             ))}
         </select>

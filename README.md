@@ -3,11 +3,11 @@
 Collections of documents whose shape you define, updating live as everyone in them types. Built on [Yjs](https://yjs.dev) CRDTs, running on Cloudflare Workers with one Durable Object per document.
 
 - **🗂️ Documents** — records with fields you add, rename, reorder and hide by hand. Start from plain text, markdown, a checklist, an outline or a table, or from a template, then reshape it.
-- **Field kinds** — short text, Markdown text, number, checkbox, date, choice, web link, document link, schedule, relation, reference to a record of another table, collection member, counter and calculated (a count or sum over the records that point at a record). A field can be marked to flag duplicate values.
+- **Field kinds** — short text, Markdown text, number, checkbox, date, choice, web link, document link, schedule, reference to one or several records of a table, collection member, counter and calculated (a count or sum over the records that point at a record). A field can be marked to flag duplicate values.
 - **↻ Schedules** — a repeat pattern per record, with occurrences ticked off as they happen and an upcoming forecast. A schedule with a time is one moment for everyone, shown in each reader's own time zone.
 - **Views** — saved with the document for everyone: filters, sorts, groups, which fields show, and totals per group.
 - **Move and copy** — a document moves to another collection keeping its address, or is copied into a separate document.
-- **Trees and graphs** — records nest to any depth, and relation fields link them to each other.
+- **Trees and graphs** — records nest to any depth, and a reference that holds several links them to each other.
 - **Agents** — an [MCP](https://modelcontextprotocol.io) server at `/mcp`. An agent app signs in as you and reads and changes your documents through the same typed operations the app uses, with the role you have in each collection.
 
 Everything works offline and re-syncs on reconnect, so the installable app is usable on a phone with no signal.

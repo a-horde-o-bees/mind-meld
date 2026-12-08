@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addLink, addRecord, addTable, deleteRecord, getField, getRecord, inTable, listRecords, setValue } from './records'
+import { addField, addLink, addRecord, addTable, deleteRecord, getField, getRecord, inTable, listRecords, setFieldSeveral, setFieldTarget, setValue } from './records'
 import { sameValue, withGone } from './version'
 
 /** A document and a copy of it as it stood before `change`. */
@@ -58,13 +58,15 @@ describe('telling whether a field changed', () => {
     expect(sameValue(getField(doc, field)!, record, side(doc), side(doc))).toBe(true)
   })
 
-  it('compares what a relation links to, which the record itself does not hold', () => {
+  it('compares what a reference that holds several points at, which the record itself does not hold', () => {
     let field = ''
     let from = ''
     let to = ''
     const { doc, before } = changed(
       (doc) => {
-        field = addField(doc, { name: 'Related', kind: 'relation' }).id
+        field = addField(doc, { name: 'Related', kind: 'reference' }).id
+        setFieldTarget(doc, field, null)
+        setFieldSeveral(doc, field, true)
         from = addRecord(doc).id
         to = addRecord(doc).id
       },
