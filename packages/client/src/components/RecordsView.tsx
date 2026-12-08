@@ -169,7 +169,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
         </DocMeta>
         <div className="table__scroll">
           {shaping ? (
-            <ShapePanel doc={doc} documentId={item.id} />
+            <ShapePanel doc={doc} documentId={item.id} handle={handle} />
           ) : (
             <DocumentBody
               collectionId={collectionId}

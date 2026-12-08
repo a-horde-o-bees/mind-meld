@@ -258,7 +258,7 @@ export function HistoryView({
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
               {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
-              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} documentId={item.id} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
+              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} documentId={item.id} handle={shown.handle} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
             </VersionProvider>
           </ReadOnlyProvider>
         </div>

@@ -39,6 +39,9 @@ import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, ShapeMa
 import { lensKey, levelKey, tableKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { ViewsEditor } from './ViewsEditor'
+import { BlocksEditor } from './BlocksEditor'
+import { listBlocks } from '../collab/blocks'
+import type { DocHandle } from '../collab/docs'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
@@ -70,11 +73,13 @@ function NamedBy({ doc, list }: { doc: Y.Doc; list: string | null }) {
 }
 
 /**
- * A document's whole shape: its data, which says what it holds, and one tab
- * for each of its views, which say what is shown of that.
+ * A document's whole shape: its data, which says what it holds, and its
+ * blocks, which say what is shown of that. A document that holds no block has
+ * a tab for each of its views in their place.
  */
-export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string }) {
+export function ShapePanel({ doc, documentId, handle }: { doc: Y.Doc; documentId: string; handle?: DocHandle }) {
   useDocVersion(doc)
+  const drawn = listBlocks(doc).length > 0
   const lenses = listLenses(doc)
   // The editor opens on the view the person came from, and the view it is left on is the one they go back to.
   const chosen = lensOn(doc, useChosenView(documentId))
@@ -102,7 +107,13 @@ export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string
             <h3>{table.name || 'Untitled'}</h3>
           </section>
         ))}
-        {lenses.map((lens) => (
+        {drawn && (
+          <>
+            <h2 className="shape__part">Blocks</h2>
+            <BlocksEditor doc={doc} handle={handle} />
+          </>
+        )}
+        {!drawn && lenses.map((lens) => (
           <Fragment key={lens.id}>
             <h2 className="shape__part is-lit">
               <ShapeMark at={lensKey(lens.id)} note={lensesWas.some((each) => each.id === lens.id) ? 'renamed' : 'added'} />
@@ -111,7 +122,7 @@ export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string
             <ViewsEditor doc={doc} lens={lens} />
           </Fragment>
         ))}
-        {lensesWas
+        {(drawn ? [] : lensesWas)
           .filter((lens) => !lenses.some((each) => each.id === lens.id))
           .map((lens) => (
             <h2 key={lens.id} className="shape__part is-lit is-gone">
@@ -128,45 +139,57 @@ export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string
         <button type="button" role="tab" aria-selected={onData} className={onData ? 'is-active' : ''} onClick={() => setOnData(true)}>
           Data model
         </button>
-        <DragDropProvider
-          sensors={DRAG_SENSORS}
-          onDragEnd={(event) => {
-            const source = event.operation.source
-            if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
-            moveLens(doc, String(source.id), source.sortable.index)
-          }}
-        >
-          {lenses.map((lens, index) => (
-            <LensTab key={lens.id} doc={doc} lens={lens} index={index} count={lenses.length} selected={!onData && lens.id === chosen.id} onSelect={() => pick(lens.id)} onMade={pick} />
-          ))}
-        </DragDropProvider>
-        <Menu label="+ View" title="Add a view of this document" align="left" className="shape__add-view" floating>
-          {(close) => (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  pick(addLens(doc, 'New view', chosen.id))
-                  close()
-                }}
-              >
-                Copy of {chosen.name || 'Untitled'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  pick(addLens(doc, 'New view'))
-                  close()
-                }}
-              >
-                Blank view
-              </button>
-            </>
-          )}
-        </Menu>
+        {drawn ? (
+          <button type="button" role="tab" aria-selected={!onData} className={!onData ? 'is-active' : ''} onClick={() => setOnData(false)}>
+            Blocks
+          </button>
+        ) : (
+          <>
+            <DragDropProvider
+              sensors={DRAG_SENSORS}
+              onDragEnd={(event) => {
+                const source = event.operation.source
+                if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
+                moveLens(doc, String(source.id), source.sortable.index)
+              }}
+            >
+              {lenses.map((lens, index) => (
+                <LensTab key={lens.id} doc={doc} lens={lens} index={index} count={lenses.length} selected={!onData && lens.id === chosen.id} onSelect={() => pick(lens.id)} onMade={pick} />
+              ))}
+            </DragDropProvider>
+            <Menu label="+ View" title="Add a view of this document" align="left" className="shape__add-view" floating>
+              {(close) => (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pick(addLens(doc, 'New view', chosen.id))
+                      close()
+                    }}
+                  >
+                    Copy of {chosen.name || 'Untitled'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pick(addLens(doc, 'New view'))
+                      close()
+                    }}
+                  >
+                    Blank view
+                  </button>
+                </>
+              )}
+            </Menu>
+          </>
+        )}
       </div>
       {!onData ? (
-        <ViewsEditor key={chosen.id} doc={doc} lens={chosen} />
+        drawn ? (
+          <BlocksEditor doc={doc} handle={handle} />
+        ) : (
+          <ViewsEditor key={chosen.id} doc={doc} lens={chosen} />
+        )
       ) : (
         <>
           <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
