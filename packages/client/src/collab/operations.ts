@@ -8,6 +8,7 @@ import type { Limits } from '../lib/rules'
 import { lossSummary } from '../lib/delete-prompt'
 import * as records from './records'
 import * as blocks from './blocks'
+import * as saving from './saved-blocks'
 import { recordTitle } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
@@ -514,6 +515,31 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_block':
       blocks.deleteBlock(doc, text(args, 'block'))
       return null
+    case 'duplicate_block': {
+      const block = blocks.getBlock(doc, text(args, 'block'))
+      if (!block) throw new OperationError(`no block ${text(args, 'block')}`)
+      const { saved, wired } = saving.liftBlock(doc, block.id)
+      return saving.placeBlock(doc, saved, wired, { in: block.in, index: blocks.blocksIn(doc, block.in).findIndex((each) => each.id === block.id) + 1 })[0]!
+    }
+    case 'place_block': {
+      const saved = saving.readSaved(args.saved)
+      if (!saved) throw new OperationError('"saved" must be the id of a saved block, as the saved_blocks tool gives it')
+      const texts = (value: unknown, what: string): Record<string, string> => {
+        const given = value === undefined ? {} : object(value, what)
+        if (!Object.values(given).every((each) => typeof each === 'string')) throw new OperationError(`${what} must hold only strings`)
+        return given as Record<string, string>
+      }
+      const make = args.make === undefined ? [] : Array.isArray(args.make) && args.make.every((each) => typeof each === 'string') ? (args.make as string[]) : null
+      if (make === null) throw new OperationError('"make" must be a list of slot ids')
+      const { collection, block, version } = texts(args.from, '"from"')
+      const from = collection !== undefined && block !== undefined && version !== undefined ? { collection, block, version } : undefined
+      const replace = optionalText(args, 'replace')
+      // What the document fills by name, then what filled the copy being replaced, then what the change says.
+      const filling = { ...saving.matchSlots(doc, saved), ...(replace === undefined ? {} : saving.originOf(doc, replace)?.filling), ...texts(args.filling, '"filling"') }
+      if (replace === undefined) return saving.placeBlock(doc, saved, filling, { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}), ...(from ? { from } : {}), make })[0]!
+      if (!from) throw new OperationError('"replace" is for a copy placed from a saved block, with the newer version of that block')
+      return saving.replaceCopy(doc, replace, saved, filling, from, make)[0]!
+    }
     case 'add_record': {
       const record = records.addRecord(doc, { parent: records.inTable(tableOf(args, 'a record')) })
       if (args.values !== undefined) putAll(doc, record.id, args.values, context)

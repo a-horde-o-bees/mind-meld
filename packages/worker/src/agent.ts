@@ -4,8 +4,19 @@ import {
   adoptItem,
   applyChanges,
   applyTemplate,
+  calledAs,
   DEFAULT_ICONS,
+  deleteKept,
+  getBlock,
   getItem,
+  keepBlock,
+  keepOver,
+  liftBlock,
+  listKept,
+  originOf,
+  readSaved,
+  SchemaError,
+  setOrigin,
   listFolders,
   listItems,
   OperationError,
@@ -16,6 +27,7 @@ import {
   touchItem,
   updateItem,
   type Base,
+  type Origin,
   type PageQuery,
 } from './typed-layer'
 
@@ -39,8 +51,15 @@ export type RoomCall =
   | { call: 'create_item'; id: string; title: string; author: string; icon?: string; base?: Base }
   | { call: 'rename_item'; id: string; title: string }
   | { call: 'touch_item'; id: string }
+  /** A collection's saved blocks: all of them in brief, or one whole. */
+  | { call: 'kept'; id?: string }
+  | { call: 'keep'; saved: unknown; over?: string }
+  | { call: 'drop_kept'; id: string }
+  /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
+  | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
+  | { call: 'adopt'; block: string; origin: Origin }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item', 'touch_item']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item', 'touch_item', 'keep', 'drop_kept', 'adopt']
 
 export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call)
@@ -113,6 +132,36 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
     case 'touch_item':
       touchItem(doc, call.id)
       return null
+    case 'kept': {
+      const kept = listKept(doc)
+      if (call.id === undefined) return kept.map(({ id, version, saved }) => ({ id, version, name: saved.name, needs: saved.slots }))
+      const one = kept.find((each) => each.id === call.id)
+      if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
+      return one
+    }
+    case 'keep': {
+      const saved = readSaved(call.saved)
+      if (!saved) throw new OperationError('that is not a saved block')
+      return shaped(() => {
+        const { id, version } = call.over === undefined ? keepBlock(doc, saved) : keepOver(doc, call.over, saved)
+        return { id, version, name: saved.name, needs: saved.slots }
+      })
+    }
+    case 'drop_kept':
+      deleteKept(doc, call.id)
+      return null
+    case 'lift':
+      return shaped(() => {
+        const origin = originOf(doc, call.block)
+        const same = origin !== null && call.over !== undefined && origin.collection === call.over.collection && origin.block === call.over.block
+        const { saved, wired, pieces } = liftBlock(doc, call.block, same ? origin.filling : {})
+        return { saved: calledAs(saved, call.name || getBlock(doc, call.block)?.name || 'Saved block'), wired, pieces }
+      })
+    case 'adopt':
+      return shaped(() => {
+        setOrigin(doc, call.block, call.origin)
+        return null
+      })
     case 'rename_item':
       if (!getItem(doc, call.id)) throw new OperationError('That document is not listed in its collection.')
       updateItem(doc, call.id, { title: call.title })
@@ -128,4 +177,14 @@ export function templateIcon(key: string): string | undefined {
 
 export function templateBase(key: string): Base | undefined {
   return TEMPLATES.find((template) => template.key === key)?.base
+}
+
+/** Answer with what a change to the shape gives, and say in words why when the shape refuses it. */
+function shaped<T>(run: () => T): T {
+  try {
+    return run()
+  } catch (err) {
+    if (err instanceof SchemaError) throw new OperationError(err.message)
+    throw err
+  }
 }

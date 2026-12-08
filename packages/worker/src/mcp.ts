@@ -77,6 +77,7 @@ const CHANGE_REFERENCE = {
 - name_records_by { of, field } says which text field the records of a table are called by wherever one is referred to: in a reference, a breadcrumb, a conflict or history. of is the table's id. Without it they are called by their first text field. read_schema gives the field in use as "nameBy".
 - settle_conflict { map, id, key, value } says which value holds where read_schema lists a conflict: an entry of its conflicts, each { map, id, key, standing, candidates: [{ value, by }] }, is a name, a setting or a place that people set at the same time without seeing each other's change. standing is what the document shows meanwhile, and value must be one of the candidates' values. A conflict over a record's own value is on the record instead, and is settled with set_values.
 - add_block { block, in?, index?, id? }, change_block { block, set }, move_block { block, in?, index? }, delete_block { block } keep the document's blocks. A block is one thing the document shows, stored on its own and naming the block it sits in. Blocks are everything a document shows: one that holds none shows nothing. read_schema with full lists them under "blocks" from the top down, each before what it holds, with "in" the block it sits in (null: the top of the document). add_block answers the new block's id; give "id" to choose it, which is how a block names one made later in the same list. "in" is the block to put it inside, "index" its place among the blocks there, from 0, and without it the block goes last. change_block sets only the properties given in "set" and clears one given as null; a block keeps its kind. move_block with "in" null puts a block at the top. delete_block removes a block with everything inside it, and a row that opened any of them then opens nothing. block is one of:
+- duplicate_block { block } places a second copy of a block beside it, with the blocks inside it and those its rows open, wired to the same tables and fields. place_block { saved, collection?, filling?, make?, in?, index?, replace? } places a copy of a saved block: saved is its id from the saved_blocks tool and collection the collection that keeps it, the document's own when left out. That tool saves one too: save { document, block, name?, over? } saves the block with the blocks inside it and those its rows open, and with over, the id of a saved block, replaces that one, whose placed copies then offer the newer version. A person's own Private collection keeps the blocks saved for them alone. A saved block holds no data and names no table or field: each it needs is a slot, a table slot such as "t1" and its field slots such as "t1.f1". Slots are filled unasked by the table of the same name, or the only table with every field the slot needs, and its fields of the same name and kind. filling { slot: id } says the rest, or anything else. make lists slots to make something for instead: a table slot gets a new table with every field it needs, a field slot a new field in the table that fills its table slot. The change is refused, saying which, while a slot is neither filled nor made. replace is the id of a copy placed earlier from the same saved block, which the newer version takes the place of, wired as the copy was. Both answer the id of the new copy's own block.
   { kind: "table", name?, of, fields, through?, opens?, nestBy?, children?, aggregates?, search?, readOnly?, filters?, sort?, groupBy? } records of the table "of" as rows of cells edited in place. fields is "all", every field of the table as the data model has them with new ones included, or a list of field ids in the order shown. With nestBy it shows one level at a time, the top first, and filters, sort, groupBy and aggregates apply to the level on show. Each row has a button that shows the records under it in the same table, under a trail that leads back up. children is the heading of a column that takes that button's place and counts the records under each row; it is never needed to reach them.
   { kind: "list", name?, of, fields, through?, opens?, nestBy?, tick?, numbering?, emptyGroups?, search?, readOnly?, filters?, sort?, groupBy? } a line for each record, the first field what it is called. The line's fields are edited where they are, and opens adds a button to the line that opens it. A line is added by typing what it is called. tick is a checkbox field drawn as a box at the start of each line, which makes the list a checklist. With nestBy each line stands indented under the one it points at, the whole tree at once, and is moved in and out by indenting, outdenting or dragging. numbering numbers the lines by where they stand: a list of { style, joined? } for each depth from the top, the last serving every deeper one, with style one of "1", "A", "a", "I", "i", "none" and joined true putting the number of the line above before it (1.2.3). An outline is a list with nestBy and numbering. With groupBy there is a line for each group instead.
   { kind: "upcoming", name?, of, field, days?, through?, opens?, readOnly?, filters? } what is coming for the records of the table "of" by its schedule field "field": the occurrence due now for each record, overdue or not, and the ones its pattern yields over the next days (60 unless given), soonest first. The occurrence due now is marked done from its line unless readOnly. filters say which records it covers, through narrows it as it does a table, and opens is a record block of the same table at the top of the document that a line opens. It has no sort or groupBy: it is in date order. read_records with the block reads the records that have a schedule there, each with what is due.
@@ -248,10 +249,43 @@ export const TOOLS = [
       const { room, collectionId } = await documentAccess(access, args.document, true)
       const { members } = await listPeople(access.db, access.userId, collectionId)
       const people = Object.fromEntries(members.map((member) => [member.userId, member.name]))
-      const result = await access.rooms(room, { call: 'change', changes: args.changes, people })
+      // A saved block is kept by a collection, so a change that places one is handed what the collection holds.
+      const changes = await Promise.all(
+        args.changes.map(async (change) => {
+          if (change.op !== 'place_block' || typeof change.saved !== 'string') return change
+          const from = typeof change.collection === 'string' ? change.collection : collectionId
+          await collectionRole(access, from, false)
+          const kept = (await access.rooms(indexRoomOf(from), { call: 'kept', id: change.saved })) as { id: string; version: string; saved: unknown }
+          return { ...change, saved: kept.saved, from: { collection: from, block: kept.id, version: kept.version } }
+        }),
+      )
+      const result = await access.rooms(room, { call: 'change', changes, people })
       // The collection's list is where the app reads when a document last changed.
       await access.rooms(indexRoomOf(collectionId), { call: 'touch_item', id: args.document })
       return result
+    },
+  }),
+  tool({
+    name: 'saved_blocks',
+    title: 'Saved blocks',
+    description: "A collection's saved blocks, each with the slots it needs. save first saves a document's block there, delete first takes one away. place_block in change_document places one.",
+    input: z.object({ collection, save: z.object({ document: z.string(), block: z.string(), name: z.string().optional(), over: z.string().optional() }).optional(), delete: z.string().optional() }),
+    readOnly: false,
+    run: async (access, args) => {
+      await collectionRole(access, args.collection, args.save !== undefined || args.delete !== undefined)
+      const index = indexRoomOf(args.collection)
+      if (args.delete !== undefined) await access.rooms(index, { call: 'drop_kept', id: args.delete })
+      if (args.save) {
+        const { document, block, over } = args.save
+        const { room } = await documentAccess(access, document, true)
+        // Saved over another, it keeps what that one is called unless it is given a name.
+        const name = args.save.name ? cleanTitle(args.save.name) : over ? ((await access.rooms(index, { call: 'kept', id: over })) as { saved: { name: string } }).saved.name : undefined
+        const lifted = (await access.rooms(room, { call: 'lift', block, ...(name ? { name } : {}), ...(over ? { over: { collection: args.collection, block: over } } : {}) })) as { saved: unknown; wired: Record<string, string>; pieces: string[] }
+        const kept = (await access.rooms(index, { call: 'keep', saved: lifted.saved, ...(over ? { over } : {}) })) as { id: string; version: string }
+        // The block is the first copy of what was saved, so it can be saved over it later.
+        await access.rooms(room, { call: 'adopt', block, origin: { collection: args.collection, block: kept.id, version: kept.version, filling: lifted.wired, pieces: lifted.pieces } })
+      }
+      return access.rooms(index, { call: 'kept' })
     },
   }),
 ]

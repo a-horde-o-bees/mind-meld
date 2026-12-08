@@ -86,6 +86,7 @@ describe('the tools an agent has', () => {
       'create_document',
       'rename_document',
       'change_document',
+      'saved_blocks',
     ])
   })
 
@@ -101,7 +102,7 @@ describe('the tools an agent has', () => {
     )
     const text = await response.text()
     const listed = text.startsWith('{') ? text : text.slice(text.indexOf('data: ') + 6)
-    expect(listed.length).toBeLessThan(7500)
+    expect(listed.length).toBeLessThan(7800)
     expect(listed).not.toContain('set_outcome')
   })
 
@@ -316,5 +317,91 @@ describe('when a document last changed', () => {
     entry().set('updatedAt', 1)
     await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })
     expect(entry().get('updatedAt')).toBeGreaterThan(Date.now() - 60_000)
+  })
+})
+
+describe('blocks saved to place again', () => {
+  interface Shape {
+    tables: { id: string; name: string; fields: { id: string; name: string; kind: string }[] }[]
+    blocks: { id: string; kind: string; in: string | null; name: string; opens?: string; of?: string }[]
+  }
+  const shapeOf = async (document: string) => (await call('ana', 'read_schema', { document, full: true })).result as unknown as Shape
+  const newFood = async () => ((await call('ana', 'create_document', { collection: shared, title: 'Lunch', template: 'restaurants' })).result as unknown as { id: string }).id
+  /** The block Food orders opens on: its restaurants, whose rows open a restaurant's page. */
+  interface Kept {
+    id: string
+    version: string
+    name: string
+    needs: { id: string; name: string; fields: { id: string }[] }[]
+  }
+  /** Save a block to the shared collection, and answer the one just saved: the last listed, or the one saved over. */
+  const save = async (userId: string, what: { document: string; block: string; name?: string; over?: string }): Promise<Kept> => {
+    const kept = (await call(userId, 'saved_blocks', { collection: shared, save: what })).result as unknown as Kept[]
+    return what.over ? kept.find((each) => each.id === what.over)! : kept.at(-1)!
+  }
+  const opening = (shape: Shape) => shape.blocks.find((block) => block.in === null && block.opens !== undefined)!
+
+  it('saves a block to the collection without data, lists it by what it needs, and places a copy that makes the tables a document lacks', async () => {
+    const food = await newFood()
+    const saved = await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })
+
+    const listed = (await call('ben', 'saved_blocks', { collection: shared })).result as unknown as Kept[]
+    expect(listed).toMatchObject([{ id: saved.id, name: 'Places to eat' }])
+    expect(listed[0]!.needs.map((slot) => slot.name)).toEqual(['Restaurants', 'Orders'])
+
+    const chores = await newTasks()
+    const refused = await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id }] })
+    expect(refused.error).toContain('Restaurants needs a table')
+    expect((await shapeOf(chores)).tables.map((table) => table.name)).toEqual(['Tasks'])
+
+    const before = (await shapeOf(chores)).blocks.length
+    const placed = await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id, make: listed[0]!.needs.map((slot) => slot.id) }] })
+    expect(placed.result).toMatchObject([{ change: 0 }])
+    const after = await shapeOf(chores)
+    expect(after.tables.map((table) => table.name)).toEqual(['Tasks', 'Restaurants', 'Orders'])
+    expect(after.blocks.length - before).toBe((await shapeOf(food)).blocks.length)
+    const copy = after.blocks.find((block) => block.id === (placed.result as unknown as [{ id: string }])[0]!.id)!
+    expect(copy).toMatchObject({ name: 'Places to eat', in: null, of: after.tables[1]!.id })
+  })
+
+  it('places a newer version where a copy stands, once the saved block is saved over', async () => {
+    const food = await newFood()
+    const top = opening(await shapeOf(food)).id
+    const first = await save('ana', { document: food, block: top, name: 'Places' })
+    const other = await newFood()
+    const [{ id: copy }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: first.id }] })).result as unknown as [{ id: string }]
+
+    await call('ana', 'change_document', { document: food, changes: [{ op: 'change_block', block: top, set: { search: true } }] })
+    const second = await save('ana', { document: food, block: top, over: first.id })
+    expect(second.id).toBe(first.id)
+    expect(second.version).not.toBe(first.version)
+
+    const count = (await shapeOf(other)).blocks.length
+    const [{ id: newer }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: first.id, replace: copy }] })).result as unknown as [{ id: string }]
+    const shape = await shapeOf(other)
+    expect(shape.blocks).toHaveLength(count)
+    expect(shape.blocks.some((block) => block.id === copy)).toBe(false)
+    expect(shape.blocks.find((block) => block.id === newer)).toMatchObject({ name: 'Places', search: true })
+  })
+
+  it('duplicates a block beside it', async () => {
+    const food = await newFood()
+    const shape = await shapeOf(food)
+    const top = opening(shape)
+    const [{ id }] = (await call('ana', 'change_document', { document: food, changes: [{ op: 'duplicate_block', block: top.id }] })).result as unknown as [{ id: string }]
+    const after = await shapeOf(food)
+    expect(after.blocks.find((block) => block.id === id)).toMatchObject({ kind: top.kind, of: top.of, in: null })
+    expect(after.blocks).toHaveLength(shape.blocks.length * 2)
+  })
+
+  it('lets a reader list what is saved, and only someone who can change the collection save to it or take from it', async () => {
+    const food = await newFood()
+    const top = opening(await shapeOf(food)).id
+    expect((await call('ben', 'saved_blocks', { collection: shared, save: { document: food, block: top } })).error).toContain('only read')
+    const saved = await save('ana', { document: food, block: top })
+    expect((await call('ben', 'saved_blocks', { collection: shared, delete: saved.id })).error).toContain('only read')
+    expect((await call('cy', 'saved_blocks', { collection: shared })).error).toContain('No such collection')
+    expect((await call('ben', 'saved_blocks', { collection: shared })).result).toHaveLength(1)
+    expect((await call('ana', 'saved_blocks', { collection: shared, delete: saved.id })).result).toEqual([])
   })
 })
