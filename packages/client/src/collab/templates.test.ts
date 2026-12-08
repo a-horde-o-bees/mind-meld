@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { blockText, blocksIn, getBlock, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
-import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
-import { hasOwnRecords, hasShape } from './screens'
+import { blockText, blocksIn, getBlock, hasShape, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
+import { addField, addRecord, getField, hasOwnRecords, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
 import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 
@@ -69,8 +68,6 @@ describe('templates', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
     expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants', 'Orders'])
-    // Orders mean something only under their restaurant, so they get no tab of their own.
-    expect(listTables(doc).map((table) => table.shown)).toEqual([true, false])
     expect(listFields(doc)).toEqual([])
     expect(listFields(doc, 'f-restaurants').map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes'])
     expect(listFields(doc, 'f-orders').map((field) => field.name)).toEqual(['Restaurant', 'Who', 'Order', 'Active'])

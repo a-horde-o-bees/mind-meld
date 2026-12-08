@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addField, addTable, deleteField, renameTable, setNameField } from './records'
-import { addLens, listScreens, renameLens, setScreen } from './screens'
-import { lensKey, levelKey, screenKey, shapeChanges, tableKey } from './shape-diff'
+import { addBlock, blockText, changeBlock, moveBlock } from './blocks'
+import { blockKey, levelKey, shapeChanges, tableKey } from './shape-diff'
 
 function copyOf(doc: Y.Doc): Y.Doc {
   const copy = new Y.Doc()
@@ -35,31 +35,30 @@ describe('telling two versions of a shape apart', () => {
     expect(changed).not.toContain(tableKey(kept))
   })
 
-  it('names only the view that changed, though changing one stores them all', () => {
+  it('names a block that is new, set differently or moved, and not one left alone', () => {
     const doc = shaped()
+    const people = addTable(doc, 'People').id
+    const kept = addBlock(doc, { kind: 'table', of: people }).id
+    const changed = addBlock(doc, { kind: 'list', of: people }).id
+    const stack = addBlock(doc, { kind: 'stack' }).id
+    const moved = addBlock(doc, { kind: 'text' }).id
     const before = copyOf(doc)
-    const [first, ...rest] = listScreens(doc)
-    setScreen(doc, first!.id, { ...first!.screen, name: 'Everything' })
-    const changed = shapeChanges(before, doc)
-    expect(changed).toContain(screenKey(first!.id))
-    for (const other of rest) expect(changed).not.toContain(screenKey(other.id))
+    changeBlock(doc, changed, { search: true })
+    moveBlock(doc, moved, { in: stack })
+    const added = addBlock(doc, { kind: 'tabs' }).id
+    const keys = shapeChanges(before, doc)
+    expect(keys.filter((key) => key.startsWith('block/')).sort()).toEqual([blockKey(changed), blockKey(moved), blockKey(added)].sort())
+    expect(keys).not.toContain(blockKey(kept))
   })
 
-  it('names no view for a new field while the views are still worked out from the fields', () => {
+  it('leaves the words typed into a text block to the text', () => {
     const doc = shaped()
+    const text = addBlock(doc, { kind: 'text', editable: true }).id
     const before = copyOf(doc)
-    addField(doc, { name: 'Notes', kind: 'text', parent: null })
+    const paragraph = new Y.XmlElement('paragraph')
+    paragraph.insert(0, [new Y.XmlText('Hello')])
+    blockText(doc, text).insert(0, [paragraph])
     expect(shapeChanges(before, doc)).toEqual([])
-  })
-
-  it('names a view that is new or renamed, and not the first one for being stored beside it', () => {
-    const doc = shaped()
-    const before = copyOf(doc)
-    const added = addLens(doc, 'Kitchen')
-    expect(shapeChanges(before, doc).filter((key) => key.startsWith('lens/'))).toEqual([lensKey(added)])
-    const then = copyOf(doc)
-    renameLens(doc, added, 'Front of house')
-    expect(shapeChanges(then, doc)).toEqual([lensKey(added)])
   })
 
   it("names a level whose records are named by another field", () => {

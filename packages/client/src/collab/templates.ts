@@ -3,8 +3,7 @@ import { BASES, type Base } from '../lib/types'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 import type { BlockProps } from '../lib/block'
 import { addBlock, openingOn } from './blocks'
-import { keepLenses, readScreens } from './screens'
-import { addChoice, addField, addRecord, addTable, getRecord, setFieldListed, setFieldOwned, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
+import { addChoice, addField, addTable, setFieldListed, setFieldOwned, setFieldTarget, setNameField, type FieldKind } from './records'
 
 /**
  * Starting shapes for a document. A template adds fields and the blocks that
@@ -42,7 +41,7 @@ export interface Template {
   icon: string
   hint: string
   /** The tables the document keeps, for a shape with more than one kind of thing. */
-  tables?: { id: string; name: string; shown?: false }[]
+  tables?: { id: string; name: string }[]
   fields: TemplateField[]
   /** What the document shows, from the top down: each block under the id it is known by, inside the block `in` names or at the top. */
   blocks: { id: string; in?: string; block: BlockProps }[]
@@ -148,7 +147,7 @@ export const SPECIAL: Template[] = [
     hint: 'Places to eat and what each person orders there, ticked for this time.',
     tables: [
       { id: 'f-restaurants', name: 'Restaurants' },
-      { id: 'f-orders', name: 'Orders', shown: false },
+      { id: 'f-orders', name: 'Orders' },
     ],
     fields: [
       { id: 'r-name', name: 'Restaurant', kind: 'text', parent: 'f-restaurants' },
@@ -194,7 +193,6 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
   doc.transact(() => {
     for (const table of template.tables ?? []) {
       addTable(doc, table.name, table.id)
-      if (table.shown === false) setTableShown(doc, table.id, false)
     }
     for (const field of template.fields) {
       addField(doc, { id: field.id, name: field.name, kind: field.kind, parent: field.parent ?? null })
@@ -209,8 +207,8 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
 }
 
 // Everything that says what a document is made of and how it is shown, and nothing anyone has put in it.
-const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'blocks', 'views', 'lenses'] as const
-const SHAPE_VALUES = ['screens', 'own'] as const
+const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'blocks'] as const
+const SHAPE_VALUES = ['own'] as const
 
 /** Every customized starting shape, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
 export function groupTemplates(saved: SavedTemplate[]): { base: Base; label: string; built: Template[]; saved: SavedTemplate[] }[] {
@@ -242,11 +240,6 @@ export function applyShape(doc: Y.Doc, shape: Shape): void {
     for (const name of SHAPE_VALUES) {
       for (const [id, value] of Object.entries(isObject(shape[name]) ? shape[name] : {})) doc.getMap(name).set(id, value)
     }
-    // A text document's screen names the record its text is in, which is content and did not come along.
-    for (const screen of readScreens(doc).byId.values()) {
-      if (screen.kind === 'text' && !getRecord(doc, screen.record)) addRecord(doc, { id: screen.record })
-    }
-    keepLenses(doc)
   })
 }
 
@@ -255,12 +248,7 @@ export function inferBase(doc: Y.Doc): Base {
   const opening = openingOn(doc, null)
   if (opening?.kind === 'text') return opening.plain ? 'text' : 'markdown'
   if (opening?.kind === 'list') return 'list'
-  if (opening) return opening.kind === 'table' && opening.nestBy ? 'tree' : 'table'
-  const screens = readScreens(doc)
-  const start = screens.start ? screens.byId.get(screens.start) : undefined
-  if (start?.kind === 'text') return start.plain ? 'text' : 'markdown'
-  if (start?.kind === 'checklist' || start?.kind === 'list') return 'list'
-  return start?.kind === 'table' && start.nestBy ? 'tree' : 'table'
+  return opening?.kind === 'table' && opening.nestBy ? 'tree' : 'table'
 }
 
 /**

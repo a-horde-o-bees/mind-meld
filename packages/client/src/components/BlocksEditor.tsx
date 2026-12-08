@@ -25,13 +25,15 @@ import {
   type Offer,
 } from '../collab/blocks'
 import type { DocHandle } from '../collab/docs'
+import { blockKey } from '../collab/shape-diff'
+import { useVersion } from '../collab/version'
 import { SchemaError, getField, listChoices, listFields, listTables, nests, type Field } from '../collab/records'
 import { HOLDERS } from '../lib/block'
 import { summarisePage } from '../lib/properties'
 import { AGGREGATES, type Aggregate, type Filter, type Sort } from '../lib/view'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
 import { Ordered } from './Ordered'
-import { AGGREGATE_LABELS } from './RecordsView'
+import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 
@@ -132,8 +134,10 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
   const into = holdersFor(doc, block.id)
   const shown = called(doc, block)
   const inside = countInside(doc, block.id)
+  const version = useVersion()
   return (
-    <h3 className="shape__field">
+    <h3 className="shape__field is-lit">
+      <ShapeMark at={blockKey(block.id)} note={version && !listBlocks(version.before).some((each) => each.id === block.id) ? 'added' : 'changed'} />
       <InlineText value={block.name} onChange={(name) => attempt(() => changeBlock(doc, block.id, { name }))} placeholder={shown} ariaLabel="Block name" />
       <span className="shape__kind" title={KIND_HINTS[block.kind]}>
         {KIND_NAMES[block.kind]}
@@ -526,7 +530,9 @@ function BlockCard({ doc, handle, block, index, count, standing }: { doc: Y.Doc;
 export function BlocksEditor({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
   const top = blocksIn(doc, null)
   const opening = openingBlocks(doc)
-  const opened = new Set(listBlocks(doc).flatMap((block) => ((block.kind === 'table' || block.kind === 'list') && block.opens ? [block.opens] : [])))
+  const all = listBlocks(doc)
+  const version = useVersion()
+  const opened = new Set(all.flatMap((block) => ((block.kind === 'table' || block.kind === 'list') && block.opens ? [block.opens] : [])))
   const standing = (block: Block): string => {
     const at = opening.findIndex((each) => each.id === block.id)
     if (at === 0) return `The document opens here, as “${openingName(block, 0)}”`
@@ -541,6 +547,15 @@ export function BlocksEditor({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }
         <BlockCard key={block.id} doc={doc} handle={handle} block={block} index={at} count={top.length} standing={standing(block)} />
       ))}
       <AddBlock doc={doc} holder={null} />
+      {version &&
+        listBlocks(version.before)
+          .filter((block) => !all.some((each) => each.id === block.id))
+          .map((block) => (
+            <section key={block.id} className="shape__level is-lit is-gone">
+              <ShapeMark at={blockKey(block.id)} gone note="removed" />
+              <h3>{called(version.before, block)}</h3>
+            </section>
+          ))}
     </>
   )
 }

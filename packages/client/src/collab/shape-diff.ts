@@ -1,45 +1,29 @@
 import type * as Y from 'yjs'
-import { listFields, listTables, listViews, nameField } from './records'
-import { listLenses, readScreens } from './screens'
+import { listBlocks } from './blocks'
+import { listFields, listTables, nameField } from './records'
 
 /**
  * The parts of a document's shape that differ between two copies of it, other
- * than its fields: each table, view, page of a view, saved table view and level that is new or
- * reads differently. Read as the app reads them, so a change that only stores
- * what was worked out before is no change.
+ * than its fields: each table, block and level that is new or reads
+ * differently. A block reads differently when anything set on it does, or it
+ * stands somewhere else; the words of a text block are not its shape.
  *
  * A key is the part's kind and id, as `table/<id>`. A field id holds no slash,
  * so a key never reads as a field.
  */
 export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
   const keys: string[] = []
-  const differs = (was: unknown, now: unknown) => JSON.stringify(was) !== JSON.stringify(now)
 
   const tablesWas = new Map(listTables(before).map((table) => [table.id, table]))
   for (const table of listTables(after)) {
     const was = tablesWas.get(table.id)
-    if (!was || was.name !== table.name || was.shown !== table.shown) keys.push(tableKey(table.id))
+    if (!was || was.name !== table.name) keys.push(tableKey(table.id))
   }
 
-  const screensWas = readScreens(before)
-  const screens = readScreens(after)
-  // Views worked out from the fields follow every change to a field, which is the field's change and not theirs.
-  for (const [id, screen] of screens.stored ? screens.byId : []) {
-    const was = screensWas.byId.get(id)
-    if (!was || differs(was, screen) || (screens.start === id) !== (screensWas.start === id)) keys.push(screenKey(id))
-  }
-
-  // The one view a document without any is shown through keeps its id when it is stored, so storing it is no change.
-  const lensesWas = new Map(listLenses(before).map((lens) => [lens.id, lens]))
-  for (const lens of listLenses(after)) {
-    const was = lensesWas.get(lens.id)
-    if (!was || was.name !== lens.name) keys.push(lensKey(lens.id))
-  }
-
-  const viewsWas = new Map(listViews(before).map((view) => [view.id, view]))
-  for (const view of listViews(after)) {
-    const was = viewsWas.get(view.id)
-    if (!was || was.name !== view.name || differs(was.settings, view.settings)) keys.push(viewKey(view.id))
+  const blocksWas = new Map(listBlocks(before).map((block) => [block.id, block]))
+  for (const block of listBlocks(after)) {
+    const was = blocksWas.get(block.id)
+    if (!was || !sameBlock(was, block)) keys.push(blockKey(block.id))
   }
 
   // What records are named by is said of the document's own records or of a table.
@@ -52,8 +36,12 @@ export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
   return keys
 }
 
+// Stored keys come back in no fixed order, so two blocks are compared key by key.
+function sameBlock(was: object, now: object): boolean {
+  const keys = new Set([...Object.keys(was), ...Object.keys(now)])
+  return [...keys].every((key) => JSON.stringify((was as Record<string, unknown>)[key]) === JSON.stringify((now as Record<string, unknown>)[key]))
+}
+
 export const tableKey = (id: string) => `table/${id}`
-export const screenKey = (id: string) => `screen/${id}`
-export const lensKey = (id: string) => `lens/${id}`
-export const viewKey = (id: string) => `view/${id}`
+export const blockKey = (id: string) => `block/${id}`
 export const levelKey = (table: string | null) => `level/${table ?? ''}`

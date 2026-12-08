@@ -41,6 +41,33 @@ export interface Passed {
   groupBy?: string[]
 }
 
+/**
+ * What a block placed inside another works with: the outer block's filters,
+ * order and grouping first, then its own. `has` says which fields the inner
+ * block's records carry, since an outer block may hold blocks of several
+ * tables and a rule on a field of one says nothing of another's records.
+ */
+export function refined(outer: Passed | undefined, own: Passed, has: (field: string) => boolean): Required<Passed> {
+  const reach = { filters: (outer?.filters ?? []).filter((each) => has(each.field)), sort: (outer?.sort ?? []).filter((each) => has(each.field)), groupBy: (outer?.groupBy ?? []).filter(has) }
+  const sort = [...reach.sort, ...(own.sort ?? [])]
+  return {
+    filters: [...reach.filters, ...(own.filters ?? [])],
+    sort: sort.filter((each, at) => sort.findIndex((other) => other.field === each.field) === at),
+    groupBy: [...new Set([...reach.groupBy, ...(own.groupBy ?? [])])],
+  }
+}
+
+/** What a block hands to the blocks inside it: what it was handed, then what it says itself. */
+export function handedOn(outer: Passed | undefined, own: Passed): Passed {
+  return refined(outer, own, () => true)
+}
+
+/** Whether what a row says holds everything typed into a search box: each word, in any order and any case. */
+export function rowMatches(said: string[], typed: string): boolean {
+  const row = said.join(' ').toLowerCase()
+  return typed.toLowerCase().split(/\s+/).every((word) => row.includes(word))
+}
+
 interface OverTable extends Placed, Passed {
   /** The table whose records it shows. */
   of: string

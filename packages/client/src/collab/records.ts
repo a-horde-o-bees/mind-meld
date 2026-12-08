@@ -3,7 +3,6 @@ import { isDocumentLink } from '../lib/document-ref'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { titleField } from '../lib/level'
 import { fragmentText } from './rich-text'
-import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { DEFAULTABLE, REQUIRABLE, parseLimits, type Limits } from '../lib/rules'
 import { makeId } from '../lib/id'
@@ -62,8 +61,6 @@ export interface Table {
   id: string
   name: string
   order: string
-  /** Whether the document lists the table's records on a tab of their own. A table reached only through another's pages has none. */
-  shown: boolean
 }
 
 /** What a calculated field reads: the reference field whose records point at its record, and the number field of those records to add up, or null to count them. */
@@ -298,7 +295,7 @@ export function listTables(doc: Y.Doc): Table[] {
     const order = entry.get('order')
     if (typeof order !== 'string') continue
     const name = entry.get('name')
-    tables.push({ id, order, name: typeof name === 'string' ? name : '', shown: entry.get('offTabs') !== true })
+    tables.push({ id, order, name: typeof name === 'string' ? name : '' })
   }
   return tables.sort(byOrder)
 }
@@ -312,14 +309,7 @@ export function addTable(doc: Y.Doc, name: string, givenId?: string): Table {
     entry.set('order', order)
     tablesMap(doc).set(id, entry)
   })
-  return { id, name, order, shown: true }
-}
-
-export function setTableShown(doc: Y.Doc, id: string, shown: boolean): void {
-  const entry = tablesMap(doc).get(id)
-  if (!entry) throw new SchemaError(`no table ${id}`)
-  if (shown) entry.delete('offTabs')
-  else entry.set('offTabs', true)
+  return { id, name, order }
 }
 
 export function renameTable(doc: Y.Doc, id: string, name: string): void {
@@ -861,6 +851,11 @@ export function referringFields(doc: Y.Doc, level: string | null): Field[] {
   )
 }
 
+/** Whether the document keeps records outside any table. */
+export function hasOwnRecords(doc: Y.Doc): boolean {
+  return listTables(doc).length === 0 || listFields(doc, null, { includeHidden: true }).length > 0 || listRecords(doc).length > 0
+}
+
 /** Every record of one level: a table's, or with null the document's own. */
 export function levelRecords(doc: Y.Doc, level: string | null): RecordItem[] {
   return listRecords(doc, level === null ? null : inTable(level))
@@ -1321,65 +1316,6 @@ export function richText(doc: Y.Doc, recordId: string, fieldId: string): Y.XmlFr
     throw new SchemaError(`field ${fieldId} does not belong to this record`)
   }
   return doc.getXmlFragment(richKey(fieldId, recordId))
-}
-
-/** A named arrangement of the document's top-level records, shared by everyone who opens it. */
-export interface SavedView {
-  id: string
-  name: string
-  order: string
-  settings: ViewSettings
-}
-
-const viewsMap = (doc: Y.Doc) => doc.getMap<Entry>('views')
-
-export function listViews(doc: Y.Doc): SavedView[] {
-  const views: SavedView[] = []
-  for (const [id, entry] of viewsMap(doc)) {
-    const order = entry.get('order')
-    if (typeof order !== 'string') continue
-    const name = entry.get('name')
-    views.push({ id, order, name: typeof name === 'string' ? name : '', settings: parseSettings(entry.get('settings')) })
-  }
-  return views.sort(byOrder)
-}
-
-export function addView(doc: Y.Doc, name: string): SavedView {
-  const id = makeId()
-  const order = keyBetween(lastOrder(listViews(doc)), null)
-  doc.transact(() => {
-    const entry = new Y.Map<unknown>()
-    entry.set('name', name)
-    entry.set('order', order)
-    viewsMap(doc).set(id, entry)
-  })
-  return { id, name, order, settings: NO_SETTINGS }
-}
-
-function requireView(doc: Y.Doc, id: string): Entry {
-  const entry = viewsMap(doc).get(id)
-  if (!entry) throw new SchemaError(`no view ${id}`)
-  return entry
-}
-
-export function renameView(doc: Y.Doc, id: string, name: string): void {
-  requireView(doc, id).set('name', name)
-}
-
-// The settings are one value, so two people changing the same view at once
-// keep one person's settings whole instead of a blend neither chose.
-export function setViewSettings(doc: Y.Doc, id: string, settings: ViewSettings): void {
-  requireView(doc, id).set('settings', JSON.stringify(settings))
-}
-
-export function moveView(doc: Y.Doc, id: string, index: number): void {
-  const entry = requireView(doc, id)
-  const others = listViews(doc).filter((view) => view.id !== id)
-  entry.set('order', orderForIndex(others.map((view) => view.order), clamp(index, others.length)))
-}
-
-export function deleteView(doc: Y.Doc, id: string): void {
-  viewsMap(doc).delete(id)
 }
 
 // What is said of the document's own records, which have no entry of their own to say it on.

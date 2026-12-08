@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { adoptItem, createItem, listItems } from './collection-index'
-import { addField, addRecord, addView, listFields, listRecords, listViews, richText, setValue } from './records'
+import { addBlock, listBlocks } from './blocks'
+import { addField, addRecord, addTable, listFields, listRecords, richText, setValue } from './records'
 import { fragmentText } from './rich-text'
 import { seedCopy } from './transfer'
 
 describe('copying a document', () => {
-  it('carries fields, records, views and text, and then goes its own way', () => {
+  it('carries fields, records, blocks and text, and then goes its own way', () => {
     const source = new Y.Doc()
     const name = addField(source, { name: 'Name', kind: 'text' })
     const notes = addField(source, { name: 'Notes', kind: 'richtext' })
     const record = addRecord(source, { values: { [name.id]: 'Milk' } })
-    addView(source, 'Mine')
+    addBlock(source, { kind: 'table', name: 'Mine', of: addTable(source, 'Things').id })
     const paragraph = new Y.XmlElement('paragraph')
     paragraph.insert(0, [new Y.XmlText('two litres')])
     richText(source, record.id, notes.id).insert(0, [paragraph])
@@ -20,7 +21,7 @@ describe('copying a document', () => {
     seedCopy(source, copy)
     expect(listFields(copy).map((field) => field.name)).toEqual(['Name', 'Notes'])
     expect(listRecords(copy)[0]!.values[name.id]).toBe('Milk')
-    expect(listViews(copy).map((view) => view.name)).toEqual(['Mine'])
+    expect(listBlocks(copy).map((block) => block.name)).toEqual(['Mine'])
     expect(fragmentText(richText(copy, record.id, notes.id))).toContain('two litres')
 
     setValue(copy, record.id, name.id, 'Oat milk')

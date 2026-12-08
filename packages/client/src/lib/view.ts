@@ -40,19 +40,6 @@ export interface Sort {
   descending: boolean
 }
 
-export interface ViewSettings {
-  filters: Filter[]
-  sorts: Sort[]
-  /** The field whose values gather the top-level records into groups. */
-  group: string | null
-  /** Fields this view leaves out. Listing what is hidden means a field added later shows in every view. */
-  hide: string[]
-  /** Number fields added up for each group, and for everything shown. */
-  totals: string[]
-}
-
-export const NO_SETTINGS: ViewSettings = { filters: [], sorts: [], group: null, hide: [], totals: [] }
-
 function isEmpty(value: ViewValue | undefined): boolean {
   return value === undefined || value === null || value === '' || value === false
 }
@@ -191,30 +178,6 @@ function isFilter(raw: unknown): raw is Filter {
 /** Filters read from storage or from someone's JSON, the unreadable ones dropped. */
 export function parseFilters(raw: unknown): Filter[] {
   return Array.isArray(raw) ? raw.filter(isFilter) : []
-}
-
-/** Settings read from storage. Anything unreadable is dropped, piece by piece. */
-export function parseSettings(text: unknown): ViewSettings {
-  let raw: unknown
-  try {
-    raw = typeof text === 'string' ? JSON.parse(text) : null
-  } catch {
-    raw = null
-  }
-  if (typeof raw !== 'object' || raw === null) return NO_SETTINGS
-  const { filters, sorts, group, hide, totals } = raw as { filters?: unknown; sorts?: unknown; group?: unknown; hide?: unknown; totals?: unknown }
-  const ids = (list: unknown) => (Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === 'string'))] : [])
-  return {
-    filters: parseFilters(filters),
-    sorts: Array.isArray(sorts)
-      ? sorts
-          .filter((sort): sort is Sort => typeof sort?.field === 'string' && typeof sort?.descending === 'boolean')
-          .map((sort) => ({ field: sort.field, descending: sort.descending }))
-      : [],
-    group: typeof group === 'string' ? group : null,
-    hide: ids(hide),
-    totals: ids(totals),
-  }
 }
 
 export const AGGREGATES = ['sum', 'count', 'average', 'min', 'max'] as const

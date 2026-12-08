@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type * as Y from 'yjs'
 import { listCollisions, settleCollision, type Collision } from '../collab/collisions'
-import { getField, getRecord, listChoices, listConflicts, listTables, listViews, setValue, type Candidate, type Field, type FieldKind } from '../collab/records'
+import { getField, getRecord, listChoices, listConflicts, listTables, setValue, type Candidate, type Field, type FieldKind } from '../collab/records'
 import { recordTitle } from '../collab/rows'
 import { KIND_LABELS, useDocVersion } from './RecordsView'
 
@@ -12,7 +12,6 @@ function placeOf(doc: Y.Doc, { map, id, key }: Collision): { what: string; aspec
   const aspect = key === 'name' ? 'name' : key === 'kind' ? 'type' : key === 'order' || key === '$order' ? 'position' : key === '$under' ? 'row it sits under' : key === 'hidden' ? 'whether it is hidden' : 'settings'
   if (map === 'fields') return { what: `Field ${quoted(getField(doc, id)?.name)}`, aspect }
   if (map === 'tables') return { what: `Table ${quoted(listTables(doc).find((table) => table.id === id)?.name)}`, aspect }
-  if (map === 'views') return { what: `View ${quoted(listViews(doc).find((view) => view.id === id)?.name)}`, aspect }
   if (map === 'records') {
     const record = getRecord(doc, id)
     return { what: `Row ${quoted(record ? recordTitle(doc, record) : undefined)}`, aspect }
