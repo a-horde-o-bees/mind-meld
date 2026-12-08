@@ -1,0 +1,315 @@
+import { createContext, useContext, useState, type ReactNode } from 'react'
+import type * as Y from 'yjs'
+import { getBlock, type Block } from '../collab/blocks'
+import { useYValue } from '../collab/hooks'
+import { listTables, SchemaError } from '../collab/records'
+import { calledAs, canMake, deleteKept, fieldsFor, keepBlock, keepOver, liftBlock, listKept, matchFields, matchSlots, newerFor, originOf, placeBlock, replaceCopy, setOrigin, unfilled, type Filling, type Kept, type Origin, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
+
+/** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
+export interface ShelfSource {
+  collection: string
+  label: string
+  /** The collection's index, which keeps its saved blocks. */
+  index: Y.Doc
+  /** Whether this person may save there, save over what is there and take it away. */
+  canSave: boolean
+}
+
+export interface Shelf extends ShelfSource {
+  kept: Kept[]
+}
+
+export const Shelves = createContext<Shelf[]>([])
+
+/** The shelves a document can reach, each with what is saved on it now. There are never more than two: the document's collection and the person's own. */
+export function useShelves(sources: ShelfSource[]): Shelf[] {
+  const [first, second] = sources
+  const one = useYValue(first?.index.getMap('blocks'), () => (first ? listKept(first.index) : []), [first?.index])
+  const two = useYValue(second?.index.getMap('blocks'), () => (second ? listKept(second.index) : []), [second?.index])
+  return [...(first ? [{ ...first, kept: one }] : []), ...(second ? [{ ...second, kept: two }] : [])]
+}
+
+function attempt(change: () => void): boolean {
+  try {
+    change()
+    return true
+  } catch (err) {
+    if (!(err instanceof SchemaError)) throw err
+    window.alert(`That cannot be done: ${err.message}.`)
+    return false
+  }
+}
+
+const from = (shelf: ShelfSource, kept: Kept): Pick<Origin, 'collection' | 'block' | 'version'> => ({ collection: shelf.collection, block: kept.id, version: kept.version })
+
+/**
+ * What a block's ⋯ menu offers for keeping it: a second copy beside it, saving
+ * it to a shelf, and saving it over the saved block it came from.
+ */
+export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; block: Block; /** What the block is called where it has no name of its own. */ shown: string; index: number; close: () => void }) {
+  const shelves = useContext(Shelves)
+  const origin = originOf(doc, block.id)
+  const home = origin ? shelves.find((shelf) => shelf.collection === origin.collection && shelf.canSave) : undefined
+  const original = home?.kept.find((kept) => kept.id === origin!.block)
+  const run = (change: () => void) => {
+    attempt(change)
+    close()
+  }
+  return (
+    <>
+      <button
+        type="button"
+        title="A second copy beside this one, wired to the same tables and fields"
+        onClick={() =>
+          run(() => {
+            const { saved, wired } = liftBlock(doc, block.id)
+            placeBlock(doc, saved, wired, { in: block.in, index: index + 1 })
+          })
+        }
+      >
+        Duplicate
+      </button>
+      {shelves
+        .filter((shelf) => shelf.canSave)
+        .map((shelf) => (
+          <button
+            key={shelf.collection}
+            type="button"
+            title="Keep it to place in other documents. It is saved without data: each table and field it uses is filled in where it is placed"
+            onClick={() =>
+              run(() => {
+                const { saved, wired, pieces } = liftBlock(doc, block.id)
+                const kept = keepBlock(shelf.index, calledAs(saved, shown))
+                // This block is the first copy of what was just saved, so it can be saved over it later.
+                setOrigin(doc, block.id, { ...from(shelf, kept), filling: wired, pieces })
+              })
+            }
+          >
+            Save to {shelf.label}
+          </button>
+        ))}
+      {home && original && origin && (
+        <button
+          type="button"
+          title="Replace the saved block with this one. Every copy placed from it then offers the newer version"
+          onClick={() =>
+            run(() => {
+              if (!window.confirm(`Save this over “${original.saved.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
+              const { saved, wired, pieces } = liftBlock(doc, block.id, origin.filling)
+              const kept = keepOver(home.index, original.id, calledAs(saved, original.saved.name || shown))
+              setOrigin(doc, block.id, { ...from(home, kept), filling: wired, pieces })
+            })
+          }
+        >
+          Save over “{original.saved.name}”
+        </button>
+      )}
+    </>
+  )
+}
+
+/** What is being placed while its slots are filled in. */
+interface Asking {
+  shelf: Shelf
+  kept: Kept
+}
+
+/**
+ * The saved blocks an add menu offers, under the shelf each is on. One whose
+ * slots the document fills by name is placed at once, and any other asks.
+ */
+export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder: string | null; close: () => void; onAsk: (asking: Asking) => void }) {
+  const shelves = useContext(Shelves)
+  const [open, setOpen] = useState<string | null>(null)
+  return (
+    <>
+      {shelves
+        .filter((shelf) => shelf.kept.length > 0)
+        .map((shelf) => (
+          <span key={shelf.collection} className="menu__group">
+            <button type="button" title="Blocks saved to place again" aria-expanded={open === shelf.collection} onClick={() => setOpen(open === shelf.collection ? null : shelf.collection)}>
+              Saved in {shelf.label} <span aria-hidden="true">{open === shelf.collection ? '▾' : '▸'}</span>
+            </button>
+            {open === shelf.collection &&
+              shelf.kept.map((kept) => (
+                <span key={kept.id} className="menu__template">
+                  <button
+                    type="button"
+                    className="menu__nested"
+                    onClick={() => {
+                      const filling = matchSlots(doc, kept.saved)
+                      if (unfilled(doc, kept.saved, filling).length === 0) attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept) }))
+                      else onAsk({ shelf, kept })
+                      close()
+                    }}
+                  >
+                    {kept.saved.name || 'Untitled'}
+                  </button>
+                  {shelf.canSave && (
+                    <button
+                      type="button"
+                      className="menu__remove"
+                      title="Delete this saved block"
+                      aria-label={`Delete the saved block ${kept.saved.name || 'Untitled'}`}
+                      onClick={() => {
+                        if (window.confirm(`Delete the saved block “${kept.saved.name || 'Untitled'}” from ${shelf.label}? Copies already placed stay.`)) deleteKept(shelf.index, kept.id)
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </span>
+              ))}
+          </span>
+        ))}
+    </>
+  )
+}
+
+/** The asking that follows choosing a saved block the document cannot fill by name. */
+export function PlaceAsked({ doc, holder, asking, onDone }: { doc: Y.Doc; holder: string | null; asking: Asking | null; onDone: () => void }) {
+  if (!asking) return null
+  const { shelf, kept } = asking
+  return (
+    <FillSlots
+      doc={doc}
+      saved={kept.saved}
+      start={matchSlots(doc, kept.saved)}
+      action="Place"
+      onCancel={onDone}
+      onFilled={(filling, make) => {
+        if (attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept), make }))) onDone()
+      }}
+    />
+  )
+}
+
+const NEW = '+'
+
+/**
+ * Filling the slots of a saved block: for each table it needs, a table of
+ * the document or a new one, and under a table of the document a field for
+ * each field it needs of it, or a new one.
+ */
+function FillSlots({ doc, saved, start, action, note, onFilled, onCancel }: { doc: Y.Doc; saved: SavedBlock; start: Filling; action: string; note?: ReactNode; onFilled: (filling: Filling, make: string[]) => void; onCancel: () => void }) {
+  const [filling, setFilling] = useState<Filling>(start)
+  const [make, setMake] = useState<string[]>([])
+  const tables = listTables(doc)
+  const without = (slots: string[], of: Filling): Filling => Object.fromEntries(Object.entries(of).filter(([slot]) => !slots.includes(slot)))
+  const pickTable = (slot: TableSlot, value: string) => {
+    const mine = [slot.id, ...slot.fields.map((field) => field.id)]
+    setMake([...make.filter((each) => !mine.includes(each)), ...(value === NEW ? [slot.id] : [])])
+    setFilling({ ...without(mine, filling), ...(value === NEW || value === '' ? {} : { [slot.id]: value, ...matchFields(doc, slot, value) }) })
+  }
+  const pickField = (slot: string, value: string) => {
+    setMake([...make.filter((each) => each !== slot), ...(value === NEW ? [slot] : [])])
+    setFilling({ ...without([slot], filling), ...(value === NEW || value === '' ? {} : { [slot]: value }) })
+  }
+  const ready = saved.slots.every((slot) => make.includes(slot.id) || (filling[slot.id] !== undefined && slot.fields.every((field) => make.includes(field.id) || filling[field.id] !== undefined)))
+  return (
+    <div className="modal" onClick={onCancel}>
+      <div
+        className="modal__panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`What “${saved.name || 'Untitled'}” shows here`}
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') onCancel()
+        }}
+      >
+        <h2>What “{saved.name || 'Untitled'}” shows here</h2>
+        <p className="modal__note">{note ?? 'It was saved without data. Choose the table and fields of this document that fill each place it had.'}</p>
+        {saved.slots.map((slot) => {
+          const made = make.includes(slot.id)
+          const table = filling[slot.id]
+          return (
+            <fieldset key={slot.id} className="slots__table">
+              <label>
+                <span>{slot.name || 'A table'}</span>
+                <select value={made ? NEW : (table ?? '')} aria-label={`Table for ${slot.name || 'a table'}`} onChange={(event) => pickTable(slot, event.target.value)} autoFocus={slot === saved.slots[0]}>
+                  <option value="">Choose a table</option>
+                  {tables.map((each) => (
+                    <option key={each.id} value={each.id}>
+                      {each.name || 'Untitled'}
+                    </option>
+                  ))}
+                  {slot.fields.every(canMake) && <option value={NEW}>New table “{slot.name || 'Untitled'}”</option>}
+                </select>
+              </label>
+              {made && slot.fields.length > 0 && <p className="slots__made">With the fields {slot.fields.map((field) => field.name || 'Untitled').join(', ')}.</p>}
+              {!made &&
+                table !== undefined &&
+                slot.fields.map((field) => (
+                  <label key={field.id} className="slots__field">
+                    <span>{field.name || 'A field'}</span>
+                    <select value={make.includes(field.id) ? NEW : (filling[field.id] ?? '')} aria-label={`Field for ${field.name || 'a field'}`} onChange={(event) => pickField(field.id, event.target.value)}>
+                      <option value="">Choose a field</option>
+                      {fieldsFor(doc, field, table).map((each) => (
+                        <option key={each.id} value={each.id}>
+                          {each.name || 'Untitled'}
+                        </option>
+                      ))}
+                      {canMake(field) && <option value={NEW}>New field “{field.name || 'Untitled'}”</option>}
+                    </select>
+                  </label>
+                ))}
+            </fieldset>
+          )
+        })}
+        <div className="modal__actions">
+          <button type="button" className="button button--primary" disabled={!ready} onClick={() => onFilled(filling, make)}>
+            {action}
+          </button>
+          <button type="button" className="button button--ghost" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * On a copy placed from a saved block that has been saved over since: the
+ * offer of the newer one, which takes the copy's place wired as the copy was.
+ */
+export function NewerNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
+  const shelves = useContext(Shelves)
+  const [asking, setAsking] = useState(false)
+  const origin = originOf(doc, block.id)
+  const shelf = origin ? shelves.find((each) => each.collection === origin.collection) : undefined
+  const newer = shelf ? newerFor(origin, shelf.collection, shelf.kept) : null
+  if (!origin || !shelf || !newer) return null
+  const start = { ...matchSlots(doc, newer.saved), ...origin.filling }
+  const take = (filling: Filling, make: string[] = []) => attempt(() => getBlock(doc, block.id) && replaceCopy(doc, block.id, newer.saved, filling, from(shelf, newer), make))
+  return (
+    <p className="blocks__newer">
+      Newer version available
+      <button
+        type="button"
+        className="button"
+        title={`“${newer.saved.name || 'Untitled'}” in ${shelf.label} was saved again after this copy was placed`}
+        onClick={() => {
+          if (unfilled(doc, newer.saved, start).length > 0) setAsking(true)
+          else if (window.confirm('Replace this block with the newer version? What was changed in this copy since it was placed is lost. The records stay.')) take(start)
+        }}
+      >
+        Take it
+      </button>
+      {asking && (
+        <FillSlots
+          doc={doc}
+          saved={newer.saved}
+          start={start}
+          action="Replace"
+          note="The newer version needs something this copy did not. What was changed in this copy since it was placed is lost. The records stay."
+          onCancel={() => setAsking(false)}
+          onFilled={(filling, make) => {
+            if (take(filling, make)) setAsking(false)
+          }}
+        />
+      )}
+    </p>
+  )
+}

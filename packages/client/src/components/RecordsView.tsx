@@ -66,6 +66,7 @@ import { Menu, Sized } from './ui'
 import { chosenLabel } from '../lib/sizing'
 import { ShapePanel } from './ShapePanel'
 import { AddBlock, AllBlocks, BlockSetup, KIND_NAMES, called } from './BlocksEditor'
+import { Shelves, useShelves, type ShelfSource } from './SavedBlocks'
 import { Grip, SortableRow, SortableTr } from './SortableRows'
 import { ViewMenu } from './ViewMenu'
 
@@ -74,7 +75,11 @@ interface Props {
   item: CollectionItem
   handle: DocHandle
   indexDoc: Y.Doc
+  /** Where this document's blocks can be saved to and placed from. */
+  shelves?: ShelfSource[]
 }
+
+const NO_SHELVES: ShelfSource[] = []
 
 export const KIND_LABELS: Record<FieldKind, string> = {
   text: 'Short text',
@@ -166,7 +171,8 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
 }
 
-export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
+export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO_SHELVES }: Props) {
+  const saved = useShelves(shelves)
   // An empty document offers its starting shapes, and the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
@@ -253,7 +259,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
           </div>
         )}
         <div className="table__scroll">
-          {!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks doc={doc} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}
+          <Shelves.Provider value={saved}>{!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks doc={doc} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</Shelves.Provider>
         </div>
       </div>
     </div>

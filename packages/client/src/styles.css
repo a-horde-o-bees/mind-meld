@@ -4647,3 +4647,47 @@ button.history__bubble {
   color: var(--text-dim);
   font-style: italic;
 }
+
+/* Filling the places a saved block had: each table it needs, and under it the fields of that table. */
+.slots__table {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.slots__table label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.slots__table label.slots__field {
+  padding-left: 14px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.slots__made {
+  margin: 0;
+  padding-left: 14px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+/* On a copy of a saved block that has been saved over since. */
+.blocks__newer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  font-size: 13px;
+}

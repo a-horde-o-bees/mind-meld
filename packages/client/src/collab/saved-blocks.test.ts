@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, listBlocks } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
-import { addChoice, addField, addTable, setFieldTarget, SchemaError } from './records'
-import { deleteKept, fieldsFor, keepBlock, keepOver, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
+import { addChoice, addField, addTable, getField, listChoices, listFields, listTables, setFieldTarget, SchemaError } from './records'
+import { calledAs, canMake, deleteKept, fieldsFor, keepBlock, keepOver, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -113,6 +113,17 @@ describe('lifting a block out of its document', () => {
     expect(saved.blocks.map((piece) => [piece.in, piece.block.kind])).toEqual([[null, 'list']])
     expect(saved.slots.map((slot) => slot.name)).toEqual(['Orders'])
     expect(saved.slots[0]!.fields[0]).toEqual({ id: 't1.f1', name: 'Restaurant', kind: 'reference' })
+  })
+
+  it('is saved under what it was called where it had no name, and its copies are called that too', () => {
+    const doc = eatery('a')
+    const unnamed = addBlock(doc, { kind: 'list', of: 'a-orders', fields: ['a-order'] })
+    const saved = calledAs(liftBlock(doc, unnamed.id).saved, 'List of Orders')
+    expect(saved.name).toBe('List of Orders')
+    expect(getBlock(doc, placeBlock(doc, saved, { t1: 'a-orders', 't1.f1': 'a-order' })[0]!)).toMatchObject({ name: 'List of Orders' })
+
+    const named = calledAs(liftBlock(doc, screens(doc, 'a')).saved, 'Something else')
+    expect([named.name, named.blocks[0]!.block.name]).toEqual(['Restaurants', 'Restaurants'])
   })
 
   it('refuses a block that is not there', () => {
@@ -241,6 +252,58 @@ describe('placing a saved block', () => {
     const into = eatery('b')
     expect(() => placeBlock(into, saved, { t1: 'b-restaurants', 't1.f1': 'b-name' })).toThrow('Orders needs a table')
     expect(listBlocks(into)).toEqual([])
+  })
+})
+
+describe('making what a document lacks for a saved block', () => {
+  const lifted = () => {
+    const doc = eatery('a')
+    return liftBlock(doc, screens(doc, 'a')).saved
+  }
+
+  it('makes a table for a slot with every field the block needs of it, wired as the slots say', () => {
+    const saved = lifted()
+    const into = new Y.Doc()
+    const ids = placeBlock(into, saved, {}, { make: ['t1', 't2'] })
+
+    const [restaurants, orders] = listTables(into)
+    expect([restaurants!.name, orders!.name]).toEqual(['Restaurants', 'Orders'])
+    expect(listFields(into, orders!.id).map((field) => [field.name, field.kind])).toEqual([
+      ['Restaurant', 'reference'],
+      ['Active', 'checkbox'],
+      ['Order', 'text'],
+      ['Who', 'person'],
+      ['State', 'choice'],
+    ])
+    const [at, , , , state] = listFields(into, orders!.id)
+    expect(getField(into, at!.id)!.target).toEqual({ level: restaurants!.id })
+    const waiting = listChoices(into, state!.id)
+    expect(waiting.map((choice) => choice.name)).toEqual(['Waiting'])
+    expect(getBlock(into, ids[0]!)).toMatchObject({ kind: 'table', of: restaurants!.id })
+    expect(getBlock(into, ids[4]!)).toMatchObject({ kind: 'list', of: orders!.id, through: at!.id, filters: [expect.anything(), { field: state!.id, test: 'is', value: waiting[0]!.id }] })
+  })
+
+  it('makes one field in a table that is there, and fills the rest as given', () => {
+    const saved = lifted()
+    const into = eatery('b')
+    const { 't2.f3': _order, ...rest } = matchSlots(into, saved)
+    const ids = placeBlock(into, saved, rest, { make: ['t2.f3'], from: { collection: 'c1', block: 'k1', version: 'v1' } })
+    const made = listFields(into, 'b-orders').at(-1)!
+    expect(made).toMatchObject({ name: 'Order', kind: 'text' })
+    expect(getBlock(into, ids[4]!)).toMatchObject({ fields: [made.id, 'b-who'] })
+    expect(originOf(into, ids[0]!)!.filling).toEqual({ ...rest, 't2.f3': made.id })
+  })
+
+  it('makes nothing when the block cannot then be placed, and no reference to a table the block does not say', () => {
+    const source = eatery('a')
+    screens(source, 'a')
+    const list = liftBlock(source, listBlocks(source).find((block) => block.kind === 'list')!.id).saved
+    expect(canMake(list.slots[0]!.fields[0]!)).toBe(false)
+    expect(canMake(list.slots[0]!.fields[1]!)).toBe(true)
+
+    const into = new Y.Doc()
+    expect(() => placeBlock(into, list, {}, { make: ['t1'] })).toThrow('cannot be made')
+    expect(listTables(into)).toEqual([])
   })
 })
 
