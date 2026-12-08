@@ -26,6 +26,8 @@ import {
   setCalculation,
   setFieldUnique,
   setFieldKind,
+  setFieldRules,
+  countUnfit,
   deleteChoice,
   deleteField,
   deleteRecord,
@@ -726,14 +728,38 @@ describe("changing a field's kind", () => {
     expect(held(doc, field.id)).toEqual([12, 1250.5, null])
   })
 
-  it('keeps a value that does not fit, blank until the field is changed back', () => {
+  it('keeps a value that does not fit as unfit, no value of the record, until the field is changed back', () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Count', kind: 'text' })
     addRecord(doc, { values: { [field.id]: 'about a dozen' } })
+    addRecord(doc, { values: { [field.id]: '4' } })
     setFieldKind(doc, field.id, 'number')
-    expect(held(doc, field.id)).toEqual([null])
+    expect(held(doc, field.id)).toEqual([null, 4])
+    expect(listRecords(doc).map((record) => record.unfit)).toEqual([{ [field.id]: 'about a dozen' }, undefined])
+    expect(countUnfit(doc, field.id)).toBe(1)
     setFieldKind(doc, field.id, 'text')
-    expect(held(doc, field.id)).toEqual(['about a dozen'])
+    expect(held(doc, field.id)).toEqual(['about a dozen', '4'])
+  })
+
+  it('stops flagging an unfit value once the field is written or cleared', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Count', kind: 'text' })
+    const one = addRecord(doc, { values: { [field.id]: 'many' } })
+    const two = addRecord(doc, { values: { [field.id]: 'few' } })
+    setFieldKind(doc, field.id, 'number')
+    setValue(doc, one.id, field.id, 12)
+    setValue(doc, two.id, field.id, null)
+    expect(countUnfit(doc, field.id)).toBe(0)
+    expect(held(doc, field.id)).toEqual([12, null])
+  })
+
+  it('does not call the id of a deleted choice unfit', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Size', kind: 'choice' })
+    const choice = addChoice(doc, field.id, 'Large')
+    addRecord(doc, { values: { [field.id]: choice.id } })
+    deleteChoice(doc, choice.id)
+    expect(listRecords(doc)[0]!.unfit).toBeUndefined()
   })
 
   it('turns text into choices by name and choices back into their names', () => {
@@ -765,6 +791,44 @@ describe("changing a field's kind", () => {
     const plain = addField(doc, { name: 'Name', kind: 'text' })
     expect(() => setFieldKind(doc, field.id, 'text')).toThrow(SchemaError)
     expect(() => setFieldKind(doc, plain.id, 'list')).toThrow(SchemaError)
+  })
+})
+
+describe("a field's rules", () => {
+  it('are read back as set, limits only as far as the kind can be held to them', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Code', kind: 'text' })
+    setFieldRules(doc, field.id, { required: true, description: 'Stock code', limits: { maxLength: 6, min: 1 } })
+    expect(listFields(doc)[0]).toMatchObject({ required: true, description: 'Stock code', limits: { maxLength: 6 }, defaultValue: null })
+    setFieldRules(doc, field.id, { limits: null })
+    expect(listFields(doc)[0]).toMatchObject({ required: true, limits: null })
+  })
+
+  it('refuse a rule the kind cannot carry', () => {
+    const doc = new Y.Doc()
+    const tick = addField(doc, { name: 'Done', kind: 'checkbox' })
+    const count = addField(doc, { name: 'Count', kind: 'number' })
+    expect(() => setFieldRules(doc, tick.id, { required: true })).toThrow(SchemaError)
+    expect(() => setFieldRules(doc, count.id, { defaultValue: 'three' })).toThrow(SchemaError)
+  })
+
+  it('start a new record with the default, unless a value or an explicit blank is given', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Count', kind: 'number' })
+    const before = addRecord(doc)
+    setFieldRules(doc, field.id, { defaultValue: 1 })
+    addRecord(doc)
+    addRecord(doc, { values: { [field.id]: 5 } })
+    addRecord(doc, { values: { [field.id]: null } })
+    expect(listRecords(doc).map((record) => record.values[field.id] ?? null)).toEqual([null, 1, 5, null])
+    expect(before.values).toEqual({})
+  })
+
+  it('never refuse a value that breaks them', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Count', kind: 'number' })
+    setFieldRules(doc, field.id, { limits: { max: 10 } })
+    expect(addRecord(doc, { values: { [field.id]: 11 } }).values[field.id]).toBe(11)
   })
 })
 

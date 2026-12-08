@@ -4,6 +4,7 @@ import { DEFAULT_LEVEL, LEVEL_LAYOUTS, parseLevel, titleField, type LevelSetting
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { parseScreen, SCREEN_KINDS, type Screen } from '../lib/screen'
+import type { Limits } from '../lib/rules'
 import * as records from './records'
 import * as screens from './screens'
 import { recordTitle, rowSummary } from './rows'
@@ -33,6 +34,10 @@ export interface FieldShape {
   target?: string | null
   /** On a reference field whose records are listed on the page of the record they point at. */
   listed?: true
+  required?: true
+  description?: string
+  default?: records.Value
+  limits?: Limits
 }
 
 export interface DocumentShape {
@@ -59,6 +64,10 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id) } : {}),
     ...(field.target ? { target: field.target.level } : {}),
     ...(field.kind === 'reference' && field.listed ? { listed: true as const } : {}),
+    ...(field.required ? { required: true as const } : {}),
+    ...(field.description !== '' ? { description: field.description } : {}),
+    ...(field.defaultValue !== null ? { default: field.defaultValue } : {}),
+    ...(field.limits ? { limits: field.limits } : {}),
   }
 }
 
@@ -139,6 +148,8 @@ export interface ReadRecord {
   /** The record in the same list this one sits under. */
   under?: string
   flag?: 'loop' | 'orphan'
+  /** By field id: what is stored under a field whose kind it does not fit, left by a change of kind until someone writes or clears the field. */
+  unfit?: Record<string, Value>
   /** By field id. Text is Markdown, a relation is the ids it links to, a schedule is its pattern. */
   values: Record<string, ReadValue>
   /** For each schedule field with a pattern: the next date that is neither done nor skipped, or null when it has run out. */
@@ -185,6 +196,7 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[], linked: Map<s
     id: record.id,
     ...(record.under === null ? {} : { under: record.under }),
     ...(record.flag ? { flag: record.flag } : {}),
+    ...(record.unfit ? { unfit: record.unfit } : {}),
     values,
     ...(Object.keys(due).length > 0 ? { due } : {}),
     ...(Object.keys(outcomes).length > 0 ? { outcomes } : {}),
@@ -605,6 +617,14 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   if (hidden !== undefined) records.setFieldHidden(doc, id, hidden)
   const unique = optionalFlag(args, 'unique')
   if (unique !== undefined) records.setFieldUnique(doc, id, unique)
+  const required = optionalFlag(args, 'required')
+  const description = optionalText(args, 'description')
+  const preset = args.default as records.Value | undefined
+  if (preset !== undefined && preset !== null && !['string', 'number', 'boolean'].includes(typeof preset)) throw new OperationError('"default" must be a value or null')
+  const limits = args.limits === undefined ? undefined : args.limits === null ? null : (object(args.limits, '"limits"') as Limits)
+  if (required !== undefined || description !== undefined || preset !== undefined || limits !== undefined) {
+    records.setFieldRules(doc, id, { ...(required !== undefined ? { required } : {}), ...(description !== undefined ? { description } : {}), ...(preset !== undefined ? { defaultValue: preset } : {}), ...(limits !== undefined ? { limits } : {}) })
+  }
   const noLoops = optionalFlag(args, 'noLoops')
   if (noLoops !== undefined) records.setFieldNoLoops(doc, id, noLoops)
   const listed = optionalFlag(args, 'listed')

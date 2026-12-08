@@ -17,6 +17,12 @@ import {
   canChangeKind,
   CHANGEABLE_KINDS,
   setFieldKind,
+  setFieldListed,
+  countUnfit,
+  setFieldRules,
+  listChoices,
+  SchemaError,
+  type Value,
   setFieldHidden,
   setFieldNoLoops,
   setFieldTarget,
@@ -35,6 +41,7 @@ import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
+import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { InlineText, Menu } from './ui'
 import { GROUPABLE } from './ViewBar'
 
@@ -212,7 +219,7 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
                     <th aria-label="Reorder" />
                     <th>Field</th>
                     <th>Type</th>
-                    <th title="Flag a record whose value another record already holds">Unique</th>
+                    <th>Properties</th>
                     <th aria-label="Actions" />
                   </tr>
                 </thead>
@@ -276,11 +283,171 @@ function stored(doc: Y.Doc, table: Table | undefined): unknown {
   return { ...(table ? shape.tables.find((each) => each.id === table.id) : { fields: shape.fields }), ...(level ? { level } : {}) }
 }
 
+// What a field's kind needs said before it does anything, in a few words for its row.
+function setup(doc: Y.Doc, field: Field): string[] {
+  if (field.kind === 'reference') {
+    if (!field.target) return ['Points nowhere yet']
+    const level = field.target.level
+    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || "a list's items"}`]
+  }
+  if (field.kind === 'calculated') return [field.calc ? (field.calc.sum ? 'Adds up a list' : 'Counts a list') : 'Not set up yet']
+  return []
+}
+
+// A rule typed half-way is not yet one the field can take, so it is left as it was until it reads.
+function attempt(change: () => void): void {
+  try {
+    change()
+  } catch (error) {
+    if (!(error instanceof SchemaError)) throw error
+  }
+}
+
+const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw))
+
+/** What a field asks of its values, in the order one thinks of them: what it is for, whether it is needed, what it starts as, what it may be, and whether it may repeat. */
+function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
+  const limits = field.limits ?? {}
+  const limit = (patch: Limits) => attempt(() => setFieldRules(doc, field.id, { limits: { ...limits, ...patch } }))
+  const preset = (value: Value) => attempt(() => setFieldRules(doc, field.id, { defaultValue: value }))
+  const held = field.defaultValue
+  return (
+    <div className="level shape__props-panel">
+      <label>
+        Description
+        <input type="text" defaultValue={field.description} placeholder="What this field is for" onBlur={(event) => setFieldRules(doc, field.id, { description: event.target.value.trim() })} />
+      </label>
+      {field.kind === 'reference' && (
+        <>
+          <label>
+            Points at one of
+            <select value={field.target ? (field.target.level ?? OWN) : ''} onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}>
+              {!field.target && <option value="">Choose a table</option>}
+              {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
+              {listTables(doc).map((table) => (
+                <option key={table.id} value={table.id}>
+                  {table.name || 'Untitled'}
+                </option>
+              ))}
+              {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
+            </select>
+          </label>
+          <label className="shape__check">
+            <input type="checkbox" checked={field.listed} onChange={(event) => setFieldListed(doc, field.id, event.target.checked)} />
+            <span>
+              Listed where it points
+              <small>The page of a record shows the records pointing at it.</small>
+            </span>
+          </label>
+        </>
+      )}
+      {field.kind === 'calculated' && (
+        <label>
+          Works out
+          <CalculationEditor doc={doc} field={field} />
+        </label>
+      )}
+      {REQUIRABLE.includes(field.kind) && (
+        <label className="shape__check">
+          <input type="checkbox" checked={field.required} onChange={(event) => setFieldRules(doc, field.id, { required: event.target.checked })} />
+          <span>
+            Required
+            <small>Flags a record that has no value here.</small>
+          </span>
+        </label>
+      )}
+      {DEFAULTABLE.includes(field.kind) &&
+        (field.kind === 'checkbox' ? (
+          <label className="shape__check">
+            <input type="checkbox" checked={held === true} onChange={(event) => preset(event.target.checked ? true : null)} />
+            <span>
+              Ticked by default
+              <small>A new record starts ticked.</small>
+            </span>
+          </label>
+        ) : (
+          <label>
+            Default value
+            {field.kind === 'choice' ? (
+              <select value={typeof held === 'string' ? held : ''} onChange={(event) => preset(event.target.value || null)}>
+                <option value="">None</option>
+                {listChoices(doc, field.id).map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.name || 'Untitled'}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type={field.kind === 'number' ? 'number' : field.kind === 'date' ? 'date' : field.kind === 'link' ? 'url' : 'text'}
+                defaultValue={held === null ? '' : String(held)}
+                placeholder="None"
+                onBlur={(event) => {
+                  const raw = event.target.value.trim()
+                  preset(raw === '' ? null : field.kind === 'number' ? (numberOr(raw) ?? null) : raw)
+                }}
+              />
+            )}
+          </label>
+        ))}
+      {field.kind === 'number' && (
+        <div className="shape__limits">
+          <label>
+            Least
+            <input type="number" defaultValue={limits.min ?? ''} onBlur={(event) => limit({ min: numberOr(event.target.value) })} />
+          </label>
+          <label>
+            Most
+            <input type="number" defaultValue={limits.max ?? ''} onBlur={(event) => limit({ max: numberOr(event.target.value) })} />
+          </label>
+        </div>
+      )}
+      {field.kind === 'text' && (
+        <>
+          <div className="shape__limits">
+            <label>
+              Shortest
+              <input type="number" min={0} defaultValue={limits.minLength ?? ''} placeholder="characters" onBlur={(event) => limit({ minLength: numberOr(event.target.value) })} />
+            </label>
+            <label>
+              Longest
+              <input type="number" min={0} defaultValue={limits.maxLength ?? ''} placeholder="characters" onBlur={(event) => limit({ maxLength: numberOr(event.target.value) })} />
+            </label>
+          </div>
+          <label title="A regular expression the whole value must match, such as [A-Z]{2}-\d+">
+            Pattern
+            <input type="text" defaultValue={limits.pattern ?? ''} placeholder="[A-Z]{2}-\d+" onBlur={(event) => limit({ pattern: event.target.value.trim() || undefined })} />
+          </label>
+        </>
+      )}
+      {canBeUnique(field) && (
+        <label className="shape__check">
+          <input type="checkbox" checked={field.unique} onChange={(event) => setFieldUnique(doc, field.id, event.target.checked)} />
+          <span>
+            No duplicates
+            <small>Flags a record whose value another record already has.</small>
+          </span>
+        </label>
+      )}
+      {field.kind === 'relation' && (
+        <label className="shape__check">
+          <input type="checkbox" checked={field.noLoops} onChange={(event) => setFieldNoLoops(doc, field.id, event.target.checked)} />
+          <span>
+            No loops
+            <small>Refuses a link that would lead back to the record it starts from.</small>
+          </span>
+        </label>
+      )}
+    </div>
+  )
+}
+
 /** One field as a row of the fields table, dragged to a new place by its grip, with whatever more its kind needs set on a row beneath. */
 function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: number }) {
   const name = field.name || 'Untitled'
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
-  const detailed = field.kind === 'choice' || field.kind === 'reference' || field.kind === 'calculated' || field.kind === 'list'
+  const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
+  const detailed = field.kind === 'choice' || field.kind === 'list'
   return (
     <tbody ref={ref} className={`shape__item${field.hidden ? ' is-hidden' : ''}${isDragSource ? ' is-dragging' : ''}`}>
       <tr className="shape__row">
@@ -291,6 +458,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
         </td>
         <td className="shape__name">
           <InlineText value={field.name} onChange={(next) => renameField(doc, field.id, next)} placeholder="Untitled" ariaLabel="Field name" />
+          {field.description !== '' && <div className="shape__described">{field.description}</div>}
         </td>
         <td className="shape__kind">
           {canChangeKind(field) ? (
@@ -304,16 +472,18 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
           ) : (
             KIND_LABELS[field.kind]
           )}
+          {unfit > 0 && (
+            <div className="shape__unfit" title="These kept what they held before the type changed. They are flagged in the table until someone enters a value that fits or discards them.">
+              ⚠ {unfit === 1 ? '1 value does not fit' : `${unfit} values do not fit`}
+            </div>
+          )}
         </td>
-        <td className="shape__unique">
-          {canBeUnique(field) && <input type="checkbox" aria-label={`${name} is unique`} checked={field.unique === true} onChange={(event) => setFieldUnique(doc, field.id, event.target.checked)} />}
+        <td className="shape__props">
+          <Menu label={`${[...setup(doc, field), ...summarise({ ...field, unique: field.unique && canBeUnique(field), noLoops: field.noLoops && field.kind === 'relation' })].join(', ') || 'None'} ▾`} title={`Properties of ${name}`} align="right" className="shape__props-menu">
+            {() => <FieldProperties doc={doc} field={field} />}
+          </Menu>
         </td>
         <td className="shape__tools">
-          {field.kind === 'relation' && (
-            <button type="button" className="shape__tool" aria-pressed={field.noLoops} onClick={() => setFieldNoLoops(doc, field.id, !field.noLoops)}>
-              {field.noLoops ? 'Allow loops' : 'Forbid loops'}
-            </button>
-          )}
           {/* Which fields a view shows is the view's to say. This only brings back a field hidden before that was so. */}
           {field.hidden && (
             <button type="button" className="shape__tool" onClick={() => setFieldHidden(doc, field.id, false)}>
@@ -336,25 +506,6 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
           <td />
           <td colSpan={4} className={field.kind === 'list' ? 'shape__nested' : 'shape__detail'}>
             {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
-            {field.kind === 'reference' && (
-              <label>
-                Points at one of{' '}
-                <select
-                  value={field.target ? (field.target.level ?? OWN) : ''}
-                  onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}
-                >
-                  {!field.target && <option value="">Choose a table</option>}
-                  {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
-                  {listTables(doc).map((table) => (
-                    <option key={table.id} value={table.id}>
-                      {table.name || 'Untitled'}
-                    </option>
-                  ))}
-                  {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
-                </select>
-              </label>
-            )}
-            {field.kind === 'calculated' && <CalculationEditor doc={doc} field={field} />}
             {field.kind === 'list' && <ShapeLevel doc={doc} list={field.id} name={`Each of ${name}`} />}
           </td>
         </tr>

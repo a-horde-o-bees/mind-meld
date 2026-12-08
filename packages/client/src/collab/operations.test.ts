@@ -12,6 +12,28 @@ const tasks = () => {
   return doc
 }
 
+describe("a field's rules through changes", () => {
+  it('are set by change_field, read back in the schema, and break nothing they flag', () => {
+    const doc = tasks()
+    applyChanges(doc, [{ op: 'change_field', field: 't-title', required: true, description: 'What to do', default: 'New task', limits: { maxLength: 5 } }])
+    expect(readSchema(doc).fields[0]).toMatchObject({ required: true, description: 'What to do', default: 'New task', limits: { maxLength: 5 } })
+    applyChanges(doc, [{ op: 'add_record', as: 'made' }])
+    expect(readRecords(doc)[0]!.values['t-title']).toBe('New task')
+    applyChanges(doc, [{ op: 'change_field', field: 't-title', default: null, limits: null }])
+    expect(readSchema(doc).fields[0]).not.toHaveProperty('default')
+    expect(readSchema(doc).fields[0]).not.toHaveProperty('limits')
+  })
+
+  it('lists what a change of kind could not convert under unfit until the field is written', () => {
+    const doc = tasks()
+    const [made] = applyChanges(doc, [{ op: 'add_record', values: { 't-title': 'soon' } }])
+    applyChanges(doc, [{ op: 'change_field', field: 't-title', kind: 'number' }])
+    expect(readRecords(doc)[0]).toMatchObject({ unfit: { 't-title': 'soon' } })
+    applyChanges(doc, [{ op: 'set_values', record: made!.id, values: { 't-title': 3 } }])
+    expect(readRecords(doc)[0]).not.toHaveProperty('unfit')
+  })
+})
+
 describe('reading a document as data', () => {
   it('describes the fields, their choices and nested fields, and the views', () => {
     const doc = tasks()
