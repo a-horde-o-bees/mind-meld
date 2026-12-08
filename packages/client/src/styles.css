@@ -2845,8 +2845,44 @@ textarea.table__input {
   list-style: none;
 }
 
-.shape__item.is-hidden > .shape__field {
+.shape__table {
+  width: 100%;
+  margin-bottom: 8px;
+  border-collapse: collapse;
+}
+
+.shape__table th {
+  padding: 0 8px 4px 0;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-dim);
+}
+
+.shape__table td {
+  padding: 2px 8px 2px 0;
+  vertical-align: middle;
+}
+
+.shape__row > td {
+  border-top: 1px solid var(--border);
+}
+
+.shape__grip {
+  width: 20px;
+}
+
+.shape__name {
+  min-width: 90px;
+  font-size: 14px;
+}
+
+.shape__item.is-hidden > .shape__row > :not(.shape__tools) {
   opacity: 0.55;
+}
+
+.shape__item.is-dragging {
+  opacity: 0.5;
 }
 
 .shape__field {
@@ -2856,18 +2892,30 @@ textarea.table__input {
   align-items: center;
   min-height: 34px;
   padding: 2px 0;
-  border-bottom: 1px solid var(--border);
 }
 
 .shape__kind {
   color: var(--text-faint);
   font-size: 12px;
+  white-space: nowrap;
+}
+
+.shape__unique {
+  width: 1%;
 }
 
 .shape__tools {
   display: flex;
   gap: 2px;
   margin-left: auto;
+}
+
+td.shape__tools {
+  display: table-cell;
+  width: 1%;
+  padding-right: 0;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .shape__tool {
@@ -2894,12 +2942,12 @@ textarea.table__input {
   color: var(--danger);
 }
 
-.shape__detail {
-  padding: 4px 0 8px 12px;
+.shape__table td.shape__detail {
+  padding: 0 0 8px;
 }
 
-.shape__nested {
-  margin: 8px 0 8px 12px;
+.shape__table td.shape__nested {
+  padding: 4px 0 8px;
 }
 
 .shape__nested > .shape__level {

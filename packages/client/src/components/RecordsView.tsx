@@ -56,7 +56,7 @@ import {
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
-import { numberOf } from '../lib/numbering'
+import { numberOf, type Numbering } from '../lib/numbering'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { titleField } from '../lib/level'
@@ -463,6 +463,7 @@ function RecordsTable({
   columns,
   groupBy,
   sort,
+  numbering,
   canAdd = true,
   synced = true,
   onTemplate,
@@ -476,6 +477,7 @@ function RecordsTable({
   groupBy: string | null
   /** The order the view always draws its records in, where no saved view arranges them. */
   sort?: Sort[]
+  numbering?: Numbering
   canAdd?: boolean
   synced?: boolean
   onTemplate?: (template: Template) => void
@@ -489,7 +491,6 @@ function RecordsTable({
 
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
-  const numbering = getLevel(doc, fieldParent).numbering
   const records = pointing(listRecords(doc, parent), through)
   const version = useVersion()
   const listed = version ? withGone(records, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records, gone: NO_RECORDS }
@@ -766,7 +767,7 @@ function RecordsTable({
                         />
                       </div>
                     ) : (
-                      <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} groupBy={getLevel(doc, field.id).group} />
+                      <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} groupBy={getLevel(doc, field.id).group} numbering={getLevel(doc, field.id).numbering} />
                     )}
                   </td>
                 </tr>
@@ -989,7 +990,7 @@ function ScreenBody({
   const through = screen.where || where ? { ...screen.where, ...where } : undefined
   const add = screen.add === true
   if (screen.kind === 'table') {
-    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
+    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} numbering={screen.numbering} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
   }
   if (screen.kind === 'checklist') return <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} canAdd={add} />
   return <RecordList handle={handle} screen={screen} parent={found.parent} through={through} holder={holder ?? null} />

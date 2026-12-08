@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { DEFAULT_LEVEL } from '../lib/level'
 import { THIS_RECORD } from '../lib/screen'
-import { addField, addTable, setFieldListed, setFieldTarget, setLevel, setTableShown } from './records'
+import { addField, addTable, getLevel, setFieldListed, setFieldTarget, setLevel, setTableShown } from './records'
 import { deleteScreen, deriveScreens, getScreen, listScreens, missingScreens, readScreens, recordScreenOf, setScreen, setStart } from './screens'
 import { NESTED } from './nested-shape'
 import { TEMPLATES, applyTemplate } from './templates'
@@ -19,6 +19,13 @@ describe('a document without screens of its own', () => {
     const fields = ['t-title', 't-status', 't-assignee', 't-when', 't-notes']
     expect(byId.get('v-own')).toEqual({ kind: 'table', name: 'Records', of: null, add: true, columns: fields })
     expect(byId.get('v-own-record')).toEqual({ kind: 'record', name: 'One of Records', of: null, show: fields.map((field) => ({ field })) })
+  })
+
+  it('carries numbering set on the level into the table that shows it', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, template('tasks'))
+    setLevel(doc, null, { ...getLevel(doc, null), numbering: [{ style: '1', joined: true }] })
+    expect(readScreens(doc).byId.get('v-own')).toMatchObject({ kind: 'table', numbering: [{ style: '1', joined: true }] })
   })
 
   it('turns each layout into the screens that show the same thing', () => {

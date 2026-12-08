@@ -64,7 +64,8 @@ function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>
     into.set(ids.many, { kind: 'list', name, of: level, add: true, groupBy: group.id, row: [{ field: group.id }, ...collected], open: ids.group })
     into.set(ids.group, checklist(`${name} of one ${(group.name || 'group').toLowerCase()}`))
   } else {
-    into.set(ids.many, { kind: 'table', name, of: level, add: true, columns: fields.map((field) => field.id), ...(group ? { groupBy: group.id } : {}) })
+    const { numbering } = settings
+    into.set(ids.many, { kind: 'table', name, of: level, add: true, columns: fields.map((field) => field.id), ...(group ? { groupBy: group.id } : {}), ...(numbering ? { numbering } : {}) })
   }
 }
 
