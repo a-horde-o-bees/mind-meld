@@ -37,6 +37,8 @@ import {
   getRecord,
   listLevels,
   setLevel,
+  nameField,
+  setNameField,
   valuesOf,
   listChoices,
   listFields,
@@ -1011,44 +1013,66 @@ describe('how a level is presented', () => {
 
   it('is a plain table until someone says otherwise', () => {
     const { doc, orders } = restaurants()
-    expect(getLevel(doc)).toEqual({ layout: 'table', title: null, summary: null, group: null })
-    expect(getLevel(doc, orders).layout).toBe('table')
+    expect(getLevel(doc, orders)).toEqual({ layout: 'table', group: null })
     expect(listLevels(doc)).toEqual([])
   })
 
-  it('is kept apart for the document and for each list', () => {
+  it('belongs to a list field alone, and names only fields of that list', () => {
     const { doc, name, orders, who } = restaurants()
-    setLevel(doc, null, { layout: 'pages', title: name, summary: [orders], group: null })
-    setLevel(doc, orders, { layout: 'table', title: null, summary: null, group: who })
-    expect(getLevel(doc).layout).toBe('pages')
-    expect(getLevel(doc, orders).group).toBe(who)
-    expect(listLevels(doc).map((level) => level.list).sort()).toEqual([null, orders].sort())
-  })
-
-  it('names only fields of its own level, and belongs only to a list', () => {
-    const { doc, name, orders, who } = restaurants()
-    expect(() => setLevel(doc, null, { layout: 'pages', title: who, summary: null, group: null })).toThrow(SchemaError)
-    expect(() => setLevel(doc, orders, { layout: 'table', title: null, summary: [name], group: null })).toThrow(SchemaError)
-    expect(() => setLevel(doc, name, { layout: 'table', title: null, summary: null, group: null })).toThrow(SchemaError)
+    setLevel(doc, orders, { layout: 'pages', group: who })
+    expect(getLevel(doc, orders)).toEqual({ layout: 'pages', group: who })
+    expect(listLevels(doc).map((level) => level.list)).toEqual([orders])
+    expect(() => setLevel(doc, orders, { layout: 'table', group: name })).toThrow(SchemaError)
+    expect(() => setLevel(doc, name, { layout: 'table', group: null })).toThrow(SchemaError)
+    // The document's own records are shown by its views, so they read as the default whatever is asked.
+    expect(getLevel(doc)).toEqual({ layout: 'table', group: null })
   })
 
   it('goes with its list when the list is deleted', () => {
     const { doc, orders, who } = restaurants()
-    setLevel(doc, orders, { layout: 'pages', title: null, summary: null, group: who })
+    setLevel(doc, orders, { layout: 'pages', group: who })
     deleteField(doc, orders)
     expect(listLevels(doc)).toEqual([])
   })
 
   it('keeps one person\'s settings whole when two change the same level at once', () => {
-    const { doc: a, name } = restaurants()
+    const { doc: a, orders, who } = restaurants()
     const b = new Y.Doc()
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
-    setLevel(a, null, { layout: 'pages', title: name, summary: [], group: null })
-    setLevel(b, null, { layout: 'table', title: null, summary: null, group: name })
+    setLevel(a, orders, { layout: 'pages', group: null })
+    setLevel(b, orders, { layout: 'table', group: who })
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
     Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
-    expect(getLevel(a)).toEqual(getLevel(b))
-    expect([{ layout: 'pages', title: name, summary: [], group: null }, { layout: 'table', title: null, summary: null, group: name }]).toContainEqual(getLevel(a))
+    expect(getLevel(a, orders)).toEqual(getLevel(b, orders))
+    expect([{ layout: 'pages', group: null }, { layout: 'table', group: who }]).toContainEqual(getLevel(a, orders))
+  })
+
+  it('names records by the first text field until one is chosen, on the table, the list or the document itself', () => {
+    const { doc, name, orders, who } = restaurants()
+    const phone = addField(doc, { name: 'Phone', kind: 'text' })
+    expect(nameField(doc, null)?.id).toBe(name)
+    setNameField(doc, null, phone.id)
+    expect(nameField(doc, null)?.id).toBe(phone.id)
+    expect(nameField(doc, orders)?.id).toBe(who)
+    expect(() => setNameField(doc, null, who)).toThrow(SchemaError)
+    expect(() => setNameField(doc, orders, phone.id)).toThrow(SchemaError)
+
+    const table = addTable(doc, 'People')
+    addField(doc, { name: 'Nickname', kind: 'text', parent: table.id })
+    const full = addField(doc, { name: 'Full name', kind: 'text', parent: table.id })
+    const age = addField(doc, { name: 'Age', kind: 'number', parent: table.id })
+    setNameField(doc, table.id, full.id)
+    expect(nameField(doc, table.id)?.id).toBe(full.id)
+    expect(() => setNameField(doc, table.id, age.id)).toThrow(SchemaError)
+    deleteField(doc, full.id)
+    expect(nameField(doc, table.id)?.name).toBe('Nickname')
+  })
+
+  it('still names records by the field a document chose when the choice was kept among its level settings', () => {
+    const { doc } = restaurants()
+    const phone = addField(doc, { name: 'Phone', kind: 'text' })
+    doc.getMap('levels').set('$top', JSON.stringify({ layout: 'pages', title: phone.id, summary: [], group: null }))
+    expect(nameField(doc, null)?.id).toBe(phone.id)
   })
 
   it('lists the names already typed in a text field across every record of its level', () => {
@@ -1165,7 +1189,7 @@ describe('tables and references', () => {
     const diner = addRecord(doc, { parent: inTable(restaurants.id) })
     const order = addRecord(doc, { parent: inTable(orders.id) })
     setValue(doc, order.id, at.id, diner.id)
-    setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, layout: 'pages', title: name.id })
+    setNameField(doc, restaurants.id, name.id)
 
     deleteTable(doc, restaurants.id)
     expect(listTables(doc).map((table) => table.name)).toEqual(['Orders'])
@@ -1175,12 +1199,11 @@ describe('tables and references', () => {
     expect(getRecord(doc, order.id)!.values).toEqual({})
   })
 
-  it('presents a table\'s records as its own level', () => {
+  it('leaves how a table is shown to the views, and refuses a level setting for one', () => {
     const doc = new Y.Doc()
-    const { restaurants, name, what } = places(doc)
-    setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, layout: 'pages', title: name.id })
-    expect(getLevel(doc, restaurants.id).layout).toBe('pages')
-    expect(() => setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, title: what.id })).toThrow(SchemaError)
+    const { restaurants } = places(doc)
+    expect(() => setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, layout: 'pages' })).toThrow(SchemaError)
+    expect(getLevel(doc, restaurants.id)).toEqual(DEFAULT_LEVEL)
   })
 
   it('keeps both tables when two people add one at the same time, and a rename made beside an added field', () => {

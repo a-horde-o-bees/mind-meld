@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRow } from './operations'
+import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { flagCollision } from './collisions'
 import { NESTED } from './nested-shape'
 import { getLevel as getLevelOf } from './records'
@@ -209,30 +209,49 @@ describe('changing a document through named operations', () => {
     expect(readRecords(doc)[0]!.values['t-status']).toBe(choice!.id)
   })
 
-  it('reads how each level is presented and changes one setting without losing the others', () => {
+  it('reads how each list is presented and changes one setting without losing the others', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, NESTED)
-    expect(readSchema(doc).levels).toContainEqual({ list: null, settings: { layout: 'pages', title: 'r-name', summary: [], group: null } })
+    expect(readSchema(doc).levels).toContainEqual({ list: 'o-items', settings: { layout: 'checklist', group: null } })
 
-    applyChanges(doc, [{ op: 'set_level', list: 'o-items', settings: { layout: 'table' } }])
-    expect(readSchema(doc).levels).toContainEqual({ list: 'o-items', settings: { layout: 'table', title: 'i-what', summary: null, group: null } })
+    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { group: 'o-who' } }])
+    expect(readSchema(doc).levels).toContainEqual({ list: 'r-orders', settings: { layout: 'pages', group: 'o-who' } })
   })
 
-  it('refuses a level setting that names a field of another level, or a layout it does not know', () => {
+  it('refuses a level setting for anything but a list field, one that names a field of another level, or a layout it does not know', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, NESTED)
-    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { title: 'o-who' } }])).toThrow(OperationError)
-    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'cards' } }])).toThrow('table, pages, checklist')
-    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('neither a list field nor a table')
+    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'pages' } }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { group: 'r-name' } }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { layout: 'cards' } }])).toThrow('table, pages, checklist')
+    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('not a list field')
   })
 
-  it('lets an agent number an outline and take the numbers off again, leaving the rest of the level alone', () => {
+  it('lets an agent number a list and take the numbers off again, leaving the rest of the level alone', () => {
     const doc = new Y.Doc()
-    applyChanges(doc, [{ op: 'set_level', settings: { layout: 'pages' } }])
-    applyChanges(doc, [{ op: 'set_level', settings: { numbering: [{ style: '1', joined: true }] } }])
-    expect(getLevelOf(doc)).toMatchObject({ layout: 'pages', numbering: [{ style: '1', joined: true }] })
-    applyChanges(doc, [{ op: 'set_level', settings: { numbering: null } }])
-    expect(getLevelOf(doc)).toEqual({ ...DEFAULT_LEVEL, layout: 'pages' })
+    applyTemplate(doc, NESTED)
+    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { numbering: [{ style: '1', joined: true }] } }])
+    expect(getLevelOf(doc, 'r-orders')).toMatchObject({ layout: 'pages', numbering: [{ style: '1', joined: true }] })
+    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { numbering: null } }])
+    expect(getLevelOf(doc, 'r-orders')).toEqual({ ...DEFAULT_LEVEL, layout: 'pages' })
+  })
+
+  it('says which text field records are named by, on a table, a list and the document itself', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, NESTED)
+    expect(readSchema(doc).nameBy).toBe('r-name')
+    applyChanges(doc, [{ op: 'name_records_by', field: 'r-contact' }])
+    expect(readSchema(doc).nameBy).toBe('r-contact')
+    expect(readOutline(doc).nameBy).toBe('r-contact')
+    expect(() => applyChanges(doc, [{ op: 'name_records_by', of: 'r-orders', field: 'r-name' }])).toThrow(OperationError)
+
+    const [table, , second] = applyChanges(doc, [
+      { op: 'add_table', name: 'People', as: 'people' },
+      { op: 'add_field', name: 'Nickname', kind: 'text', table: '@people' },
+      { op: 'add_field', name: 'Full name', kind: 'text', table: '@people', as: 'full' },
+      { op: 'name_records_by', of: '@people', field: '@full' },
+    ])
+    expect(readSchema(doc).tables.find((each) => each.id === table!.id)!.nameBy).toBe(second!.id)
   })
 
 })
@@ -289,10 +308,10 @@ describe('reading a document the way a person moves through it', () => {
   it('outlines the levels with their fields, leaving the detail to the full schema', () => {
     const { doc } = restaurants()
     const outline = readOutline(doc)
-    expect(outline).toMatchObject({ layout: 'pages', title: 'r-name', views: [] })
+    expect(outline).toMatchObject({ nameBy: 'r-name', views: [] })
     expect(outline.fields.map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes', 'Orders'])
-    expect(outline.fields[3]!.level).toMatchObject({ layout: 'pages', title: 'o-who' })
-    expect(outline.fields[3]!.level!.fields[1]!.level).toMatchObject({ layout: 'checklist', title: 'i-what' })
+    expect(outline.fields[3]!.level).toMatchObject({ nameBy: 'o-who' })
+    expect(outline.fields[3]!.level!.fields[1]!.level).toMatchObject({ nameBy: 'i-what' })
     expect(outline.fields[3]!.level!.fields[1]!.level!.fields.map((field) => field.kind)).toEqual(['text', 'checkbox'])
     expect(JSON.stringify(outline).length).toBeLessThan(JSON.stringify(readSchema(doc)).length)
   })
@@ -303,25 +322,25 @@ describe('reading a document the way a person moves through it', () => {
     expect(readOutline(doc).fields.find((field) => field.id === 't-status')).toEqual({ id: 't-status', name: 'Status', kind: 'choice', choices: 4 })
   })
 
-  it('reads a level as rows: each record by name, with the summary its level shows', () => {
+  it('reads a level as its records in full, never a part of one', () => {
     const { doc, athens } = restaurants()
     expect(readPaged(doc)).toEqual({
       total: 3,
       records: [
-        { id: athens, name: 'Athens Pizza' },
-        expect.objectContaining({ name: 'Biscuitville' }),
-        expect.objectContaining({ name: 'Cava' }),
+        { id: athens, values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } },
+        expect.objectContaining({ values: { 'r-name': 'Biscuitville' } }),
+        expect.objectContaining({ values: { 'r-name': 'Cava' } }),
       ],
     })
   })
 
   it('gives a page at a time and says where the next one starts', () => {
     const { doc } = restaurants()
-    const first = readPaged(doc, { limit: 2 }) as ReadList<ReadRow>
-    expect(first.records.map((row) => row.name)).toEqual(['Athens Pizza', 'Biscuitville'])
+    const first = readPaged(doc, { limit: 2 }) as ReadList<ReadRecord>
+    expect(first.records.map((row) => row.values['r-name'])).toEqual(['Athens Pizza', 'Biscuitville'])
     expect(first.next).toBe('2')
-    const second = readPaged(doc, { limit: 2, cursor: first.next }) as ReadList<ReadRow>
-    expect(second.records.map((row) => row.name)).toEqual(['Cava'])
+    const second = readPaged(doc, { limit: 2, cursor: first.next }) as ReadList<ReadRecord>
+    expect(second.records.map((row) => row.values['r-name'])).toEqual(['Cava'])
     expect(second.next).toBeUndefined()
   })
 
@@ -332,42 +351,36 @@ describe('reading a document the way a person moves through it', () => {
     expect(() => readPaged(doc, { cursor: 'x' })).toThrow(OperationError)
   })
 
-  it('gives every value when asked, still a page at a time', () => {
+  it('reads through a page of a view: the records that pass its filters, in its order, with only the fields it shows', () => {
     const { doc } = restaurants()
-    const read = readPaged(doc, { values: true, limit: 1 }) as ReadList<{ values: Record<string, unknown> }>
-    expect(read).toMatchObject({ total: 3, next: '1', records: [{ values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } }] })
+    applyChanges(doc, [
+      {
+        op: 'set_screen',
+        id: 'with-phone',
+        screen: { kind: 'table', name: 'With a phone', of: null, columns: ['r-name'], filters: [{ field: 'r-contact', test: 'filled' }] },
+      },
+      { op: 'set_screen', id: 'backwards', screen: { kind: 'list', name: 'Z to A', of: null, row: [{ field: 'r-name' }], sort: [{ field: 'r-name', descending: true }] } },
+    ])
+    expect(readPaged(doc, { page: 'with-phone' })).toEqual({ total: 1, records: [{ id: expect.any(String), values: { 'r-name': 'Athens Pizza' } }] })
+    expect((readPaged(doc, { page: 'backwards' }) as ReadList<ReadRecord>).records.map((record) => record.values['r-name'])).toEqual(['Cava', 'Biscuitville', 'Athens Pizza'])
+    expect(() => readPaged(doc, { page: 'nowhere' })).toThrow(OperationError)
+    expect(() => readPaged(doc, { page: 'v-own-record' })).toThrow('lists no records')
+    expect(() => readPaged(doc, { page: 'backwards', view: 'x' })).toThrow('on its own')
   })
 
-  it('opens one record as its page: its values and the start of each of its lists', () => {
+  it('opens one record with its values and, for each of its lists, the names and ids of the first items', () => {
     const { doc, athens } = restaurants()
     const page = readPaged(doc, { record: athens }) as ReadPage
     expect(page).toMatchObject({ id: athens, name: 'Athens Pizza', values: { 'r-name': 'Athens Pizza' } })
     expect(page.lists['r-orders']).toEqual({
       total: 2,
       records: [
-        { id: expect.any(String), name: 'Zach', summary: 'House special pizza + Hot peppers, Brownie' },
+        { id: expect.any(String), name: 'Zach' },
         { id: expect.any(String), name: 'Deborah' },
       ],
     })
   })
 
-  it('says nothing on a row about a checkbox stored as not ticked', () => {
-    const { doc, athens } = restaurants()
-    const zach = readRecords(doc, { parent: { record: athens, field: 'r-orders' } })[0]!.id
-    applyChanges(doc, [{ op: 'add_record', parent: { record: zach, field: 'o-items' }, values: { 'i-what': 'Dolmades', 'i-active': false } }])
-    const items = (readPaged(doc, { parent: { record: zach, field: 'o-items' } }) as ReadList<ReadRow>).records
-    expect(items.map((item) => item.summary)).toEqual(['Active', undefined, 'Active', undefined])
-  })
-
-  it('sums up a list with no tick field by how many items it has', () => {
-    const doc = new Y.Doc()
-    const [, , project] = applyChanges(doc, [
-      { op: 'add_field', name: 'Project', kind: 'text', as: 'name' },
-      { op: 'add_field', name: 'Steps', kind: 'list', as: 'steps' },
-      { op: 'add_record', values: { '@name': 'Move house' }, items: { '@steps': [{}, {}] } },
-    ])
-    expect((readPaged(doc) as ReadList<ReadRow>).records).toEqual([{ id: project!.id, name: 'Move house', summary: '2 steps' }])
-  })
 })
 
 describe('tables and references as data', () => {
@@ -379,7 +392,6 @@ describe('tables and references as data', () => {
       { op: 'add_table', name: 'Orders', as: 'orders' },
       { op: 'add_field', name: 'What', kind: 'text', table: '@orders', as: 'what' },
       { op: 'add_field', name: 'Restaurant', kind: 'reference', table: '@orders', target: '@restaurants', listed: true, as: 'at' },
-      { op: 'set_level', list: '@orders', settings: { summary: ['@at'] } },
       { op: 'add_record', table: '@restaurants', values: { '@name': 'Diner' }, as: 'diner' },
       { op: 'add_record', table: '@orders', values: { '@what': 'Pancakes', '@at': '@diner' }, as: 'pancakes' },
     ])
@@ -388,14 +400,9 @@ describe('tables and references as data', () => {
 
   it('builds tables, a reference between them and their records in one list of changes', () => {
     const { doc, ids } = orders()
-    const read = readPaged(doc, { table: ids.orders!, values: true }) as ReadList<{ id: string; values: Record<string, unknown> }>
+    const read = readPaged(doc, { table: ids.orders! }) as ReadList<{ id: string; values: Record<string, unknown> }>
     expect(read.records).toEqual([{ id: ids.pancakes, values: { [ids.what!]: 'Pancakes', [ids.at!]: ids.diner } }])
     expect(readRecords(doc)).toEqual([])
-  })
-
-  it('reads a table as rows, a reference showing as the name of the record it points at', () => {
-    const { doc, ids } = orders()
-    expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRow>).records).toEqual([{ id: ids.pancakes, name: 'Pancakes', summary: 'Diner' }])
   })
 
   it('outlines each table with its fields and where its references point', () => {
@@ -424,13 +431,12 @@ describe('tables and references as data', () => {
     expect(readSchema(doc).tables).toMatchObject([{ name: 'Meals', shown: false }])
     expect(() => applyChanges(doc, [{ op: 'change_table', table: ids.orders }])).toThrow(OperationError)
     expect(readOutline(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
-    expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRow>).records).toEqual([{ id: ids.pancakes, name: 'Pancakes' }])
+    expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRecord>).records).toEqual([{ id: ids.pancakes, values: { [ids.what!]: 'Pancakes' } }])
   })
 
   it('opens a record with the start of the records that point at it, only where the reference is listed', () => {
     const { doc, ids } = orders()
     const page = readPaged(doc, { record: ids.diner! }) as ReadPage
-    // The row says nothing of the reference itself: every record listed here shares it.
     expect(page.referring).toEqual({ [ids.at!]: { records: [{ id: ids.pancakes, name: 'Pancakes' }], total: 1 } })
     expect((readPaged(doc, { record: ids.pancakes! }) as ReadPage).referring).toBeUndefined()
 

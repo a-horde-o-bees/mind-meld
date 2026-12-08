@@ -1,5 +1,5 @@
 import type * as Y from 'yjs'
-import { getLevel, listFields, listTables, listViews } from './records'
+import { getLevel, listFields, listTables, listViews, nameField } from './records'
 import { listLenses, readScreens } from './screens'
 
 /**
@@ -42,12 +42,15 @@ export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
     if (!was || was.name !== view.name || differs(was.settings, view.settings)) keys.push(viewKey(view.id))
   }
 
-  // A level belongs to the document's own records, a table, or a list field.
+  // What records are named by, and for a list field how its items are shown, is said of the document's own records, a table, or a list field.
   const levels: (string | null)[] = [null, ...listTables(after).map((table) => table.id)]
   for (let at = 0; at < levels.length; at += 1) {
     const level = levels[at]!
     for (const field of listFields(after, level, { includeHidden: true })) if (field.kind === 'list') levels.push(field.id)
-    if (differs(getLevel(before, level), getLevel(after, level))) keys.push(levelKey(level))
+    // A name that moved because its field came or went is that field's change. One chosen between fields that are both still there is this one.
+    const named = nameField(before, level)
+    const renamed = named !== undefined && nameField(after, level) !== undefined && named.id !== nameField(after, level)!.id && listFields(after, level, { includeHidden: true }).some((field) => field.id === named.id && field.kind === 'text')
+    if (differs(getLevel(before, level), getLevel(after, level)) || renamed) keys.push(levelKey(level))
   }
   return keys
 }

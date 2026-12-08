@@ -2671,21 +2671,6 @@ textarea.table__input {
   justify-self: start;
 }
 
-.level__summary {
-  display: grid;
-  gap: 3px;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.level__summary label {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  color: var(--text);
-  font-size: 13px;
-}
-
 .pages {
   display: grid;
   padding: 4px 12px 16px;
@@ -2860,14 +2845,12 @@ textarea.table__input {
   font-size: 15px;
 }
 
-.shape__columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 240px;
-  gap: 16px;
-  align-items: start;
+.shape__properties {
+  max-width: 320px;
+  margin-bottom: 12px;
 }
 
-.shape__columns .level {
+.shape__properties .level {
   padding: 0;
   min-width: 0;
 }
@@ -3001,12 +2984,6 @@ td.shape__tools {
 
 .shape__nested > .shape__level {
   background: var(--bg-raised);
-}
-
-@media (width < 768px) {
-  .shape__columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /*

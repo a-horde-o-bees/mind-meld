@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges } from './operations'
 import { getField, getRecord } from './records'
-import { frameOf, rowSummary } from './rows'
+import { frameOf } from './rows'
 import { NESTED } from './nested-shape'
 import { applyTemplate } from './templates'
 
@@ -37,10 +37,5 @@ describe('a field on a row', () => {
     const { doc, sam } = orders()
     const [riley] = applyChanges(doc, [{ op: 'add_record', parent: { record: sam.parent!.record, field: 'r-orders' }, values: { 'o-who': 'Riley' } }])
     expect(frameOf(doc, getField(doc, 'o-items')!, getRecord(doc, riley!.id)!)).toBeNull()
-  })
-
-  it('reads on one line where a row is a single line of text: items apart by commas, their own lines by spaces', () => {
-    const { doc, sam } = orders()
-    expect(rowSummary(doc, sam)).toBe('Burger - pickles + cheese, Fries')
   })
 })

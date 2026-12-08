@@ -22,11 +22,12 @@ export const NESTED: Template = {
     { id: 'i-what', name: 'Order', kind: 'text', parent: 'o-items' },
     { id: 'i-active', name: 'Active', kind: 'checkbox', parent: 'o-items' },
   ],
-  levels: {
-    top: { layout: 'pages', title: 'r-name', summary: [] },
-    lists: {
-      'r-orders': { layout: 'pages', title: 'o-who', summary: ['o-items'] },
-      'o-items': { layout: 'checklist', title: 'i-what' },
+  lists: { 'r-orders': { layout: 'pages' }, 'o-items': { layout: 'checklist' } },
+  screens: {
+    start: 'v-own',
+    views: {
+      'v-own': { kind: 'list', name: 'Records', of: null, add: true, row: [{ field: 'r-name' }], open: 'v-own-record' },
+      'v-own-record': { kind: 'record', name: 'One of Records', of: null, show: [{ field: 'r-name' }, { field: 'r-contact' }, { field: 'r-notes' }, { field: 'r-orders' }] },
     },
   },
 }

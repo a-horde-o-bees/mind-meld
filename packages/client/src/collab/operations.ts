@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { DEFAULT_LEVEL, LEVEL_LAYOUTS, parseLevel, titleField, type LevelSettings } from '../lib/level'
+import { DEFAULT_LEVEL, LEVEL_LAYOUTS, parseLevel, type LevelSettings } from '../lib/level'
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
@@ -8,7 +8,7 @@ import { parseScreen, SCREEN_KINDS, type Screen } from '../lib/screen'
 import type { Limits } from '../lib/rules'
 import * as records from './records'
 import * as screens from './screens'
-import { recordTitle, rowSummary } from './rows'
+import { recordTitle } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
 /**
@@ -29,8 +29,9 @@ export interface FieldShape {
   noLoops?: true
   calc?: records.Calculation
   choices?: { id: string; name: string }[]
-  /** The fields of a list field's items. */
+  /** The fields of a list field's items, and the text field among them an item is named by. */
   fields?: FieldShape[]
+  nameBy?: string
   /** On a reference field that has been pointed somewhere: the table whose records it holds one of, or null for the document's own. */
   target?: string | null
   /** On a reference field whose records are listed on the page of the record they point at. */
@@ -44,10 +45,12 @@ export interface FieldShape {
 export interface DocumentShape {
   fields: FieldShape[]
   views: { id: string; name: string; settings: ViewSettings }[]
-  /** How each level is presented where it is not a plain table with default rows. `list` is the list field, or null for the document's own records. */
-  levels: { list: string | null; settings: LevelSettings }[]
-  /** The tables the document keeps beside its own records. */
-  tables: { id: string; name: string; shown: boolean; fields: FieldShape[] }[]
+  /** The text field the document's own records are named by, where they have one. */
+  nameBy?: string
+  /** How the items of each list field are shown on the record that holds them, where not as a plain table. */
+  levels: { list: string; settings: LevelSettings }[]
+  /** The tables the document keeps beside its own records, each with the text field its records are named by. */
+  tables: { id: string; name: string; shown: boolean; nameBy?: string; fields: FieldShape[] }[]
   /** What the document shows: the screen it opens on and every screen by id. `stored` false means they are worked out from the levels, until one is set. */
   screens: { start: string | null; stored: boolean; byId: Record<string, Screen> }
   /** The document's named views, in the order they are offered, each with the screen it opens on. The document opens on the first. */
@@ -71,7 +74,7 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.noLoops ? { noLoops: true as const } : {}),
     ...(field.calc ? { calc: field.calc } : {}),
     ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
-    ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id) } : {}),
+    ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id), ...namedBy(doc, field.id) } : {}),
     ...(field.target ? { target: field.target.level } : {}),
     ...(field.kind === 'reference' && field.listed ? { listed: true as const } : {}),
     ...(field.required ? { required: true as const } : {}),
@@ -79,6 +82,11 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.defaultValue !== null ? { default: field.defaultValue } : {}),
     ...(field.limits ? { limits: field.limits } : {}),
   }
+}
+
+function namedBy(doc: Y.Doc, level: string | null): { nameBy?: string } {
+  const field = records.nameField(doc, level)
+  return field ? { nameBy: field.id } : {}
 }
 
 function shapesUnder(doc: Y.Doc, parent: string | null): FieldShape[] {
@@ -89,9 +97,10 @@ export function readSchema(doc: Y.Doc): DocumentShape {
   const shown = screens.readScreens(doc)
   return {
     fields: shapesUnder(doc, null),
+    ...namedBy(doc, null),
     views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
     levels: records.listLevels(doc),
-    tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, fields: shapesUnder(doc, id) })),
+    tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
     screens: { start: shown.start, stored: shown.stored, byId: Object.fromEntries(shown.byId) },
     lenses: screens.listLenses(doc).map(({ id, name, start }) => ({ id, name, start })),
     ...conflictsOf(doc),
@@ -111,10 +120,8 @@ export interface OutlineField {
 }
 
 export interface OutlineLevel {
-  layout: LevelSettings['layout']
-  /** The field a record of this level is named by. */
-  title?: string
-  group?: string
+  /** The text field a record of this level is named by. */
+  nameBy?: string
   fields: OutlineField[]
 }
 
@@ -125,13 +132,9 @@ export interface DocumentOutline extends OutlineLevel {
 }
 
 function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
-  const level = records.getLevel(doc, list)
   const fields = records.listFields(doc, list, { includeHidden: true })
-  const title = titleField(level, fields)
   return {
-    layout: level.layout,
-    ...(title ? { title: title.id } : {}),
-    ...(level.group !== null && fields.some((field) => field.id === level.group) ? { group: level.group } : {}),
+    ...namedBy(doc, list),
     fields: fields.map((field) => ({
       id: field.id,
       name: field.name,
@@ -146,8 +149,8 @@ function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
 
 /**
  * A document's shape at a glance: each level's fields by id, name and kind,
- * and how the level is shown. Enough to find one's way around; choices, view
- * settings and the rest come with `readSchema`.
+ * and the field its records are named by. Enough to find one's way around;
+ * choices, pages and the rest come with `readSchema`.
  */
 export function readOutline(doc: Y.Doc): DocumentOutline {
   const tables = records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) }))
@@ -180,6 +183,8 @@ export interface RecordQuery {
   table?: string
   /** A saved view whose filters, sorts and hidden fields to apply. Top-level records only. */
   view?: string
+  /** A page of many records, to read what it shows: its table's records that pass its filters, in its order, with the fields it names. */
+  page?: string
   /** Read just this record, wherever it sits. */
   record?: string
 }
@@ -222,6 +227,7 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[], linked: Map<s
 }
 
 export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
+  if (query.page !== undefined && (query.record !== undefined || query.table !== undefined || query.parent || query.view !== undefined)) throw new OperationError('give "page" on its own: it says whose records to read')
   let parent: RecordItem['parent'] = null
   let listed: RecordItem[]
   if (query.record !== undefined) {
@@ -254,21 +260,34 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
     fields = fields.filter((field) => !view.settings.hide.includes(field.id))
   }
 
+  if (query.page !== undefined) {
+    const page = screens.readScreens(doc).byId.get(query.page)
+    if (!page) throw new OperationError(`no page ${query.page}`)
+    if (page.kind === 'tabs' || page.kind === 'record' || page.kind === 'text') throw new OperationError(`page ${query.page} is a ${page.kind} page, which lists no records`)
+    listed = records.listRecords(doc, page.of === null ? null : records.inTable(page.of))
+    fields = records.listFields(doc, page.of, { includeHidden: true })
+    const choiceOrder = Object.fromEntries(
+      fields.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]),
+    )
+    const held = Object.entries(page.where ?? {})
+    listed = filtered(listed.filter((record) => held.every(([field, value]) => (record.values[field] ?? null) === value)), page.filters ?? [], fields)
+    if (page.sort?.length) listed = [...listed].sort(sorter(page.sort, choiceOrder))
+    const named = page.kind === 'table' ? page.columns : [...page.row.map((item) => ('field' in item ? item.field : item.collect)), ...(page.kind === 'checklist' && page.tick ? [page.tick] : [])]
+    fields = fields.filter((field) => named.includes(field.id))
+  }
+
   const linked = new Map(fields.filter((field) => field.kind === 'relation').map((field) => [field.id, records.listLinks(doc, field.id)]))
   return listed.map((record) => describe(doc, record, fields, linked))
 }
 
-/** A record as it stands in a list: its name and the line its level shows beside it. */
+/** A pointer to a record listed on another's page: what it is called and the id to read it by. */
 export interface ReadRow {
   id: string
   name: string
-  summary?: string
   under?: string
 }
 
 export interface PageQuery extends RecordQuery {
-  /** Give every value of each record, not its row. */
-  values?: boolean
   limit?: number
   /** Where the page before this one stopped. */
   cursor?: string
@@ -304,20 +323,19 @@ function paged<T>(all: T[], query: { limit?: number; cursor?: string }, most = P
   return { records: all.slice(start, end), total: all.length, ...(end < all.length ? { next: String(end) } : {}) }
 }
 
-function rowOf(doc: Y.Doc, record: { id: string; under?: string | null }, without?: string): ReadRow {
+function rowOf(doc: Y.Doc, record: { id: string }): ReadRow {
   const item = records.getRecord(doc, record.id)!
-  const summary = rowSummary(doc, item, undefined, without)
-  return { id: item.id, name: recordTitle(doc, item), ...(summary === '' ? {} : { summary }), ...(item.under === null ? {} : { under: item.under }) }
+  return { id: item.id, name: recordTitle(doc, item), ...(item.under === null ? {} : { under: item.under }) }
 }
 
 /**
- * Read a document the way a person moves through it. A level reads as a page
- * of rows, each a record's name and summary; one record reads as its page,
- * with all its values and the first rows of each of its lists. Asking for
- * `values` gives a level's records in full instead, still a page at a time.
+ * Read a document a page at a time. A table reads as its records in full, and
+ * a page of a view as the records and fields that page shows. One record
+ * reads with all its values and, for each of its lists and each field that
+ * points at it, the names and ids of the first records there.
  */
-export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRow> | ReadList<ReadRecord> | ReadPage {
-  const { values, limit, cursor, ...which } = query
+export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecord> | ReadPage {
+  const { limit, cursor, ...which } = query
   if (which.record !== undefined) {
     const [record] = readRecords(doc, which)
     const item = records.getRecord(doc, which.record)!
@@ -328,12 +346,11 @@ export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRow> 
     }
     const referring: NonNullable<ReadPage['referring']> = {}
     for (const field of records.referringFields(doc, item.parent?.field ?? null)) {
-      referring[field.id] = paged(records.referrers(doc, field.id, item.id).map((each) => rowOf(doc, each, field.id)), {}, PAGE_LIST)
+      referring[field.id] = paged(records.referrers(doc, field.id, item.id).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
     }
     return { ...record!, name: recordTitle(doc, item), lists, ...(Object.keys(referring).length > 0 ? { referring } : {}) }
   }
-  const listed = paged(readRecords(doc, which), { limit, cursor })
-  return values ? listed : { ...listed, records: listed.records.map((record) => rowOf(doc, record)) }
+  return paged(readRecords(doc, which), { limit, cursor })
 }
 
 export interface ChangeContext {
@@ -471,6 +488,9 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_table':
       records.deleteTable(doc, text(args, 'table'))
       return null
+    case 'name_records_by':
+      records.setNameField(doc, nullableText(args, 'of') ?? null, text(args, 'field'))
+      return null
     case 'add_field': {
       if (args.table !== undefined && args.parent !== undefined) throw new OperationError('give "table" or "parent", not both')
       const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: optionalText(args, 'table') ?? nullableText(args, 'parent') ?? null })
@@ -553,7 +573,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       screens.setStart(doc, text(args, 'screen'))
       return null
     case 'set_level': {
-      const list = nullableText(args, 'list') ?? null
+      const list = text(args, 'list')
       const given = object(args.settings, '"settings"')
       if (given.layout !== undefined && !LEVEL_LAYOUTS.includes(given.layout as LevelSettings['layout'])) throw new OperationError(`"layout" is one of ${LEVEL_LAYOUTS.join(', ')}`)
       records.setLevel(doc, list, parseLevel(JSON.stringify({ ...DEFAULT_LEVEL, ...records.getLevel(doc, list), ...given })))

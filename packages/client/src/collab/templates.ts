@@ -3,12 +3,12 @@ import { BASES, type Base } from '../lib/types'
 import { DEFAULT_LEVEL, type LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 import { THIS_RECORD, type Screen } from '../lib/screen'
-import { putScreens, readScreens } from './screens'
-import { addChoice, addField, addRecord, addTable, getRecord, listRecords, setFieldListed, setFieldTarget, setLevel, setTableShown, type FieldKind } from './records'
+import { keepLenses, putScreens, readScreens } from './screens'
+import { addChoice, addField, addRecord, addTable, getRecord, listRecords, setFieldListed, setFieldTarget, setLevel, setNameField, setTableShown, type FieldKind } from './records'
 
 /**
- * Starting shapes for a document. A template adds fields and says how each
- * level is presented; afterwards the document is reshaped like any other.
+ * Starting shapes for a document. A template adds fields and the pages that
+ * show them; afterwards the document is reshaped like any other.
  * Each is one of the plain kinds or a customized version of one.
  *
  * Field and choice ids are fixed per template, so two people who pick the same
@@ -26,6 +26,8 @@ interface TemplateField {
   target?: string
   /** On a reference field: list its records on the page of the record they point at. */
   listed?: true
+  /** On a text field that is not the first of its table: the one the table's records are named by. */
+  names?: true
 }
 
 export interface Template {
@@ -40,9 +42,9 @@ export interface Template {
   /** The tables the document keeps, for a shape with more than one kind of thing. */
   tables?: { id: string; name: string; shown?: false }[]
   fields: TemplateField[]
-  /** How the document's own records (`top`) and the items of its list fields or records of its tables (`lists`) are presented, where not as a plain table. */
-  levels?: { top?: Partial<LevelSettings>; lists?: Record<string, Partial<LevelSettings>> }
-  /** What the document shows, for a shape whose screens are not simply one for each table. */
+  /** How the items of its list fields are shown on the record that holds them, where not as a plain table. */
+  lists?: Record<string, Partial<LevelSettings>>
+  /** What the document shows, for a shape whose pages are not simply a table for each table. */
   screens?: { start: string; views: Record<string, Screen> }
   /** For a document that is one text: the formatted text field that is its whole body. */
   body?: { field: string; plain?: true }
@@ -84,7 +86,13 @@ export const BASIC: Template[] = [
       { id: 'l-item', name: 'Item', kind: 'text' },
       { id: 'l-done', name: 'Done', kind: 'checkbox' },
     ],
-    levels: { top: { layout: 'checklist', title: 'l-item' } },
+    screens: {
+      start: 'v-own',
+      views: {
+        'v-own': { kind: 'checklist', name: 'Records', of: null, add: true, tick: 'l-done', row: [{ field: 'l-item' }] },
+        'v-own-record': { kind: 'record', name: 'One of Records', of: null, show: [{ field: 'l-item' }, { field: 'l-done' }] },
+      },
+    },
   },
   {
     key: 'tree',
@@ -140,15 +148,9 @@ export const SPECIAL: Template[] = [
       { id: 'r-notes', name: 'Notes', kind: 'text', parent: 'f-restaurants' },
       { id: 'o-restaurant', name: 'Restaurant', kind: 'reference', parent: 'f-orders', target: 'f-restaurants', listed: true },
       { id: 'o-who', name: 'Who', kind: 'text', parent: 'f-orders' },
-      { id: 'o-what', name: 'Order', kind: 'text', parent: 'f-orders' },
+      { id: 'o-what', name: 'Order', kind: 'text', parent: 'f-orders', names: true },
       { id: 'o-active', name: 'Active', kind: 'checkbox', parent: 'f-orders' },
     ],
-    levels: {
-      lists: {
-        'f-restaurants': { layout: 'pages', title: 'r-name', summary: [] },
-        'f-orders': { layout: 'groups', title: 'o-what', group: 'o-who' },
-      },
-    },
     screens: {
       start: 'restaurants',
       views: {
@@ -189,20 +191,21 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
       if (field.target) setFieldTarget(doc, field.id, field.target)
       if (field.listed) setFieldListed(doc, field.id, true)
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
+      if (field.names) setNameField(doc, field.parent ?? null, field.id)
     }
-    if (template.levels?.top) setLevel(doc, null, { ...DEFAULT_LEVEL, ...template.levels.top })
-    for (const [list, settings] of Object.entries(template.levels?.lists ?? {})) setLevel(doc, list, { ...DEFAULT_LEVEL, ...settings })
+    for (const [list, settings] of Object.entries(template.lists ?? {})) setLevel(doc, list, { ...DEFAULT_LEVEL, ...settings })
     if (template.screens) putScreens(doc, template.screens.start, template.screens.views)
     if (template.body) {
       addRecord(doc, { id: BODY_RECORD })
       putScreens(doc, 'text', { text: { kind: 'text', name: 'Text', record: BODY_RECORD, field: template.body.field, ...(template.body.plain ? { plain: true } : {}) } })
     }
+    keepLenses(doc)
   })
 }
 
 // Everything that says what a document is made of and how it is shown, and nothing anyone has put in it.
 const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'views', 'lenses'] as const
-const SHAPE_VALUES = ['levels', 'screens'] as const
+const SHAPE_VALUES = ['levels', 'screens', 'own'] as const
 
 /** Every customized starting shape, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
 export function groupTemplates(saved: SavedTemplate[]): { base: Base; label: string; built: Template[]; saved: SavedTemplate[] }[] {
@@ -238,6 +241,7 @@ export function applyShape(doc: Y.Doc, shape: Shape): void {
     for (const screen of readScreens(doc).byId.values()) {
       if (screen.kind === 'text' && !getRecord(doc, screen.record)) addRecord(doc, { id: screen.record })
     }
+    keepLenses(doc)
   })
 }
 

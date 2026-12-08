@@ -23,6 +23,7 @@ import {
   duplicates,
   getField,
   getLevel,
+  nameField,
   getRecord,
   inTable,
   levelRecords,
@@ -60,7 +61,6 @@ import { numberOf, type Numbering } from '../lib/numbering'
 import { broken } from '../lib/rules'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
-import { titleField } from '../lib/level'
 import { useChosenView } from '../lib/chosen-view'
 import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
@@ -1293,7 +1293,7 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
   const open = useContext(OpenRecord)
   const list = record.parent?.field ?? null
   const fields = listFields(doc, list, { includeHidden: true })
-  const title = titleField(getLevel(doc, list), fields)
+  const title = nameField(doc, list)
 
   const above: RecordItem[] = []
   for (let at = record.parent && getRecord(doc, record.parent.record); at; at = at.parent && getRecord(doc, at.parent.record)) {

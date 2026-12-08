@@ -1,9 +1,7 @@
 /**
- * How one level of a document is presented: the document's own records, or the
- * items of one list field. A level has a row (what stands for a record where
- * it is listed) and a page (the record opened on its own). The page needs no
- * settings of its own: it shows the record's fields in order, each list as a
- * section presented by that list's level.
+ * How the items of one list field are presented on the record that holds
+ * them. A table's records, and the document's own, are presented by the
+ * document's views.
  */
 
 import { parseNumbering, type Numbering } from './numbering'
@@ -14,36 +12,40 @@ export type LevelLayout = (typeof LEVEL_LAYOUTS)[number]
 export interface LevelSettings {
   /** A table of cells edited in place, rows that open as pages, names to tick off, or one row for each group of records, opening to that group's checklist. */
   layout: LevelLayout
-  /** The field a row is named by, or null for the first short text field. */
-  title: string | null
-  /** The fields a row shows beside its name, or null for the first few short ones. */
-  summary: string[] | null
-  /** The field whose values gather the records wherever this level is listed without a saved view. */
+  /** The field whose values gather the items. */
   group: string | null
-  /** How the records are numbered where they are listed as a table, by depth. Left out, they carry no numbers. */
+  /** How the items are numbered where they are listed as a table, by depth. Left out, they carry no numbers. */
   numbering?: Numbering
 }
 
-export const DEFAULT_LEVEL: LevelSettings = { layout: 'table', title: null, summary: null, group: null }
+export const DEFAULT_LEVEL: LevelSettings = { layout: 'table', group: null }
 
-/** Settings read from storage. Anything unreadable falls back, piece by piece. */
-export function parseLevel(text: unknown): LevelSettings {
+function read(text: unknown): Record<string, unknown> | null {
   let raw: unknown
   try {
     raw = typeof text === 'string' ? JSON.parse(text) : null
   } catch {
     raw = null
   }
-  if (typeof raw !== 'object' || raw === null) return DEFAULT_LEVEL
-  const { layout, title, summary, group } = raw as { layout?: unknown; title?: unknown; summary?: unknown; group?: unknown }
-  const numbering = parseNumbering((raw as { numbering?: unknown }).numbering)
+  return typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : null
+}
+
+/** Settings read from storage. Anything unreadable falls back, piece by piece. */
+export function parseLevel(text: unknown): LevelSettings {
+  const raw = read(text)
+  if (!raw) return DEFAULT_LEVEL
+  const numbering = parseNumbering(raw.numbering)
   return {
-    layout: LEVEL_LAYOUTS.includes(layout as LevelLayout) ? (layout as LevelLayout) : 'table',
-    title: typeof title === 'string' ? title : null,
-    summary: Array.isArray(summary) ? [...new Set(summary.filter((id): id is string => typeof id === 'string'))] : null,
-    group: typeof group === 'string' ? group : null,
+    layout: LEVEL_LAYOUTS.includes(raw.layout as LevelLayout) ? (raw.layout as LevelLayout) : 'table',
+    group: typeof raw.group === 'string' ? raw.group : null,
     ...(numbering ? { numbering } : {}),
   }
+}
+
+/** The naming field a document made before the name was kept on what it names holds among its level settings. */
+export function storedTitle(text: unknown): string | null {
+  const title = read(text)?.title
+  return typeof title === 'string' ? title : null
 }
 
 export interface LevelField {
@@ -56,20 +58,12 @@ export interface LevelField {
 const SUMMARY_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'person', 'counter', 'calculated', 'list', 'reference']
 const DEFAULT_SUMMARY = 3
 
-/** The field that names a record of this level: the chosen one while it exists, otherwise the first short text. */
-export function titleField<T extends LevelField>(settings: LevelSettings, fields: T[]): T | undefined {
-  return fields.find((field) => field.id === settings.title && field.kind === 'text') ?? fields.find((field) => field.kind === 'text' && !field.hidden)
+/** The field that names a record: the chosen one while it exists, otherwise the first short text. */
+export function titleField<T extends LevelField>(chosen: string | null, fields: T[]): T | undefined {
+  return fields.find((field) => field.id === chosen && field.kind === 'text') ?? fields.find((field) => field.kind === 'text' && !field.hidden)
 }
 
-/** The fields a row shows beside its name, in the level's field order. A field that is gone is left out. */
-export function summaryFields<T extends LevelField>(settings: LevelSettings, fields: T[]): T[] {
-  const title = titleField(settings, fields)
-  const candidates = fields.filter((field) => field.id !== title?.id && SUMMARY_KINDS.includes(field.kind))
-  if (settings.summary === null) return candidates.filter((field) => !field.hidden).slice(0, DEFAULT_SUMMARY)
-  return candidates.filter((field) => settings.summary!.includes(field.id))
-}
-
-/** Whether a field can sit on a row. */
-export function canSummarise(field: LevelField): boolean {
-  return SUMMARY_KINDS.includes(field.kind)
+/** The fields a row of a list field's items shows beside its name: the first few short ones, in field order. */
+export function summaryFields<T extends LevelField>(title: T | undefined, fields: T[]): T[] {
+  return fields.filter((field) => field.id !== title?.id && SUMMARY_KINDS.includes(field.kind) && !field.hidden).slice(0, DEFAULT_SUMMARY)
 }

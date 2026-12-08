@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, getLevel, listChoices, listFields, listRecords, listTables, referringFields, richText } from './records'
-import { readScreens } from './screens'
+import { addField, addRecord, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText } from './records'
+import { MAIN_LENS, listLenses, readScreens } from './screens'
 import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 
@@ -59,11 +59,27 @@ describe('templates', () => {
     expect(referringFields(doc, 'f-restaurants').map((field) => field.id)).toEqual(['o-restaurant'])
   })
 
-  it('lists restaurants by name alone, and orders as one row per person that opens to their checklist', () => {
+  it('names a restaurant by its name and an order by what it is, not by who it is for', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
-    expect(getLevel(doc, 'f-restaurants')).toEqual({ layout: 'pages', title: 'r-name', summary: [], group: null })
-    expect(getLevel(doc, 'f-orders')).toMatchObject({ layout: 'groups', title: 'o-what', group: 'o-who' })
+    expect(nameField(doc, 'f-restaurants')?.id).toBe('r-name')
+    expect(nameField(doc, 'f-orders')?.id).toBe('o-what')
+  })
+
+  it('gives every starting shape its pages and a Main view from the start', () => {
+    for (const template of TEMPLATES) {
+      const doc = new Y.Doc()
+      applyTemplate(doc, template)
+      const screens = readScreens(doc)
+      expect(screens.stored, template.key).toBe(true)
+      expect(listLenses(doc), template.key).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: screens.start, stored: true })])
+    }
+  })
+
+  it('starts a checklist on a page of items to tick off', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'list')!)
+    expect(readScreens(doc).byId.get(readScreens(doc).start!)).toEqual({ kind: 'checklist', name: 'Records', of: null, add: true, tick: 'l-done', row: [{ field: 'l-item' }] })
   })
 
   it('merges into one pair of tables when two devices apply food orders to the same empty document', () => {
@@ -96,7 +112,7 @@ describe('templates', () => {
     for (const template of TEMPLATES.filter((each) => !['restaurants', 'list', 'text', 'markdown'].includes(each.key))) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
-      expect(getLevel(doc).layout).toBe('table')
+      expect(readScreens(doc).byId.get(readScreens(doc).start!)?.kind).toBe('table')
     }
   })
 
