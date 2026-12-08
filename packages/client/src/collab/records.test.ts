@@ -25,6 +25,7 @@ import {
   duplicates,
   setCalculation,
   setFieldUnique,
+  setFieldKind,
   deleteChoice,
   deleteField,
   deleteRecord,
@@ -710,6 +711,60 @@ describe('counters', () => {
     expect(doc.getMap('counts').size).toBe(2)
     deleteField(doc, field.id)
     expect(doc.getMap('counts').size).toBe(1)
+  })
+})
+
+describe("changing a field's kind", () => {
+  const held = (doc: Y.Doc, field: string) => listRecords(doc).map((record) => record.values[field] ?? null)
+
+  it('converts the values that read as the new kind', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Count', kind: 'text' })
+    for (const value of ['12', ' 1,250.5 ', 'yes']) addRecord(doc, { values: { [field.id]: value } })
+    setFieldKind(doc, field.id, 'number')
+    expect(listFields(doc)[0]!.kind).toBe('number')
+    expect(held(doc, field.id)).toEqual([12, 1250.5, null])
+  })
+
+  it('keeps a value that does not fit, blank until the field is changed back', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Count', kind: 'text' })
+    addRecord(doc, { values: { [field.id]: 'about a dozen' } })
+    setFieldKind(doc, field.id, 'number')
+    expect(held(doc, field.id)).toEqual([null])
+    setFieldKind(doc, field.id, 'text')
+    expect(held(doc, field.id)).toEqual(['about a dozen'])
+  })
+
+  it('turns text into choices by name and choices back into their names', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Size', kind: 'text' })
+    for (const value of ['Large', 'Small', 'large ']) addRecord(doc, { values: { [field.id]: value } })
+    setFieldKind(doc, field.id, 'choice')
+    expect(listChoices(doc, field.id).map((choice) => choice.name)).toEqual(['Large', 'Small'])
+    const [large, small] = listChoices(doc, field.id)
+    expect(held(doc, field.id)).toEqual([large!.id, small!.id, large!.id])
+    setFieldKind(doc, field.id, 'text')
+    expect(held(doc, field.id)).toEqual(['Large', 'Small', 'Large'])
+  })
+
+  it('reads ticks as yes and no, and as words that mean them', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Done', kind: 'checkbox' })
+    addRecord(doc, { values: { [field.id]: true } })
+    addRecord(doc, { values: { [field.id]: false } })
+    setFieldKind(doc, field.id, 'text')
+    expect(held(doc, field.id)).toEqual(['Yes', 'No'])
+    setFieldKind(doc, field.id, 'checkbox')
+    expect(held(doc, field.id)).toEqual([true, false])
+  })
+
+  it('is refused for a kind whose values are not stored on the record', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Body', kind: 'richtext' })
+    const plain = addField(doc, { name: 'Name', kind: 'text' })
+    expect(() => setFieldKind(doc, field.id, 'text')).toThrow(SchemaError)
+    expect(() => setFieldKind(doc, plain.id, 'list')).toThrow(SchemaError)
   })
 })
 

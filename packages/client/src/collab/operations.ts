@@ -599,6 +599,8 @@ function addItems(doc: Y.Doc, recordId: string, items: unknown, context: Making)
 }
 
 function changeField(doc: Y.Doc, id: string, args: Args): void {
+  const kind = optionalText(args, 'kind')
+  if (kind !== undefined && kind !== records.getField(doc, id)?.kind) records.setFieldKind(doc, id, kind as FieldKind)
   const hidden = optionalFlag(args, 'hidden')
   if (hidden !== undefined) records.setFieldHidden(doc, id, hidden)
   const unique = optionalFlag(args, 'unique')

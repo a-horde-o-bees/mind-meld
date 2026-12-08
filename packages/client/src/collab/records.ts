@@ -933,6 +933,70 @@ export function setFieldUnique(doc: Y.Doc, fieldId: string, unique: boolean): vo
   fieldsMap(doc).get(fieldId)!.set('unique', unique)
 }
 
+/** The kinds a field can be changed between: those whose value is one plain thing stored on the record. */
+export const CHANGEABLE_KINDS: FieldKind[] = ['text', 'number', 'checkbox', 'date', 'link', 'choice']
+
+export function canChangeKind(field: Field): boolean {
+  return CHANGEABLE_KINDS.includes(field.kind)
+}
+
+const YES = ['yes', 'true', '1', 'y', 'x', '✓']
+const NO = ['no', 'false', '0', 'n']
+
+// What a stored value is as another kind, or undefined when it has no reading there.
+function converted(doc: Y.Doc, field: Field, to: FieldKind, value: unknown): Value | undefined {
+  // A choice is stored as an id, which only its name gives meaning anywhere else.
+  const from = field.kind === 'choice' && typeof value === 'string' ? choicesMap(doc).get(value)?.get('name') : value
+  if (to === 'choice') {
+    const name = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : ''
+    if (name === '') return undefined
+    return listChoices(doc, field.id).find((choice) => choice.name.trim().toLowerCase() === name.toLowerCase())?.id ?? addChoice(doc, field.id, name).id
+  }
+  if (to === 'text') {
+    if (typeof from === 'string') return from
+    if (typeof from === 'number') return String(from)
+    if (typeof from === 'boolean') return from ? 'Yes' : 'No'
+    return undefined
+  }
+  if (to === 'number') {
+    if (typeof from === 'boolean') return from ? 1 : 0
+    if (typeof from !== 'string' || from.trim() === '') return typeof from === 'number' ? from : undefined
+    const number = Number(from.trim().replaceAll(',', ''))
+    return Number.isFinite(number) ? number : undefined
+  }
+  if (to === 'checkbox') {
+    if (typeof from === 'boolean') return from
+    const word = typeof from === 'number' ? String(from) : typeof from === 'string' ? from.trim().toLowerCase() : ''
+    return YES.includes(word) ? true : NO.includes(word) ? false : undefined
+  }
+  if (typeof from !== 'string') return undefined
+  const trimmed = from.trim()
+  if (to === 'date') return isCalendarDate(trimmed) ? trimmed : undefined
+  if (to === 'link') return isWebAddress(trimmed) ? trimmed : undefined
+  return undefined
+}
+
+/**
+ * Change what kind of value a field holds. A value that reads as the new kind
+ * is rewritten as it; one that does not is left as stored, where it shows as
+ * blank and comes back when the field is changed back.
+ */
+export function setFieldKind(doc: Y.Doc, fieldId: string, kind: FieldKind): void {
+  const field = requireField(doc, fieldId)
+  if (field.kind === kind) return
+  if (!canChangeKind(field) || !CHANGEABLE_KINDS.includes(kind)) throw new SchemaError(`a ${field.kind} field cannot become ${String(kind)}`)
+  doc.transact(() => {
+    // Set first, so the choices a text field's values turn into have a choice field to belong to.
+    fieldsMap(doc).get(fieldId)!.set('kind', kind)
+    for (const entry of recordsMap(doc).values()) {
+      const value = entry.get(fieldId)
+      if (value === undefined || value === null) continue
+      const next = converted(doc, field, kind, value)
+      if (next !== undefined && next !== value) entry.set(fieldId, next)
+    }
+  })
+}
+
 export function canBeUnique(field: Field): boolean {
   return UNIQUE_KINDS.includes(field.kind)
 }

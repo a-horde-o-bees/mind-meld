@@ -3880,3 +3880,8 @@ button.history__bubble {
     display: none;
   }
 }
+
+.shape__kind select {
+  color: var(--text);
+  font-size: 12px;
+}
