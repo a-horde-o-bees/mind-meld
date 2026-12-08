@@ -410,7 +410,11 @@ function setup(doc: Y.Doc, field: Field): string[] {
     const level = field.target.level
     return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || "a list's items"}`, ...(field.owned ? ['Deleted with what it points at'] : [])]
   }
-  if (field.kind === 'calculated') return [field.calc ? (field.calc.sum ? 'Adds up a list' : 'Counts a list') : 'Not set up yet']
+  if (field.kind === 'calculated') {
+    if (!field.calc) return ['Not set up yet']
+    const what = getField(doc, field.calc.over)?.kind === 'list' ? 'a list' : 'the records that point here'
+    return [field.calc.sum ? `Adds up ${what}` : `Counts ${what}`]
+  }
   return []
 }
 

@@ -9,6 +9,7 @@ import {
   referrers,
   referringFields,
   setFieldListed,
+  calculationSources,
   getField,
   setFieldOwned,
   belongingTo,
@@ -950,6 +951,67 @@ describe('calculated fields', () => {
     expect(() => setCalculation(doc, count.id, { over: name.id, sum: null })).toThrow(SchemaError)
     expect(() => setCalculation(doc, count.id, { over: lines.id, sum: label.id })).toThrow(SchemaError)
     expect(() => setCalculation(doc, name.id, { over: lines.id, sum: null })).toThrow(SchemaError)
+  })
+
+  const billed = (doc: Y.Doc) => {
+    const customers = addTable(doc, 'Customers')
+    const invoices = addTable(doc, 'Invoices')
+    const to = addField(doc, { name: 'Customer', kind: 'reference', parent: invoices.id })
+    setFieldTarget(doc, to.id, customers.id)
+    const amount = addField(doc, { name: 'Amount', kind: 'number', parent: invoices.id })
+    const count = addField(doc, { name: 'Invoices', kind: 'calculated', parent: customers.id })
+    const total = addField(doc, { name: 'Billed', kind: 'calculated', parent: customers.id })
+    setCalculation(doc, count.id, { over: to.id, sum: null })
+    setCalculation(doc, total.id, { over: to.id, sum: amount.id })
+    return { customers, invoices, to, amount, count, total }
+  }
+
+  it('counts and adds up the records that point at a record through a reference field', () => {
+    const doc = new Y.Doc()
+    const { customers, invoices, to, amount, count, total } = billed(doc)
+    const ada = addRecord(doc, { parent: inTable(customers.id) })
+    const bo = addRecord(doc, { parent: inTable(customers.id) })
+    addRecord(doc, { parent: inTable(invoices.id), values: { [to.id]: ada.id, [amount.id]: 20 } })
+    const second = addRecord(doc, { parent: inTable(invoices.id), values: { [to.id]: ada.id, [amount.id]: 5.5 } })
+    addRecord(doc, { parent: inTable(invoices.id), values: { [amount.id]: 99 } })
+
+    const read = () => Object.fromEntries(listRecords(doc, inTable(customers.id)).map((record) => [record.id, [record.values[count.id], record.values[total.id]]]))
+    expect(read()).toEqual({ [ada.id]: [2, 25.5], [bo.id]: [0, 0] })
+    expect(calculationSources(doc, customers.id).map((field) => field.id)).toEqual([to.id])
+
+    setValue(doc, second.id, to.id, bo.id)
+    expect(read()).toEqual({ [ada.id]: [1, 20], [bo.id]: [1, 5.5] })
+  })
+
+  it('counts what sits under a record when the reference points at its own table', () => {
+    const doc = new Y.Doc()
+    const tasks = addTable(doc, 'Tasks')
+    const part = addField(doc, { name: 'Subtask of', kind: 'reference', parent: tasks.id })
+    setFieldTarget(doc, part.id, tasks.id)
+    const parts = addField(doc, { name: 'Subtasks', kind: 'calculated', parent: tasks.id })
+    setCalculation(doc, parts.id, { over: part.id, sum: null })
+    const top = addRecord(doc, { parent: inTable(tasks.id) })
+    addRecord(doc, { parent: inTable(tasks.id), values: { [part.id]: top.id } })
+    addRecord(doc, { parent: inTable(tasks.id), values: { [part.id]: top.id } })
+    expect(listRecords(doc, inTable(tasks.id)).map((record) => record.values[parts.id])).toEqual([2, 0, 0])
+  })
+
+  it('accepts only a reference that points at its own records, and a number of the records that point there', () => {
+    const doc = new Y.Doc()
+    const { customers, invoices, to, count } = billed(doc)
+    const elsewhere = addField(doc, { name: 'Invoice', kind: 'reference', parent: customers.id })
+    setFieldTarget(doc, elsewhere.id, invoices.id)
+    const name = addField(doc, { name: 'Name', kind: 'number', parent: customers.id })
+    expect(() => setCalculation(doc, count.id, { over: elsewhere.id, sum: null })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, count.id, { over: to.id, sum: name.id })).toThrow(SchemaError)
+  })
+
+  it('has no value once the reference it reads is pointed elsewhere', () => {
+    const doc = new Y.Doc()
+    const { customers, invoices, to, count } = billed(doc)
+    const ada = addRecord(doc, { parent: inTable(customers.id) })
+    setFieldTarget(doc, to.id, invoices.id)
+    expect(count.id in getRecord(doc, ada.id)!.values).toBe(false)
   })
 
   it('has no value once the list it reads is deleted', () => {

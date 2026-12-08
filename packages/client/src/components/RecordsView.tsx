@@ -21,6 +21,7 @@ import {
   countBy,
   deleteChoice,
   belongingTo,
+  calculationSources,
   deleteRecord,
   duplicates,
   getField,
@@ -1738,25 +1739,29 @@ function RelationCell({
 
 /** Which list a calculated field reads, and whether it counts the items or adds up one of their numbers. */
 export function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
-  const lists = listFields(doc, field.parent, { includeHidden: true }).filter((other) => other.kind === 'list')
-  const over = lists.find((list) => list.id === field.calc?.over)
-  const numbers = over
-    ? listFields(doc, over.id, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter')
-    : []
-  if (lists.length === 0) return <p className="records__hint">Add a List field first; this field counts or adds up its items.</p>
+  const sources = calculationSources(doc, field.parent)
+  const over = sources.find((source) => source.id === field.calc?.over)
+  // A list's items carry the list's own fields; records that point here carry their table's.
+  const read = over ? (over.kind === 'list' ? over.id : over.parent) : null
+  const numbers = over ? listFields(doc, read, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
+  const label = (source: Field) =>
+    source.kind === 'list'
+      ? source.name || 'Untitled'
+      : `${source.parent === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
+  if (sources.length === 0) return <p className="records__hint">Nothing points at these records yet. Add a reference field to another table that points here; this field counts or adds up the records that do.</p>
   return (
     <div className="records__calculation">
       <select
-        aria-label="List to read"
+        aria-label="Records to read"
         value={over?.id ?? ''}
         onChange={(event) => {
           if (event.target.value !== '') setCalculation(doc, field.id, { over: event.target.value, sum: null })
         }}
       >
-        {!over && <option value="">Pick a list</option>}
-        {lists.map((list) => (
-          <option key={list.id} value={list.id}>
-            {list.name || 'Untitled'}
+        {!over && <option value="">Pick what to read</option>}
+        {sources.map((source) => (
+          <option key={source.id} value={source.id}>
+            {label(source)}
           </option>
         ))}
       </select>
@@ -1766,7 +1771,7 @@ export function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) 
           value={numbers.some((number) => number.id === field.calc?.sum) ? field.calc!.sum! : ''}
           onChange={(event) => setCalculation(doc, field.id, { over: over.id, sum: event.target.value === '' ? null : event.target.value })}
         >
-          <option value="">Count the items</option>
+          <option value="">Count them</option>
           {numbers.map((number) => (
             <option key={number.id} value={number.id}>
               Add up {number.name || 'Untitled'}
