@@ -66,3 +66,45 @@ export function nest<T extends Nestable>(records: T[], field: string | null | un
   }
   return records.map((record) => ({ ...record, under: lifted.has(record.id) ? null : above.get(record.id)!, closes: lifted.has(record.id) ? above.get(record.id)! : null }))
 }
+
+/** One nested record as a line, with where it stands. */
+export interface OutlineRow<T> {
+  record: Nested<T>
+  depth: number
+  /** Position among the records under the same one. */
+  index: number
+  /** Its place among its siblings at each depth, counted from 1 and ending with its own: what it is numbered by. */
+  path: number[]
+  siblings: Nested<T>[]
+  /** The records already above this one that point at it: where a circle closes, each is named and not drawn again. */
+  closing: Nested<T>[]
+}
+
+/**
+ * Nested records flattened top to bottom, each straight before what stands
+ * under it. A record whose parent is not among them starts a branch at the
+ * top, since what is shown may be only some of a table. `compare` orders the
+ * records under one parent among themselves.
+ */
+export function outline<T extends { id: string }>(records: Nested<T>[], compare?: (a: T, b: T) => number): OutlineRow<T>[] {
+  const under = new Map<string | null, Nested<T>[]>()
+  const closing = new Map<string, Nested<T>[]>()
+  const known = new Set(records.map((record) => record.id))
+  for (const record of records) {
+    const key = record.under !== null && known.has(record.under) ? record.under : null
+    under.set(key, [...(under.get(key) ?? []), record])
+    if (record.closes !== null) closing.set(record.closes, [...(closing.get(record.closes) ?? []), record])
+  }
+  if (compare) for (const siblings of under.values()) siblings.sort(compare)
+  const rows: OutlineRow<T>[] = []
+  const walk = (parent: string | null, above: number[]) => {
+    const siblings = under.get(parent) ?? []
+    siblings.forEach((record, index) => {
+      const path = [...above, index + 1]
+      rows.push({ record, depth: above.length, index, path, siblings, closing: closing.get(record.id) ?? [] })
+      walk(record.id, path)
+    })
+  }
+  walk(null, [])
+  return rows
+}

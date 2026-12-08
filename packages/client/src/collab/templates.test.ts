@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { blockText, blocksIn, getBlock, hasShape, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
+import { blockText, blocksIn, changeBlock, getBlock, hasShape, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
 import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
 import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
@@ -49,10 +49,12 @@ describe('templates', () => {
     }
   })
 
-  it('nests a task list by the task each is part of, which it belongs to, and opens a task as a page', () => {
+  it('shows a task list as a list and as a table of the same tasks, each nested by the task it is part of and opening a task as a page', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
-    expect(openingOn(doc, null)).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', opens: 'task' })
+    expect(openingOn(doc, null)).toMatchObject({ kind: 'list', of: 't-tasks', nestBy: 't-part', opens: 'task' })
+    expect(openingBlocks(doc).map(openingName)).toEqual(['Default', 'Table'])
+    expect(openingOn(doc, 'tasks-table')).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', opens: 'task' })
     expect(getBlock(doc, 'task')).toMatchObject({ kind: 'record', of: 't-tasks', in: null })
     expect(blocksIn(doc, 'task').map((block) => (block.kind === 'field' ? block.field : block.kind))).toEqual(['t-title', 't-status', 't-assignee', 't-when', 't-notes', 't-part'])
     expect(getField(doc, 't-part')).toMatchObject({ name: 'Part of', kind: 'reference', owned: true, target: { level: 't-tasks' } })
@@ -82,11 +84,11 @@ describe('templates', () => {
     expect(nameField(doc, 'f-orders')?.id).toBe('o-what')
   })
 
-  it('opens every starting shape on one block, called Default until someone names it', () => {
+  it('opens every starting shape on a block called Default until someone names it', () => {
     for (const template of TEMPLATES) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
-      expect(openingBlocks(doc).map(openingName), template.key).toEqual(['Default'])
+      expect(openingBlocks(doc).map(openingName)[0], template.key).toBe('Default')
     }
   })
 
@@ -141,12 +143,16 @@ describe('templates', () => {
     expect(template.fields.some((field) => field.kind === 'person')).toBe(false)
   })
 
-  it('leaves every other shape as a plain table, and the plain one showing every field its data model gains', () => {
-    for (const template of TEMPLATES.filter((each) => !['restaurants', 'list', 'text', 'markdown'].includes(each.key))) {
-      const doc = new Y.Doc()
-      applyTemplate(doc, template)
-      expect(openingOn(doc, null)?.kind).toBe('table')
-    }
+  it('starts an outline on a list that nests and numbers its lines by depth, with nothing for a line to open', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tree')!)
+    const opening = openingOn(doc, null)
+    expect(opening).toMatchObject({ kind: 'list', of: 'e-items', fields: ['e-item'], nestBy: 'e-under', numbering: [{ style: '1', joined: true }] })
+    expect(opening).not.toHaveProperty('opens')
+    expect(opening).not.toHaveProperty('tick')
+  })
+
+  it('starts a plain table showing every field its data model gains', () => {
     const plain = new Y.Doc()
     applyTemplate(plain, TEMPLATES.find((each) => each.key === 'table')!)
     expect(openingOn(plain, null)).toMatchObject({ of: 'b-rows', fields: 'all' })
@@ -243,7 +249,13 @@ describe('templates', () => {
     applyTemplate(nested, TEMPLATES.find((each) => each.key === 'tree')!)
     expect(inferBase(nested)).toBe('tree')
     // An outline is one whether or not anything is nested yet: its block says what its records nest by.
-    expect(getBlock(nested, 'outline')).toMatchObject({ kind: 'table', nestBy: 'e-under' })
+    expect(getBlock(nested, 'outline')).toMatchObject({ kind: 'list', nestBy: 'e-under' })
+    // A checklist whose items nest is still a checklist.
+    const boxes = new Y.Doc()
+    applyTemplate(boxes, TEMPLATES.find((each) => each.key === 'tree')!)
+    const ticked = addField(boxes, { name: 'Done', kind: 'checkbox', parent: 'e-items' })
+    changeBlock(boxes, 'outline', { tick: ticked.id })
+    expect(inferBase(boxes)).toBe('list')
     expect(getField(nested, 'e-under')).toMatchObject({ kind: 'reference', owned: true, several: false, target: { level: 'e-items' } })
   })
 

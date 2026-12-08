@@ -32,6 +32,7 @@ import { HOLDERS } from '../lib/block'
 import { summarisePage } from '../lib/properties'
 import { AGGREGATES, type Aggregate, type Filter, type Sort } from '../lib/view'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
+import { NumberingForm } from './NumberingForm'
 import { Ordered } from './Ordered'
 import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
@@ -235,7 +236,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
     filters: filters.map((filter) => describeFilter(doc, fieldOf(filter.field), filter)),
     opens: over?.opens ? blockName(over.opens) : null,
     nestBy: over?.nestBy ? nameOf(fieldOf(over.nestBy) ?? getField(doc, over.nestBy)) : undefined,
-    numbered: false,
+    numbered: block.kind === 'list' && block.numbering !== undefined,
   })
   return (
     <div className="views__props">
@@ -348,6 +349,12 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
                   </select>
                 </div>
                 {nesting.length === 0 && <p className="shape__hint">Records nest by a reference field that points at their own table and holds one record. This table has none yet.</p>}
+              </div>
+            )}
+            {block.kind === 'list' && (
+              <div className="views__ordered">
+                <div className="shape__label">Numbering</div>
+                <NumberingForm value={block.numbering} onChange={(numbering) => set({ numbering })} />
               </div>
             )}
           </div>

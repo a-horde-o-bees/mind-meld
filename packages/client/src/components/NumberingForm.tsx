@@ -2,7 +2,7 @@ import { NUMBER_PRESETS, NUMBER_STYLES, type LevelNumber, type NumberStyle, type
 
 const STYLE_NAMES: Record<NumberStyle, string> = { '1': '1, 2, 3', A: 'A, B, C', a: 'a, b, c', I: 'I, II, III', i: 'i, ii, iii', none: 'No number' }
 
-/** How records are numbered where they are listed as a table: a preset, or a style picked for each depth. */
+/** How a list numbers its lines: a preset, or a style picked for each depth. */
 export function NumberingForm({ value: levels, onChange: save }: { value: Numbering | undefined; onChange: (numbering: Numbering | undefined) => void }) {
   const preset = levels ? (NUMBER_PRESETS.find((each) => JSON.stringify(each.levels) === JSON.stringify(levels))?.key ?? 'own') : ''
   const replace = (at: number, patch: Partial<LevelNumber>) => {
@@ -12,7 +12,7 @@ export function NumberingForm({ value: levels, onChange: save }: { value: Number
   return (
     <div className="level numbering">
       <label>
-        Number the records
+        Number the lines
         <select
           value={preset}
           onChange={(event) => {

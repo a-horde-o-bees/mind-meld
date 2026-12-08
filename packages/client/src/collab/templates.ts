@@ -98,7 +98,7 @@ export const BASIC: Template[] = [
       { id: 'e-under', name: 'Under', kind: 'reference', parent: 'e-items', target: 'e-items', owned: true },
     ],
     // An item is its line: there is nothing more of it to open.
-    blocks: [{ id: 'outline', block: { kind: 'table', of: 'e-items', fields: ['e-item'], nestBy: 'e-under' } }],
+    blocks: [{ id: 'outline', block: { kind: 'list', of: 'e-items', fields: ['e-item'], nestBy: 'e-under', numbering: [{ style: '1', joined: true }] } }],
   },
   {
     key: 'table',
@@ -133,7 +133,9 @@ export const SPECIAL: Template[] = [
       { id: 't-part', name: 'Part of', kind: 'reference', parent: 't-tasks', target: 't-tasks', owned: true },
     ],
     blocks: [
-      { id: 'tasks', block: { kind: 'table', of: 't-tasks', fields: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'], nestBy: 't-part', opens: 'task' } },
+      // The same tasks two ways, each opened on its own: every task under the one it is part of, and one level at a time with a column for each field.
+      { id: 'tasks', block: { kind: 'list', of: 't-tasks', fields: ['t-title', 't-status', 't-assignee', 't-when'], nestBy: 't-part', opens: 'task' } },
+      { id: 'tasks-table', block: { kind: 'table', name: 'Table', of: 't-tasks', fields: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'], nestBy: 't-part', opens: 'task' } },
       { id: 'task', block: { kind: 'record', name: 'Task', of: 't-tasks' } },
       ...fieldBlocks('task', ['t-title', 't-status', 't-assignee', 't-when', 't-notes', 't-part']),
     ],
@@ -247,7 +249,8 @@ export function applyShape(doc: Y.Doc, shape: Shape): void {
 export function inferBase(doc: Y.Doc): Base {
   const opening = openingOn(doc, null)
   if (opening?.kind === 'text') return opening.plain ? 'text' : 'markdown'
-  if (opening?.kind === 'list') return 'list'
+  // A list is a checklist unless it nests with no box to tick, which is an outline.
+  if (opening?.kind === 'list') return opening.nestBy && !opening.tick ? 'tree' : 'list'
   return opening?.kind === 'table' && opening.nestBy ? 'tree' : 'table'
 }
 
