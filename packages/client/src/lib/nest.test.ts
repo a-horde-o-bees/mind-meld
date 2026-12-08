@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nest, outline } from './nest'
+import { below, level, nest, outline } from './nest'
 
 const records = (pointing: Record<string, string | null>) => Object.entries(pointing).map(([id, parent]) => ({ id, values: { parent } }))
 const placed = (pointing: Record<string, string | null>, field: string | null = 'parent') => Object.fromEntries(nest(records(pointing), field).map((record) => [record.id, record.closes === null ? record.under : `top, closes under ${record.closes}`]))
@@ -73,5 +73,47 @@ describe('outline', () => {
       ['b', 1, []],
       ['c', 2, ['a']],
     ])
+  })
+})
+
+describe('level', () => {
+  const packing = { clothes: null, documents: null, socks: 'clothes', jacket: 'clothes', passport: 'documents', left: 'socks' }
+  const on = (pointing: Record<string, string | null>, at: string | null) => {
+    const shown = level(nest(records(pointing), 'parent'), at)
+    return { at: shown.at?.id ?? null, trail: shown.trail.map((record) => record.id), rows: shown.rows.map((record) => record.id), back: shown.back.map((record) => record.id) }
+  }
+
+  it('shows the records at the top where no record is stepped into', () => {
+    expect(on(packing, null)).toEqual({ at: null, trail: [], rows: ['clothes', 'documents'], back: [] })
+  })
+
+  it('shows only what stands straight under the record stepped into', () => {
+    expect(on(packing, 'clothes')).toEqual({ at: 'clothes', trail: ['clothes'], rows: ['socks', 'jacket'], back: [] })
+  })
+
+  it('keeps a trail from the top down to the record stepped into', () => {
+    expect(on(packing, 'socks')).toEqual({ at: 'socks', trail: ['clothes', 'socks'], rows: ['left'], back: [] })
+  })
+
+  it('opens a record with nothing under it as an empty level', () => {
+    expect(on(packing, 'passport')).toEqual({ at: 'passport', trail: ['documents', 'passport'], rows: [], back: [] })
+  })
+
+  it('shows the top when the record stepped into is no longer there', () => {
+    expect(on(packing, 'given away')).toEqual({ at: null, trail: [], rows: ['clothes', 'documents'], back: [] })
+  })
+
+  it('leads back up the trail where a circle closes, and never shows the circle again', () => {
+    // a is under c, b under a, c under b: stepping into c reaches a, which the trail already starts from.
+    const circle = { a: 'c', b: 'a', c: 'b' }
+    expect(on(circle, null).rows).toEqual(['a'])
+    expect(on(circle, 'c')).toEqual({ at: 'c', trail: ['a', 'b', 'c'], rows: [], back: ['a'] })
+  })
+})
+
+describe('below', () => {
+  it('gathers every record drawn anywhere under each record', () => {
+    const all = below(nest(records({ a: null, a1: 'a', a1x: 'a1', b: null }), 'parent'))
+    expect(Object.fromEntries([...all].map(([id, under]) => [id, under.map((record) => record.id)]))).toEqual({ a: ['a1', 'a1x'], a1: ['a1x'] })
   })
 })

@@ -31,6 +31,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **Nothing is shown unless a block says so.** A block names the fields it shows or says it shows them all, so what appears where can be read from the block alone.
 - **A block works on what the block around it hands it.** Filtering, sorting and grouping are said once, on a block, and reach every block placed inside it; each of those may narrow, order and group further within that, as a query run on another's results. Nothing on a row filters for itself. A block a row opens stands on its own.
 - **A list and a table show the same records.** A checklist is a list with a leading checkbox bound to a checkbox field, and an outline is a list numbered by depth: neither is a kind of data or a kind of block. Which field a block nests by is the block's to say.
+- **What nests is shown whole in a list and a level at a time in a table.** A list indents each record under the one it belongs to. A table keeps its columns aligned by showing one level and stepping between them, and moving between levels never makes a record.
 - **A document has a block to open on from the moment it has a shape.** Its first is called Default, and it is stored like any other.
 - **Reading is whole or through a block.** A record is given in full, or as a block shows it. Nothing hands back a summary that could be mistaken for the record.
 - **A row opens a block only where its block says so.** A checklist or an outline is edited where it is.

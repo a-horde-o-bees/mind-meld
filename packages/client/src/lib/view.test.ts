@@ -59,6 +59,15 @@ describe('filters', () => {
     const shown = filtered([top, middle, match, other, unrelated], [{ field: 'title', test: 'contains', value: 'flight' }], fields)
     expect(ids(shown)).toEqual([top.id, middle.id, match.id])
   })
+
+  it('tests one level of a table on its own: a record there that fails is not kept for what is under it', () => {
+    const top = record({ title: 'Trip' })
+    const match = record({ title: 'Flights' }, top.id)
+    const other = record({ title: 'Hotel' }, top.id)
+    const flights = [{ field: 'title', test: 'contains' as const, value: 'flight' }]
+    expect(ids(filtered([top], flights, fields))).toEqual([])
+    expect(ids(filtered([match, other], flights, fields))).toEqual([match.id])
+  })
 })
 
 describe('sorting', () => {

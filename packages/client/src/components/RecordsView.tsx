@@ -4,7 +4,7 @@ import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
-import { nest, outline, type OutlineRow } from '../lib/nest'
+import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
 import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingOn, recordBlockOf } from '../collab/blocks'
 import { handedOn, refined, rowMatches, type Passed } from '../lib/block'
 import { paint } from '../collab/colours'
@@ -526,8 +526,9 @@ function RecordsTable({
   sort,
   filters,
   aggregates,
-  numbering,
   nestBy,
+  childrenColumn,
+  levelKey,
   search = false,
   opens,
   canAdd = true,
@@ -549,9 +550,12 @@ function RecordsTable({
   filters?: Filter[]
   /** What is worked out from a field under each group and under everything shown. */
   aggregates?: Aggregate[]
-  numbering?: Numbering
-  /** The reference field each record is drawn under the one it points at by. */
+  /** The reference field the records nest by. With it the table shows one level at a time. */
   nestBy?: string
+  /** The heading of the column that counts what is under each row and steps into it. */
+  childrenColumn?: string
+  /** What the level on show is remembered under, so coming back from a record lands on it. */
+  levelKey?: string
   canAdd?: boolean
 }) {
   const doc = handle.doc
@@ -562,6 +566,7 @@ function RecordsTable({
   const openBlock = useContext(OpenBlock)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [typed, setTyped] = useState('')
+  const [stepped, setStepped] = useState<string | null>(() => (levelKey ? (lastLevel.get(levelKey) ?? null) : null))
 
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
@@ -574,7 +579,6 @@ function RecordsTable({
   const fields = columns ? columns.flatMap((id) => visible.filter((field) => field.id === id)) : visible
   // Fields the version's changeset removed stand after those still here, drawn from the copy that holds them.
   const removed = version ? listFields(version.before, fieldParent).filter((field) => getField(doc, field.id) === null && !fixed(through, field.id)) : []
-  const span = fields.length + removed.length + 1
   // Each field once, with everything worked out from it: "Cost: total 12, average 4".
   const totalled = every.filter((field) => (aggregates ?? []).some((each) => each.field === field.id))
   const totals = (rows: OutlineRow<RecordItem>[]) =>
@@ -587,7 +591,20 @@ function RecordsTable({
   const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : [])))
   const nestField = every.find((field) => field.id === nestBy && nests(field) && !fixed(through, field.id))
   const tree = nest(listed.records, nestField?.id)
-  const passing = filtered(tree, filters ?? [], every)
+  // Columns line up only among records at one depth, so a table that nests shows one level and steps between them.
+  const here = level(tree, nestField ? stepped : null)
+  const stepTo = (id: string | null) => {
+    if (levelKey && id !== null) lastLevel.set(levelKey, id)
+    else if (levelKey) lastLevel.delete(levelKey)
+    setStepped(id)
+  }
+  const heading = nestField && childrenColumn ? childrenColumn : null
+  const span = fields.length + removed.length + (heading ? 2 : 1)
+  // Filters, the order and what is worked out all apply to the level on show, and so does what a row counts under it.
+  const meets = (among: typeof tree) => filtered(among, filters ?? [], every)
+  const passing = meets(here.rows)
+  const under = (id: string) => meets(tree.filter((record) => record.under === id)).length + tree.filter((record) => record.closes === id).length
+  const placed = { ...pointed(through), ...(here.at && nestField ? { [nestField.id]: here.at.id } : {}) }
   const shown = search && typed.trim() !== '' ? passing.filter((record) => rowMatches(fields.flatMap((field) => frameOf(doc, field, record, (id) => personName(doc, members, id))?.parts ?? []), typed)) : passing
   const compare = sort && sort.length > 0 ? sorter(sort, choiceOrder) : undefined
   const sections: { label: string | null; values: Value[]; rows: OutlineRow<RecordItem>[] }[] =
@@ -611,6 +628,19 @@ function RecordsTable({
     showsField: (id) => fields.some((field) => field.id === id),
     isOpen: (record, field) => expanded.has(`${record}:${field}`),
   })
+  // A change on a level that is not on show marks the cell that leads towards it.
+  const deeper = heading ? below(tree) : null
+  const litUnder = (id: string): Glow | undefined => {
+    let latest: Glow | undefined
+    for (const each of deeper?.get(id) ?? []) {
+      const marks = [
+        version && listed.gone.has(each.id) ? { record: each.id, field: null, author: version.author, hue: version.hue, at: version.at } : lit.rows.get(each.id),
+        ...[...lit.cells.values()].filter((glow) => glow.record === each.id),
+      ]
+      for (const glow of marks) if (glow && (!latest || latest.at < glow.at)) latest = glow
+    }
+    return latest
+  }
 
   // Where the rows are sorted, gathered or searched, the order drawn is not the order stored, so there is no place to drop on.
   const draggable = !readOnly && !version && !compare && groupFields.length === 0 && !(search && typed.trim() !== '')
@@ -625,14 +655,31 @@ function RecordsTable({
   return (
     <>
     {search && <SearchBox value={typed} onChange={setTyped} />}
+    {here.at && (
+      <nav className="page__crumbs records__trail" aria-label="Where these records are">
+        <button type="button" onClick={() => stepTo(null)}>
+          {listTables(doc).find((table) => table.id === fieldParent)?.name || 'Untitled'}
+        </button>
+        {here.trail.map((each) => (
+          <Fragment key={each.id}>
+            <span aria-hidden="true">›</span>
+            {each.id === here.at?.id ? (
+              <span aria-current="true">{recordTitle(doc, each) || 'Untitled'}</span>
+            ) : (
+              <button type="button" onClick={() => stepTo(each.id)}>
+                {recordTitle(doc, each) || 'Untitled'}
+              </button>
+            )}
+          </Fragment>
+        ))}
+      </nav>
+    )}
     <DragDropProvider
       sensors={DRAG_SENSORS}
       onDragEnd={(event) => {
         const source = event.operation.source
         if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
-        const shownIds = rows.map((row) => row.record.id)
-        if (nestField) moveInOutline(doc, String(source.id), shownIds, source.sortable.index, nestField.id)
-        else moveShown(doc, String(source.id), shownIds, source.sortable.index)
+        moveShown(doc, String(source.id), rows.map((row) => row.record.id), source.sortable.index)
       }}
     >
     <table className={`table records ${parent ? 'records--nested' : ''}`}>
@@ -653,6 +700,7 @@ function RecordsTable({
                 <span className="table__header-name">{field.name || 'Untitled'}</span>
               </th>
             ))}
+          {heading && <th className="records__children">{heading}</th>}
           <th className="records__tools" />
         </tr>
       </thead>
@@ -669,7 +717,7 @@ function RecordsTable({
                       type="button"
                       className="records__new"
                       title={`Add to ${section.label}`}
-                      onClick={() => addRecord(doc, { parent, values: { ...pointed(through), ...startsWith(section.values) } })}
+                      onClick={() => addRecord(doc, { parent, values: { ...placed, ...startsWith(section.values) } })}
                     >
                       + Add
                     </button>
@@ -677,7 +725,7 @@ function RecordsTable({
                 </th>
               </tr>
             )}
-        {section.rows.map(({ record, depth, index, path, siblings, closing }) => {
+        {section.rows.map(({ record, index, siblings }) => {
           // A record the changeset deleted is drawn from the copy that still holds it.
           const gone = version && listed.gone.has(record.id) ? version : null
           const source = gone ? gone.before : doc
@@ -704,13 +752,11 @@ function RecordsTable({
                       .trim() || undefined
                   }
                   title={wrong ?? (repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined)}
-                  style={column === 0 ? { paddingLeft: 12 + depth * 20 } : undefined}
                 >
                   <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} part={column === 0 ? 'start' : 'middle'} />
                   <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
                   <div className={column === 0 ? 'records__numbered' : 'records__cell'}>
                   {column === 0 && <Grip />}
-                  {column === 0 && numbering && <span className="records__number">{numberOf(path, numbering)}</span>}
                   {field.kind === 'richtext' ? (
                     <RichChange handle={handle} record={record.id} field={field.id}>
                       <button
@@ -756,6 +802,15 @@ function RecordsTable({
                     </td>
                   )
                 })}
+              {heading && (
+                <td className={rowGlow || litUnder(record.id) ? 'records__children is-lit' : 'records__children'}>
+                  <Lit glow={rowGlow} exact={rowExact} gone={gone !== null} part="middle" />
+                  <Lit glow={litUnder(record.id)} exact={false} />
+                  <button type="button" title={`Show what is under ${recordTitle(source, record) || 'this record'}`} onClick={() => stepTo(record.id)}>
+                    {under(record.id)} <span aria-hidden="true">›</span>
+                  </button>
+                </td>
+              )}
               <td className={rowGlow ? 'records__tools is-lit' : 'records__tools'}>
                 <Lit glow={rowGlow} exact={rowExact} part="end" />
                 {!readOnly && (
@@ -765,11 +820,6 @@ function RecordsTable({
                         {opens && (
                           <button type="button" onClick={() => { openBlock(opens, { record: record.id }); close() }}>
                             Open as a page
-                          </button>
-                        )}
-                        {canAdd && nestField && (
-                          <button type="button" onClick={() => { addRecord(doc, { parent, values: { ...pointed(through), [nestField.id]: record.id } }); close() }}>
-                            Add under
                           </button>
                         )}
                         <button
@@ -788,21 +838,13 @@ function RecordsTable({
                         </button>
                         {nestField && (
                           <button type="button" disabled={index === 0} onClick={() => { setValue(doc, record.id, nestField.id, siblings[index - 1]!.id); close() }}>
-                            Indent
+                            Move under the row above
                           </button>
                         )}
                         {nestField && (
-                          <button
-                            type="button"
-                            disabled={record.under === null && record.closes === null}
-                            onClick={() => {
-                              // A record a circle is drawn from is taken out of it; any other moves beside the one it was under.
-                              const above = rows.find((row) => row.record.id === record.under)
-                              setValue(doc, record.id, nestField.id, above?.record.under ?? null)
-                              close()
-                            }}
-                          >
-                            Outdent
+                          // A record a circle is drawn from stands at the top while pointing at another, and this takes it out of the circle.
+                          <button type="button" disabled={here.at === null && record.closes === null} onClick={() => { setValue(doc, record.id, nestField.id, here.at?.under ?? null); close() }}>
+                            Move up a level
                           </button>
                         )}
                         <button type="button" className="is-danger" onClick={() => { close(); removeRecord(doc, record) }}>
@@ -814,13 +856,6 @@ function RecordsTable({
                 )}
               </td>
             </SortableTr>
-            {closing.map((back) => (
-              <tr key={`back:${back.id}`} className="records__back">
-                <td colSpan={span} style={{ paddingLeft: 12 + (depth + 1) * 20 }} title={BACK_TITLE}>
-                  ↩ {recordTitle(doc, back) || 'Untitled'}
-                </td>
-              </tr>
-            ))}
             {fields
               .filter((field) => !gone && field.kind === 'richtext' && expanded.has(`${record.id}:${field.id}`))
               .map((field) => (
@@ -843,6 +878,15 @@ function RecordsTable({
         })}
           </Fragment>
         ))}
+        {here.back.map((back) => (
+          <tr key={`back:${back.id}`} className="records__back">
+            <td colSpan={span} title={BACK_TITLE}>
+              <button type="button" className="records__list-toggle" onClick={() => stepTo(back.id)}>
+                ↩ {recordTitle(doc, back) || 'Untitled'}
+              </button>
+            </td>
+          </tr>
+        ))}
         {totalled.length > 0 && (
           <tr className="table__group">
             <th colSpan={span}>
@@ -853,7 +897,7 @@ function RecordsTable({
         {!readOnly && canAdd && (
           <tr>
             <td colSpan={span}>
-              <button type="button" className="records__new" onClick={() => addRecord(doc, { parent, values: pointed(through) })}>
+              <button type="button" className="records__new" onClick={() => addRecord(doc, { parent, values: placed })}>
                 + New
               </button>
             </td>
@@ -959,6 +1003,8 @@ const DEEPEST = 4
 
 // The tab each tabs block was left on, so coming back from a record lands where the person was.
 const lastTab = new Map<string, string>()
+// The record each table that nests was left showing the records under, for the same reason.
+const lastLevel = new Map<string, string>()
 
 /** The box above a page's records that narrows them to those holding what is typed. */
 function SearchBox({ value, onChange }: { value: string; onChange: (next: string) => void }) {
@@ -1300,7 +1346,7 @@ function BlockBody({
   const shown = block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : block.fields
   const body =
     block.kind === 'table' ? (
-      <RecordsTable handle={handle} parent={parent} through={through} columns={block.fields === 'all' ? undefined : block.fields} groupBy={groupBy} sort={sort} filters={filters} aggregates={block.aggregates} nestBy={block.nestBy} search={block.search} opens={block.opens} />
+      <RecordsTable handle={handle} parent={parent} through={through} columns={block.fields === 'all' ? undefined : block.fields} groupBy={groupBy} sort={sort} filters={filters} aggregates={block.aggregates} nestBy={block.nestBy} childrenColumn={block.children} levelKey={`${doc.guid}:${id}`} search={block.search} opens={block.opens} />
     ) : (
       <RecordList
         handle={handle}
