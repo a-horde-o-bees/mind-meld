@@ -136,6 +136,7 @@ export const SPECIAL: Template[] = [
       // The same tasks two ways, each opened on its own: every task under the one it is part of, and one level at a time with a column for each field.
       { id: 'tasks', block: { kind: 'list', of: 't-tasks', fields: ['t-title', 't-status', 't-assignee', 't-when'], nestBy: 't-part', opens: 'task' } },
       { id: 'tasks-table', block: { kind: 'table', name: 'Table', of: 't-tasks', fields: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'], nestBy: 't-part', opens: 'task' } },
+      { id: 'tasks-upcoming', block: { kind: 'upcoming', name: 'Upcoming', of: 't-tasks', field: 't-when', opens: 'task' } },
       { id: 'task', block: { kind: 'record', name: 'Task', of: 't-tasks' } },
       ...fieldBlocks('task', ['t-title', 't-status', 't-assignee', 't-when', 't-notes', 't-part']),
     ],

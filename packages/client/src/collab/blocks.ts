@@ -11,6 +11,12 @@ import { getField, listFields, listTables, nameField, nests, SchemaError } from 
  * entry, so two people setting different things on one block both keep theirs,
  * and a property that only makes sense whole is one value.
  */
+/** Whether a block shows many records of a table, a row for each, and so can narrow through a reference and open a block from a row. */
+export const many = <T extends { kind: BlockKind }>(block: T): block is Extract<T, { kind: 'table' | 'list' | 'upcoming' }> => block.kind === 'table' || block.kind === 'list' || block.kind === 'upcoming'
+
+// A kind as an error message names it: "a table", "an upcoming".
+const a = (kind: BlockKind) => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`
+
 const blocksMap = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('blocks')
 
 // A text block's words are a top-level type of their own, as a record's formatted text is: created inside the
@@ -70,7 +76,7 @@ export function blocksIn(doc: Y.Doc, holder: string | null): Block[] {
  */
 export function openingBlocks(doc: Y.Doc): Block[] {
   const all = listBlocks(doc)
-  const opened = new Set(all.flatMap((block) => ((block.kind === 'table' || block.kind === 'list') && block.opens ? [block.opens] : [])))
+  const opened = new Set(all.flatMap((block) => (many(block) && block.opens ? [block.opens] : [])))
   return all.filter((block) => block.in === null && !opened.has(block.id) && block.kind !== 'record' && block.kind !== 'field').sort(byOrder)
 }
 
@@ -104,7 +110,7 @@ export function outlineBlocks(doc: Y.Doc): Block[] {
 /** The blocks that name one a row opens that is not there, as "block → missing". */
 export function missingBlocks(doc: Y.Doc): string[] {
   const all = listBlocks(doc)
-  return all.flatMap((block) => ((block.kind === 'table' || block.kind === 'list') && block.opens && !all.some((each) => each.id === block.opens) ? [`${block.id} → ${block.opens}`] : []))
+  return all.flatMap((block) => (many(block) && block.opens && !all.some((each) => each.id === block.opens) ? [`${block.id} → ${block.opens}`] : []))
 }
 
 /**
@@ -123,7 +129,7 @@ export function handedIn(doc: Y.Doc, holder: string | null): string | null {
 // The table whose record a block has to be handed to show anything, or null when it needs none.
 function needs(doc: Y.Doc, block: BlockProps): string | null {
   if (block.kind === 'field') return getField(doc, block.field)?.parent ?? null
-  if ((block.kind === 'table' || block.kind === 'list') && block.through) return getField(doc, block.through)?.target?.level ?? null
+  if (many(block) && block.through) return getField(doc, block.through)?.target?.level ?? null
   return null
 }
 
@@ -151,9 +157,17 @@ function check(doc: Y.Doc, block: BlockProps, holder: string | null): void {
   if (block.opens) {
     // Blocks are made in any order, so one that is not there yet is checked when the list of changes is whole.
     const target = getBlock(doc, block.opens)
-    if (target && !(target.in === null && (target.kind === 'record' || target.kind === 'table' || target.kind === 'list') && target.of === block.of)) {
-      throw new SchemaError(`a row opens a block at the top of the document that shows records of the same table, and ${block.opens} is not one`)
+    if (target && !(target.in === null && (target.kind === 'record' || (block.kind !== 'upcoming' && (target.kind === 'table' || target.kind === 'list'))) && target.of === block.of)) {
+      throw new SchemaError(
+        block.kind === 'upcoming'
+          ? `a line of an upcoming block opens a record block of the same table at the top of the document, and ${block.opens} is not one`
+          : `a row opens a block at the top of the document that shows records of the same table, and ${block.opens} is not one`,
+      )
     }
+  }
+  if (block.kind === 'upcoming') {
+    if (getField(doc, block.field)!.kind !== 'schedule') throw new SchemaError(`field ${block.field} is not a schedule`)
+    return
   }
   if (block.nestBy && !nests(getField(doc, block.nestBy)!)) throw new SchemaError(`field ${block.nestBy} cannot nest: it is not a reference that holds one record of its own table`)
   if (block.kind === 'list' && block.tick && getField(doc, block.tick)!.kind !== 'checkbox') throw new SchemaError(`field ${block.tick} is not a checkbox`)
@@ -176,7 +190,7 @@ function requireHolder(doc: Y.Doc, holder: string | null): void {
   if (holder === null) return
   const block = getBlock(doc, holder)
   if (!block) throw new SchemaError(`no block ${holder}`)
-  if (!HOLDERS.includes(block.kind)) throw new SchemaError(`a ${block.kind} block holds no blocks`)
+  if (!HOLDERS.includes(block.kind)) throw new SchemaError(`${a(block.kind)} block holds no blocks`)
 }
 
 function requireBlock(doc: Y.Doc, id: string): Block {
@@ -189,9 +203,9 @@ function requireBlock(doc: Y.Doc, id: string): Block {
 // look set to whoever gave it.
 function understood(given: unknown): BlockProps {
   const block = parseBlock(given)
-  if (!block) throw new SchemaError('a block needs a kind, and what its kind is wired to: "of" a table for a table, list or record, "field" for a field')
+  if (!block) throw new SchemaError('a block needs a kind, and what its kind is wired to: "of" a table for a table, list or record, "field" for a field, both for an upcoming block')
   const unknown = Object.keys(given as object).filter((key) => !['kind', 'name', ...BLOCK_PROPS[block.kind]].includes(key))
-  if (unknown.length > 0) throw new SchemaError(`a ${block.kind} block has no ${unknown.map((key) => `"${key}"`).join(', ')}`)
+  if (unknown.length > 0) throw new SchemaError(`${a(block.kind)} block has no ${unknown.map((key) => `"${key}"`).join(', ')}`)
   return block
 }
 
@@ -289,7 +303,7 @@ export function deleteBlock(doc: Y.Doc, id: string): void {
   const doomed = new Set([id, ...inside(all, id)])
   doc.transact(() => {
     for (const block of all) {
-      if (!doomed.has(block.id) && (block.kind === 'table' || block.kind === 'list') && block.opens && doomed.has(block.opens)) blocksMap(doc).get(block.id)!.delete('opens')
+      if (!doomed.has(block.id) && many(block) && block.opens && doomed.has(block.opens)) blocksMap(doc).get(block.id)!.delete('opens')
     }
     for (const each of doomed) {
       blocksMap(doc).delete(each)
@@ -354,10 +368,23 @@ export function offers(doc: Y.Doc, holder: string | null): Offer[] {
         )),
     ...tables.map((table): Offer => ({ kind, label: handed === null ? called(table.name) : `${called(table.name)}, every record`, block: { kind, name: table.name, of: table.id, fields: shown(kind, table.id) } })),
   ]
+  // One for each schedule field, narrowed like a table where a record is handed: a table with no schedule has nothing coming.
+  const upcoming = tables.flatMap((table) => {
+    const fields = listFields(doc, table.id, { includeHidden: true })
+    const narrowing = handed === null ? [] : fields.filter((field) => field.kind === 'reference' && field.target?.level === handed)
+    return fields
+      .filter((field) => field.kind === 'schedule')
+      .flatMap((field): Offer[] => {
+        const block = { kind: 'upcoming' as const, name: 'Upcoming', of: table.id, field: field.id }
+        const label = `${called(table.name)}, by ${called(field.name)}`
+        return [...narrowing.map((by): Offer => ({ kind: 'upcoming', label: `${label}, where ${called(by.name)} is this record`, block: { ...block, through: by.id } })), { kind: 'upcoming', label: handed === null ? label : `${label}, every record`, block }]
+      })
+  })
   const found: Offer[] = [
     ...(handed === null ? [] : listFields(doc, handed).map((field): Offer => ({ kind: 'field', label: called(field.name), block: { kind: 'field', field: field.id } }))),
     ...over('table'),
     ...over('list'),
+    ...upcoming,
     ...(holder === null ? tables.map((table): Offer => ({ kind: 'record', label: called(table.name), block: { kind: 'record', name: table.name, of: table.id } })) : []),
     { kind: 'text', label: '', block: { kind: 'text' } },
     { kind: 'stack', label: '', block: { kind: 'stack' } },
@@ -375,15 +402,15 @@ export function offers(doc: Y.Doc, holder: string | null): Offer[] {
  */
 export function opensTargets(doc: Y.Doc, id: string): Block[] {
   const block = getBlock(doc, id)
-  if (!block || (block.kind !== 'table' && block.kind !== 'list')) return []
+  if (!block || !many(block)) return []
   const grouped = block.kind === 'list' && (block.groupBy ?? []).length > 0
   return blocksIn(doc, null).filter((each) => each.id !== id && (grouped ? each.kind === 'table' || each.kind === 'list' : each.kind === 'record') && 'of' in each && each.of === block.of)
 }
 
-/** The reference fields a table or list where it stands could be narrowed through: those of its table that point at the table of the record it is handed. */
+/** The reference fields a block of many records where it stands could be narrowed through: those of its table that point at the table of the record it is handed. */
 export function throughFields(doc: Y.Doc, id: string): string[] {
   const block = getBlock(doc, id)
-  if (!block || (block.kind !== 'table' && block.kind !== 'list')) return []
+  if (!block || !many(block)) return []
   const handed = handedIn(doc, block.in)
   if (handed === null) return []
   return listFields(doc, block.of, { includeHidden: true }).filter((field) => field.kind === 'reference' && field.target?.level === handed).map((field) => field.id)
@@ -412,7 +439,8 @@ export function countInside(doc: Y.Doc, id: string): number {
  */
 export function rewire(doc: Y.Doc, id: string, of: string): void {
   const block = requireBlock(doc, id)
-  if (block.kind !== 'table' && block.kind !== 'list' && block.kind !== 'record') throw new SchemaError(`a ${block.kind} block is of no table`)
+  if (block.kind === 'upcoming') throw new SchemaError('an upcoming block is wired to a schedule field: change its "of" and "field" together')
+  if (block.kind !== 'table' && block.kind !== 'list' && block.kind !== 'record') throw new SchemaError(`${a(block.kind)} block is of no table`)
   if (block.of === of) return
   if (block.kind === 'record') {
     if (countInside(doc, id) > 0) throw new SchemaError('a record block that holds blocks keeps its table: they are wired to its fields')

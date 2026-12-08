@@ -11,6 +11,7 @@ import {
   handedIn,
   holdersFor,
   listBlocks,
+  many,
   moveBlock,
   offers,
   openingBlocks,
@@ -29,7 +30,7 @@ import type { DocHandle } from '../collab/docs'
 import { blockKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { SchemaError, getField, listChoices, listFields, listTables, nests, type Field } from '../collab/records'
-import { HOLDERS } from '../lib/block'
+import { HOLDERS, UPCOMING_DAYS } from '../lib/block'
 import { summarisePage } from '../lib/properties'
 import { AGGREGATES, type Aggregate, type Filter, type Sort } from '../lib/view'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
@@ -39,11 +40,12 @@ import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 
-export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns' }
+export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns' }
 
 const KIND_HINTS: Record<BlockKind, string> = {
   table: 'Records as rows of cells, edited in place',
   list: 'A line for each record, or for each group of them',
+  upcoming: 'What is coming for a table’s records by a schedule field, soonest first',
   record: 'One record, laid out by the blocks inside it',
   field: 'One field of the record it is handed',
   text: 'Words of its own',
@@ -51,6 +53,9 @@ const KIND_HINTS: Record<BlockKind, string> = {
   tabs: 'Blocks one at a time, as tabs',
   columns: 'Blocks side by side, each as wide as the others',
 }
+
+// How far ahead an upcoming block can be set to look, in days.
+const AHEAD = [7, 14, 30, 60, 90, 180, 365]
 
 // Kinds whose values have an order to sort by.
 const SORTABLE = ['text', 'number', 'checkbox', 'date', 'choice', 'link']
@@ -84,7 +89,7 @@ function describeFilter(doc: Y.Doc, field: Field | undefined, filter: Filter): s
 
 /** The tables whose records the blocks inside a block show, at every depth. */
 function tablesInside(doc: Y.Doc, id: string): string[] {
-  return blocksIn(doc, id).flatMap((each) => (each.kind === 'table' || each.kind === 'list' ? [each.of] : HOLDERS.includes(each.kind) ? tablesInside(doc, each.id) : []))
+  return blocksIn(doc, id).flatMap((each) => (many(each) ? [each.of] : HOLDERS.includes(each.kind) ? tablesInside(doc, each.id) : []))
 }
 
 /** The menu that adds a block where it is: only the kinds that fit there, and under each what it could be wired to. */
@@ -190,16 +195,18 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
 /**
  * How a block narrows, orders and gathers records, closed to a summary and
  * opened in place to change. A block that holds others says it for every table
- * and list inside it, before each says its own.
+ * and list inside it, before each says its own. An upcoming block is in date
+ * order and only narrows.
  */
 function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block, { kind: 'field' | 'text' }>; set: (patch: Record<string, unknown>) => void }) {
   const over = block.kind === 'table' || block.kind === 'list' ? block : null
-  const fields = over ? listFields(doc, over.of, { includeHidden: true }) : [...new Set(block.kind === 'record' ? [block.of, ...tablesInside(doc, block.id)] : tablesInside(doc, block.id))].flatMap((table) => listFields(doc, table, { includeHidden: true }))
+  const rows = many(block) ? block : null
+  const fields = rows ? listFields(doc, rows.of, { includeHidden: true }) : [...new Set(block.kind === 'record' ? [block.of, ...tablesInside(doc, block.id)] : tablesInside(doc, block.id))].flatMap((table) => listFields(doc, table, { includeHidden: true }))
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
-  const groups = block.groupBy ?? []
-  const sorts = block.sort ?? []
+  const groups = block.kind === 'upcoming' ? [] : (block.groupBy ?? [])
+  const sorts = block.kind === 'upcoming' ? [] : (block.sort ?? [])
   const filters = block.filters ?? []
-  const targets = over ? opensTargets(doc, block.id) : []
+  const targets = rows ? opensTargets(doc, block.id) : []
   const blockName = (id: string) => {
     const found = listBlocks(doc).find((each) => each.id === id)
     return found ? called(doc, found) : `${id} (missing)`
@@ -210,7 +217,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
   const filterable = (field: Field) => FILTERABLE.includes(field.kind) && TESTS[field.kind] !== undefined
   const flag = (key: 'readOnly' | 'search', label: string, hint: string) => (
     <label className="shape__check">
-      <input type="checkbox" checked={over?.[key] === true} onChange={(event) => set({ [key]: event.target.checked ? true : undefined })} />
+      <input type="checkbox" checked={(key === 'readOnly' ? rows?.readOnly : over?.search) === true} onChange={(event) => set({ [key]: event.target.checked ? true : undefined })} />
       <span>
         {label}
         <small>{hint}</small>
@@ -230,13 +237,13 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
     </select>
   )
   const summary = summarisePage({
-    readOnly: over?.readOnly === true,
+    readOnly: rows?.readOnly === true,
     search: over?.search === true,
     groups: groups.map((id) => nameOf(fieldOf(id))),
     emptyGroups: block.kind === 'list' && block.emptyGroups === true,
     sorts: sorts.map((sort) => `${nameOf(fieldOf(sort.field))}${sort.descending ? ', Z to A' : ''}`),
     filters: filters.map((filter) => describeFilter(doc, fieldOf(filter.field), filter)),
-    opens: over?.opens ? blockName(over.opens) : null,
+    opens: rows?.opens ? blockName(rows.opens) : null,
     nestBy: over?.nestBy ? nameOf(fieldOf(over.nestBy) ?? getField(doc, over.nestBy)) : undefined,
     numbered: block.kind === 'list' && block.numbering !== undefined,
     children: block.kind === 'table' && block.nestBy ? block.children : undefined,
@@ -247,22 +254,24 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
       <Expandable summary={summary} of={called(doc, block)}>
         {() => (
           <div className="level shape__props-panel views__props-panel">
-            {!over && <p className="shape__hint">These reach every table and list inside this block. Each can add its own, which apply within these.</p>}
-            {over && flag('readOnly', 'Read only', 'Nothing in this block can be changed, and no record added.')}
+            {!rows && <p className="shape__hint">These reach every table and list inside this block. Each can add its own, which apply within these.</p>}
+            {rows && flag('readOnly', 'Read only', over ? 'Nothing in this block can be changed, and no record added.' : 'Nothing can be marked done from this block.')}
             {over && flag('search', 'Search box', 'A box above the records narrows them to what is typed.')}
-            <Ordered<string>
-              bare
-              label="Group by"
-              items={groups}
-              describe={(id) => nameOf(fieldOf(id))}
-              detail={(id, replace) => fieldSelect(id, groupable, replace, 'Field to group by')}
-              options={fields.filter(groupable).map((field) => ({ label: nameOf(field), item: field.id }))}
-              onChange={(next) => {
-                // What a row opens depends on whether a row stands for a record or for a group of them.
-                const turned = block.kind === 'list' && (next.length === 0) !== (groups.length === 0) ? { opens: undefined } : {}
-                set({ groupBy: next.length > 0 ? next : undefined, ...turned, ...(next.length === 0 && block.kind === 'list' ? { emptyGroups: undefined } : {}) })
-              }}
-            />
+            {block.kind !== 'upcoming' && (
+              <Ordered<string>
+                bare
+                label="Group by"
+                items={groups}
+                describe={(id) => nameOf(fieldOf(id))}
+                detail={(id, replace) => fieldSelect(id, groupable, replace, 'Field to group by')}
+                options={fields.filter(groupable).map((field) => ({ label: nameOf(field), item: field.id }))}
+                onChange={(next) => {
+                  // What a row opens depends on whether a row stands for a record or for a group of them.
+                  const turned = block.kind === 'list' && (next.length === 0) !== (groups.length === 0) ? { opens: undefined } : {}
+                  set({ groupBy: next.length > 0 ? next : undefined, ...turned, ...(next.length === 0 && block.kind === 'list' ? { emptyGroups: undefined } : {}) })
+                }}
+              />
+            )}
             {block.kind === 'list' && groups.length > 0 && (
               <label className="shape__check">
                 <input type="checkbox" checked={block.emptyGroups === true} onChange={(event) => set({ emptyGroups: event.target.checked ? true : undefined })} />
@@ -272,23 +281,25 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
                 </span>
               </label>
             )}
-            <Ordered<Sort>
-              bare
-              label="Sort by"
-              items={sorts}
-              describe={(sort) => nameOf(fieldOf(sort.field))}
-              detail={(sort, replace) => (
-                <span className="views__rule">
-                  {fieldSelect(sort.field, sortable, (field) => replace({ ...sort, field }), 'Field to sort by')}
-                  <select aria-label="Order" value={sort.descending ? 'down' : 'up'} onChange={(event) => replace({ ...sort, descending: event.target.value === 'down' })}>
-                    <option value="up">A to Z, lowest first</option>
-                    <option value="down">Z to A, highest first</option>
-                  </select>
-                </span>
-              )}
-              options={fields.filter(sortable).map((field) => ({ label: nameOf(field), item: { field: field.id, descending: false } }))}
-              onChange={(next) => set({ sort: next.length > 0 ? next : undefined })}
-            />
+            {block.kind !== 'upcoming' && (
+              <Ordered<Sort>
+                bare
+                label="Sort by"
+                items={sorts}
+                describe={(sort) => nameOf(fieldOf(sort.field))}
+                detail={(sort, replace) => (
+                  <span className="views__rule">
+                    {fieldSelect(sort.field, sortable, (field) => replace({ ...sort, field }), 'Field to sort by')}
+                    <select aria-label="Order" value={sort.descending ? 'down' : 'up'} onChange={(event) => replace({ ...sort, descending: event.target.value === 'down' })}>
+                      <option value="up">A to Z, lowest first</option>
+                      <option value="down">Z to A, highest first</option>
+                    </select>
+                  </span>
+                )}
+                options={fields.filter(sortable).map((field) => ({ label: nameOf(field), item: { field: field.id, descending: false } }))}
+                onChange={(next) => set({ sort: next.length > 0 ? next : undefined })}
+              />
+            )}
             <Ordered<Filter>
               bare
               label="Filter where"
@@ -314,13 +325,13 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
               options={fields.filter(filterable).map((field) => ({ label: nameOf(field), item: blank(field, TESTS[field.kind]![0]![0], doc) }))}
               onChange={(next) => set({ filters: next.length > 0 ? next : undefined })}
             />
-            {over && (
+            {rows && (
               <div className="views__ordered">
                 <div className="shape__label">Row opens</div>
                 <div className="shape__field">
-                  <select aria-label="Block a row opens" value={over.opens ?? ''} onChange={(event) => set({ opens: event.target.value || undefined })}>
+                  <select aria-label="Block a row opens" value={rows.opens ?? ''} onChange={(event) => set({ opens: event.target.value || undefined })}>
                     <option value="">Nothing</option>
-                    {over.opens && !targets.some((each) => each.id === over.opens) && <option value={over.opens}>{blockName(over.opens)}</option>}
+                    {rows.opens && !targets.some((each) => each.id === rows.opens) && <option value={rows.opens}>{blockName(rows.opens)}</option>}
                     {targets.map((each) => (
                       <option key={each.id} value={each.id}>
                         {called(doc, each)}
@@ -393,7 +404,59 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
   )
   let wiring: ReactNode = null
   let shows: ReactNode = null
-  if (block.kind === 'table' || block.kind === 'list' || block.kind === 'record') {
+  if (block.kind === 'upcoming') {
+    const schedules = tables.flatMap((table) => listFields(doc, table.id, { includeHidden: true }).filter((field) => field.kind === 'schedule').map((field) => ({ table, field })))
+    const through = throughFields(doc, block.id)
+    const days = block.days ?? UPCOMING_DAYS
+    wiring = (
+      <>
+        <label>
+          Of
+          <select
+            value={block.field}
+            onChange={(event) => {
+              const next = schedules.find((each) => each.field.id === event.target.value)
+              // What it said in terms of another table's fields and blocks goes with that table.
+              if (next) set(next.table.id === block.of ? { field: next.field.id } : { of: next.table.id, field: next.field.id, through: undefined, filters: undefined, opens: undefined })
+            }}
+          >
+            {!schedules.some((each) => each.field.id === block.field) && <option value={block.field}>{nameOf(getField(doc, block.field))}</option>}
+            {schedules.map(({ table, field }) => (
+              <option key={field.id} value={field.id}>
+                {table.name || 'Untitled'}, by {nameOf(field)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {(through.length > 0 || block.through) && (
+          <label>
+            Shows
+            <select value={block.through ?? ''} onChange={(event) => set({ through: event.target.value || undefined })}>
+              <option value="">Every record</option>
+              {block.through && !through.includes(block.through) && <option value={block.through}>Records whose {nameOf(getField(doc, block.through))} is this record</option>}
+              {through.map((id) => (
+                <option key={id} value={id}>
+                  Records whose {nameOf(getField(doc, id))} is this record
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          Looks ahead
+          <select value={days} onChange={(event) => set({ days: Number(event.target.value) === UPCOMING_DAYS ? undefined : Number(event.target.value) })}>
+            {[...new Set([...AHEAD, days])]
+              .sort((a, b) => a - b)
+              .map((each) => (
+                <option key={each} value={each}>
+                  {each} days
+                </option>
+              ))}
+          </select>
+        </label>
+      </>
+    )
+  } else if (block.kind === 'table' || block.kind === 'list' || block.kind === 'record') {
     const fields = listFields(doc, block.of, { includeHidden: true })
     const fixed = block.kind === 'record' && (held?.length ?? 0) > 0
     const through = block.kind === 'record' ? [] : throughFields(doc, block.id)
@@ -549,7 +612,7 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
 /** How each block at the top of the document is reached, in a few words. */
 function standings(doc: Y.Doc): (block: Block) => string {
   const opening = openingBlocks(doc)
-  const opened = new Set(listBlocks(doc).flatMap((block) => ((block.kind === 'table' || block.kind === 'list') && block.opens ? [block.opens] : [])))
+  const opened = new Set(listBlocks(doc).flatMap((block) => (many(block) && block.opens ? [block.opens] : [])))
   return (block) => {
     const at = opening.findIndex((each) => each.id === block.id)
     if (at === 0) return `The document opens here, as “${openingName(block, 0)}”`

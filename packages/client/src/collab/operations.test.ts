@@ -108,6 +108,18 @@ describe('reading a document as data', () => {
     expect(read[1]).toEqual({ id: second!.id, values: { 't-title': 'Buy a can', [blocks]: [first!.id] } })
   })
 
+  it('reads through an upcoming block the records that have a schedule, each with what it is called and what is due', () => {
+    const doc = tasks()
+    const [watering] = applyChanges(doc, [
+      { op: 'add_record', table: T, values: { 't-title': 'Water plants', 't-notes': 'Use the small can.', 't-when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } } } },
+      { op: 'add_record', table: T, values: { 't-title': 'Buy a can' } },
+      { op: 'add_block', id: 'coming', block: { kind: 'upcoming', of: T, field: 't-when' } },
+    ])
+    expect(readRecords(doc, { block: 'coming' })).toEqual([
+      { id: watering!.id, values: { 't-title': 'Water plants', 't-when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } } }, due: { 't-when': '2026-01-05' } },
+    ])
+  })
+
   it('reads one record on its own', () => {
     const doc = tasks()
     const [, pack] = applyChanges(doc, [

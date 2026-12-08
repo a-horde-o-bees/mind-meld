@@ -8,7 +8,7 @@
 import { parseNumbering, type Numbering } from './numbering'
 import { AGGREGATES, parseFilters, type Aggregate, type AggregateKind, type Filter, type Sort } from './view'
 
-export const BLOCK_KINDS = ['table', 'list', 'record', 'field', 'text', 'stack', 'tabs', 'columns'] as const
+export const BLOCK_KINDS = ['table', 'list', 'upcoming', 'record', 'field', 'text', 'stack', 'tabs', 'columns'] as const
 export type BlockKind = (typeof BLOCK_KINDS)[number]
 
 /** The kinds that hold other blocks. */
@@ -112,6 +112,31 @@ export interface ListBlock extends OverTable {
   emptyGroups?: true
 }
 
+/** How far ahead an upcoming block looks where it does not say. */
+export const UPCOMING_DAYS = 60
+
+/**
+ * What is coming for the records of a table by one of its schedule fields:
+ * each record's occurrence due now and the ones its pattern yields after it,
+ * soonest first. Nothing is stored for a date until something happens on it.
+ */
+export interface UpcomingBlock extends Placed {
+  kind: 'upcoming'
+  of: string
+  /** The schedule field whose occurrences it lists. */
+  field: string
+  /** As on a table or list: the reference field through which its records point at the record it is handed. */
+  through?: string
+  /** How many days ahead it looks. */
+  days?: number
+  /** Which records it lists occurrences of. Blocks around it narrow them further. */
+  filters?: Filter[]
+  /** Whether it only shows: no occurrence can be marked done from it. */
+  readOnly?: true
+  /** The record block a line opens, handed the line's record. */
+  opens?: string
+}
+
 export interface RecordBlock extends Placed, Passed {
   kind: 'record'
   /** The table of the one record it lays out. */
@@ -149,7 +174,7 @@ export interface ColumnsBlock extends Placed, Passed {
   heading?: string
 }
 
-export type Block = TableBlock | ListBlock | RecordBlock | FieldBlock | TextBlock | StackBlock | TabsBlock | ColumnsBlock
+export type Block = TableBlock | ListBlock | UpcomingBlock | RecordBlock | FieldBlock | TextBlock | StackBlock | TabsBlock | ColumnsBlock
 
 /** A block as given when it is made or changed: what it is wired to and how it is set up, without where it sits. */
 export type BlockProps = { [K in BlockKind]: Omit<Extract<Block, { kind: K }>, keyof Placed> & { name?: string } }[BlockKind]
@@ -158,6 +183,7 @@ export type BlockProps = { [K in BlockKind]: Omit<Extract<Block, { kind: K }>, k
 export const BLOCK_PROPS: Record<BlockKind, readonly string[]> = {
   table: ['of', 'through', 'fields', 'filters', 'sort', 'groupBy', 'search', 'readOnly', 'opens', 'nestBy', 'children', 'aggregates'],
   list: ['of', 'through', 'fields', 'filters', 'sort', 'groupBy', 'search', 'readOnly', 'opens', 'nestBy', 'tick', 'numbering', 'emptyGroups'],
+  upcoming: ['of', 'field', 'through', 'days', 'filters', 'readOnly', 'opens'],
   record: ['of', 'filters', 'sort', 'groupBy'],
   field: ['field', 'readOnly'],
   text: ['editable', 'plain'],
@@ -165,6 +191,9 @@ export const BLOCK_PROPS: Record<BlockKind, readonly string[]> = {
   tabs: ['heading', 'filters', 'sort', 'groupBy'],
   columns: ['heading', 'filters', 'sort', 'groupBy'],
 }
+
+// Ten years: past it a daily pattern is thousands of lines for one record.
+const MOST_DAYS = 3660
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (raw: unknown): string | undefined => (typeof raw === 'string' && raw !== '' ? raw : undefined)
@@ -198,6 +227,12 @@ export function parseBlock(raw: unknown): BlockProps | null {
   const of = text(raw.of)
   if (!of) return null
   if (kind === 'record') return { kind, ...name, of, ...passed(raw) }
+  if (kind === 'upcoming') {
+    const field = text(raw.field)
+    const filters = parseFilters(raw.filters)
+    const days = typeof raw.days === 'number' && Number.isInteger(raw.days) && raw.days > 0 && raw.days <= MOST_DAYS ? { days: raw.days } : {}
+    return field ? { kind, ...name, of, field, ...named(raw, 'through'), ...days, ...(filters.length > 0 ? { filters } : {}), ...flag(raw, 'readOnly'), ...named(raw, 'opens') } : null
+  }
   const over = {
     ...name,
     of,
@@ -222,6 +257,7 @@ export function parseBlock(raw: unknown): BlockProps | null {
 export function fieldsNamedBy(block: BlockProps): string[] {
   if (block.kind === 'text') return []
   if (block.kind === 'field') return [block.field]
+  if (block.kind === 'upcoming') return [block.field, ...(block.through ? [block.through] : []), ...(block.filters ?? []).map((each) => each.field)]
   const arranged = [...(block.filters ?? []).map((each) => each.field), ...(block.sort ?? []).map((each) => each.field), ...(block.groupBy ?? [])]
   if (block.kind === 'record' || block.kind === 'stack' || block.kind === 'tabs' || block.kind === 'columns') return arranged
   const own = [...(block.fields === 'all' ? [] : block.fields), ...(block.through ? [block.through] : []), ...(block.nestBy ? [block.nestBy] : [])]

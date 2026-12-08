@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   dateInZone,
   describeRepeat,
+  forecast,
   formatSchedule,
   momentOf,
   nextDue,
@@ -195,5 +196,50 @@ describe('a schedule with a time', () => {
     expect(parseSchedule(JSON.stringify({ ...base, zone: 'Europe/Paris' }))).toBeNull()
     expect(parseSchedule(JSON.stringify({ ...base, time: '25:00', zone: 'Europe/Paris' }))).toBeNull()
     expect(parseSchedule(JSON.stringify({ ...base, time: '15:00', zone: 'Mars/Olympus' }))).toBeNull()
+  })
+})
+
+describe('what is coming for several records', () => {
+  const now = new Date(2026, 2, 1, 12)
+  const weekly: Schedule = { start: '2026-03-02', repeat: { kind: 'weekly', every: 1, days: [1] } }
+  const once: Schedule = { start: '2026-03-05', repeat: { kind: 'none' } }
+
+  it('lists every occurrence in the days ahead, soonest first, whichever record it is of', () => {
+    const lines = forecast(
+      [
+        { of: 'bins', schedule: weekly, outcomes: [] },
+        { of: 'dentist', schedule: once, outcomes: [] },
+      ],
+      10,
+      now,
+    )
+    expect(lines.map((line) => `${line.of} ${line.date}`)).toEqual(['bins 2026-03-02', 'dentist 2026-03-05', 'bins 2026-03-09'])
+  })
+
+  it('marks only the occurrence due now for each record, since the later ones follow from it', () => {
+    const lines = forecast([{ of: 'bins', schedule: weekly, outcomes: [{ scheduled: '2026-03-02', state: 'done' }] }], 20, now)
+    expect(lines.map((line) => [line.scheduled, line.due])).toEqual([
+      ['2026-03-09', true],
+      ['2026-03-16', false],
+    ])
+  })
+
+  it('keeps an overdue occurrence, however far back, ahead of everything else', () => {
+    const lines = forecast(
+      [
+        { of: 'dentist', schedule: once, outcomes: [] },
+        { of: 'passport', schedule: { start: '2025-11-01', repeat: { kind: 'none' } }, outcomes: [] },
+      ],
+      10,
+      now,
+    )
+    expect(lines.map((line) => [line.of, line.overdue])).toEqual([
+      ['passport', true],
+      ['dentist', false],
+    ])
+  })
+
+  it('lists nothing for a record whose schedule is finished', () => {
+    expect(forecast([{ of: 'dentist', schedule: once, outcomes: [{ scheduled: '2026-03-05', state: 'done' }] }], 60, now)).toEqual([])
   })
 })

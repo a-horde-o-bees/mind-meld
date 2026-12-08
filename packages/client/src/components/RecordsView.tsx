@@ -6,7 +6,7 @@ import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
 import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingBlocks, openingOn, recordBlockOf } from '../collab/blocks'
-import { HOLDERS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
+import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
@@ -67,7 +67,7 @@ import { setMode } from '../lib/doc-mode'
 import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
-import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
+import { forecast, parseSchedule } from '../lib/schedule'
 import { aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Sort } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { ConflictsBadge } from './ConflictsPanel'
@@ -331,7 +331,6 @@ export function DocumentBody({
           )}
         </OpenBlock.Provider>
       </OpenRecord.Provider>
-      {!page && <UpcomingList doc={doc} />}
     </Members.Provider>
   )
 }
@@ -1417,16 +1416,22 @@ function BlockContent({
   const every = listFields(doc, block.of, { includeHidden: true })
   const carried = new Set(every.map((field) => field.id))
   const { filters, sort, groupBy } = refined(passed, block, (field) => carried.has(field))
-  const shown = block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : block.fields
+  const scheduled = block.kind === 'upcoming' ? getField(doc, block.field) : null
   const body =
-    block.kind === 'table' ? (
+    block.kind === 'upcoming' ? (
+      scheduled ? (
+        <UpcomingLines doc={doc} field={scheduled} records={filtered(pointing(listRecords(doc, parent), through), filters, every)} days={block.days ?? UPCOMING_DAYS} opens={block.opens} />
+      ) : editing ? (
+        <p className="records__empty">Its schedule field is gone. Open this block to choose another.</p>
+      ) : null
+    ) : block.kind === 'table' ? (
       <RecordsTable handle={handle} parent={parent} through={through} columns={block.fields === 'all' ? undefined : block.fields} groupBy={groupBy} sort={sort} filters={filters} aggregates={block.aggregates} nestBy={block.nestBy} childrenColumn={block.children} levelKey={`${doc.guid}:${id}`} search={block.search} opens={block.opens} />
     ) : (
       <RecordList
         handle={handle}
         parent={parent}
         through={through}
-        list={{ row: shown, filters, sort, groupBy, emptyGroups: block.emptyGroups, opens: block.opens, nestBy: block.nestBy, search: block.search, tick: block.tick, numbering: block.numbering }}
+        list={{ row: block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : block.fields, filters, sort, groupBy, emptyGroups: block.emptyGroups, opens: block.opens, nestBy: block.nestBy, search: block.search, tick: block.tick, numbering: block.numbering }}
       />
     )
   // A block set to only show is drawn as a document the reader cannot change is: every control that would change something is off.
@@ -1745,63 +1750,56 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   )
 }
 
-const UPCOMING_DAYS = 60
-
-/** Every scheduled record's coming occurrences, forecast from its pattern, soonest first. */
-function UpcomingList({ doc }: { doc: Y.Doc }) {
-  useDocVersion(doc)
+/**
+ * What is coming for some records by one of their schedule fields, soonest
+ * first. The occurrence due now is ticked off here, and the ones after it
+ * follow from that.
+ */
+function UpcomingLines({ doc, field, records, days, opens }: { doc: Y.Doc; field: Field; records: RecordItem[]; days: number; opens?: string }) {
   const readOnly = useReadOnly()
-  const fields = listFields(doc)
-  const schedules = fields.filter((field) => field.kind === 'schedule')
-  if (schedules.length === 0) return null
-
-  const title = fields.find((field) => field.kind === 'text')
-  const items = listRecords(doc).flatMap((record) =>
-    schedules.flatMap((field) => {
+  const openBlock = useContext(OpenBlock)
+  const lines = forecast(
+    records.flatMap((record) => {
       const value = record.values[field.id]
       const schedule = typeof value === 'string' ? parseSchedule(value) : null
-      if (!schedule) return []
-      const label = title && typeof record.values[title.id] === 'string' ? (record.values[title.id] as string) : ''
-      const today = todayFor(schedule)
-      return upcoming(schedule, listOutcomes(doc, field.id, record.id), today, addDays(today, UPCOMING_DAYS)).map(
-        (item, index) => ({
-          ...item,
-          ...whenLabel(schedule, item.date),
-          today,
-          record: record.id,
-          field: field.id,
-          label: label || 'Untitled',
-          first: index === 0,
-        }),
-      )
+      return schedule ? [{ of: { record, schedule }, schedule, outcomes: listOutcomes(doc, field.id, record.id) }] : []
     }),
+    days,
   )
-  items.sort((a, b) => a.at - b.at)
-
   return (
-    <section className="upcoming">
-      <h2>Upcoming, next {UPCOMING_DAYS} days</h2>
-      {items.length === 0 && <p className="records__empty">Nothing scheduled.</p>}
+    <div className="upcoming">
+      <p className="upcoming__span">Next {days} days</p>
+      {lines.length === 0 && <p className="records__empty">Nothing scheduled.</p>}
       <ul>
-        {items.map((item) => (
-          <li key={`${item.field}:${item.record}:${item.scheduled}`} className={item.overdue ? 'is-overdue' : ''}>
-            <span className="upcoming__date">{item.text}</span>
-            <span className="upcoming__label">{item.label}</span>
-            {item.overdue && <span className="upcoming__note">overdue</span>}
-            {item.projected && <span className="upcoming__note" title="Assumes the earlier ones are completed on time">estimated</span>}
-            {item.first && !readOnly && (
-              <button
-                type="button"
-                title="Mark done"
-                onClick={() => setOutcome(doc, item.field, item.record, { scheduled: item.scheduled, state: 'done', on: item.today })}
-              >
-                ✓
-              </button>
-            )}
-          </li>
-        ))}
+        {lines.map((line) => {
+          const { record, schedule } = line.of
+          const when = whenLabel(schedule, line.date)
+          const title = recordTitle(doc, record) || 'Untitled'
+          return (
+            <li key={`${record.id}:${line.scheduled}`} className={when.overdue ? 'is-overdue' : ''}>
+              <span className="upcoming__date">{when.text}</span>
+              <span className="upcoming__label">{title}</span>
+              {when.overdue && <span className="upcoming__note">overdue</span>}
+              {line.projected && (
+                <span className="upcoming__note" title="Assumes the earlier ones are completed on time">
+                  estimated
+                </span>
+              )}
+              {line.due && !readOnly && (
+                <button type="button" className="upcoming__done" title="Mark done" aria-label={`Mark ${title} done`} onClick={() => setOutcome(doc, field.id, record.id, { scheduled: line.scheduled, state: 'done', on: line.today })}>
+                  ✓
+                </button>
+              )}
+              {opens && (
+                <button type="button" className="checklist__open" title="Open" aria-label={`Open ${title}`} onClick={() => openBlock(opens, { record: record.id })}>
+                  ›
+                </button>
+              )}
+            </li>
+          )
+        })}
       </ul>
-    </section>
+    </div>
   )
 }
 
