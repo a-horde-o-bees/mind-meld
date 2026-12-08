@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { isDocumentLink } from '../lib/document-ref'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
-import { DEFAULT_LEVEL, parseLevel, storedTitle, titleField, type LevelSettings } from '../lib/level'
+import { titleField } from '../lib/level'
 import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { DEFAULTABLE, REQUIRABLE, parseLimits, type Limits } from '../lib/rules'
@@ -11,16 +11,16 @@ import { makeId } from '../lib/id'
  * Schema-based document: a schema of fields and the records that fill them,
  * both stored in the document so they sync and merge together.
  *
- * Everything lives in three flat top-level maps keyed by id (fields, choices,
- * records) and nesting is a parent pointer, never a nested container. Two
- * devices that each add the first item of a nested list while offline would
- * otherwise each create the container, and the merge would keep only one.
+ * Everything lives in flat top-level maps keyed by id (tables, fields, choices,
+ * records) and belonging is a pointer, never a nested container. Two devices
+ * that each add a table's first record while offline would otherwise each
+ * create the container, and the merge would keep only one.
  *
  * Yjs enforces no schema, so every write goes through this module and every
  * read tolerates what another client may have written anyway.
  */
 
-export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'list', 'counter', 'calculated', 'person', 'reference'] as const
+export const FIELD_KINDS = ['text', 'number', 'checkbox', 'date', 'choice', 'richtext', 'link', 'document', 'schedule', 'relation', 'counter', 'calculated', 'person', 'reference'] as const
 export type FieldKind = (typeof FIELD_KINDS)[number]
 
 export type Value = string | number | boolean | null
@@ -31,15 +31,15 @@ export interface Field {
   kind: FieldKind
   order: string
   hidden: boolean
-  /** The list field whose items, or the table whose records, this field describes; null for the document's own records. */
+  /** The table whose records this field describes; null for the document's own records. */
   parent: string | null
   /** On a relation field: links that close a loop are refused, and flagged when a merge makes one. */
   noLoops: boolean
   /** Values are expected to differ between the records of a list. Never enforced: duplicates are flagged when read. */
   unique: boolean
-  /** On a calculated field: the list it counts, and the number field of that list it adds up instead when one is named. */
+  /** On a calculated field: what it counts, or adds up when a number field is named. */
   calc: Calculation | null
-  /** On a reference field: whose records it points at. `level` is a table or a list field, or null for the document's own records. */
+  /** On a reference field: whose records it points at. `level` is a table, or null for the document's own records. */
   target: { level: string | null } | null
   /** On a reference field: whether the page of a record it points at lists the records pointing there. */
   listed: boolean
@@ -63,7 +63,7 @@ export interface Table {
   shown: boolean
 }
 
-/** What a calculated field reads: the reference field whose records point at its record, or a list field beside it, and the number field of those records to add up, or null to count them. */
+/** What a calculated field reads: the reference field whose records point at its record, and the number field of those records to add up, or null to count them. */
 export interface Calculation {
   over: string
   sum: string | null
@@ -90,7 +90,7 @@ export interface Choice {
 export interface RecordItem {
   id: string
   order: string
-  /** The record this one is nested under, with the list field it sits in. */
+  /** The table the record belongs to, as `inTable` names it; null for one of the document's own records. */
   parent: { record: string; field: string } | null
   /** The record in the same list this one sits under, at any depth, or null at the list's top. */
   under: string | null
@@ -175,9 +175,8 @@ const linkKey = (field: string, from: string, to: string) => `${field}|${from}|$
 // bookkeeping keys carry a prefix no field id can have.
 const tablesMap = (doc: Y.Doc) => doc.getMap<Entry>('tables')
 
-// A record of a table has no record above it. It is stored like a list's item
-// whose owner is this name, which no record id can be, so everything that
-// finds a record's level by its parent's field finds the table the same way.
+// A record of a table is stored with this name beside the table's id, where
+// one of the document's own records stores neither.
 const TABLE_OWNER = '$table'
 // A reference to the document's own records names them by this, as their level has no id.
 const OWN_RECORDS = '$top'
@@ -187,7 +186,7 @@ export function inTable(table: string): { record: string; field: string } {
   return { record: TABLE_OWNER, field: table }
 }
 
-/** The table a record belongs to, or null when it is one of the document's own or a list's item. */
+/** The table a record belongs to, or null when it is one of the document's own. */
 export function tableOf(record: { parent: RecordItem['parent'] }): string | null {
   return record.parent?.record === TABLE_OWNER ? record.parent.field : null
 }
@@ -255,7 +254,7 @@ export function getField(doc: Y.Doc, id: string): Field | null {
   return entry ? readField(id, entry) : null
 }
 
-/** The fields of the top level, or of one list field's items, in order. */
+/** The fields of the document's own records, or of one table's, in order. */
 export function listFields(
   doc: Y.Doc,
   parent: string | null = null,
@@ -283,7 +282,7 @@ export function addField(
 ): Field {
   if (!isKind(input.kind)) throw new SchemaError(`unknown field kind ${String(input.kind)}`)
   const parent = input.parent ?? null
-  if (parent !== null && !isLevel(doc, parent)) throw new SchemaError('only a list field or a table has fields of its own')
+  if (parent !== null && !tablesMap(doc).has(parent)) throw new SchemaError(`no table ${parent}`)
   const id = input.id ?? makeId()
   const order = keyBetween(lastOrder(listFields(doc, parent, { includeHidden: true })), null)
   doc.transact(() => {
@@ -297,11 +296,6 @@ export function addField(
     fieldsMap(doc).set(id, entry)
   })
   return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: input.kind !== 'reference', owned: false, required: false, description: '', defaultValue: null, limits: null }
-}
-
-/** Whether `id` names something that has records and fields of its own: a list field or a table. */
-function isLevel(doc: Y.Doc, id: string): boolean {
-  return tablesMap(doc).has(id) || getField(doc, id)?.kind === 'list'
 }
 
 export function listTables(doc: Y.Doc): Table[] {
@@ -346,15 +340,14 @@ export function deleteTable(doc: Y.Doc, id: string): void {
   doc.transact(() => {
     for (const record of listRecords(doc, inTable(id))) deleteRecord(doc, record.id)
     for (const field of listFields(doc, id, { includeHidden: true })) deleteField(doc, field.id)
-    levelsMap(doc).delete(id)
     tablesMap(doc).delete(id)
   })
 }
 
-/** Say whose records a reference field points at: a table, a list field's items, or with null the document's own records. */
+/** Say whose records a reference field points at: a table's, or with null the document's own. */
 export function setFieldTarget(doc: Y.Doc, fieldId: string, level: string | null): void {
   if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
-  if (level !== null && !isLevel(doc, level)) throw new SchemaError(`${level} is neither a table nor a list field`)
+  if (level !== null && !tablesMap(doc).has(level)) throw new SchemaError(`no table ${level}`)
   fieldsMap(doc).get(fieldId)!.set('target', level ?? OWN_RECORDS)
 }
 
@@ -382,34 +375,16 @@ function clamp(index: number, max: number): number {
   return Math.max(0, Math.min(index, max))
 }
 
-/** Remove a field, the fields nested under it, their choices and their values. */
+/** Remove a field with its choices and its values. */
 export function deleteField(doc: Y.Doc, id: string): void {
-  const fields = allFields(doc)
-  const doomed = new Set<string>()
-  const collect = (fieldId: string) => {
-    doomed.add(fieldId)
-    for (const field of fields.values()) if (field.parent === fieldId && !doomed.has(field.id)) collect(field.id)
-  }
-  collect(id)
-
   doc.transact(() => {
-    for (const fieldId of doomed) fieldsMap(doc).delete(fieldId)
-    for (const fieldId of doomed) levelsMap(doc).delete(fieldId)
-    for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
-    for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) outcomesMap(doc).delete(key)
-    for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) countsMap(doc).delete(key)
-    for (const key of conflictsMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) conflictsMap(doc).delete(key)
-    emptyRichText(doc, (field) => doomed.has(field))
-    for (const [choiceId, entry] of choicesMap(doc)) {
-      if (doomed.has(entry.get('field') as string)) choicesMap(doc).delete(choiceId)
+    fieldsMap(doc).delete(id)
+    for (const map of [linksMap(doc), outcomesMap(doc), countsMap(doc), conflictsMap(doc)]) {
+      for (const key of map.keys()) if (key.split('|')[0] === id) map.delete(key)
     }
-    for (const [recordId, entry] of recordsMap(doc)) {
-      if (doomed.has(entry.get(PARENT_FIELD) as string)) {
-        recordsMap(doc).delete(recordId)
-        continue
-      }
-      for (const fieldId of doomed) if (entry.has(fieldId)) entry.delete(fieldId)
-    }
+    emptyRichText(doc, (field) => field === id)
+    for (const [choiceId, entry] of choicesMap(doc)) if (entry.get('field') === id) choicesMap(doc).delete(choiceId)
+    for (const entry of recordsMap(doc).values()) if (entry.has(id)) entry.delete(id)
   })
 }
 
@@ -486,11 +461,10 @@ function fits(doc: Y.Doc, field: Field, value: unknown): value is Value {
       return typeof value === 'string' && value !== '' && value.length <= 200
     case 'richtext':
     case 'relation':
-    case 'list':
     case 'counter':
     case 'calculated':
-      // Formatted text, links, a list's items and a counter's subtotals are
-      // stored beside the record, and a calculated value is stored nowhere.
+      // Formatted text, links and a counter's subtotals are stored beside
+      // the record, and a calculated value is stored nowhere.
       return false
   }
 }
@@ -510,8 +484,8 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 /**
  * The values that are worked out when read: a counter's subtotals added up,
  * and a calculated field's count or sum over the records that point at its
- * record through a reference field, or over a nested list. A counter nobody
- * has counted on has no value; a calculation always has one.
+ * record through a reference field. A counter nobody has counted on has no
+ * value; a calculation always has one.
  */
 function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
   const tallies = new Map<string, number>()
@@ -527,9 +501,8 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
       const level = readParent(entry)?.field ?? null
       for (const field of calculations) {
         const over = fields.get(field.calc!.over)!
-        // A list's item is counted for the record that holds it; any other record for the one its reference names.
-        const owner = over.kind === 'list' ? (entry.get(PARENT_FIELD) === over.id ? entry.get(PARENT_RECORD) : undefined) : level === over.parent ? entry.get(over.id) : undefined
-        if (typeof owner !== 'string' || (over.kind === 'reference' && !fits(doc, over, owner))) continue
+        const owner = level === over.parent ? entry.get(over.id) : undefined
+        if (typeof owner !== 'string' || !fits(doc, over, owner)) continue
         const sum = field.calc!.sum
         const stored = sum === null ? 1 : fields.get(sum)!.kind === 'counter' ? tallies.get(`${sum}|${id}`) : entry.get(sum)
         const key = `${field.id}|${owner}`
@@ -546,28 +519,21 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
 
 /**
  * The level whose records a calculation reads, or undefined when it names
- * nothing it can read: the items of a list beside the field, or the records
- * that point at the field's own level through a reference field.
+ * nothing it can read: the records that point at the field's own level
+ * through a reference field.
  */
 function readsFrom(fields: Map<string, Field>, field: Field, calc: Calculation): string | null | undefined {
   const over = fields.get(calc.over)
-  let from: string | null
-  if (over?.kind === 'list' && over.parent === field.parent) from = over.id
-  else if (over?.kind === 'reference' && over.target !== null && over.target.level === field.parent) from = over.parent
-  else return undefined
+  if (over?.kind !== 'reference' || over.target === null || over.target.level !== field.parent) return undefined
+  const from = over.parent
   if (calc.sum === null) return from
   const sum = fields.get(calc.sum)
   return sum?.parent === from && (sum.kind === 'number' || sum.kind === 'counter') ? from : undefined
 }
 
-/**
- * What a calculated field of `level` can count or add up: each list field
- * beside it, and each reference field, in any table, that points at `level`.
- */
+/** What a calculated field of `level` can count or add up: each reference field, in any table, that points at `level`. */
 export function calculationSources(doc: Y.Doc, level: string | null): Field[] {
-  return [...allFields(doc).values()]
-    .filter((field) => (field.kind === 'list' && field.parent === level) || (field.kind === 'reference' && field.target !== null && field.target.level === level))
-    .sort(byOrder)
+  return [...allFields(doc).values()].filter((field) => field.kind === 'reference' && field.target !== null && field.target.level === level).sort(byOrder)
 }
 
 /** The values flagged against each field of each record, by `field|record`. */
@@ -594,7 +560,7 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flag
   const unfit: Record<string, Value> = {}
   const conflicts: Record<string, Candidate[]> = {}
   for (const field of fields.values()) {
-    if (field.parent !== (parent?.field ?? null) || ['list', 'relation', 'richtext'].includes(field.kind)) continue
+    if (field.parent !== (parent?.field ?? null) || ['relation', 'richtext'].includes(field.kind)) continue
     if (field.kind === 'counter' || field.kind === 'calculated') {
       const derived = derive(field, id)
       if (derived !== undefined) values[field.id] = derived
@@ -658,13 +624,13 @@ function settleTree(records: RecordItem[]): void {
 }
 
 /**
- * Every record of the top level, or of one record's list field, in order. A
- * list is a tree of any depth: each record's `under` names the one above it.
- * An item whose owning record or list field is gone is not listed.
+ * Every record of a table, as `inTable` names it, or the document's own, in
+ * order. They are a tree of any depth: each record's `under` names the one
+ * above it.
  */
 export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): RecordItem[] {
   const fields = allFields(doc)
-  if (parent && !(parent.record === TABLE_OWNER ? tablesMap(doc).has(parent.field) : recordsMap(doc).has(parent.record) && fields.get(parent.field)?.kind === 'list')) return []
+  if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) return []
   const records: RecordItem[] = []
   const derive = deriver(doc, fields)
   const flagged = flaggedValues(doc)
@@ -709,15 +675,7 @@ export function addRecord(
 ): RecordItem {
   const parent = input.parent ?? null
   const under = input.under ?? null
-  if (parent?.record === TABLE_OWNER) {
-    if (!tablesMap(doc).has(parent.field)) throw new SchemaError(`no table ${parent.field}`)
-  } else if (parent) {
-    const owner = requireRecord(doc, parent.record)
-    const list = requireField(doc, parent.field)
-    if (list.kind !== 'list' || list.parent !== (owner.parent?.field ?? null)) {
-      throw new SchemaError(`field ${parent.field} is not a list of record ${parent.record}`)
-    }
-  }
+  if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) throw new SchemaError(`no table ${parent.field}`)
   const given = input.values ?? {}
   for (const [fieldId, value] of Object.entries(given)) checkValue(doc, { parent }, fieldId, value)
   // A field's default fills in only what was not said: a value given as null stays empty.
@@ -792,7 +750,7 @@ export function listConflicts(doc: Y.Doc): { record: RecordItem; field: Field; c
 export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, candidates: { value: unknown; by: string | null }[]): boolean {
   const field = allFields(doc).get(fieldId)
   const entry = recordsMap(doc).get(recordId)
-  if (!field || !entry || ['list', 'relation', 'richtext', 'counter', 'calculated'].includes(field.kind)) return false
+  if (!field || !entry || ['relation', 'richtext', 'counter', 'calculated'].includes(field.kind)) return false
   if (field.parent !== (readParent(entry)?.field ?? null)) return false
   const held = candidates.filter((each): each is Candidate => isStored(each.value))
   if (held.length === 0) return false
@@ -912,8 +870,7 @@ export function setFieldOwned(doc: Y.Doc, fieldId: string, owned: boolean): void
 /**
  * The reference fields through which other records point at the records of
  * `level`, for a record's page to list them by: the document's own first,
- * then each table's. A list's items are reached through their owner, so a
- * reference held by one is left out.
+ * then each table's.
  */
 export function referringFields(doc: Y.Doc, level: string | null): Field[] {
   return [null, ...listTables(doc).map((table) => table.id)].flatMap((parent) =>
@@ -921,24 +878,9 @@ export function referringFields(doc: Y.Doc, level: string | null): Field[] {
   )
 }
 
-/**
- * Every record of one level, whoever owns it: the records a reference to that
- * level picks from. A list's items come from all the records that have the list.
- */
+/** Every record of one level: a table's, or with null the document's own. */
 export function levelRecords(doc: Y.Doc, level: string | null): RecordItem[] {
-  if (level === null) return listRecords(doc)
-  if (tablesMap(doc).has(level)) return listRecords(doc, inTable(level))
-  const fields = allFields(doc)
-  if (fields.get(level)?.kind !== 'list') return []
-  const derive = deriver(doc, fields)
-  const flagged = flaggedValues(doc)
-  const found: RecordItem[] = []
-  for (const [id, entry] of recordsMap(doc)) {
-    if (entry.get(PARENT_FIELD) !== level) continue
-    const record = readRecord(doc, fields, derive, flagged, id, entry)
-    if (record) found.push(record)
-  }
-  return found.sort(byOrder)
+  return listRecords(doc, level === null ? null : inTable(level))
 }
 
 /** The records that point at `recordId` through a reference field, in their own order. */
@@ -985,11 +927,10 @@ export function countBy(doc: Y.Doc, recordId: string, fieldId: string, by: numbe
   countsMap(doc).set(key, (isNumber(mine) ? mine : 0) + by)
 }
 
-/** Remove a record and everything nested under it. */
 /**
- * For each record, the records that go when it is deleted: a list's items,
- * what is nested under it, and whatever points at it through a reference field
- * that says its record is owned.
+ * For each record, the records that go when it is deleted: what is nested
+ * under it, and whatever points at it through a reference field that says its
+ * record is owned.
  */
 function belongings(doc: Y.Doc): Map<string, string[]> {
   const owning = [...allFields(doc).values()].filter((field) => field.kind === 'reference' && field.owned)
@@ -998,7 +939,6 @@ function belongings(doc: Y.Doc): Map<string, string[]> {
     if (typeof owner === 'string' && owner !== recordId && !held.get(owner)?.includes(recordId)) held.set(owner, [...(held.get(owner) ?? []), recordId])
   }
   for (const [recordId, entry] of recordsMap(doc)) {
-    hold(entry.get(PARENT_RECORD), recordId)
     hold(entry.get(UNDER), recordId)
     const level = readParent(entry)?.field ?? null
     for (const field of owning) {
@@ -1020,16 +960,22 @@ export function belongingTo(doc: Y.Doc, id: string): { direct: number; deeper: b
   return { direct: direct.length, deeper: direct.some((each) => (held.get(each) ?? []).some((below) => below !== id && recordsMap(doc).has(below))) }
 }
 
-/** Delete a record and, at every depth, the records that belong to it. */
-export function deleteRecord(doc: Y.Doc, id: string): void {
+/** A record and, at every depth, the records that belong to it. */
+export function withBelongings(doc: Y.Doc, id: string): Set<string> {
   const children = belongings(doc)
-  const doomed = new Set<string>()
+  const found = new Set<string>()
   const collect = (recordId: string) => {
-    if (doomed.has(recordId)) return
-    doomed.add(recordId)
+    if (found.has(recordId)) return
+    found.add(recordId)
     for (const child of children.get(recordId) ?? []) collect(child)
   }
   collect(id)
+  return found
+}
+
+/** Delete a record and, at every depth, the records that belong to it. */
+export function deleteRecord(doc: Y.Doc, id: string): void {
+  const doomed = withBelongings(doc, id)
   doc.transact(() => {
     for (const recordId of doomed) recordsMap(doc).delete(recordId)
     for (const key of linksMap(doc).keys()) {
@@ -1240,15 +1186,15 @@ export function duplicates(records: RecordItem[], fieldId: string): Set<string> 
 
 /**
  * Say what a calculated field reads: the records that point at its record
- * through a reference field, or the items of a list beside it. It counts
- * them, or adds up one of their number or counter fields when `sum` names one.
+ * through a reference field. It counts them, or adds up one of their number
+ * or counter fields when `sum` names one.
  */
 export function setCalculation(doc: Y.Doc, fieldId: string, calc: Calculation): void {
   const field = requireField(doc, fieldId)
   if (field.kind !== 'calculated') throw new SchemaError(`field ${fieldId} is not calculated`)
   requireField(doc, calc.over)
   const fields = allFields(doc)
-  if (readsFrom(fields, field, { over: calc.over, sum: null }) === undefined) throw new SchemaError(`field ${calc.over} is neither a reference that points at these records nor a list beside this field`)
+  if (readsFrom(fields, field, { over: calc.over, sum: null }) === undefined) throw new SchemaError(`field ${calc.over} is not a reference that points at these records`)
   if (calc.sum !== null) {
     requireField(doc, calc.sum)
     if (readsFrom(fields, field, calc) === undefined) throw new SchemaError(`field ${calc.sum} is not a number of the records read`)
@@ -1371,44 +1317,27 @@ export function deleteView(doc: Y.Doc, id: string): void {
   viewsMap(doc).delete(id)
 }
 
-// Where a document made before pages showed a list's items said how they were shown, keyed by the field.
-const TOP_LEVEL = '$top'
-const levelsMap = (doc: Y.Doc) => doc.getMap<unknown>('levels')
 // What is said of the document's own records, which have no entry of their own to say it on.
 const ownMap = (doc: Y.Doc) => doc.getMap<unknown>('own')
 
-const isList = (doc: Y.Doc, id: string | null): id is string => id !== null && getField(doc, id)?.kind === 'list'
-
-/**
- * How a document made before pages showed a list's items said they were
- * shown. Nothing writes it: it is read so the page such a list is given,
- * until one is stored for it, shows its items as they were.
- */
-export function legacyLevel(doc: Y.Doc, list: string | null): LevelSettings {
-  const stored = isList(doc, list) ? levelsMap(doc).get(list) : undefined
-  return stored === undefined ? DEFAULT_LEVEL : parseLevel(stored)
-}
-
-// The entry of what holds a level's records: a table, a list field, or for the document's own records the document.
+// The entry of what holds a level's records: a table, or for the document's own records the document.
 function holderOf(doc: Y.Doc, level: string | null): Y.Map<unknown> | undefined {
-  return level === null ? ownMap(doc) : (tablesMap(doc).get(level) ?? (isList(doc, level) ? fieldsMap(doc).get(level) : undefined))
+  return level === null ? ownMap(doc) : tablesMap(doc).get(level)
 }
 
 /**
  * The text field the records of a level are named by, wherever one of them is
  * referred to: the one chosen while it exists, otherwise the first text field.
- * `level` is a table, a list field, or null for the document's own records.
+ * `level` is a table, or null for the document's own records.
  */
 export function nameField(doc: Y.Doc, level: string | null): Field | undefined {
   const chosen = holderOf(doc, level)?.get('nameBy')
-  // A document made before the choice was kept on what it names holds it among its level settings.
-  const named = typeof chosen === 'string' ? chosen : storedTitle(levelsMap(doc).get(level ?? TOP_LEVEL))
-  return titleField(named, listFields(doc, level, { includeHidden: true }))
+  return titleField(typeof chosen === 'string' ? chosen : null, listFields(doc, level, { includeHidden: true }))
 }
 
 export function setNameField(doc: Y.Doc, level: string | null, fieldId: string): void {
   const holder = holderOf(doc, level)
-  if (!holder) throw new SchemaError(`${level} is neither a table nor a list field`)
+  if (!holder) throw new SchemaError(`no table ${level}`)
   const field = getField(doc, fieldId)
   if (!field || field.parent !== level || field.kind !== 'text') throw new SchemaError(`field ${fieldId} is not a text field of ${level ?? "the document's own records"}`)
   holder.set('nameBy', fieldId)

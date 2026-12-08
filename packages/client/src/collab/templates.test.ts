@@ -23,7 +23,6 @@ describe('templates', () => {
     for (const table of template.tables ?? []) expect(listFields(doc, table.id).map((field) => field.name)).toEqual(under(table.id))
     for (const field of template.fields) {
       expect(listChoices(doc, field.id).map((choice) => choice.name)).toEqual(field.choices ?? [])
-      if (field.kind === 'list') expect(listFields(doc, field.id).map((each) => each.name)).toEqual(under(field.id))
     }
   })
 

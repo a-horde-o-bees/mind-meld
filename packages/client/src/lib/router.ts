@@ -21,8 +21,8 @@ export interface Route {
   record?: string
   /**
    * One of the document's screens opened as a page. With `record` it shows
-   * that record, or the items that record holds in a list. `where` narrows a
-   * screen of many records to those holding these values, by field id.
+   * that record. `where` narrows a screen of many records to those holding
+   * these values, by field id.
    */
   screen?: string
   where?: Record<string, string | number | boolean | null>

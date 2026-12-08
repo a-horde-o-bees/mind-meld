@@ -160,16 +160,13 @@ export interface Shown {
 
 /**
  * Where each highlight shows in one table: on the cell changed, or on the
- * nearest thing around it that the table is showing. A change to a hidden
- * field lights its row; a change inside a list that is folded shut lights the
- * list's cell; a change the table shows through something opened beneath the
- * row is left to whatever is open.
+ * row when its field is hidden. A change the table shows through something
+ * opened beneath the row is left to whatever is open.
  */
 export function showIn(
   glows: ReadonlyMap<string, Glow>,
   table: {
-    parent: { record: string; field: string } | null
-    parentOf: (record: string) => { record: string; field: string } | null
+    holds: (record: string) => boolean
     showsField: (field: string) => boolean
     isOpen: (record: string, field: string) => boolean
   },
@@ -185,21 +182,8 @@ export function showIn(
       if (glow.field !== null && table.showsField(glow.field)) keep(shown.headings, glow.field, glow)
       continue
     }
-    // Climb from the record changed to the one of its ancestors in this table.
-    let record = glow.record
-    let field = glow.field
-    let found = false
-    for (let depth = 0; depth < 64; depth += 1) {
-      const parent = table.parentOf(record)
-      if (parent?.record === table.parent?.record && parent?.field === table.parent?.field) {
-        found = true
-        break
-      }
-      if (!parent) break
-      record = parent.record
-      field = parent.field
-    }
-    if (!found) continue
+    const { record, field } = glow
+    if (!table.holds(record)) continue
     if (field === null || !table.showsField(field)) keep(shown.rows, record, glow)
     else if (!table.isOpen(record, field)) keep(shown.cells, `${record}:${field}`, glow)
   }

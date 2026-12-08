@@ -1,10 +1,8 @@
 import * as Y from 'yjs'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { makeId } from '../lib/id'
-import { summaryFields } from '../lib/level'
 import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD, type Screen, type ShowItem } from '../lib/screen'
-import { deleteView, getField, legacyLevel, listFields, listRecords, listTables, listViews, nameField, referringFields, SchemaError } from './records'
-import { tickField } from './rows'
+import { deleteView, getField, listFields, listRecords, listTables, listViews, referringFields, SchemaError } from './records'
 
 /**
  * A document's screens: everything it shows, each stored whole under its id.
@@ -38,42 +36,23 @@ export function hasShape(doc: Y.Doc): boolean {
 }
 
 const keyOf = (level: string | null) => level ?? 'own'
-/** The ids of the screens worked out for a level: its records, one record, and one group of them. */
-export const derivedId = (level: string | null) => ({ many: `v-${keyOf(level)}`, record: `v-${keyOf(level)}-record`, group: `v-${keyOf(level)}-group` })
+/** The ids of the screens worked out for a level: its records, and one record. */
+export const derivedId = (level: string | null) => ({ many: `v-${keyOf(level)}`, record: `v-${keyOf(level)}-record` })
 
 function levelName(doc: Y.Doc, level: string | null): string {
   if (level === null) return 'Records'
-  return listTables(doc).find((table) => table.id === level)?.name || getField(doc, level)?.name || 'Untitled'
+  return listTables(doc).find((table) => table.id === level)?.name || 'Untitled'
 }
 
 function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>): void {
-  const settings = legacyLevel(doc, level)
-  const every = listFields(doc, level, { includeHidden: true })
-  const fields = every.filter((field) => !field.hidden)
-  const title = nameField(doc, level)
-  const tick = tickField(doc, level)
-  const group = every.find((field) => field.id === settings.group)
+  const fields = listFields(doc, level)
   const ids = derivedId(level)
   const name = levelName(doc, level)
-  const named = title ? [{ field: title.id }] : []
 
   const show: ShowItem[] = fields.map((field) => ({ field: field.id }))
   for (const field of referringFields(doc, level)) show.push({ view: derivedId(field.parent).many, where: { [field.id]: THIS_RECORD } })
   into.set(ids.record, { kind: 'record', name: `One of ${name}`, of: level, show })
-
-  const checklist = (screenName: string): Screen => ({ kind: 'checklist', name: screenName, of: level, ...(tick ? { tick: tick.id } : {}), row: named })
-  if (settings.layout === 'pages') {
-    into.set(ids.many, { kind: 'list', name, of: level, row: [...named, ...summaryFields(title, every).map((field) => ({ field: field.id }))], open: ids.record })
-  } else if (settings.layout === 'checklist' || (settings.layout === 'groups' && !group)) {
-    into.set(ids.many, checklist(name))
-  } else if (settings.layout === 'groups' && group) {
-    // Every item is named, ticked or not: a filter to the ticked ones would leave out a group with none, and with it the way to tick one.
-    into.set(ids.many, { kind: 'list', name, of: level, groupBy: [group.id], row: [{ field: group.id }, ...named], open: ids.group })
-    into.set(ids.group, checklist(`${name} of one ${(group.name || 'group').toLowerCase()}`))
-  } else {
-    const { numbering } = settings
-    into.set(ids.many, { kind: 'table', name, of: level, columns: fields.map((field) => field.id), ...(group ? { groupBy: [group.id] } : {}), open: ids.record, ...(numbering ? { numbering } : {}) })
-  }
+  into.set(ids.many, { kind: 'table', name, of: level, columns: fields.map((field) => field.id), open: ids.record })
 }
 
 /** The plain screens for what a document holds: what it shows until it stores screens of its own. */
@@ -88,15 +67,6 @@ export function deriveScreens(doc: Y.Doc): Screens {
   const tabs = [...(own ? [derivedId(null).many] : []), ...shown.map((table) => derivedId(table.id).many)]
   if (tabs.length > 1) byId.set('v-tabs', { kind: 'tabs', name: 'Tabs', views: tabs })
   return { start: tabs.length > 1 ? 'v-tabs' : (tabs[0] ?? null), byId, stored: false }
-}
-
-// Until a page is stored for a list field's items, they are shown by a plain one worked out for the list.
-function listScreen(doc: Y.Doc, id: string): Screen | null {
-  const level = id.replace(/^v-/, '').replace(/-(record|group)$/, '')
-  if (getField(doc, level)?.kind !== 'list') return null
-  const byId = new Map<string, Screen>()
-  deriveLevel(doc, level, byId)
-  return byId.get(id) ?? null
 }
 
 function storedScreens(doc: Y.Doc): Map<string, Screen> {
@@ -123,20 +93,8 @@ function ownStart(doc: Y.Doc, byId: Map<string, Screen>): string | null {
   return typeof start === 'string' && byId.has(start) ? start : ([...byId.keys()][0] ?? null)
 }
 
-/** One screen by id: one of the document's, or one that shows a list field's items. */
 export function getScreen(doc: Y.Doc, id: string): Screen | null {
-  return readScreens(doc).byId.get(id) ?? listScreen(doc, id)
-}
-
-/**
- * The page that shows a list field's items where the list is placed on a
- * record's page: the first stored one of that list, of the lens on show if it
- * has one, and until there is one a plain table worked out for it. How a
- * list is laid out, gathered and numbered is that page's to say.
- */
-export function listPageOf(doc: Y.Doc, list: string, lens?: string): string {
-  const fitting = [...readScreens(doc).byId].filter(([, screen]) => (screen.kind === 'table' || screen.kind === 'list' || screen.kind === 'checklist') && screen.of === list).map(([id]) => id)
-  return fitting.find((id) => lens !== undefined && lensOf(doc, id) === lens) ?? fitting[0] ?? derivedId(list).many
+  return readScreens(doc).byId.get(id) ?? null
 }
 
 /** The screen a record opens on where nothing names one: the first record screen of its level, of the lens on show if it has one. */
@@ -164,9 +122,7 @@ function check(doc: Y.Doc, screen: Screen): void {
     if (field?.kind !== 'richtext' || field.parent !== null) throw new SchemaError(`field ${screen.field} is not a formatted text field of the document's own records`)
     return
   }
-  if (screen.of !== null && !listTables(doc).some((table) => table.id === screen.of) && getField(doc, screen.of)?.kind !== 'list') {
-    throw new SchemaError(`${screen.of} is neither a table nor a list field`)
-  }
+  if (screen.of !== null && !listTables(doc).some((table) => table.id === screen.of)) throw new SchemaError(`no table ${screen.of}`)
   const within = new Set(listFields(doc, screen.of, { includeHidden: true }).map((field) => field.id))
   // What a record's screen narrows another screen by are that screen's fields, checked where it is stored.
   const named = screen.kind === 'record' ? screen.show.flatMap((item) => ('field' in item ? [item.field] : [])) : fieldsUsedBy(screen)

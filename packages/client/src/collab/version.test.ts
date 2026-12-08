@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addLink, addRecord, deleteRecord, getField, getRecord, listRecords, setValue } from './records'
+import { addField, addLink, addRecord, addTable, deleteRecord, getField, getRecord, inTable, listRecords, setValue } from './records'
 import { sameValue, withGone } from './version'
 
 /** A document and a copy of it as it stood before `change`. */
@@ -26,20 +26,19 @@ describe('the records a version shows', () => {
   })
 
   it('adds nothing when the changeset deleted nothing, and does not count a record that is still somewhere in the document as gone', () => {
-    let list = ''
-    let holder = ''
+    let table = ''
     let moved = ''
     const { doc, before } = changed(
       (doc) => {
-        list = addField(doc, { name: 'Items', kind: 'list' }).id
-        holder = addRecord(doc).id
-        moved = addRecord(doc, { parent: { record: holder, field: list } }).id
+        table = addTable(doc, 'Items').id
+        addRecord(doc)
+        moved = addRecord(doc, { parent: inTable(table) }).id
       },
       (doc) => deleteRecord(doc, moved),
     )
     const now = listRecords(doc)
     expect(withGone(now, listRecords(before), () => true).records).toBe(now)
-    expect(withGone(listRecords(doc, { record: holder, field: list }), listRecords(before, { record: holder, field: list }), () => true).gone.size).toBe(0)
+    expect(withGone(listRecords(doc, inTable(table)), listRecords(before, inTable(table)), () => true).gone.size).toBe(0)
   })
 })
 
