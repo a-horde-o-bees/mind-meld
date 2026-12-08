@@ -264,6 +264,60 @@ export function fieldsNamedBy(block: BlockProps): string[] {
   return block.kind === 'table' ? [...own, ...arranged, ...(block.aggregates ?? []).map((each) => each.field)] : [...own, ...arranged, ...(block.tick ? [block.tick] : [])]
 }
 
+/** What a block's names are turned into when it is copied somewhere they mean something else. A name turned into null is one the copy cannot keep. */
+export interface Renaming {
+  table(id: string): string | null
+  field(id: string): string | null
+  block(id: string): string | null
+  /** A filter as the copy keeps it, before its field is renamed, or null to leave it out. Without this every filter is kept. */
+  filter?(filter: Filter): Filter | null
+}
+
+/**
+ * A block with every table, field and block it names renamed. A name the
+ * copy cannot keep is left out where the block still stands without it, and
+ * the result is null where it does not: without its table, or a field block
+ * or an upcoming block without its field.
+ */
+export function renamed(block: BlockProps, to: Renaming): BlockProps | null {
+  const raw: Record<string, unknown> = { ...block }
+  const kept = (ids: string[]): string[] => ids.flatMap((id) => to.field(id) ?? [])
+  if (typeof raw.of === 'string') {
+    const of = to.table(raw.of)
+    if (of === null) return null
+    raw.of = of
+  }
+  if (typeof raw.field === 'string') {
+    const field = to.field(raw.field)
+    if (field === null) return null
+    raw.field = field
+  }
+  for (const key of ['through', 'nestBy', 'tick']) {
+    if (typeof raw[key] !== 'string') continue
+    const field = to.field(raw[key])
+    if (field === null) delete raw[key]
+    else raw[key] = field
+  }
+  if (typeof raw.opens === 'string') {
+    const opens = to.block(raw.opens)
+    if (opens === null) delete raw.opens
+    else raw.opens = opens
+  }
+  if (Array.isArray(raw.fields)) raw.fields = kept(raw.fields as string[])
+  if (Array.isArray(raw.groupBy)) raw.groupBy = kept(raw.groupBy as string[])
+  const each = <T extends { field: string }>(list: T[], keep: (one: T) => T | null = (one) => one): T[] =>
+    list.flatMap((one) => {
+      const stays = keep(one)
+      const field = stays === null ? null : to.field(stays.field)
+      return stays === null || field === null ? [] : [{ ...stays, field }]
+    })
+  if (Array.isArray(raw.sort)) raw.sort = each(raw.sort as Sort[])
+  if (Array.isArray(raw.aggregates)) raw.aggregates = each(raw.aggregates as Aggregate[])
+  if (Array.isArray(raw.filters)) raw.filters = each(raw.filters as Filter[], to.filter)
+  for (const key of ['groupBy', 'sort', 'aggregates', 'filters']) if (Array.isArray(raw[key]) && (raw[key] as unknown[]).length === 0) delete raw[key]
+  return raw as unknown as BlockProps
+}
+
 interface Standing {
   id: string
   in: string | null
