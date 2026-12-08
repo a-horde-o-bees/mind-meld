@@ -138,6 +138,33 @@ export function floatingPlace(
     : { top, left: Math.max(FLOATING_MARGIN, anchor.left), maxHeight }
 }
 
+/**
+ * Holds a control at the width of the text it shows. A text box or a dropdown has no width of its own that follows
+ * its value, so the text is drawn again unseen beside it, and a table's column is as wide as its longest one.
+ */
+export function Sized({ text, kind = 'text', children }: { text: string; kind?: 'text' | 'number' | 'choice'; children: ReactNode }) {
+  return (
+    <span className={`sized sized--${kind}`} data-text={text}>
+      {children}
+    </span>
+  )
+}
+
+/** Several things said about one subject, each on a line of its own. `after` follows the last. */
+export function Listed({ items, empty = 'None', after }: { items: string[]; empty?: string; after?: ReactNode }) {
+  const lines = items.length > 0 ? items : [empty]
+  return (
+    <span className="listed">
+      {lines.map((line, at) => (
+        <span key={at}>
+          {line}
+          {at === lines.length - 1 && after}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 export function InlineText({
   value,
   onChange,

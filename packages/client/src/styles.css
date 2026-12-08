@@ -1170,10 +1170,12 @@ button:focus-visible {
   overflow: auto;
 }
 
+/* A table is as wide as what it holds and is moved sideways to be read: a narrow screen never presses its columns together. */
 .table {
   border-collapse: separate;
   border-spacing: 0;
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1251,7 +1253,7 @@ button:focus-visible {
 }
 
 .table td select {
-  max-width: 160px;
+  max-width: 100%;
   padding: 3px 5px;
   border: 1px solid transparent;
   border-radius: 5px;
@@ -2885,8 +2887,13 @@ textarea.table__input {
   list-style: none;
 }
 
+.shape__scroll {
+  overflow-x: auto;
+}
+
 .shape__table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   margin-bottom: 8px;
   border-collapse: collapse;
 }
@@ -2914,7 +2921,13 @@ textarea.table__input {
 
 .shape__name {
   min-width: 90px;
+  max-width: 32ch;
   font-size: 14px;
+}
+
+.shape__name .inline-text {
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .shape__item.is-hidden > .shape__row > :not(.shape__tools) {
@@ -4284,12 +4297,87 @@ button.history__bubble {
     padding-right: 4px;
   }
 
-  .shape__kind select {
-    max-width: 96px;
-  }
 }
 
 .shape__props-panel .shape__check input {
   flex: none;
   margin-top: 3px;
+}
+
+/* The unseen copy of a control's text gives the control, and so its column, a width. Outside a table's cells the control keeps the width its place gives it. */
+.sized {
+  display: contents;
+}
+
+.sized::after {
+  display: none;
+}
+
+.records td .sized {
+  display: inline-grid;
+  vertical-align: middle;
+  min-width: 14ch;
+  /* Long text wraps at a line that is comfortable to read, and one cell is never wider than the screen. */
+  max-width: min(44ch, 80vw);
+}
+
+.records td .sized--number {
+  min-width: 7ch;
+}
+
+.records td .sized--choice {
+  display: grid;
+  min-width: 0;
+  max-width: min(32ch, 80vw);
+}
+
+.records td .sized::after {
+  display: block;
+  grid-area: 1 / 1;
+  content: attr(data-text) ' ';
+  visibility: hidden;
+  padding: 3px 5px;
+  border: 1px solid transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.records td .sized--choice::after {
+  padding-right: 30px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.records td .sized {
+  position: relative;
+}
+
+/* Laid over the copy and out of the flow, so the control's own built-in width adds nothing to the column. */
+.records td .sized > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.records td .records__numbered > .sized {
+  display: grid;
+}
+
+/* Each thing listed has a line of its own, and a long one wraps within the room its place gives it. */
+.listed {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 28ch;
+  text-align: left;
+  white-space: normal;
+  vertical-align: top;
+}
+
+.records td .records__links {
+  flex-direction: column;
+  align-items: flex-start;
 }

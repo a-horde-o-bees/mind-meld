@@ -45,7 +45,7 @@ import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
-import { InlineText, Menu, RenameInput } from './ui'
+import { InlineText, Listed, Menu, RenameInput } from './ui'
 import { GROUPABLE } from './Filters'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
@@ -402,6 +402,7 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
                 moveField(doc, String(source.id), source.sortable.index)
               }}
             >
+              <div className="shape__scroll">
               <table className="shape__table">
                 <thead>
                   <tr>
@@ -439,6 +440,7 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
                   </tbody>
                 ))}
               </table>
+              </div>
             </DragDropProvider>
           )}
           <Menu label="+ Field" title="Add a field" align="left" className="records__add">
@@ -694,7 +696,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
         </td>
         <td className="shape__props is-lit">
           <ShapeMark at={field.id} part="middle" />
-          <Menu label={`${[...setup(doc, field), ...summarise({ ...field, unique: field.unique && canBeUnique(field), noLoops: field.noLoops && field.kind === 'relation' })].join(', ') || 'None'} ▾`} title={`Properties of ${name}`} align="right" className="shape__props-menu">
+          <Menu label={<Listed items={[...setup(doc, field), ...summarise({ ...field, unique: field.unique && canBeUnique(field), noLoops: field.noLoops && field.kind === 'relation' })]} after=" ▾" />} title={`Properties of ${name}`} align="right" className="shape__props-menu" floating>
             {() => <FieldProperties doc={doc} field={field} />}
           </Menu>
         </td>
