@@ -31,7 +31,6 @@ const FLAGGED: Record<string, readonly string[] | null> = {
   fields: null,
   choices: null,
   tables: null,
-  views: null,
   records: ['$order', '$under'],
 }
 

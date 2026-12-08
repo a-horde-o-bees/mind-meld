@@ -35,6 +35,11 @@ function stored(entry: Y.Map<unknown>): Record<string, unknown> {
   return raw
 }
 
+/** Whether anything has been set up: a document with nothing set up offers its starting shapes. */
+export function hasShape(doc: Y.Doc): boolean {
+  return listTables(doc).length > 0 || listFields(doc, null, { includeHidden: true }).length > 0 || blocksMap(doc).size > 0
+}
+
 /** Every block the document holds, each where it stands, in no order. */
 export function listBlocks(doc: Y.Doc): Block[] {
   const read: Block[] = []

@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react'
 
 /**
- * Which of a document's views this device shows, by document. It is how one
- * person is looking at the document, so it is kept on the device and never in
- * the document, where it would move everyone else.
+ * Which block this device opens each document on. It is how one person is
+ * looking at the document, so it is kept on the device and never in the
+ * document, where it would move everyone else.
  */
 const chosen = new Map<string, string>()
 const listeners = new Set<() => void>()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NO_SETTINGS, aggregate, filtered, grouped, matches, nested, parseSettings, sorter, total, type ViewField, type ViewRecord } from './view'
+import { aggregate, filtered, grouped, matches, nested, sorter, total, type ViewField, type ViewRecord } from './view'
 
 const fields: ViewField[] = [
   { id: 'title', kind: 'text' },
@@ -124,41 +124,7 @@ describe('grouping', () => {
   })
 })
 
-describe('stored settings', () => {
-  it('reads back what was written', () => {
-    const settings = {
-      filters: [{ field: 'cost', test: 'above' as const, value: 3 }, { field: 'done', test: 'empty' as const }],
-      sorts: [{ field: 'title', descending: true }],
-      group: 'status',
-      hide: ['notes'],
-      totals: ['cost'],
-    }
-    expect(parseSettings(JSON.stringify(settings))).toEqual(settings)
-  })
-
-  it('drops only the pieces it cannot read', () => {
-    const text = JSON.stringify({
-      filters: [{ field: 'cost', test: 'roughly', value: 3 }, { field: 'title', test: 'contains', value: 'a' }, 'junk'],
-      sorts: [{ field: 'title' }, null],
-      group: 7,
-    })
-    expect(parseSettings(text)).toEqual({ ...NO_SETTINGS, filters: [{ field: 'title', test: 'contains', value: 'a' }] })
-    expect(parseSettings('not json')).toEqual(NO_SETTINGS)
-    expect(parseSettings(undefined)).toEqual(NO_SETTINGS)
-  })
-})
-
 describe('what a view shows of each record', () => {
-  it('reads hidden fields and totals, dropping anything that is not an id', () => {
-    const settings = parseSettings(JSON.stringify({ hide: ['a', 'a', 3, null], totals: ['n', {}] }))
-    expect(settings.hide).toEqual(['a'])
-    expect(settings.totals).toEqual(['n'])
-  })
-
-  it('hides and totals nothing in settings saved before either existed', () => {
-    expect(parseSettings(JSON.stringify({ filters: [], sorts: [], group: null }))).toEqual(NO_SETTINGS)
-  })
-
   it('adds up a field over the records given, skipping those without a number', () => {
     const record = (id: string, amount?: number | string): ViewRecord => ({ id, order: id, under: null, values: amount === undefined ? {} : { amount } })
     expect(total([record('a', 0.1), record('b', 0.2), record('c'), record('d', 'x')], 'amount')).toBe(0.3)

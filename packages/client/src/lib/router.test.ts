@@ -51,15 +51,15 @@ describe('buildHash', () => {
     expect(buildHash({ collectionId: 'c1', type: 'doc' })).toBe('#/')
   })
 
-  it('round-trips a screen, the record it shows and the values it is narrowed to', () => {
-    const narrowed = { collectionId: 'c1', type: 'doc', id: 'd1', screen: 'orders-for-person', where: { 'o-restaurant': 'r1', 'o-who': 'Sam Smith/Jr', 'o-active': true, 'o-note': null } } as const
+  it('round-trips a block, the record it shows and the values it is narrowed to', () => {
+    const narrowed = { collectionId: 'c1', type: 'doc', id: 'd1', block: 'orders-for-person', where: { 'o-restaurant': 'r1', 'o-who': 'Sam Smith/Jr', 'o-active': true, 'o-note': null } } as const
     expect(parseHash(buildHash(narrowed))).toEqual(narrowed)
-    const record = { collectionId: 'c1', type: 'doc', id: 'd1', screen: 'restaurant', record: 'r 1' } as const
+    const record = { collectionId: 'c1', type: 'doc', id: 'd1', block: 'restaurant', record: 'r 1' } as const
     expect(buildHash(record)).toBe('#/c1/doc/d1/~restaurant/r%201')
     expect(parseHash(buildHash(record))).toEqual(record)
   })
 
-  it('reads a screen whose values cannot be read as the screen alone', () => {
-    expect(parseHash('#/c1/doc/d1/~orders?w=nonsense')).toEqual({ collectionId: 'c1', type: 'doc', id: 'd1', screen: 'orders' })
+  it('reads a block whose values cannot be read as the block alone', () => {
+    expect(parseHash('#/c1/doc/d1/~orders?w=nonsense')).toEqual({ collectionId: 'c1', type: 'doc', id: 'd1', block: 'orders' })
   })
 })

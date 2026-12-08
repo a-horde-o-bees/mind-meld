@@ -6,7 +6,7 @@ import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
 import { createColours, paint, type Colours } from '../collab/colours'
 import type { Author } from '../collab/highlights'
-import { hasShape } from '../collab/screens'
+import { hasShape } from '../collab/blocks'
 import { standingHandle } from '../collab/standing'
 import { fragmentText } from '../collab/rich-text'
 import { getField, getRecord, listFields, richText } from '../collab/records'
@@ -177,10 +177,10 @@ export function HistoryView({
     const exact = new Set(marks.filter((mark) => mark.dataset.exact !== undefined).map((mark) => mark.dataset.change))
     const missing = shown.spots.find((spot) => !exact.has(spot))
     // A changeset that only deleted things touched nothing that is left, and shows by the marks on what it took.
-    // The shape is one screen, with nowhere further to look.
+    // The shape is one page, with nowhere further to look.
     if (shape || (missing === undefined && (shown.spots.length > 0 || marks.length > 0))) looking.current.places = []
     if (looking.current.places === null) {
-      // The document's first screen, then the changed record's own.
+      // What the document opens on, then the changed record's own page.
       const here = { collectionId, type: item.type, id: item.id }
       const record = missing?.split('|')[0]
       looking.current.places = [buildHash(here), ...(record ? [buildHash({ ...here, record })] : [])].filter((place) => place !== location.hash)
@@ -258,7 +258,7 @@ export function HistoryView({
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
               {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
-              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} documentId={item.id} handle={shown.handle} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
+              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} handle={shown.handle} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
             </VersionProvider>
           </ReadOnlyProvider>
         </div>

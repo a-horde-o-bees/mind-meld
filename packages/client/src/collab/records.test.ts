@@ -15,14 +15,12 @@ import {
   setFieldOwned,
   renameTable,
   setFieldTarget,
-  setTableShown,
   tableOf,
   SchemaError,
   addChoice,
   addField,
   addLink,
   addRecord,
-  addView,
   clearOutcome,
   countBy,
   duplicates,
@@ -35,7 +33,6 @@ import {
   deleteChoice,
   deleteField,
   deleteRecord,
-  deleteView,
   getRecord,
   nameField,
   setNameField,
@@ -45,10 +42,8 @@ import {
   listLinks,
   listOutcomes,
   listRecords,
-  listViews,
   lossOf,
   moveField,
-  moveView,
   moveLink,
   moveRecord,
   moveInOutline,
@@ -64,7 +59,6 @@ import {
   setOutcome,
   setPerson,
   setValue,
-  setViewSettings,
 } from './records'
 
 /** Two devices that start from the same state and then work offline. */
@@ -712,63 +706,6 @@ describe('rich text', () => {
     const record = addRecord(doc)
     expect(() => setValue(doc, record.id, notes.id, 'plain')).toThrow(SchemaError)
     expect(() => richText(doc, record.id, title.id)).toThrow(SchemaError)
-  })
-})
-
-describe('views', () => {
-  it('moves a view to a new place among the others', () => {
-    const doc = new Y.Doc()
-    const [open, mine, done] = ['Open', 'Mine', 'Done'].map((name) => addView(doc, name))
-    moveView(doc, done!.id, 0)
-    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Open', 'Mine'])
-    moveView(doc, open!.id, 99)
-    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Mine', 'Open'])
-    moveView(doc, mine!.id, 1)
-    expect(listViews(doc).map((view) => view.name)).toEqual(['Done', 'Mine', 'Open'])
-  })
-
-  it('keeps every view when two devices move different ones at once', () => {
-    const [a, b] = pair()
-    const views = ['Open', 'Mine', 'Done'].map((name) => addView(a, name))
-    sync(a, b)
-    moveView(a, views[2]!.id, 0)
-    moveView(b, views[0]!.id, 2)
-    sync(a, b)
-    expect(listViews(a).map((view) => view.name).sort()).toEqual(['Done', 'Mine', 'Open'])
-    expect(listViews(b)).toEqual(listViews(a))
-  })
-
-  it('keeps both views added offline on two devices', () => {
-    const [a, b] = pair()
-    addView(a, 'Open')
-    addView(b, 'By status')
-    sync(a, b)
-    expect(new Set(listViews(a).map((view) => view.name))).toEqual(new Set(['Open', 'By status']))
-    expect(listViews(b)).toEqual(listViews(a))
-  })
-
-  it('keeps one whole set of settings when two devices change the same view', () => {
-    let view = ''
-    const [a, b] = pair((doc) => {
-      view = addView(doc, 'Mine').id
-    })
-    const fromA = { filters: [{ field: 'f', test: 'filled' as const }], sorts: [], group: null, hide: [], totals: [] }
-    const fromB = { filters: [], sorts: [{ field: 'g', descending: true }], group: 'g', hide: [], totals: [] }
-    setViewSettings(a, view, fromA)
-    setViewSettings(b, view, fromB)
-    sync(a, b)
-    const merged = listViews(a)[0]!.settings
-    expect([fromA, fromB]).toContainEqual(merged)
-    expect(listViews(b)[0]!.settings).toEqual(merged)
-  })
-
-  it('reads a view with unreadable settings as unfiltered', () => {
-    const doc = new Y.Doc()
-    const view = addView(doc, 'Odd')
-    doc.getMap<Y.Map<unknown>>('views').get(view.id)!.set('settings', '{broken')
-    expect(listViews(doc)[0]!.settings).toEqual({ filters: [], sorts: [], group: null, hide: [], totals: [] })
-    deleteView(doc, view.id)
-    expect(listViews(doc)).toEqual([])
   })
 })
 
@@ -1422,17 +1359,6 @@ describe('tables and references', () => {
     setFieldListed(doc, again.id, false)
     expect(referringFields(doc, restaurants.id).map((field) => field.id)).toEqual([at.id])
     expect(() => setFieldListed(doc, name.id, false)).toThrow(SchemaError)
-  })
-
-  it('keeps a table off the document\'s tabs when asked, and puts it back', () => {
-    const doc = new Y.Doc()
-    const { orders } = places(doc)
-    expect(listTables(doc).map((table) => table.shown)).toEqual([true, true])
-    setTableShown(doc, orders.id, false)
-    expect(listTables(doc).map((table) => table.shown)).toEqual([true, false])
-    setTableShown(doc, orders.id, true)
-    expect(listTables(doc).every((table) => table.shown)).toBe(true)
-    expect(() => setTableShown(doc, 'nowhere', false)).toThrow(SchemaError)
   })
 })
 

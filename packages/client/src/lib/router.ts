@@ -9,7 +9,7 @@ import type { ItemType } from './types'
  *   #/                           the overview
  *   #/<collectionId>/doc/<id>    a document, by collection and type
  *   #/<collectionId>/doc/<id>/<recordId>   one record of it, opened as a page
- *   #/<collectionId>/doc/<id>/~<screen>[/<recordId>][?w=<values>]   one of its screens, opened as a page
+ *   #/<collectionId>/doc/<id>/~<block>[/<recordId>][?w=<values>]   one of its blocks, opened as a page
  *   #/settings                   the signed-in person's settings
  */
 
@@ -20,19 +20,19 @@ export interface Route {
   /** The record opened as a page. Absent when the document itself is shown. */
   record?: string
   /**
-   * One of the document's screens opened as a page. With `record` it shows
-   * that record. `where` narrows a screen of many records to those holding
+   * One of the document's blocks opened as a page. With `record` it shows
+   * that record. `where` narrows a block of many records to those holding
    * these values, by field id.
    */
-  screen?: string
+  block?: string
   where?: Record<string, string | number | boolean | null>
   /** A page that is not a document. Absent on every other route. */
   page?: 'settings'
 }
 
 const TYPES: ItemType[] = ['doc']
-// Marks a screen id where a record id would stand. No id starts with it.
-const SCREEN = '~'
+// Marks a block id where a record id would stand. No id starts with it.
+const BLOCK = '~'
 
 function readWhere(query: string | undefined): Route['where'] {
   const packed = new URLSearchParams(query ?? '').get('w')
@@ -58,9 +58,9 @@ export function parseHash(hash: string): Route {
     return { collectionId: null, type: null, id: null }
   }
   const document = { collectionId: decodeURIComponent(collectionId), type: type as ItemType, id: decodeURIComponent(id) }
-  if (first?.startsWith(SCREEN) && first.length > 1) {
+  if (first?.startsWith(BLOCK) && first.length > 1) {
     const where = readWhere(query)
-    return { ...document, screen: decodeURIComponent(first.slice(1)), ...(second ? { record: decodeURIComponent(second) } : {}), ...(where ? { where } : {}) }
+    return { ...document, block: decodeURIComponent(first.slice(1)), ...(second ? { record: decodeURIComponent(second) } : {}), ...(where ? { where } : {}) }
   }
   return { ...document, ...(first ? { record: decodeURIComponent(first) } : {}) }
 }
@@ -70,9 +70,9 @@ export function buildHash(route: Partial<Route>): string {
   if (!route.collectionId || !route.type || !route.id) return '#/'
   const document = `#/${encodeURIComponent(route.collectionId)}/${route.type}/${encodeURIComponent(route.id)}`
   const record = route.record ? `/${encodeURIComponent(route.record)}` : ''
-  if (!route.screen) return `${document}${record}`
+  if (!route.block) return `${document}${record}`
   const where = route.where && Object.keys(route.where).length > 0 ? `?w=${encodeURIComponent(JSON.stringify(route.where))}` : ''
-  return `${document}/${SCREEN}${encodeURIComponent(route.screen)}${record}${where}`
+  return `${document}/${BLOCK}${encodeURIComponent(route.block)}${record}${where}`
 }
 
 export function useRoute(): [Route, (next: Partial<Route>) => void] {

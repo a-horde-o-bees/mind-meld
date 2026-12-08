@@ -1,15 +1,13 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
+import { filtered, sorter } from '../lib/view'
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
-import type { BlockProps } from '../lib/block'
-import { handedOn, parseScreen, refined, SCREEN_KINDS, type Passed, type Screen } from '../lib/screen'
+import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
 import type { Limits } from '../lib/rules'
 import { lossSummary } from '../lib/delete-prompt'
 import * as records from './records'
 import * as blocks from './blocks'
-import * as screens from './screens'
 import { recordTitle } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
@@ -46,16 +44,11 @@ export interface FieldShape {
 
 export interface DocumentShape {
   fields: FieldShape[]
-  views: { id: string; name: string; settings: ViewSettings }[]
   /** The text field the document's own records are named by, where they have one. */
   nameBy?: string
   /** The tables the document keeps beside its own records, each with the text field its records are named by. */
-  tables: { id: string; name: string; shown: boolean; nameBy?: string; fields: FieldShape[] }[]
-  /** What the document shows: the screen it opens on and every screen by id. `stored` false means they are worked out from the levels, until one is set. */
-  screens: { start: string | null; stored: boolean; byId: Record<string, Screen> }
-  /** The document's named views, in the order they are offered, each with the screen it opens on. The document opens on the first. */
-  lenses: { id: string; name: string; start: string | null }[]
-  /** The document's blocks, each straight before what it holds and the blocks in one holder in their order. Where there are any, they are what the document shows, and its screens and lenses are not drawn. */
+  tables: { id: string; name: string; nameBy?: string; fields: FieldShape[] }[]
+  /** The document's blocks, which are everything it shows, each straight before what it holds and the blocks in one holder in their order. */
   blocks: (BlockProps & { id: string; in: string | null })[]
   /** Names, settings and places that people set without seeing each other's change. `standing` is what holds until one is settled. */
   conflicts?: Collision[]
@@ -96,14 +89,10 @@ function shapesUnder(doc: Y.Doc, parent: string | null): FieldShape[] {
 }
 
 export function readSchema(doc: Y.Doc): DocumentShape {
-  const shown = screens.readScreens(doc)
   return {
     fields: shapesUnder(doc, null),
     ...namedBy(doc, null),
-    views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
-    tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
-    screens: { start: shown.start, stored: shown.stored, byId: Object.fromEntries(shown.byId) },
-    lenses: screens.listLenses(doc).map(({ id, name, start }) => ({ id, name, start })),
+    tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
     blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => block),
     ...conflictsOf(doc),
   }
@@ -126,7 +115,6 @@ export interface OutlineLevel {
 }
 
 export interface DocumentOutline extends OutlineLevel {
-  views: { id: string; name: string }[]
   tables?: ({ id: string; name: string } & OutlineLevel)[]
   conflicts?: Collision[]
 }
@@ -149,11 +137,11 @@ function outlineOf(doc: Y.Doc, level: string | null): OutlineLevel {
 /**
  * A document's shape at a glance: each level's fields by id, name and kind,
  * and the field its records are named by. Enough to find one's way around;
- * choices, pages and the rest come with `readSchema`.
+ * choices, blocks and the rest come with `readSchema`.
  */
 export function readOutline(doc: Y.Doc): DocumentOutline {
   const tables = records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) }))
-  return { ...outlineOf(doc, null), views: records.listViews(doc).map(({ id, name }) => ({ id, name })), ...(tables.length > 0 ? { tables } : {}), ...conflictsOf(doc) }
+  return { ...outlineOf(doc, null), ...(tables.length > 0 ? { tables } : {}), ...conflictsOf(doc) }
 }
 
 export type ReadValue = Value | string[] | Schedule
@@ -175,10 +163,6 @@ export interface ReadRecord {
 export interface RecordQuery {
   /** A table, to read its records. The document's own records when left out. */
   table?: string
-  /** A saved view whose filters, sorts and hidden fields to apply. The document's own records only. */
-  view?: string
-  /** A page of many records, to read what it shows: its table's records that pass its filters, in its order, with the fields it names. */
-  page?: string
   /** Read just this record, wherever it sits. With `block`, the record that block is handed. */
   record?: string
   /** A table or list block, to read what it shows: its table's records that pass its filters and those of the blocks around it, in its order, with the fields it shows. A text block reads as its words. */
@@ -247,9 +231,8 @@ function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord
 }
 
 export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
-  if (query.page !== undefined && (query.record !== undefined || query.table !== undefined || query.view !== undefined)) throw new OperationError('give "page" on its own: it says whose records to read')
   if (query.block !== undefined) {
-    if (query.page !== undefined || query.table !== undefined || query.view !== undefined) throw new OperationError('give "block" on its own, or with the "record" it is handed')
+    if (query.table !== undefined) throw new OperationError('give "block" on its own, or with the "record" it is handed')
     return shownBy(doc, query.block, query.record)
   }
   let parent: RecordItem['parent'] = null
@@ -267,34 +250,7 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
     listed = records.listRecords(doc, parent)
   }
 
-  let fields = records.listFields(doc, parent?.field ?? null, { includeHidden: true })
-  if (query.view !== undefined) {
-    if (parent !== null) throw new OperationError("a view arranges the document's own records only")
-    const view = records.listViews(doc).find((each) => each.id === query.view)
-    if (!view) throw new OperationError(`no view ${query.view}`)
-    const choiceOrder = Object.fromEntries(
-      fields.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]),
-    )
-    listed = filtered(listed, view.settings.filters, fields).sort(sorter(view.settings.sorts, choiceOrder))
-    fields = fields.filter((field) => !view.settings.hide.includes(field.id))
-  }
-
-  if (query.page !== undefined) {
-    const page = screens.readScreens(doc).byId.get(query.page)
-    if (!page) throw new OperationError(`no page ${query.page}`)
-    if (page.kind === 'tabs' || page.kind === 'record' || page.kind === 'text') throw new OperationError(`page ${query.page} is a ${page.kind} page, which lists no records`)
-    listed = records.listRecords(doc, page.of === null ? null : records.inTable(page.of))
-    fields = records.listFields(doc, page.of, { includeHidden: true })
-    const choiceOrder = Object.fromEntries(
-      fields.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]),
-    )
-    const held = Object.entries(page.where ?? {})
-    listed = filtered(listed.filter((record) => held.every(([field, value]) => records.holds(record, field, value))), page.filters ?? [], fields)
-    if (page.sort?.length) listed = [...listed].sort(sorter(page.sort, choiceOrder))
-    const named = page.kind === 'table' ? page.columns : [...page.row.map((item) => item.field), ...(page.kind === 'checklist' && page.tick ? [page.tick] : [])]
-    fields = fields.filter((field) => named.includes(field.id))
-  }
-
+  const fields = records.listFields(doc, parent?.field ?? null, { includeHidden: true })
   return listed.map((record) => describe(doc, record, fields))
 }
 
@@ -351,7 +307,7 @@ function rowOf(doc: Y.Doc, record: { id: string }): ReadRow {
 
 /**
  * Read a document a page at a time. A table reads as its records in full, and
- * a page of a view as the records and fields that page shows. One record
+ * a block as the records and fields it shows. One record
  * reads with all its values and, for each field that points at it, the names
  * and ids of the first records there.
  */
@@ -426,16 +382,6 @@ function object(value: unknown, what: string): Args {
   return value as Args
 }
 
-function settingsFrom(raw: unknown): ViewSettings {
-  const given = object(raw, '"settings"')
-  const parsed = parseSettings(JSON.stringify({ ...NO_SETTINGS, ...given }))
-  const count = (list: unknown) => (Array.isArray(list) ? list.length : 0)
-  if (parsed.filters.length !== count(given.filters) || parsed.sorts.length !== count(given.sorts)) {
-    throw new OperationError('a filter or sort in "settings" is not one a view understands')
-  }
-  return parsed
-}
-
 // The text a change is made to: a text block's own words, or a record's formatted text field.
 function wordsOf(doc: Y.Doc, args: Args): Y.XmlFragment {
   if (args.block !== undefined) return blocks.blockText(doc, text(args, 'block'))
@@ -506,20 +452,11 @@ function putAll(doc: Y.Doc, recordId: string, values: unknown, context: Making):
 /** Make one change, returning the id of what it created, if anything. */
 function make(doc: Y.Doc, op: string, args: Args, context: Making): string | null {
   switch (op) {
-    case 'add_table': {
-      const table = records.addTable(doc, text(args, 'name'))
-      if (optionalFlag(args, 'shown') === false) records.setTableShown(doc, table.id, false)
-      return table.id
-    }
-    case 'change_table': {
-      const id = text(args, 'table')
-      const name = optionalText(args, 'name')
-      if (name !== undefined) records.renameTable(doc, id, name)
-      const shown = optionalFlag(args, 'shown')
-      if (shown !== undefined) records.setTableShown(doc, id, shown)
-      if (name === undefined && shown === undefined) throw new OperationError('give "name", "shown" or both')
+    case 'add_table':
+      return records.addTable(doc, text(args, 'name')).id
+    case 'change_table':
+      records.renameTable(doc, text(args, 'table'), text(args, 'name'))
       return null
-    }
     case 'delete_table':
       confirmed(doc, args, { table: text(args, 'table') })
       records.deleteTable(doc, text(args, 'table'))
@@ -561,21 +498,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       confirmed(doc, args, { choice: text(args, 'choice') })
       records.deleteChoice(doc, text(args, 'choice'))
       return null
-    case 'add_view': {
-      const view = records.addView(doc, text(args, 'name'))
-      if (args.settings !== undefined) records.setViewSettings(doc, view.id, settingsFrom(args.settings))
-      return view.id
-    }
-    case 'change_view': {
-      const id = text(args, 'view')
-      const name = optionalText(args, 'name')
-      if (name !== undefined) records.renameView(doc, id, name)
-      if (args.settings !== undefined) records.setViewSettings(doc, id, settingsFrom(args.settings))
-      return null
-    }
-    case 'delete_view':
-      records.deleteView(doc, text(args, 'view'))
-      return null
     case 'settle_conflict': {
       const place = { map: text(args, 'map'), id: text(args, 'id'), key: text(args, 'key') }
       const open = listCollisions(doc).find((each) => each.map === place.map && each.id === place.id && each.key === place.key)
@@ -585,30 +507,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       settleCollision(doc, place, kept.value)
       return null
     }
-    case 'set_screen': {
-      const screen = parseScreen(object(args.screen, '"screen"'))
-      if (!screen) throw new OperationError(`"screen" needs a "kind", one of ${SCREEN_KINDS.join(', ')}`)
-      screens.setScreen(doc, text(args, 'id'), screen)
-      return null
-    }
-    case 'delete_screen':
-      screens.deleteScreen(doc, text(args, 'id'))
-      return null
-    case 'add_lens':
-      return screens.addLens(doc, text(args, 'name'), optionalText(args, 'copyOf'))
-    case 'change_lens': {
-      const id = text(args, 'lens')
-      const name = optionalText(args, 'name')
-      if (name !== undefined) screens.renameLens(doc, id, name)
-      if (typeof args.index === 'number') screens.moveLens(doc, id, args.index)
-      return null
-    }
-    case 'delete_lens':
-      screens.deleteLens(doc, text(args, 'lens'))
-      return null
-    case 'set_start':
-      screens.setStart(doc, text(args, 'screen'))
-      return null
     case 'add_block':
       return blocks.addBlock(doc, object(args.block, '"block"'), { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}), ...(optionalText(args, 'id') === undefined ? {} : { id: text(args, 'id') }) }).id
     case 'change_block':
@@ -751,10 +649,6 @@ function resolve(value: unknown, named: Map<string, string>): unknown {
       if (key === 'values' && typeof each === 'object' && each !== null) {
         return [key, Object.fromEntries(Object.entries(each).map(([field, held]) => [resolve(field, named), held]))]
       }
-      // What a screen narrows by is keyed by field id too, and may hold a record's id.
-      if (key === 'where' && typeof each === 'object' && each !== null && !Array.isArray(each)) {
-        return [key, Object.fromEntries(Object.entries(each).map(([field, held]) => [resolve(field, named), resolve(held, named)]))]
-      }
       return [key, WRITTEN.has(key) ? each : resolve(each, named)]
     }),
   )
@@ -795,12 +689,7 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
         throw err
       }
     })
-    // Screens may be set in any order, so what they name is checked once they are all in.
-    const missing = screens.readScreens(draft).stored ? screens.missingScreens(draft) : []
-    if (missing.length > 0 && changes.some((raw) => ['set_screen', 'delete_screen'].includes((raw as Args).op as string))) {
-      throw new OperationError(`a screen names one that does not exist: ${missing.join(', ')}`)
-    }
-    // Blocks too: one a row opens may be added after the block whose rows open it.
+    // Blocks may be added in any order, so the ones their rows open are checked once they are all in.
     const unopened = blocks.missingBlocks(draft)
     if (unopened.length > 0 && changes.some((raw) => ['add_block', 'change_block', 'delete_block'].includes((raw as Args).op as string))) {
       throw new OperationError(`a block's rows open one that does not exist: ${unopened.join(', ')}`)

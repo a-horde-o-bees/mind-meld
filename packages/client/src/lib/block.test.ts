@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldsNamedBy, parseBlock, settle } from './block'
+import { fieldsNamedBy, parseBlock, settle, handedOn, refined, rowMatches } from './block'
 
 describe('a block read from storage', () => {
   it('reads each kind back with what it is wired to and how it is set up', () => {
@@ -71,5 +71,53 @@ describe('where blocks stand', () => {
     const given = [{ id: 'a', in: 'gone' }]
     settle(given, () => true)
     expect(given).toEqual([{ id: 'a', in: 'gone' }])
+  })
+})
+
+describe('a table that nests', () => {
+  it.todo('shows one level of what it nests at a time, with a trail to step back up')
+})
+
+describe('a block inside another', () => {
+  const outer = { filters: [{ field: 'done', test: 'empty' as const }], sort: [{ field: 'due', descending: false }], groupBy: ['owner'] }
+  const all = () => true
+
+  it('starts from what the outer block says and adds its own within it', () => {
+    expect(refined(outer, { filters: [{ field: 'title', test: 'contains', value: 'x' }], sort: [{ field: 'title', descending: true }], groupBy: ['status'] }, all)).toEqual({
+      filters: [
+        { field: 'done', test: 'empty' },
+        { field: 'title', test: 'contains', value: 'x' },
+      ],
+      sort: [
+        { field: 'due', descending: false },
+        { field: 'title', descending: true },
+      ],
+      groupBy: ['owner', 'status'],
+    })
+  })
+
+  it('is ordered and gathered once by a field both name, as the outer block says', () => {
+    expect(refined(outer, { sort: [{ field: 'due', descending: true }], groupBy: ['owner'] }, all)).toMatchObject({ sort: [{ field: 'due', descending: false }], groupBy: ['owner'] })
+  })
+
+  it('takes nothing said of a field its own records do not carry', () => {
+    expect(refined(outer, {}, (field) => field === 'due')).toEqual({ filters: [], sort: [{ field: 'due', descending: false }], groupBy: [] })
+  })
+
+  it('is as it says itself when it stands alone, as a block a row opens does', () => {
+    expect(refined(undefined, { groupBy: ['status'] }, all)).toEqual({ filters: [], sort: [], groupBy: ['status'] })
+  })
+
+  it('hands on to the blocks inside it what it was handed and what it says, whichever fields they carry', () => {
+    expect(handedOn(outer, { filters: [{ field: 'kind', test: 'filled' }] })).toMatchObject({ filters: [{ field: 'done', test: 'empty' }, { field: 'kind', test: 'filled' }], groupBy: ['owner'] })
+  })
+})
+
+describe('searching a list', () => {
+  it('keeps the rows that hold every word typed, whatever the case or order', () => {
+    expect(rowMatches(['Chick-fil-A', '555 0100'], 'chick')).toBe(true)
+    expect(rowMatches(['Chick-fil-A', '555 0100'], '0100 FIL')).toBe(true)
+    expect(rowMatches(['Chick-fil-A'], 'zax')).toBe(false)
+    expect(rowMatches(['Chick-fil-A'], '  ')).toBe(true)
   })
 })
