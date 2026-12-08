@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, listBlocks, missingBlocks, moveBlock, openingBlocks } from './blocks'
+import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, listBlocks, missingBlocks, moveBlock, openingBlocks, openingName, openingOn, outlineBlocks, recordBlockOf } from './blocks'
 import { addField, addTable, setFieldTarget, SchemaError } from './records'
 
 // Restaurants and their orders, the shape Food orders has.
@@ -281,5 +281,43 @@ describe('moving and removing blocks', () => {
     sync(a, b)
     expect(blockText(a, text.id).length).toBe(2)
     expect(blockText(a, text.id).toString()).toBe(blockText(b, text.id).toString())
+  })
+})
+
+describe('what a document opens on', () => {
+  it('calls the first opening block Default until it is named, and shows the one chosen while it is still offered', () => {
+    const doc = eatery()
+    const first = addBlock(doc, { kind: 'table', of: 'restaurants', fields: 'all' })
+    const second = addBlock(doc, { kind: 'list', of: 'orders', fields: 'all' })
+    expect(openingBlocks(doc).map(openingName)).toEqual(['Default', 'Untitled'])
+    changeBlock(doc, first.id, { name: 'Places' })
+    expect(openingBlocks(doc).map(openingName)).toEqual(['Places', 'Untitled'])
+    expect(openingOn(doc, null)?.id).toBe(first.id)
+    expect(openingOn(doc, second.id)?.id).toBe(second.id)
+    deleteBlock(doc, second.id)
+    expect(openingOn(doc, second.id)?.id).toBe(first.id)
+    deleteBlock(doc, first.id)
+    expect(openingOn(doc, null)).toBeNull()
+  })
+
+  it('lays a record out with the first record block of its table at the top', () => {
+    const doc = eatery()
+    expect(recordBlockOf(doc, 'orders')).toBeNull()
+    const stack = addBlock(doc, { kind: 'stack' })
+    addBlock(doc, { kind: 'record', of: 'restaurants' })
+    const order = addBlock(doc, { kind: 'record', of: 'orders', name: 'Order' })
+    addBlock(doc, { kind: 'record', of: 'orders', name: 'Order, short' })
+    expect(recordBlockOf(doc, 'orders')?.id).toBe(order.id)
+    expect(recordBlockOf(doc, 'restaurants')?.in).toBeNull()
+    expect(stack.in).toBeNull()
+  })
+
+  it('reads the blocks from the top down, each holder before what it holds', () => {
+    const doc = eatery()
+    const tabs = addBlock(doc, { kind: 'tabs', name: 'Tabs' })
+    addBlock(doc, { kind: 'text', name: 'After' })
+    addBlock(doc, { kind: 'table', name: 'Inside', of: 'orders', fields: 'all' }, { in: tabs.id })
+    addBlock(doc, { kind: 'text', name: 'Before' }, { index: 0 })
+    expect(outlineBlocks(doc).map((block) => block.name)).toEqual(['Before', 'Tabs', 'Inside', 'After'])
   })
 })

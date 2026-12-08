@@ -1,4 +1,5 @@
 import type * as Y from 'yjs'
+import { listBlocks, openingBlocks, openingName, openingOn } from '../collab/blocks'
 import { lensOn, listLenses } from '../collab/screens'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
@@ -7,9 +8,10 @@ import { Menu } from './ui'
 const SYSTEM: Record<Exclude<DocMode, 'view'>, string> = { shape: 'Edit data model and views', history: 'Version history' }
 
 /**
- * The chooser of what the document shows: one of its views, or one of the two
- * the app makes of any document, its shape and its history. It names the one
- * on screen.
+ * The chooser of what the document shows: one of the blocks it opens through,
+ * or one of the two things the app makes of any document, its shape and its
+ * history. It names the one on screen. A document that holds no blocks offers
+ * its views there.
  */
 export function ViewMenu({
   doc,
@@ -27,8 +29,12 @@ export function ViewMenu({
   const chosen = useMode(documentId)
   // The shape editor is not offered to a reader or before the document holds anything, so it is not what is on screen either.
   const mode = chosen === 'shape' && !canShape ? 'view' : chosen
-  const lenses = listLenses(doc)
-  const current = lensOn(doc, useChosenView(documentId))
+  const picked = useChosenView(documentId)
+  const opening = openingBlocks(doc)
+  const drawn = listBlocks(doc).length > 0
+  const offered = drawn ? opening.map((block, at) => ({ id: block.id, name: openingName(block, at) })) : listLenses(doc).map((lens) => ({ id: lens.id, name: lens.name || 'Untitled' }))
+  const shown = drawn ? (openingOn(doc, picked)?.id ?? null) : lensOn(doc, picked).id
+  const current = offered.find((each) => each.id === shown)
   const system = (to: Exclude<DocMode, 'view'>, close: () => void) => (
     <button
       type="button"
@@ -48,7 +54,7 @@ export function ViewMenu({
       <Menu
         label={
           <>
-            {mode === 'view' ? current.name || 'Untitled' : SYSTEM[mode]} <span aria-hidden="true">▾</span>
+            {mode === 'view' ? (current?.name ?? 'Untitled') : SYSTEM[mode]} <span aria-hidden="true">▾</span>
           </>
         }
         title="Choose what this document shows"
@@ -57,8 +63,8 @@ export function ViewMenu({
       >
         {(close) => (
           <>
-            {lenses.map((lens) => {
-              const on = mode === 'view' && lens.id === current.id
+            {offered.map((lens) => {
+              const on = mode === 'view' && lens.id === shown
               return (
                 <button
                   key={lens.id}
@@ -73,7 +79,7 @@ export function ViewMenu({
                     close()
                   }}
                 >
-                  {lens.name || 'Untitled'}
+                  {lens.name}
                 </button>
               )
             })}

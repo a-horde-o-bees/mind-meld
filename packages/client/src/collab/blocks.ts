@@ -69,6 +69,33 @@ export function openingBlocks(doc: Y.Doc): Block[] {
   return all.filter((block) => block.in === null && !opened.has(block.id) && block.kind !== 'record' && block.kind !== 'field').sort(byOrder)
 }
 
+/** What an opening block is called in the switcher: its name, and without one the first is Default. */
+export function openingName(block: Block, at: number): string {
+  return block.name || (at === 0 ? 'Default' : 'Untitled')
+}
+
+/** The block the document shows: the one this device chose, where it is still one the document opens through, or the first. */
+export function openingOn(doc: Y.Doc, chosen: string | null): Block | null {
+  const opening = openingBlocks(doc)
+  return opening.find((block) => block.id === chosen) ?? opening[0] ?? null
+}
+
+/**
+ * The block that lays out a record of a table wherever something points at
+ * the record without saying how to show it: the first record block of that
+ * table at the top of the document.
+ */
+export function recordBlockOf(doc: Y.Doc, table: string): Block | null {
+  return blocksIn(doc, null).find((block) => block.kind === 'record' && block.of === table) ?? null
+}
+
+/** Every block with what it holds straight after it, the blocks in one holder in their order: the document as it is read from the top. */
+export function outlineBlocks(doc: Y.Doc): Block[] {
+  const all = listBlocks(doc).sort(byOrder)
+  const under = (holder: string | null): Block[] => all.filter((block) => block.in === holder).flatMap((block) => [block, ...under(block.id)])
+  return under(null)
+}
+
 /** The blocks that name one a row opens that is not there, as "block → missing". */
 export function missingBlocks(doc: Y.Doc): string[] {
   const all = listBlocks(doc)
