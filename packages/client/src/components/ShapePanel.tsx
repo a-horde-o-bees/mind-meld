@@ -1,7 +1,12 @@
 import type * as Y from 'yjs'
 import {
   FIELD_KINDS,
+  addChoice,
   addField,
+  calculationSources,
+  deleteChoice,
+  renameChoice,
+  setCalculation,
   addTable,
   deleteField,
   deleteTable,
@@ -33,7 +38,7 @@ import {
 } from '../collab/records'
 import { useState } from 'react'
 import { readSchema } from '../collab/operations'
-import { CalculationEditor, ChoiceEditor, KIND_LABELS, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
+import { KIND_LABELS, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
 import { levelKey, tableKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { BlocksEditor } from './BlocksEditor'
@@ -41,7 +46,7 @@ import type { DocHandle } from '../collab/docs'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
-import { fieldPrompt, tablePrompt, trimPrompt } from '../lib/delete-prompt'
+import { choicePrompt, fieldPrompt, tablePrompt, trimPrompt } from '../lib/delete-prompt'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
@@ -498,5 +503,88 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
         </tr>
       )}
     </tbody>
+  )
+}
+
+function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+  useDocVersion(doc)
+  const [draft, setDraft] = useState('')
+  const choices = listChoices(doc, field.id)
+  const add = () => {
+    const name = draft.trim()
+    if (name === '') return
+    addChoice(doc, field.id, name)
+    setDraft('')
+  }
+  return (
+    <div className="records__choices">
+      {choices.map((choice) => (
+        <div key={choice.id} className="records__choice">
+          <InlineText value={choice.name} onChange={(name) => renameChoice(doc, choice.id, name)} ariaLabel="Choice name" />
+          <button
+            type="button"
+            title="Remove choice"
+            onClick={() => {
+              const ask = choicePrompt(choice.name || 'Untitled', lossOf(doc, { choice: choice.id }))
+              if (ask === null || window.confirm(ask)) deleteChoice(doc, choice.id)
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+      <input
+        className="table__input"
+        value={draft}
+        placeholder="Add a choice"
+        aria-label="Add a choice"
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') add()
+        }}
+        onBlur={add}
+      />
+    </div>
+  )
+}
+
+/** Which records a calculated field reads, and whether it counts them or adds up one of their numbers. */
+function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+  const sources = calculationSources(doc, field.parent)
+  const over = sources.find((source) => source.id === field.calc?.over)
+  const numbers = over ? listFields(doc, over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
+  const label = (source: Field) => `${listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
+  if (sources.length === 0) return <p className="records__hint">Nothing points at these records yet. Add a reference field to another table that points here; this field counts or adds up the records that do.</p>
+  return (
+    <div className="records__calculation">
+      <select
+        aria-label="Records to read"
+        value={over?.id ?? ''}
+        onChange={(event) => {
+          if (event.target.value !== '') setCalculation(doc, field.id, { over: event.target.value, sum: null })
+        }}
+      >
+        {!over && <option value="">Pick what to read</option>}
+        {sources.map((source) => (
+          <option key={source.id} value={source.id}>
+            {label(source)}
+          </option>
+        ))}
+      </select>
+      {over && (
+        <select
+          aria-label="What to work out"
+          value={numbers.some((number) => number.id === field.calc?.sum) ? field.calc!.sum! : ''}
+          onChange={(event) => setCalculation(doc, field.id, { over: over.id, sum: event.target.value === '' ? null : event.target.value })}
+        >
+          <option value="">Count them</option>
+          {numbers.map((number) => (
+            <option key={number.id} value={number.id}>
+              Add up {number.name || 'Untitled'}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   )
 }

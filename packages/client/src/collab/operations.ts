@@ -409,7 +409,8 @@ function put(doc: Y.Doc, recordId: string, fieldId: string, value: unknown, cont
       return
     case 'person': {
       if (value === null) return records.setPerson(doc, recordId, fieldId, null)
-      const name = typeof value === 'string' ? context.people?.[value] : undefined
+      // Someone who has left the collection keeps the name the document remembers them by.
+      const name = typeof value === 'string' ? (context.people?.[value] ?? records.rememberedName(doc, value) ?? undefined) : undefined
       if (name === undefined) throw new OperationError(`field ${fieldId} takes the account id of a member of this collection`)
       return records.setPerson(doc, recordId, fieldId, { id: value as string, name })
     }
@@ -525,7 +526,15 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       const id = text(args, 'record')
       const index = optionalIndex(args, 'index')
       if (index === undefined) throw new OperationError('"index" must be a position counted from 0')
-      records.moveRecord(doc, id, index)
+      const nestBy = optionalText(args, 'nestBy')
+      if (args.among === undefined) {
+        if (nestBy !== undefined) throw new OperationError('"nestBy" goes with "among": the rows the record is moved among, top to bottom')
+        records.moveRecord(doc, id, index)
+        return null
+      }
+      if (!Array.isArray(args.among) || args.among.some((each) => typeof each !== 'string')) throw new OperationError('"among" must be a list of record ids')
+      if (nestBy === undefined) records.moveShown(doc, id, args.among as string[], index)
+      else records.moveInOutline(doc, id, args.among as string[], index, nestBy)
       return null
     }
     case 'delete_record': {
@@ -660,20 +669,16 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
   if (!Array.isArray(changes) || changes.length === 0) throw new OperationError('give at least one change')
   if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
 
-  // Yjs cannot roll a document back, so the changes are made to a copy and
-  // only what the copy gained is carried over.
-  const draft = new Y.Doc()
-  Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
-  const named = new Map<string, string>()
-  const created: Created[] = []
-  try {
+  const run = (into: Y.Doc): Created[] => {
+    const named = new Map<string, string>()
+    const created: Created[] = []
     changes.forEach((raw, change) => {
       let op = '?'
       try {
         const args = resolve(object(raw, 'a change'), named) as Args
         op = text(args, 'op')
         const as = optionalText(args, 'as')
-        const id = draft.transact(() => make(draft, op, args, { ...context, named }))
+        const id = make(into, op, args, { ...context, named })
         if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
         if (id !== null && as !== undefined) named.set(as, id)
       } catch (err) {
@@ -684,13 +689,22 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
       }
     })
     // Blocks may be added in any order, so the ones their rows open are checked once they are all in.
-    const unopened = blocks.missingBlocks(draft)
+    const unopened = blocks.missingBlocks(into)
     if (unopened.length > 0 && changes.some((raw) => ['add_block', 'change_block', 'delete_block'].includes((raw as Args).op as string))) {
       throw new OperationError(`a block's rows open one that does not exist: ${unopened.join(', ')}`)
     }
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(draft, Y.encodeStateVector(doc)))
+    return created
+  }
+
+  // Yjs cannot roll a document back, so the list is rehearsed on a copy, and made in the document only once all of
+  // it can be. It is made there afresh, not carried over from the copy: a change is known as its writer's by the
+  // number of the copy it was written in, and each copy that ever wrote stays in what every device exchanges to sync.
+  const draft = new Y.Doc()
+  try {
+    Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
+    draft.transact(() => run(draft))
   } finally {
     draft.destroy()
   }
-  return created
+  return doc.transact(() => run(doc))
 }

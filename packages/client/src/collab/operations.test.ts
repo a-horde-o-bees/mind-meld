@@ -149,6 +149,33 @@ describe('reading a document as data', () => {
 })
 
 describe('changing a document through named operations', () => {
+  it('moves a record among the rows a block shows, leaving the ones it does not show where they are', () => {
+    const doc = tasks()
+    const [a, b, c, d] = applyChanges(doc, ['A', 'B', 'C', 'D'].map((title) => ({ op: 'add_record', table: T, values: { 't-title': title } })))
+    const titles = () => readRecords(doc, { table: T }).map((record) => record.values['t-title'])
+    // A block that shows A, C and D has D dragged to the top of them: B, which it does not show, stays second.
+    applyChanges(doc, [{ op: 'move_record', record: d!.id, among: [a!.id, c!.id, d!.id], index: 0 }])
+    expect(titles()).toEqual(['D', 'A', 'B', 'C'])
+    applyChanges(doc, [{ op: 'move_record', record: d!.id, among: [d!.id, a!.id, c!.id], index: 2 }])
+    expect(titles()).toEqual(['A', 'B', 'C', 'D'])
+    expect(() => applyChanges(doc, [{ op: 'move_record', record: b!.id, index: 0, nestBy: 't-title' }])).toThrow('"nestBy" goes with "among"')
+    expect(() => applyChanges(doc, [{ op: 'move_record', record: b!.id, index: 0, among: 'all' }])).toThrow('"among" must be a list of record ids')
+  })
+
+  it('moves a record among the rows of a block that nests, under what the row it lands on is under', () => {
+    const doc = tasks()
+    const [part, a, b, c] = applyChanges(doc, [
+      { op: 'add_field', table: T, name: 'Part of', kind: 'reference', target: T, as: 'part' },
+      { op: 'add_record', table: T, values: { 't-title': 'A' }, as: 'a' },
+      { op: 'add_record', table: T, values: { 't-title': 'B', '@part': '@a' } },
+      { op: 'add_record', table: T, values: { 't-title': 'C' } },
+    ])
+    // The rows read A, B (under A), C. C dropped on B's row takes its place under A, ahead of B.
+    applyChanges(doc, [{ op: 'move_record', record: c!.id, among: [a!.id, b!.id, c!.id], index: 1, nestBy: part!.id }])
+    const under = readRecords(doc, { table: T }).filter((record) => record.values[part!.id] === a!.id)
+    expect(under.map((record) => record.values['t-title'])).toEqual(['C', 'B'])
+  })
+
   it('makes every change in a list or none of them', () => {
     const doc = tasks()
     const before = Y.encodeStateAsUpdate(doc)
@@ -175,6 +202,30 @@ describe('changing a document through named operations', () => {
     const [record] = applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-assignee': 'u1' } }], { people })
     expect(readRecords(doc, { table: T })[0]!.values['t-assignee']).toBe('u1')
     expect(() => applyChanges(doc, [{ op: 'set_values', record: record!.id, values: { 't-assignee': 'u2' } }], { people })).toThrow('member of this collection')
+  })
+
+  it('names again someone the document already remembers, after they have left the collection', () => {
+    const doc = tasks()
+    const [record] = applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-assignee': 'u1' } }], { people: { u1: 'Ana' } })
+    applyChanges(doc, [{ op: 'set_values', record: record!.id, values: { 't-assignee': null } }])
+    applyChanges(doc, [{ op: 'set_values', record: record!.id, values: { 't-assignee': 'u1' } }], { people: {} })
+    expect(readRecords(doc, { table: T })[0]!.values['t-assignee']).toBe('u1')
+  })
+
+  it('writes in the document itself, so a change is known by the number of the copy it was made in', () => {
+    const doc = tasks()
+    const before = new Set(Y.decodeStateVector(Y.encodeStateVector(doc)).keys())
+    const heard: boolean[] = []
+    doc.on('afterTransaction', (transaction: Y.Transaction) => heard.push(transaction.local))
+    applyChanges(doc, [
+      { op: 'add_record', table: T, values: { 't-title': 'A' }, as: 'a' },
+      { op: 'set_values', record: '@a', values: { 't-title': 'B' } },
+    ])
+    const after = [...Y.decodeStateVector(Y.encodeStateVector(doc)).keys()].filter((client) => !before.has(client) && client !== doc.clientID)
+    // No copy made to rehearse the list leaves its number behind, and the list is one change of the document's own.
+    expect(after).toEqual([])
+    expect(heard).toEqual([true])
+    expect(readRecords(doc, { table: T }).map((record) => record.values['t-title'])).toEqual(['B'])
   })
 
   it('reaches other clients as an ordinary update that merges with theirs', () => {
