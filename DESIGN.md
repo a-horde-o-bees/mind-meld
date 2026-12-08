@@ -34,7 +34,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **What nests is shown whole in a list and a level at a time in a table.** A list indents each record under the one it belongs to. A table keeps its columns aligned by showing one level and stepping between them, and moving between levels never makes a record.
 - **A document has a block to open on from the moment it has a shape.** Its first is called Default, and it is stored like any other.
 - **Reading is whole or through a block.** A record is given in full, or as a block shows it. Nothing hands back a summary that could be mistaken for the record.
-- **A row opens a block only where its block says so.** A checklist or an outline is edited where it is.
+- **A row opens a block only where its block says so.** Opening is an action added to the row: what a row shows is edited where it is, whether or not the row opens anything.
 - **An edit made through a block changes the underlying record.** A block never holds a copy of data.
 - **A block is changed where it is used.** One switch turns the block a person is on into its editable form, in the same place. There is no separate screen for building.
 - **A block can be kept and placed again.** It is saved to its document, to a collection for everyone in it, or to an account for one person. Outside its document it holds no data and is wired to tables when placed. Placing it makes a copy, so a document always holds everything it shows.

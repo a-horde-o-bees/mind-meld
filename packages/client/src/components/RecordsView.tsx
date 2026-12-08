@@ -6,7 +6,7 @@ import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
 import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingOn, recordBlockOf } from '../collab/blocks'
-import { handedOn, refined, rowMatches, type Passed } from '../lib/block'
+import { handedOn, refined, rowActions, rowMatches, type Passed } from '../lib/block'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
@@ -542,7 +542,7 @@ function RecordsTable({
   groupBy?: string[]
   /** Whether a box above the table narrows its rows to those that hold what is typed. */
   search?: boolean
-  /** The record block a row opens, in place of the first one of its table. */
+  /** The block a row opens, by a button added to the row. */
   opens?: string
   /** The order the records are always drawn in. */
   sort?: Sort[]
@@ -599,6 +599,7 @@ function RecordsTable({
     setStepped(id)
   }
   const heading = nestField && childrenColumn ? childrenColumn : null
+  const actions = rowActions({ kind: 'table', nests: nestField !== undefined, children: heading ?? undefined, opens })
   const span = fields.length + removed.length + (heading ? 2 : 1)
   // Filters, the order and what is worked out all apply to the level on show, and so does what a row counts under it.
   const meets = (among: typeof tree) => filtered(among, filters ?? [], every)
@@ -629,7 +630,7 @@ function RecordsTable({
     isOpen: (record, field) => expanded.has(`${record}:${field}`),
   })
   // A change on a level that is not on show marks the cell that leads towards it.
-  const deeper = heading ? below(tree) : null
+  const deeper = nestField ? below(tree) : null
   const litUnder = (id: string): Glow | undefined => {
     let latest: Glow | undefined
     for (const each of deeper?.get(id) ?? []) {
@@ -811,17 +812,23 @@ function RecordsTable({
                   </button>
                 </td>
               )}
-              <td className={rowGlow ? 'records__tools is-lit' : 'records__tools'}>
+              <td className={rowGlow || (actions.includes('under') && litUnder(record.id)) ? 'records__tools is-lit' : 'records__tools'}>
                 <Lit glow={rowGlow} exact={rowExact} part="end" />
+                {actions.includes('under') && <Lit glow={litUnder(record.id)} exact={false} />}
+                {actions.includes('under') && (
+                  <button type="button" className="records__under" title={`Show what is under ${recordTitle(source, record) || 'this record'}`} onClick={() => stepTo(record.id)}>
+                    <span aria-hidden="true">↳</span> {under(record.id)}
+                  </button>
+                )}
+                {opens && actions.includes('open') && !gone && (
+                  <button type="button" className="records__open" title="Open" aria-label={`Open ${recordTitle(source, record) || 'this record'}`} onClick={() => openBlock(opens, { record: record.id })}>
+                    ›
+                  </button>
+                )}
                 {!readOnly && (
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (
                       <>
-                        {opens && (
-                          <button type="button" onClick={() => { openBlock(opens, { record: record.id }); close() }}>
-                            Open as a page
-                          </button>
-                        )}
                         <button
                           type="button"
                           disabled={index === 0 || compare !== undefined}
@@ -1497,6 +1504,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const shownIds = rows.map((row) => row.record.id)
   const drawn = new Set([title, ...rest, tick].flatMap((field) => field?.id ?? []))
   const target = list.opens
+  const lineActions = rowActions({ kind: 'list', nests: nestField !== undefined, opens: target })
   const [draft, setDraft] = useState('')
   // A line is added by typing what it is called, where a text field says that.
   const typed = title?.kind === 'text' && !readOnly
@@ -1545,26 +1553,16 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                     onChange={(event) => setValue(doc, record.id, tick.id, event.target.checked ? true : null)}
                   />
                 )}
-                {target && !left ? (
-                  <button type="button" className="checklist__open" onClick={() => open(target, { record: record.id })}>
-                    <RowPart title frame={title ? frameOf(source, title, record, name) : null} />
-                    {rest.map((field) => (
-                      <RowPart key={field.id} title={false} frame={frameOf(source, field, record, name)} />
-                    ))}
-                    <span className="pages__open" aria-hidden="true">
-                      ›
-                    </span>
+                {title ? <FieldValue handle={handle} field={title} record={record} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
+                {rest.map((field) => (
+                  <FieldValue key={field.id} handle={handle} field={field} record={record} readOnly={readOnly} gone={left !== null} />
+                ))}
+                {target && lineActions.includes('open') && !left && (
+                  <button type="button" className="checklist__open" title="Open" aria-label={`Open ${recordTitle(source, record) || 'this line'}`} onClick={() => open(target, { record: record.id })}>
+                    ›
                   </button>
-                ) : (
-                  <>
-                    {title ? <FieldValue handle={handle} field={title} record={record} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
-                    {rest.map((field) => (
-                      <FieldValue key={field.id} handle={handle} field={field} record={record} readOnly={readOnly} gone={left !== null} />
-                    ))}
-                  </>
                 )}
-                {/* A line that opens a page is removed from there, where what goes with it can be seen. */}
-                {!readOnly && !nestField && !target && (
+                {!readOnly && !nestField && (
                   <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(doc, record)}>
                     ✕
                   </button>

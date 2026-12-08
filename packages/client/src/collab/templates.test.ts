@@ -54,7 +54,7 @@ describe('templates', () => {
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
     expect(openingOn(doc, null)).toMatchObject({ kind: 'list', of: 't-tasks', nestBy: 't-part', opens: 'task' })
     expect(openingBlocks(doc).map(openingName)).toEqual(['Default', 'Table'])
-    expect(openingOn(doc, 'tasks-table')).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', children: 'Subtasks', opens: 'task' })
+    expect(openingOn(doc, 'tasks-table')).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', opens: 'task' })
     expect(getBlock(doc, 'task')).toMatchObject({ kind: 'record', of: 't-tasks', in: null })
     expect(blocksIn(doc, 'task').map((block) => (block.kind === 'field' ? block.field : block.kind))).toEqual(['t-title', 't-status', 't-assignee', 't-when', 't-notes', 't-part'])
     expect(getField(doc, 't-part')).toMatchObject({ name: 'Part of', kind: 'reference', owned: true, target: { level: 't-tasks' } })

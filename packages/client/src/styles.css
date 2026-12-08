@@ -1702,7 +1702,8 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.records__children > button {
+.records__children > button,
+.records__under {
   border: 1px solid var(--border);
   border-radius: 999px;
   background: none;
@@ -1712,7 +1713,8 @@ button:focus-visible {
   cursor: pointer;
 }
 
-.records__children > button:hover {
+.records__children > button:hover,
+.records__under:hover {
   color: var(--text);
   border-color: var(--border-strong);
 }
@@ -3168,25 +3170,23 @@ td.shape__tools {
 }
 
 /* A line that opens a block is one button: everything it says, and the mark that it leads somewhere. */
-.checklist__open {
-  display: flex;
-  flex: 1;
-  gap: 10px;
-  align-items: baseline;
-  min-width: 0;
-  min-height: 32px;
-  padding: 4px 4px;
+.checklist__open,
+.records__open {
+  flex: none;
   border: 0;
   border-radius: 6px;
   background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
+  color: var(--text-dim);
+  font-size: 16px;
+  line-height: 1;
+  padding: 5px 9px;
   cursor: pointer;
 }
 
-.checklist__open:hover {
+.checklist__open:hover,
+.records__open:hover {
   background: var(--bg-raised);
+  color: var(--text);
 }
 
 .checklist__row > .menu {
