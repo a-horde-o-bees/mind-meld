@@ -8,11 +8,11 @@
 import { parseNumbering, type Numbering } from './numbering'
 import { AGGREGATES, parseFilters, type Aggregate, type AggregateKind, type Filter, type Sort } from './view'
 
-export const BLOCK_KINDS = ['table', 'list', 'record', 'field', 'text', 'stack', 'tabs'] as const
+export const BLOCK_KINDS = ['table', 'list', 'record', 'field', 'text', 'stack', 'tabs', 'columns'] as const
 export type BlockKind = (typeof BLOCK_KINDS)[number]
 
 /** The kinds that hold other blocks. */
-export const HOLDERS: readonly BlockKind[] = ['record', 'stack', 'tabs']
+export const HOLDERS: readonly BlockKind[] = ['record', 'stack', 'tabs', 'columns']
 
 /** The fields a block over records shows: every field of its table as the data model has them, new ones included, or the ones named, in that order. */
 export type Shown = 'all' | string[]
@@ -143,7 +143,13 @@ export interface TabsBlock extends Placed, Passed {
   heading?: string
 }
 
-export type Block = TableBlock | ListBlock | RecordBlock | FieldBlock | TextBlock | StackBlock | TabsBlock
+/** The blocks inside it side by side, each as wide as the others, and one under another where the screen is too narrow for that. */
+export interface ColumnsBlock extends Placed, Passed {
+  kind: 'columns'
+  heading?: string
+}
+
+export type Block = TableBlock | ListBlock | RecordBlock | FieldBlock | TextBlock | StackBlock | TabsBlock | ColumnsBlock
 
 /** A block as given when it is made or changed: what it is wired to and how it is set up, without where it sits. */
 export type BlockProps = { [K in BlockKind]: Omit<Extract<Block, { kind: K }>, keyof Placed> & { name?: string } }[BlockKind]
@@ -157,6 +163,7 @@ export const BLOCK_PROPS: Record<BlockKind, readonly string[]> = {
   text: ['editable', 'plain'],
   stack: ['heading', 'filters', 'sort', 'groupBy'],
   tabs: ['heading', 'filters', 'sort', 'groupBy'],
+  columns: ['heading', 'filters', 'sort', 'groupBy'],
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -183,7 +190,7 @@ export function parseBlock(raw: unknown): BlockProps | null {
   const name = typeof raw.name === 'string' ? { name: raw.name } : {}
   const kind = raw.kind as BlockKind
   if (kind === 'text') return { kind, ...name, ...flag(raw, 'editable'), ...flag(raw, 'plain') }
-  if (kind === 'stack' || kind === 'tabs') return { kind, ...name, ...named(raw, 'heading'), ...passed(raw) }
+  if (kind === 'stack' || kind === 'tabs' || kind === 'columns') return { kind, ...name, ...named(raw, 'heading'), ...passed(raw) }
   if (kind === 'field') {
     const field = text(raw.field)
     return field ? { kind, ...name, field, ...flag(raw, 'readOnly') } : null
@@ -216,7 +223,7 @@ export function fieldsNamedBy(block: BlockProps): string[] {
   if (block.kind === 'text') return []
   if (block.kind === 'field') return [block.field]
   const arranged = [...(block.filters ?? []).map((each) => each.field), ...(block.sort ?? []).map((each) => each.field), ...(block.groupBy ?? [])]
-  if (block.kind === 'record' || block.kind === 'stack' || block.kind === 'tabs') return arranged
+  if (block.kind === 'record' || block.kind === 'stack' || block.kind === 'tabs' || block.kind === 'columns') return arranged
   const own = [...(block.fields === 'all' ? [] : block.fields), ...(block.through ? [block.through] : []), ...(block.nestBy ? [block.nestBy] : [])]
   return block.kind === 'table' ? [...own, ...arranged, ...(block.aggregates ?? []).map((each) => each.field)] : [...own, ...arranged, ...(block.tick ? [block.tick] : [])]
 }

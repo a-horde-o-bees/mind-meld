@@ -127,6 +127,19 @@ describe('what a block is handed', () => {
     expect(handedIn(doc, null)).toBeNull()
   })
 
+  it('holds blocks side by side in columns, and hands on the record it is handed as a stack does', () => {
+    const doc = eatery()
+    const { record } = restaurantPage(doc)
+    const columns = addBlock(doc, { kind: 'columns', name: 'Side by side' }, { in: record.id })
+    expect(handedIn(doc, columns.id)).toBe('restaurants')
+    addBlock(doc, { kind: 'field', field: 'name' }, { in: columns.id })
+    addBlock(doc, { kind: 'table', name: 'Orders', of: 'orders', through: 'at', fields: 'all' }, { in: columns.id })
+    expect(blocksIn(doc, columns.id).map((block) => block.kind)).toEqual(['field', 'table'])
+    const top = addBlock(doc, { kind: 'columns' })
+    expect(handedIn(doc, top.id)).toBeNull()
+    expect(() => addBlock(doc, { kind: 'field', field: 'name' }, { in: top.id })).toThrow('hands it a record')
+  })
+
   it('places a field block only where a record of its table is handed', () => {
     const doc = eatery()
     const { tabs } = restaurantPage(doc)
@@ -336,7 +349,7 @@ describe('what an editor offers', () => {
 
   it('offers at the top every table as a table, a list and a page for one record, and the blocks that need nothing', () => {
     const doc = eatery()
-    expect(said(doc, null)).toEqual(['table: Restaurants', 'table: Orders', 'list: Restaurants', 'list: Orders', 'record: Restaurants', 'record: Orders', 'text: ', 'stack: ', 'tabs: '])
+    expect(said(doc, null)).toEqual(['table: Restaurants', 'table: Orders', 'list: Restaurants', 'list: Orders', 'record: Restaurants', 'record: Orders', 'text: ', 'stack: ', 'tabs: ', 'columns: '])
     // A line of a list says what its record is called, and a table shows every field.
     expect(offers(doc, null).find((offer) => offer.kind === 'list')!.block).toMatchObject({ of: 'restaurants', fields: ['name'] })
     expect(offers(doc, null).find((offer) => offer.kind === 'table')!.block).toMatchObject({ of: 'restaurants', fields: 'all' })
@@ -357,6 +370,7 @@ describe('what an editor offers', () => {
       'text: ',
       'stack: ',
       'tabs: ',
+      'columns: ',
     ])
     const narrowed = offers(doc, place.id).find((offer) => offer.label.includes('where'))!
     expect(addBlock(doc, narrowed.block, { in: place.id })).toMatchObject({ through: 'at', of: 'orders' })

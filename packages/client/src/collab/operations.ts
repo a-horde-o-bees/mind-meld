@@ -216,7 +216,7 @@ function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord
   }
   const around: Passed[] = []
   for (let at = block.in === null ? undefined : all.find((each) => each.id === block.in); at; at = at.in === null ? undefined : all.find((each) => each.id === at!.in)) {
-    if (at.kind === 'record' || at.kind === 'stack' || at.kind === 'tabs') around.unshift(at)
+    if (at.kind === 'record' || at.kind === 'stack' || at.kind === 'tabs' || at.kind === 'columns') around.unshift(at)
   }
   const { filters, sort } = refined(around.reduce<Passed | undefined>((outer, own) => handedOn(outer, own), undefined), block, (field) => every.some((each) => each.id === field))
   const choiceOrder = Object.fromEntries(every.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]))

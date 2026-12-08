@@ -38,7 +38,7 @@ import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 
-const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs' }
+const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns' }
 
 const KIND_HINTS: Record<BlockKind, string> = {
   table: 'Records as rows of cells, edited in place',
@@ -48,6 +48,7 @@ const KIND_HINTS: Record<BlockKind, string> = {
   text: 'Words of its own',
   stack: 'Blocks one under another',
   tabs: 'Blocks one at a time, as tabs',
+  columns: 'Blocks side by side, each as wide as the others',
 }
 
 // Kinds whose values have an order to sort by.
@@ -525,7 +526,7 @@ function BlockCard({ doc, handle, block, index, count, standing }: { doc: Y.Doc;
       {shows}
       {held && (
         <div className="blocks__inside">
-          <div className="shape__label">{block.kind === 'tabs' ? 'Tabs' : 'Inside it'}</div>
+          <div className="shape__label">{block.kind === 'tabs' ? 'Tabs' : block.kind === 'columns' ? 'Side by side' : 'Inside it'}</div>
           {held.map((each, at) => (
             <BlockCard key={each.id} doc={doc} handle={handle} block={each} index={at} count={held.length} standing={null} />
           ))}
