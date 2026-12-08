@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { choicePrompt, deletePrompt, fieldPrompt, tablePrompt, trimPrompt, type Loss } from './delete-prompt'
+import { choicePrompt, deletePrompt, fieldPrompt, lossSummary, tablePrompt, trimPrompt, type Loss } from './delete-prompt'
 
 const loss = (part: Partial<Loss>): Loss => ({ records: 0, belonging: 0, values: 0, stopped: [], ...part })
 
@@ -67,5 +67,16 @@ describe('trimPrompt', () => {
   it('says how many records lose links, and which each keeps', () => {
     expect(trimPrompt('Assigned to', loss({ values: 1 }))).toBe('1 record points at more than one through “Assigned to”. Each keeps the first and loses the rest. Make it hold one record?')
     expect(trimPrompt('Assigned to', loss({ values: 4 }))).toBe('4 records point at more than one through “Assigned to”. Each keeps the first and loses the rest. Make it hold one record?')
+  })
+})
+
+describe('lossSummary', () => {
+  it('is nothing when nothing anyone filled in is lost', () => {
+    expect(lossSummary(loss({ belonging: 2 }))).toBeNull()
+  })
+
+  it('lists each kind of loss with its count', () => {
+    expect(lossSummary(loss({ records: 1 }))).toBe('1 filled-in record deleted')
+    expect(lossSummary(loss({ records: 12, values: 3, stopped: ['Spent', ''] }))).toBe('12 filled-in records deleted; 3 values emptied in records that stay; calculated fields that stop working: Spent, Untitled')
   })
 })

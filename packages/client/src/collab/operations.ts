@@ -5,6 +5,7 @@ import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { parseScreen, SCREEN_KINDS, type Screen } from '../lib/screen'
 import type { Limits } from '../lib/rules'
+import { lossSummary } from '../lib/delete-prompt'
 import * as records from './records'
 import * as screens from './screens'
 import { recordTitle } from './rows'
@@ -468,6 +469,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       return null
     }
     case 'delete_table':
+      confirmed(doc, args, { table: text(args, 'table') })
       records.deleteTable(doc, text(args, 'table'))
       return null
     case 'name_records_by':
@@ -494,6 +496,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_field': {
       const id = text(args, 'field')
       if (!records.getField(doc, id)) throw new OperationError(`no field ${id}`)
+      confirmed(doc, args, { field: id })
       records.deleteField(doc, id)
       return null
     }
@@ -503,6 +506,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       records.renameChoice(doc, text(args, 'choice'), text(args, 'name'))
       return null
     case 'delete_choice':
+      confirmed(doc, args, { choice: text(args, 'choice') })
       records.deleteChoice(doc, text(args, 'choice'))
       return null
     case 'add_view': {
@@ -574,6 +578,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_record': {
       const id = text(args, 'record')
       if (!records.getRecord(doc, id)) throw new OperationError(`no record ${id}`)
+      confirmed(doc, args, { record: id })
       records.deleteRecord(doc, id)
       return null
     }
@@ -629,6 +634,14 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
   }
 }
 
+// A removal that takes what someone filled in is made only when the change says it knows, as a person is asked
+// before theirs. The record a delete names is its own to lose and is not counted.
+function confirmed(doc: Y.Doc, args: Args, removal: records.Removal): void {
+  const loss = records.lossOf(doc, removal)
+  const lost = 'trim' in removal ? (loss.values === 0 ? null : `records that keep only the first they point at: ${loss.values}`) : lossSummary(loss)
+  if (lost !== null && optionalFlag(args, 'confirm') !== true) throw new OperationError(`it would lose what people filled in (${lost}); repeat it with "confirm": true to go ahead`)
+}
+
 function changeField(doc: Y.Doc, id: string, args: Args): void {
   const kind = optionalText(args, 'kind')
   if (kind !== undefined && kind !== records.getField(doc, id)?.kind) records.setFieldKind(doc, id, kind as FieldKind)
@@ -651,6 +664,7 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   const target = nullableText(args, 'target')
   if (target !== undefined) records.setFieldTarget(doc, id, target)
   const several = optionalFlag(args, 'several')
+  if (several === false) confirmed(doc, args, { trim: id })
   if (several !== undefined) records.setFieldSeveral(doc, id, several)
   if (args.calc !== undefined) {
     const calc = object(args.calc, '"calc"')

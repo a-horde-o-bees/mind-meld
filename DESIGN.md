@@ -46,7 +46,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **Only what a person is doing right now may be refused.** A move that would break something is refused at the moment it is tried, with the reason. What only a merge can produce is never refused, only flagged.
 - **Structures are chosen so that concurrent work survives.** Order is a key on the item, never a position in an array. Each link, occurrence and counter subtotal has a key of its own. Settings that only make sense whole are stored whole.
 - **A loop is drawn, never refused.** Records that nest in a circle are shown once, with a pointer back where the circle closes.
-- **A removal says what it takes before it happens.** Removing a record, a field, a table or a choice counts what anyone filled in that goes with it: the records deleted and the values emptied in records that stay, followed to every depth and not only one step away. What nobody filled in is not counted.
+- **A removal says what it takes before it happens.** Removing a record, a field, a table or a choice counts what anyone filled in that goes with it: the records deleted and the values emptied in records that stay, followed to every depth and not only one step away. What nobody filled in is not counted. The count is put to whoever is removing, a person or an agent, and nothing goes until they say to go ahead.
 - **Every document keeps its history.** Who changed what is readable in the app, shape changes included, and a change, a record, a field or a whole version can be restored. A change is shown in the block it was made in, as its author saw it.
 
 ## One set of rules for everyone
