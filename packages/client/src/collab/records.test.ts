@@ -12,7 +12,6 @@ import {
   calculationSources,
   getField,
   setFieldOwned,
-  belongingTo,
   renameTable,
   setFieldTarget,
   setTableShown,
@@ -46,6 +45,7 @@ import {
   listOutcomes,
   listRecords,
   listViews,
+  lossOf,
   moveField,
   moveView,
   moveLink,
@@ -59,7 +59,6 @@ import {
   richText,
   setFieldHidden,
   setFieldSeveral,
-  countSeveral,
   holds,
   setOutcome,
   setPerson,
@@ -519,17 +518,19 @@ describe('references that hold several', () => {
     const tasks = addTable(doc, 'Tasks').id
     const who = severalField(doc, 'Assigned to', tasks, people)
     setFieldOwned(doc, who, true)
+    const title = addField(doc, { name: 'Title', kind: 'text', parent: tasks }).id
     const [ada, bo] = [addRecord(doc, { parent: inTable(people) }).id, addRecord(doc, { parent: inTable(people) }).id]
-    const both = addRecord(doc, { parent: inTable(tasks) }).id
-    const hers = addRecord(doc, { parent: inTable(tasks) }).id
+    const both = addRecord(doc, { parent: inTable(tasks), values: { [title]: 'Both' } }).id
+    const hers = addRecord(doc, { parent: inTable(tasks), values: { [title]: 'Hers' } }).id
     addLink(doc, who, both, ada)
     addLink(doc, who, both, bo)
     addLink(doc, who, hers, ada)
 
-    expect(belongingTo(doc, ada)).toEqual({ direct: 1, deeper: false })
+    // Hers goes with Ada, and the one they share stays and loses its link to her.
+    expect(lossOf(doc, { record: ada })).toEqual({ records: 1, belonging: 1, values: 1, stopped: [] })
     deleteRecord(doc, ada)
     expect(listRecords(doc, inTable(tasks)).map((record) => [record.id, record.links?.[who]])).toEqual([[both, [bo]]])
-    expect(belongingTo(doc, bo)).toEqual({ direct: 1, deeper: false })
+    expect(lossOf(doc, { record: bo })).toEqual({ records: 1, belonging: 1, values: 0, stopped: [] })
     deleteRecord(doc, bo)
     expect(listRecords(doc, inTable(tasks))).toEqual([])
   })
@@ -551,7 +552,7 @@ describe('references that hold several', () => {
     addLink(doc, ids.field, ids.a, ids.c)
     addLink(doc, ids.field, ids.a, ids.b)
     addLink(doc, ids.field, ids.b, ids.a)
-    expect(countSeveral(doc, ids.field)).toBe(1)
+    expect(lossOf(doc, { trim: ids.field }).values).toBe(1)
 
     setFieldSeveral(doc, ids.field, false)
     expect(getRecord(doc, ids.a)).toMatchObject({ values: { [ids.field]: ids.c } })
@@ -562,7 +563,7 @@ describe('references that hold several', () => {
     // What was removed does not come back with the setting.
     setFieldSeveral(doc, ids.field, true)
     expect(edges(doc, ids.field)).toEqual([`${ids.a}>${ids.c}`, `${ids.b}>${ids.a}`].sort())
-    expect(countSeveral(doc, ids.field)).toBe(0)
+    expect(lossOf(doc, { trim: ids.field }).values).toBe(0)
   })
 
   it('is a setting of reference fields only', () => {
@@ -1206,18 +1207,20 @@ describe('tables and references', () => {
 
     expect(getField(doc, at.id)).toMatchObject({ owned: true })
     expect(getField(doc, favourite.id)).toMatchObject({ owned: false })
-    expect(belongingTo(doc, diner.id)).toEqual({ direct: 1, deeper: false })
+    // The order goes with the diner, and the fan stays without a favourite.
+    expect(lossOf(doc, { record: diner.id })).toEqual({ records: 1, belonging: 1, values: 1, stopped: [] })
 
     deleteRecord(doc, diner.id)
     expect(listRecords(doc, inTable(orders.id)).map((record) => record.id)).toEqual([tea.id])
     expect(listRecords(doc, inTable(fans.id)).map((record) => record.values)).toEqual([{}])
   })
 
-  it('carries a delete down through every record owned in turn, and says so without counting them', () => {
+  it('carries a delete down through every record owned in turn, and counts those that hold something at every depth', () => {
     const doc = new Y.Doc()
-    const { restaurants, orders, at } = places(doc)
+    const { restaurants, orders, what, at } = places(doc)
     const extras = addTable(doc, 'Extras')
     const on = addField(doc, { name: 'Order', kind: 'reference', parent: extras.id })
+    const note = addField(doc, { name: 'Note', kind: 'text', parent: extras.id })
     setFieldTarget(doc, on.id, orders.id)
     setFieldOwned(doc, at.id, true)
     setFieldOwned(doc, on.id, true)
@@ -1228,10 +1231,13 @@ describe('tables and references', () => {
     setValue(doc, soup.id, at.id, diner.id)
     setValue(doc, salad.id, at.id, diner.id)
     setValue(doc, bread.id, on.id, soup.id)
+    setValue(doc, soup.id, what.id, 'Soup')
+    setValue(doc, bread.id, note.id, 'Warm')
 
-    expect(belongingTo(doc, diner.id)).toEqual({ direct: 2, deeper: true })
-    expect(belongingTo(doc, soup.id)).toEqual({ direct: 1, deeper: false })
-    expect(belongingTo(doc, bread.id)).toEqual({ direct: 0, deeper: false })
+    // The salad holds nothing but the restaurant it belongs to, which is no loss.
+    expect(lossOf(doc, { record: diner.id })).toEqual({ records: 2, belonging: 2, values: 0, stopped: [] })
+    expect(lossOf(doc, { record: soup.id })).toEqual({ records: 1, belonging: 1, values: 0, stopped: [] })
+    expect(lossOf(doc, { record: bread.id })).toEqual({ records: 0, belonging: 0, values: 0, stopped: [] })
 
     deleteRecord(doc, diner.id)
     expect(listRecords(doc, inTable(orders.id))).toEqual([])
@@ -1263,7 +1269,7 @@ describe('tables and references', () => {
     const soup = addRecord(doc, { parent: inTable(orders.id) })
     setValue(doc, soup.id, at.id, diner.id)
 
-    expect(belongingTo(doc, diner.id)).toEqual({ direct: 0, deeper: false })
+    expect(lossOf(doc, { record: diner.id })).toEqual({ records: 0, belonging: 0, values: 1, stopped: [] })
     deleteRecord(doc, diner.id)
     expect(listRecords(doc, inTable(orders.id)).map((record) => record.id)).toEqual([soup.id])
   })
@@ -1403,6 +1409,131 @@ describe('tables and references', () => {
     setTableShown(doc, orders.id, true)
     expect(listTables(doc).every((table) => table.shown)).toBe(true)
     expect(() => setTableShown(doc, 'nowhere', false)).toThrow(SchemaError)
+  })
+})
+
+describe('what a removal loses', () => {
+  const none = { records: 0, belonging: 0, values: 0, stopped: [] }
+
+  const eatery = (doc: Y.Doc) => {
+    const restaurants = addTable(doc, 'Restaurants').id
+    const orders = addTable(doc, 'Orders').id
+    const extras = addTable(doc, 'Extras').id
+    const fans = addTable(doc, 'Fans').id
+    const name = addField(doc, { name: 'Name', kind: 'text', parent: restaurants }).id
+    const what = addField(doc, { name: 'What', kind: 'text', parent: orders }).id
+    const price = addField(doc, { name: 'Price', kind: 'number', parent: orders }).id
+    const at = addField(doc, { name: 'Restaurant', kind: 'reference', parent: orders }).id
+    const on = addField(doc, { name: 'Order', kind: 'reference', parent: extras }).id
+    const note = addField(doc, { name: 'Note', kind: 'text', parent: extras }).id
+    const favourite = addField(doc, { name: 'Favourite', kind: 'reference', parent: fans }).id
+    const spent = addField(doc, { name: 'Spent', kind: 'calculated', parent: restaurants }).id
+    setFieldTarget(doc, at, restaurants)
+    setFieldTarget(doc, on, orders)
+    setFieldTarget(doc, favourite, restaurants)
+    setFieldOwned(doc, at, true)
+    setFieldOwned(doc, on, true)
+    setCalculation(doc, spent, { over: at, sum: price })
+    const diner = addRecord(doc, { parent: inTable(restaurants), values: { [name]: 'Diner' } }).id
+    const cafe = addRecord(doc, { parent: inTable(restaurants) }).id
+    const soup = addRecord(doc, { parent: inTable(orders), values: { [what]: 'Soup', [price]: 4, [at]: diner } }).id
+    const blank = addRecord(doc, { parent: inTable(orders), values: { [at]: diner } }).id
+    const bread = addRecord(doc, { parent: inTable(extras), values: { [note]: 'Warm', [on]: soup } }).id
+    const fan = addRecord(doc, { parent: inTable(fans), values: { [favourite]: diner } }).id
+    return { restaurants, orders, extras, fans, name, what, price, at, on, note, favourite, spent, diner, cafe, soup, blank, bread, fan }
+  }
+
+  it('counts the records a table takes in every table that belongs to it, and the values that pointed at them', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, extras, fans, spent } = eatery(doc)
+    // The diner, its soup and the soup's bread hold something; the café and the blank order do not.
+    expect(lossOf(doc, { table: restaurants })).toEqual({ records: 3, belonging: 2, values: 1, stopped: [] })
+    // The restaurants stay, and what they spent can no longer be added up.
+    expect(lossOf(doc, { table: orders })).toEqual({ records: 2, belonging: 1, values: 0, stopped: ['Spent'] })
+    expect(lossOf(doc, { table: extras })).toEqual({ ...none, records: 1 })
+    expect(lossOf(doc, { table: fans })).toEqual({ ...none, records: 1 })
+
+    deleteTable(doc, restaurants)
+    expect(getField(doc, spent)).toBeNull()
+    expect([orders, extras].flatMap((table) => listRecords(doc, inTable(table)))).toEqual([])
+    expect(listRecords(doc, inTable(fans)).map((record) => record.values)).toEqual([{}])
+  })
+
+  it('counts the records a field is filled in on, and names the calculated fields that read from it', () => {
+    const doc = new Y.Doc()
+    const { what, price, at, name, favourite } = eatery(doc)
+    expect(lossOf(doc, { field: what })).toEqual({ ...none, values: 1 })
+    expect(lossOf(doc, { field: price })).toEqual({ ...none, values: 1, stopped: ['Spent'] })
+    // Deleting the reference deletes no record: the orders stay, belonging to nothing.
+    expect(lossOf(doc, { field: at })).toEqual({ ...none, values: 2, stopped: ['Spent'] })
+    expect(lossOf(doc, { field: name })).toEqual({ ...none, values: 1 })
+    expect(lossOf(doc, { field: favourite })).toEqual({ ...none, values: 1 })
+  })
+
+  it('counts nothing for text left empty, an unticked checkbox, a counter at nothing or a calculated value', () => {
+    const doc = new Y.Doc()
+    const text = addField(doc, { name: 'Text', kind: 'text' }).id
+    const done = addField(doc, { name: 'Done', kind: 'checkbox' }).id
+    const votes = addField(doc, { name: 'Votes', kind: 'counter' }).id
+    const amount = addField(doc, { name: 'Amount', kind: 'number' }).id
+    const part = addField(doc, { name: 'Part of', kind: 'reference' }).id
+    const parts = addField(doc, { name: 'Parts', kind: 'calculated' }).id
+    setFieldTarget(doc, part, null)
+    setFieldOwned(doc, part, true)
+    setCalculation(doc, parts, { over: part, sum: null })
+    const top = addRecord(doc).id
+    const empty = addRecord(doc, { values: { [text]: '  ', [done]: false, [part]: top } }).id
+    countBy(doc, empty, votes, 1)
+    countBy(doc, empty, votes, -1)
+    expect(lossOf(doc, { record: top })).toEqual(none)
+    for (const field of [text, done, votes]) expect(lossOf(doc, { field })).toEqual(none)
+    expect(lossOf(doc, { field: parts })).toEqual(none)
+
+    // A nought someone typed is a number; a tick and a count are something.
+    setValue(doc, empty, amount, 0)
+    expect(lossOf(doc, { record: top })).toEqual({ ...none, records: 1, belonging: 1 })
+    setValue(doc, empty, amount, null)
+    setValue(doc, empty, done, true)
+    expect(lossOf(doc, { field: done })).toEqual({ ...none, values: 1 })
+    countBy(doc, empty, votes, 2)
+    expect(lossOf(doc, { field: votes })).toEqual({ ...none, values: 1 })
+  })
+
+  it('counts formatted text that has words in it', () => {
+    const doc = new Y.Doc()
+    const notes = addField(doc, { name: 'Notes', kind: 'richtext' }).id
+    const [written, opened] = [addRecord(doc).id, addRecord(doc).id]
+    const paragraph = new Y.XmlElement('paragraph')
+    paragraph.insert(0, [new Y.XmlText('Call back')])
+    richText(doc, written, notes).insert(0, [paragraph])
+    // An editor leaves an empty paragraph behind in a field someone only opened.
+    richText(doc, opened, notes).insert(0, [new Y.XmlElement('paragraph')])
+    expect(lossOf(doc, { field: notes })).toEqual({ ...none, values: 1 })
+  })
+
+  it('counts the records nested under a record at every depth', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' }).id
+    const top = addRecord(doc, { values: { [title]: 'Top' } }).id
+    const child = addRecord(doc, { values: { [title]: 'Child' } }).id
+    const grandchild = addRecord(doc, { values: { [title]: 'Grandchild' } }).id
+    const untouched = addRecord(doc).id
+    moveUnder(doc, child, top)
+    moveUnder(doc, grandchild, child)
+    moveUnder(doc, untouched, grandchild)
+    expect(lossOf(doc, { record: top })).toEqual({ ...none, records: 2, belonging: 2 })
+  })
+
+  it('counts the records that hold a choice', () => {
+    const doc = new Y.Doc()
+    const status = addField(doc, { name: 'Status', kind: 'choice' }).id
+    const done = addChoice(doc, status, 'Done').id
+    const open = addChoice(doc, status, 'Open').id
+    addRecord(doc, { values: { [status]: done } })
+    addRecord(doc, { values: { [status]: done } })
+    addRecord(doc, { values: { [status]: open } })
+    expect(lossOf(doc, { choice: done })).toEqual({ ...none, values: 2 })
+    expect(lossOf(doc, { choice: 'nowhere' })).toEqual(none)
   })
 })
 

@@ -7,9 +7,7 @@ import {
   deleteTable,
   getField,
   listFields,
-  listRecords,
   listTables,
-  inTable,
   moveField,
   renameField,
   renameTable,
@@ -24,7 +22,7 @@ import {
   type Value,
   setFieldHidden,
   setFieldSeveral,
-  countSeveral,
+  lossOf,
   setFieldOwned,
   setFieldTarget,
   setFieldUnique,
@@ -44,7 +42,7 @@ import { ViewsEditor } from './ViewsEditor'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
-import { trimPrompt } from '../lib/delete-prompt'
+import { fieldPrompt, tablePrompt, trimPrompt } from '../lib/delete-prompt'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
@@ -300,8 +298,7 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
                   type="button"
                   className="is-danger"
                   onClick={() => {
-                    const held = listRecords(doc, inTable(table.id)).length
-                    if (window.confirm(`Delete the table “${table.name || 'Untitled'}”, its fields and its ${held === 1 ? 'one record' : `${held} records`}?`)) deleteTable(doc, table.id)
+                    if (window.confirm(tablePrompt(table.name || 'Untitled', lossOf(doc, { table: table.id })))) deleteTable(doc, table.id)
                     close()
                   }}
                 >
@@ -514,7 +511,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
           <select
             value={field.several ? 'several' : 'one'}
             onChange={(event) => {
-              const ask = event.target.value === 'one' ? trimPrompt(field.name || 'Untitled', countSeveral(doc, field.id)) : null
+              const ask = event.target.value === 'one' ? trimPrompt(field.name || 'Untitled', lossOf(doc, { trim: field.id })) : null
               if (ask === null || window.confirm(ask)) setFieldSeveral(doc, field.id, event.target.value === 'several')
             }}
           >
@@ -642,7 +639,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
             type="button"
             className="shape__tool is-danger"
             onClick={() => {
-              if (window.confirm(`Delete the field “${name}” and everything stored in it?`)) deleteField(doc, field.id)
+              if (window.confirm(fieldPrompt(name, lossOf(doc, { field: field.id })))) deleteField(doc, field.id)
             }}
           >
             Delete

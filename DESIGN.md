@@ -13,7 +13,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **Every record belongs to exactly one table.** A table is the only thing that holds records, and a reference is the only tie between them. A record nests under another through a reference that points at its own table.
 - **Each fact is stored once.** One table per kind of thing, tied together by references. A thing has no "real" place it lives; any block may show it from any side.
 - **A reference holds one record or several, as its field says.** Several are as many links, each added and removed on its own, so two people adding one at the same moment both keep theirs. A table between two others is for a link that needs fields of its own.
-- **A reference says whether its record belongs to what it points at.** One that belongs is deleted with it, at every depth, after the person is told how many records go. One that is only related stays, with its field empty. The choice is made once, on the field, never at the moment of deleting.
+- **A reference says whether its record belongs to what it points at.** One that belongs is deleted with it, at every depth. One that is only related stays, with its field empty. The choice is made once, on the field, never at the moment of deleting.
 - **Text is what Markdown can express, and no more.** The data matters, not its styling. Text is stored as structure so it merges cleanly, and is read and written as Markdown.
 - **The app stores no files.** A picture or attachment is a web link.
 
@@ -46,6 +46,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **Only what a person is doing right now may be refused.** A move that would break something is refused at the moment it is tried, with the reason. What only a merge can produce is never refused, only flagged.
 - **Structures are chosen so that concurrent work survives.** Order is a key on the item, never a position in an array. Each link, occurrence and counter subtotal has a key of its own. Settings that only make sense whole are stored whole.
 - **A loop is drawn, never refused.** Records that nest in a circle are shown once, with a pointer back where the circle closes.
+- **A removal says what it takes before it happens.** Removing a record, a field, a table or a choice counts what anyone filled in that goes with it: the records deleted and the values emptied in records that stay, followed to every depth and not only one step away. What nobody filled in is not counted.
 - **Every document keeps its history.** Who changed what is readable in the app, shape changes included, and a change, a record, a field or a whole version can be restored. A change is shown in the block it was made in, as its author saw it.
 
 ## One set of rules for everyone
