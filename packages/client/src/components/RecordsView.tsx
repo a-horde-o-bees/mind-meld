@@ -233,7 +233,7 @@ export function DocumentBody({
           ) : start ? (
             <ScreenBody handle={handle} id={start} first={first} />
           ) : (
-            <p className="records__empty">This view shows nothing yet. Add a page to it under Edit shape.</p>
+            <p className="records__empty">This view shows nothing yet. Add a page to it under Edit data model and views.</p>
           )}
         </OpenScreen.Provider>
       </OpenRecord.Provider>
