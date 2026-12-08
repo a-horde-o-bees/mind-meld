@@ -10,7 +10,7 @@ A table is the only thing that holds records, and a reference is the only tie be
 
 | Question | Decision | Why |
 |---|---|---|
-| What a record belongs to | Exactly one table. No shipped shape makes a record outside one any more. Still to go: the fields and records a document can hold outside any table | Decided by the user, for orphan control and so nothing is implicit |
+| What a record belongs to | Exactly one table. Nothing a person or an agent does makes a field or a record outside one. Still to go: the storage functions accept one, and most of their tests are written against such records | Decided by the user, for orphan control and so nothing is implicit |
 | Older documents | Not converted. Food orders is the one document carried over, and it already has the shape | Decided by the user |
 | What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
 | Checklist and outline | A List with a leading checkbox bound to a checkbox field, and a List numbered by depth. Neither is a kind of its own | Decided by the user |
@@ -23,7 +23,7 @@ A table is the only thing that holds records, and a reference is the only tie be
 
 ## Order of work
 
-2. Blocks stored one by one, rebuilding today's screens. Left: removing the records outside a table, the List numbered by depth and editable in place, and the Table drawn one level at a time.
+2. Blocks stored one by one, rebuilding today's screens. Left: the List numbered by depth and editable in place, and the Table drawn one level at a time.
 3. Editing in place, and the Columns block.
 4. Built-in blocks on the typed layer.
 5. History opens the block a change was made in.

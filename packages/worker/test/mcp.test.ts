@@ -173,8 +173,8 @@ describe('the tools an agent has', () => {
     const id = await newTasks()
     expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([{ id, title: 'Chores', icon: '✅' }])
 
-    const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { fields: unknown[]; tables: { name: string; fields: { name: string }[] }[] }
-    expect(schema.fields).toEqual([])
+    const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { name: string; fields: { name: string }[] }[] }
+    expect(schema).not.toHaveProperty('fields')
     expect(schema.tables.map((table) => table.name)).toEqual(['Tasks'])
     expect(schema.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes', 'Part of'])
 
@@ -229,11 +229,11 @@ describe('what an agent may reach', () => {
   it('lets a reader read and refuses every change', async () => {
     const id = await newTasks()
     expect((await call('ben', 'read_schema', { document: id })).result).toBeDefined()
-    expect((await call('ben', 'read_records', { document: id })).result).toEqual({ records: [], total: 0 })
+    expect((await call('ben', 'read_records', { document: id, table: 't-tasks' })).result).toEqual({ records: [], total: 0 })
 
     const before = Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)
     for (const [name, args] of [
-      ['change_document', { document: id, changes: [{ op: 'add_record' }] }],
+      ['change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] }],
       ['rename_document', { document: id, title: 'Mine' }],
       ['create_document', { collection: shared, title: 'Mine' }],
     ] as const) {
@@ -251,7 +251,7 @@ describe('what an agent may reach', () => {
     for (const name of ['read_schema', 'read_records', 'read_history']) {
       expect((await call('cy', name, { document: id })).error).toBe('No such document.')
     }
-    expect((await call('cy', 'change_document', { document: id, changes: [{ op: 'add_record' }] })).error).toBe('No such document.')
+    expect((await call('cy', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })).error).toBe('No such document.')
     expect((await call('cy', 'read_schema', { document: 'never-made' })).error).toBe('No such document.')
     expect((await call('cy', 'read_schema', { document: '../index_x' })).error).toBe('No such document.')
   })
@@ -259,9 +259,9 @@ describe('what an agent may reach', () => {
   it('follows a change of role at once', async () => {
     const id = await newTasks()
     await db.prepare(`update "collection_member" set "role" = 'editor' where "userId" = 'ben'`).run()
-    expect((await call('ben', 'change_document', { document: id, changes: [{ op: 'add_record' }] })).result).toHaveLength(1)
+    expect((await call('ben', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })).result).toHaveLength(1)
     await db.prepare(`delete from "collection_member" where "userId" = 'ben'`).run()
-    expect((await call('ben', 'read_records', { document: id })).error).toBe('No such document.')
+    expect((await call('ben', 'read_records', { document: id, table: 't-tasks' })).error).toBe('No such document.')
   })
 
   it('lists the members a person field can name, without their addresses', async () => {
@@ -276,12 +276,12 @@ describe('reading the past', () => {
   it('reads the old shape with the data that was in it, after the shape changed', async () => {
     const { result: made } = await call('ana', 'create_document', { collection: shared, title: 'Orders' })
     const id = (made as unknown as { id: string }).id
-    const [{ id: dish }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_field', name: 'Dish', kind: 'text' }] })).result as unknown as [{ id: string }]
-    await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', values: { [dish!]: 'Soup' } }] })
+    const [{ id: table }, { id: dish }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_table', name: 'Dishes', as: 'dishes' }, { op: 'add_field', table: '@dishes', name: 'Dish', kind: 'text' }] })).result as unknown as [{ id: string }, { id: string }]
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table, values: { [dish!]: 'Soup' } }] })
     // An agent is told what a removal loses before it is made, as a person is.
     const refused = await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }] })
     expect(refused.error).toContain('it would lose what people filled in (1 value emptied in records that stay); repeat it with "confirm": true to go ahead')
-    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish, confirm: true }, { op: 'add_field', name: 'Meal', kind: 'text' }] })
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish, confirm: true }, { op: 'add_field', table, name: 'Meal', kind: 'text' }] })
 
     const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[]; shape: boolean; steps: { version: number; shape: boolean; by: string[] }[] }[]; oldest: number }
     expect(read.sessions).toHaveLength(1)
@@ -291,12 +291,12 @@ describe('reading the past', () => {
     expect(history.versions[0]!.by).toEqual(['agent:ana'])
     const before = history.versions[1]!.version
 
-    const then = (await call('ben', 'read_schema', { document: id, version: before })).result as unknown as { fields: { name: string }[] }
-    expect(then.fields.map((field) => field.name)).toEqual(['Dish'])
-    const records = (await call('ben', 'read_records', { document: id, version: before, values: true })).result as unknown as { records: { values: Record<string, unknown> }[] }
+    const then = (await call('ben', 'read_schema', { document: id, version: before })).result as unknown as { tables: { fields: { name: string }[] }[] }
+    expect(then.tables[0]!.fields.map((field) => field.name)).toEqual(['Dish'])
+    const records = (await call('ben', 'read_records', { document: id, table, version: before, values: true })).result as unknown as { records: { values: Record<string, unknown> }[] }
     expect(records.records.map((record) => record.values)).toEqual([{ [dish!]: 'Soup' }])
-    const now = (await call('ben', 'read_schema', { document: id })).result as unknown as { fields: { name: string }[] }
-    expect(now.fields.map((field) => field.name)).toEqual(['Meal'])
+    const now = (await call('ben', 'read_schema', { document: id })).result as unknown as { tables: { fields: { name: string }[] }[] }
+    expect(now.tables[0]!.fields.map((field) => field.name)).toEqual(['Meal'])
 
     expect((await call('ben', 'read_schema', { document: id, version: 99 })).error).toMatch(/no version 99/)
     expect((await call('ben', 'read_history', { document: id, lost: true })).result).toEqual({ flags: [] })
@@ -314,7 +314,7 @@ describe('when a document last changed', () => {
     const id = await newTasks()
     const entry = () => (world.docs.get(indexRoomOf(shared))!.getMap('items').get(id) as Y.Map<unknown>)
     entry().set('updatedAt', 1)
-    await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record' }] })
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })
     expect(entry().get('updatedAt')).toBeGreaterThan(Date.now() - 60_000)
   })
 })

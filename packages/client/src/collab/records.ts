@@ -851,11 +851,6 @@ export function referringFields(doc: Y.Doc, level: string | null): Field[] {
   )
 }
 
-/** Whether the document keeps records outside any table. */
-export function hasOwnRecords(doc: Y.Doc): boolean {
-  return listTables(doc).length === 0 || listFields(doc, null, { includeHidden: true }).length > 0 || listRecords(doc).length > 0
-}
-
 /** Every record of one level: a table's, or with null the document's own. */
 export function levelRecords(doc: Y.Doc, level: string | null): RecordItem[] {
   return listRecords(doc, level === null ? null : inTable(level))

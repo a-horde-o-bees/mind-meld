@@ -283,9 +283,6 @@ export function DocumentBody({
   )
 }
 
-/** What the document's own records are called beside its tables. */
-export const OWN_RECORDS_NAME = 'Records'
-
 /**
  * The fading mark over something another person just changed, in their colour
  * and, where asked, under their name. `exact` is false where the mark sits on
@@ -1772,7 +1769,7 @@ export function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) 
   const sources = calculationSources(doc, field.parent)
   const over = sources.find((source) => source.id === field.calc?.over)
   const numbers = over ? listFields(doc, over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
-  const label = (source: Field) => `${source.parent === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
+  const label = (source: Field) => `${listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
   if (sources.length === 0) return <p className="records__hint">Nothing points at these records yet. Add a reference field to another table that points here; this field counts or adds up the records that do.</p>
   return (
     <div className="records__calculation">

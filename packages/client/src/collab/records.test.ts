@@ -1121,6 +1121,9 @@ describe('what records are named by', () => {
 })
 
 describe('tables and references', () => {
+  // The typed layer and the panel make neither; the functions here still take one, and these tests' own records with them.
+  it.todo('stores no field and no record without a table')
+
   const places = (doc: Y.Doc) => {
     const restaurants = addTable(doc, 'Restaurants')
     const orders = addTable(doc, 'Orders')

@@ -28,8 +28,8 @@ export interface FieldShape {
   unique?: true
   calc?: records.Calculation
   choices?: { id: string; name: string }[]
-  /** On a reference field that has been pointed somewhere: the table whose records it holds one of, or null for the document's own. */
-  target?: string | null
+  /** On a reference field that has been pointed somewhere: the table whose records it holds one of. */
+  target?: string
   /** On a reference field whose records are listed on the page of the record they point at. */
   listed?: true
   /** On a reference field whose record belongs to the record it points at, and is deleted with it. */
@@ -43,10 +43,7 @@ export interface FieldShape {
 }
 
 export interface DocumentShape {
-  fields: FieldShape[]
-  /** The text field the document's own records are named by, where they have one. */
-  nameBy?: string
-  /** The tables the document keeps beside its own records, each with the text field its records are named by. */
+  /** The tables the document keeps its records in, each with the text field its records are named by. */
   tables: { id: string; name: string; nameBy?: string; fields: FieldShape[] }[]
   /** The document's blocks, which are everything it shows, each straight before what it holds and the blocks in one holder in their order. */
   blocks: (BlockProps & { id: string; in: string | null })[]
@@ -68,7 +65,7 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.unique ? { unique: true as const } : {}),
     ...(field.calc ? { calc: field.calc } : {}),
     ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
-    ...(field.target ? { target: field.target.level } : {}),
+    ...(field.target?.level ? { target: field.target.level } : {}),
     ...(field.kind === 'reference' && field.listed ? { listed: true as const } : {}),
     ...(field.owned ? { owned: true as const } : {}),
     ...(field.several ? { several: true as const } : {}),
@@ -79,19 +76,17 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
   }
 }
 
-function namedBy(doc: Y.Doc, level: string | null): { nameBy?: string } {
-  const field = records.nameField(doc, level)
+function namedBy(doc: Y.Doc, table: string): { nameBy?: string } {
+  const field = records.nameField(doc, table)
   return field ? { nameBy: field.id } : {}
 }
 
-function shapesUnder(doc: Y.Doc, parent: string | null): FieldShape[] {
-  return records.listFields(doc, parent, { includeHidden: true }).map((field) => shapeOf(doc, field))
+function shapesUnder(doc: Y.Doc, table: string): FieldShape[] {
+  return records.listFields(doc, table, { includeHidden: true }).map((field) => shapeOf(doc, field))
 }
 
 export function readSchema(doc: Y.Doc): DocumentShape {
   return {
-    fields: shapesUnder(doc, null),
-    ...namedBy(doc, null),
     tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
     blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => block),
     ...conflictsOf(doc),
@@ -105,43 +100,44 @@ export interface OutlineField {
   hidden?: true
   /** How many choices a choice field has. Their ids come with the full schema. */
   choices?: number
-  target?: string | null
+  target?: string
 }
 
-export interface OutlineLevel {
-  /** The text field a record of this level is named by. */
+export interface OutlineTable {
+  id: string
+  name: string
+  /** The text field a record of this table is named by. */
   nameBy?: string
   fields: OutlineField[]
 }
 
-export interface DocumentOutline extends OutlineLevel {
-  tables?: ({ id: string; name: string } & OutlineLevel)[]
+export interface DocumentOutline {
+  tables: OutlineTable[]
   conflicts?: Collision[]
 }
 
-function outlineOf(doc: Y.Doc, level: string | null): OutlineLevel {
-  const fields = records.listFields(doc, level, { includeHidden: true })
+function outlineOf(doc: Y.Doc, table: string): Omit<OutlineTable, 'id' | 'name'> {
+  const fields = records.listFields(doc, table, { includeHidden: true })
   return {
-    ...namedBy(doc, level),
+    ...namedBy(doc, table),
     fields: fields.map((field) => ({
       id: field.id,
       name: field.name,
       kind: field.kind,
       ...(field.hidden ? { hidden: true as const } : {}),
       ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).length } : {}),
-      ...(field.target ? { target: field.target.level } : {}),
+      ...(field.target?.level ? { target: field.target.level } : {}),
     })),
   }
 }
 
 /**
- * A document's shape at a glance: each level's fields by id, name and kind,
+ * A document's shape at a glance: each table's fields by id, name and kind,
  * and the field its records are named by. Enough to find one's way around;
  * choices, blocks and the rest come with `readSchema`.
  */
 export function readOutline(doc: Y.Doc): DocumentOutline {
-  const tables = records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) }))
-  return { ...outlineOf(doc, null), ...(tables.length > 0 ? { tables } : {}), ...conflictsOf(doc) }
+  return { tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) })), ...conflictsOf(doc) }
 }
 
 export type ReadValue = Value | string[] | Schedule
@@ -161,7 +157,7 @@ export interface ReadRecord {
 }
 
 export interface RecordQuery {
-  /** A table, to read its records. The document's own records when left out. */
+  /** A table, to read its records. */
   table?: string
   /** Read just this record, wherever it sits. With `block`, the record that block is handed. */
   record?: string
@@ -235,23 +231,15 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
     if (query.table !== undefined) throw new OperationError('give "block" on its own, or with the "record" it is handed')
     return shownBy(doc, query.block, query.record)
   }
-  let parent: RecordItem['parent'] = null
-  let listed: RecordItem[]
   if (query.record !== undefined) {
     const record = records.getRecord(doc, query.record)
     if (!record) throw new OperationError(`no record ${query.record}`)
-    parent = record.parent
-    listed = [record]
-  } else {
-    if (query.table !== undefined) {
-      if (!records.listTables(doc).some((table) => table.id === query.table)) throw new OperationError(`no table ${query.table}`)
-      parent = records.inTable(query.table)
-    }
-    listed = records.listRecords(doc, parent)
+    return [describe(doc, record, records.listFields(doc, record.parent?.field ?? null, { includeHidden: true }))]
   }
-
-  const fields = records.listFields(doc, parent?.field ?? null, { includeHidden: true })
-  return listed.map((record) => describe(doc, record, fields))
+  if (query.table === undefined) throw new OperationError('give "table", "record" or "block": it says which records to read')
+  if (!records.listTables(doc).some((table) => table.id === query.table)) throw new OperationError(`no table ${query.table}`)
+  const fields = records.listFields(doc, query.table, { includeHidden: true })
+  return records.listRecords(doc, records.inTable(query.table)).map((record) => describe(doc, record, fields))
 }
 
 /** A pointer to a record listed on another's page: what it is called and the id to read it by. */
@@ -394,9 +382,10 @@ function holderOf(args: Args): { in?: string | null } {
   return optionalText(args, 'in') === undefined ? {} : { in: text(args, 'in') }
 }
 
-function parentOf(args: Args): RecordItem['parent'] {
-  const table = optionalText(args, 'table')
-  return table === undefined ? null : records.inTable(table)
+// Every field and record belongs to a table, so a change that makes one says which.
+function tableOf(args: Args, what: string): string {
+  if (args.table === undefined) throw new OperationError(`give "table": ${what} belongs to one`)
+  return text(args, 'table')
 }
 
 /** Store one value the way its field's kind is stored. */
@@ -462,10 +451,10 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       records.deleteTable(doc, text(args, 'table'))
       return null
     case 'name_records_by':
-      records.setNameField(doc, nullableText(args, 'of') ?? null, text(args, 'field'))
+      records.setNameField(doc, text(args, 'of'), text(args, 'field'))
       return null
     case 'add_field': {
-      const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: optionalText(args, 'table') ?? null })
+      const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: tableOf(args, 'a field') })
       if (args.choices !== undefined) {
         if (!Array.isArray(args.choices) || args.choices.some((name) => typeof name !== 'string')) throw new OperationError('"choices" must be a list of names')
         for (const name of args.choices as string[]) records.addChoice(doc, field.id, name)
@@ -519,7 +508,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       blocks.deleteBlock(doc, text(args, 'block'))
       return null
     case 'add_record': {
-      const record = records.addRecord(doc, { parent: parentOf(args) })
+      const record = records.addRecord(doc, { parent: records.inTable(tableOf(args, 'a record')) })
       if (args.values !== undefined) putAll(doc, record.id, args.values, context)
       return record.id
     }
@@ -620,7 +609,7 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   if (listed !== undefined) records.setFieldListed(doc, id, listed)
   const owned = optionalFlag(args, 'owned')
   if (owned !== undefined) records.setFieldOwned(doc, id, owned)
-  const target = nullableText(args, 'target')
+  const target = optionalText(args, 'target')
   if (target !== undefined) records.setFieldTarget(doc, id, target)
   const several = optionalFlag(args, 'several')
   if (several === false) confirmed(doc, args, { trim: id })

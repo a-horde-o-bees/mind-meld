@@ -30,11 +30,10 @@ import {
   setNameField,
   type Field,
   type Table,
-  hasOwnRecords,
 } from '../collab/records'
 import { useState } from 'react'
 import { readSchema } from '../collab/operations'
-import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
+import { CalculationEditor, ChoiceEditor, KIND_LABELS, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
 import { levelKey, tableKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { BlocksEditor } from './BlocksEditor'
@@ -47,10 +46,9 @@ import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
-const OWN = '$own'
 
 /** The text field a level's records are called by, wherever one of them is named. */
-function NamedBy({ doc, list }: { doc: Y.Doc; list: string | null }) {
+function NamedBy({ doc, list }: { doc: Y.Doc; list: string }) {
   const named = nameField(doc, list)
   return (
     <label>
@@ -84,9 +82,8 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
     return (
       <div className="shape shape--version">
         <h2 className="shape__part">Data model</h2>
-        {hasOwnRecords(doc) && <ShapeLevel doc={doc} list={null} name={OWN_RECORDS_NAME} />}
         {tables.map((table) => (
-          <ShapeLevel key={table.id} doc={doc} list={table.id} name={table.name} table={table} />
+          <ShapeLevel key={table.id} doc={doc} table={table} />
         ))}
         {removed.map((table) => (
           <section key={table.id} className="shape__level is-lit is-gone">
@@ -114,9 +111,8 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
       ) : (
         <>
           <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
-          {hasOwnRecords(doc) && <ShapeLevel doc={doc} list={null} name={OWN_RECORDS_NAME} />}
           {tables.map((table) => (
-            <ShapeLevel key={table.id} doc={doc} list={table.id} name={table.name} table={table} />
+            <ShapeLevel key={table.id} doc={doc} table={table} />
           ))}
           <button type="button" className="records__new" onClick={() => addTable(doc, 'New table')}>
             + Table
@@ -127,14 +123,14 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
   )
 }
 
-function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | null; name: string; table?: Table }) {
+function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
+  const list = table.id
   const fields = listFields(doc, list, { includeHidden: true })
   const version = useVersion()
   const removed = version ? listFields(version.before, list, { includeHidden: true }).filter((field) => getField(doc, field.id) === null) : []
   const [renaming, setRenaming] = useState(false)
   return (
     <section className="shape__level">
-      {table ? (
         <h3 className="shape__field is-lit">
           <ShapeMark at={tableKey(table.id)} note={version && !listTables(version.before).some((each) => each.id === table.id) ? 'added' : 'renamed'} />
           {renaming ? (
@@ -175,9 +171,6 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
             )}
           </Menu>
         </h3>
-      ) : (
-        <h3>{name}</h3>
-      )}
       <div className="shape__properties is-lit">
         <ShapeMark at={levelKey(list)} />
         <div className="shape__label">Properties</div>
@@ -262,9 +255,8 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
 }
 
 /** A table as the document holds it: what an agent reads, and what a change to the shape is written against. */
-function stored(doc: Y.Doc, table: Table | undefined): unknown {
-  const shape = readSchema(doc)
-  return table ? shape.tables.find((each) => each.id === table.id) : { ...(shape.nameBy ? { nameBy: shape.nameBy } : {}), fields: shape.fields }
+function stored(doc: Y.Doc, table: Table): unknown {
+  return readSchema(doc).tables.find((each) => each.id === table.id)
 }
 
 // What a field's kind needs said before it does anything, in a few words for its row.
@@ -272,7 +264,7 @@ function setup(doc: Y.Doc, field: Field): string[] {
   if (field.kind === 'reference') {
     if (!field.target) return ['Points nowhere yet']
     const level = field.target.level
-    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.several ? ['Holds several'] : []), ...(field.owned ? ['Deleted with what it points at'] : [])]
+    return [`Points at ${listTables(doc).find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.several ? ['Holds several'] : []), ...(field.owned ? ['Deleted with what it points at'] : [])]
   }
   if (field.kind === 'calculated') {
     if (!field.calc) return ['Not set up yet']
@@ -360,9 +352,8 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
       {field.kind === 'reference' && (
         <label>
           Points at
-          <select value={field.target ? (field.target.level ?? OWN) : ''} onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}>
-            {!field.target && <option value="">Choose a table</option>}
-            {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
+          <select value={field.target?.level ?? ''} onChange={(event) => event.target.value && setFieldTarget(doc, field.id, event.target.value)}>
+            {!field.target?.level && <option value="">Choose a table</option>}
             {listTables(doc).map((table) => (
               <option key={table.id} value={table.id}>
                 {table.name || 'Untitled'}
