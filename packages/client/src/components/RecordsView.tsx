@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
-import { derivedId, getScreen, hasShape, readScreens, recordScreenOf } from '../collab/screens'
+import { derivedId, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
 import { rowMatches, type ListScreen, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -62,6 +62,7 @@ import { broken } from '../lib/rules'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { titleField } from '../lib/level'
+import { useChosenView } from '../lib/chosen-view'
 import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
@@ -142,6 +143,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const readOnly = useReadOnly()
   const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
   const canShape = hasShape(doc) && !readOnly
+  const [, navigate] = useRoute()
   const shaping = useShaping(item.id) && canShape
 
   return (
@@ -150,10 +152,10 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
         <div className="table__scroll">
           <DocMeta editedAt={editedAt} handle={handle}>
             <ConflictsBadge doc={doc} readOnly={readOnly} />
-            <ViewMenu documentId={item.id} canShape={canShape} />
+            <ViewMenu doc={doc} documentId={item.id} canShape={canShape} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
           </DocMeta>
           {shaping ? (
-            <ShapePanel doc={doc} />
+            <ShapePanel doc={doc} documentId={item.id} />
           ) : (
             <DocumentBody
               collectionId={collectionId}
@@ -214,8 +216,10 @@ export function DocumentBody({
   // Several documents can be on screen at once, and the address names a record or a screen of only one of them.
   const here = route.collectionId === collectionId && route.id === item.id
   const opened = here && route.record ? getRecord(doc, route.record) : null
-  const page = here && route.screen ? { screen: route.screen, where: route.where } : opened ? { screen: recordScreenOf(doc, opened.parent?.field ?? null), where: undefined } : null
-  const start = readScreens(doc).start
+  // The view this device has chosen, read from whichever copy of the document is drawn: a version that lacks it shows its first.
+  const lens = lensOn(doc, useChosenView(item.id))
+  const page = here && route.screen ? { screen: route.screen, where: route.where } : opened ? { screen: recordScreenOf(doc, opened.parent?.field ?? null, lens.id), where: undefined } : null
+  const start = lens.start
 
   return (
     <Members.Provider value={members}>
@@ -226,7 +230,7 @@ export function DocumentBody({
           ) : start ? (
             <ScreenBody handle={handle} id={start} first={first} />
           ) : (
-            <p className="records__empty">This document shows nothing yet. Add a view under Edit shape.</p>
+            <p className="records__empty">This view shows nothing yet. Add a page to it under Edit shape.</p>
           )}
         </OpenScreen.Provider>
       </OpenRecord.Provider>

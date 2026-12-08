@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { DEFAULT_LEVEL } from '../lib/level'
 import { THIS_RECORD } from '../lib/screen'
 import { addField, addTable, getLevel, setFieldListed, setFieldTarget, setLevel, setTableShown } from './records'
-import { deleteScreen, deriveScreens, getScreen, listScreens, missingScreens, readScreens, recordScreenOf, setScreen, setStart } from './screens'
+import { MAIN_LENS, addLens, copyScreen, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
 import { NESTED } from './nested-shape'
 import { TEMPLATES, applyTemplate } from './templates'
 
@@ -148,5 +148,131 @@ describe('the food orders shape', () => {
     expect(byId.get('restaurant')).toMatchObject({ show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }] })
     expect(byId.get('active-orders-by-person')).toMatchObject({ groupBy: 'o-who', row: [{ field: 'o-who' }, { collect: 'o-what', where: { 'o-active': true } }], open: 'orders-for-person' })
     expect(byId.get('orders-for-person')).toMatchObject({ kind: 'checklist', tick: 'o-active', row: [{ field: 'o-what' }] })
+  })
+})
+
+describe("a document's lenses", () => {
+  const tasks = () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, template('tasks'))
+    return doc
+  }
+
+  it('has one that holds every screen until a second is added, and nothing is stored for it', () => {
+    const doc = tasks()
+    expect(listLenses(doc)).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: 'v-own', stored: false })])
+    expect(lensOf(doc, 'v-own-record')).toBe(MAIN_LENS)
+    expect(doc.getMap('lenses').size).toBe(0)
+  })
+
+  it('keeps the first as it was when a second is added empty', () => {
+    const doc = tasks()
+    const second = addLens(doc, 'Mine')
+    expect(listLenses(doc).map((lens) => [lens.id, lens.name, lens.start])).toEqual([
+      [MAIN_LENS, 'Main view', 'v-own'],
+      [second, 'Mine', null],
+    ])
+    expect(listScreens(doc, MAIN_LENS).map((each) => each.id).sort()).toEqual(['v-own', 'v-own-record'])
+    expect(listScreens(doc, second)).toEqual([])
+    expect(readScreens(doc).start).toBe('v-own')
+  })
+
+  it('copies every screen of the lens a new one is made from, each copy opening the copies', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, template('restaurants'))
+    const before = listScreens(doc, MAIN_LENS)
+    const second = addLens(doc, 'Copy', MAIN_LENS)
+    const copies = listScreens(doc, second)
+    expect(copies.map((each) => each.screen.name)).toEqual(before.map((each) => each.screen.name))
+    const ids = new Set(copies.map((each) => each.id))
+    expect(before.some((each) => ids.has(each.id))).toBe(false)
+    for (const { screen } of copies) {
+      const used = screen.kind === 'tabs' ? screen.views : screen.kind === 'record' ? screen.show.flatMap((item) => ('view' in item ? [item.view] : [])) : screen.kind === 'list' && screen.open ? [screen.open] : []
+      for (const id of used) expect(ids.has(id)).toBe(true)
+    }
+    expect(ids.has(lensOn(doc, second).start!)).toBe(true)
+    expect(missingScreens(doc)).toEqual([])
+  })
+
+  it('opens the document on the first lens, whichever that is after a move', () => {
+    const doc = tasks()
+    const second = addLens(doc, 'Mine', MAIN_LENS)
+    moveLens(doc, second, 0)
+    expect(listLenses(doc).map((lens) => lens.id)).toEqual([second, MAIN_LENS])
+    expect(readScreens(doc).start).toBe(lensOn(doc, second).start)
+    expect(lensOf(doc, 'v-own')).toBe(MAIN_LENS)
+  })
+
+  it('opens a lens on the screen set as its start, and leaves the other lenses where they opened', () => {
+    const doc = tasks()
+    const second = addLens(doc, 'Mine', MAIN_LENS)
+    const record = listScreens(doc, second).find((each) => each.screen.kind === 'record')!.id
+    setStart(doc, record)
+    expect(lensOn(doc, second).start).toBe(record)
+    expect(lensOn(doc, MAIN_LENS).start).toBe('v-own')
+  })
+
+  it('shows the first where the one chosen is gone', () => {
+    const doc = tasks()
+    const second = addLens(doc, 'Mine')
+    expect(lensOn(doc, second).id).toBe(second)
+    deleteLens(doc, second)
+    expect(lensOn(doc, second).id).toBe(MAIN_LENS)
+    expect(lensOn(doc, null).id).toBe(MAIN_LENS)
+  })
+
+  it('takes its screens with it when deleted, and the last one cannot be', () => {
+    const doc = tasks()
+    const second = addLens(doc, 'Mine', MAIN_LENS)
+    const copies = listScreens(doc, second).map((each) => each.id)
+    deleteLens(doc, second)
+    for (const id of copies) expect(getScreen(doc, id)).toBeNull()
+    expect(getScreen(doc, 'v-own')).not.toBeNull()
+    expect(() => deleteLens(doc, MAIN_LENS)).toThrow(/at least one/)
+  })
+
+  it('renames the one a document started with', () => {
+    const doc = tasks()
+    renameLens(doc, MAIN_LENS, 'Everything')
+    expect(listLenses(doc)).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Everything', start: 'v-own', stored: true })])
+  })
+
+  it('moves a screen to another lens under the same id, and copies one under a new id', () => {
+    const doc = tasks()
+    const second = addLens(doc, 'Mine')
+    moveScreen(doc, 'v-own-record', second)
+    expect(lensOf(doc, 'v-own-record')).toBe(second)
+    expect(lensOn(doc, second).start).toBe('v-own-record')
+    const copy = copyScreen(doc, 'v-own', second)
+    expect(copy).not.toBe('v-own')
+    expect(lensOf(doc, copy)).toBe(second)
+    expect(lensOf(doc, 'v-own')).toBe(MAIN_LENS)
+    expect(getScreen(doc, copy)).toMatchObject({ kind: 'table', name: 'Records' })
+  })
+
+  it('opens a record on the record screen of the lens on show', () => {
+    const doc = tasks()
+    const second = addLens(doc, 'Mine', MAIN_LENS)
+    const record = listScreens(doc, second).find((each) => each.screen.kind === 'record')!.id
+    expect(recordScreenOf(doc, null, second)).toBe(record)
+    expect(recordScreenOf(doc, null, MAIN_LENS)).toBe('v-own-record')
+  })
+
+  it('refuses a screen that names a lens the document does not have', () => {
+    const doc = tasks()
+    expect(() => setScreen(doc, 'mine', { kind: 'table', name: 'Mine', of: null, columns: [], lens: 'nowhere' })).toThrow(/no lens/)
+  })
+
+  it('made on two devices before either stored the first merge into one first lens and both new ones', () => {
+    const a = tasks()
+    const b = new Y.Doc()
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    const one = addLens(a, 'One')
+    const two = addLens(b, 'Two')
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    expect(listLenses(a).map((lens) => lens.id).sort()).toEqual([MAIN_LENS, one, two].sort())
+    expect(listLenses(a)[0]!.id).toBe(MAIN_LENS)
+    expect(listLenses(b)).toEqual(listLenses(a))
   })
 })

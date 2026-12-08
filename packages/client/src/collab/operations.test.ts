@@ -476,6 +476,21 @@ describe('screens as data', () => {
     expect(screens.byId[`v-${ids.places}`]).toMatchObject({ kind: 'table', of: ids.places, columns: [ids.name] })
   })
 
+  it('adds a lens, puts a screen in it and reads both back', () => {
+    const { doc, ids } = shaped()
+    applyChanges(doc, [
+      { op: 'add_lens', name: 'By place', as: 'mine' },
+      { op: 'set_screen', id: 'places', screen: { kind: 'list', name: 'Places', of: ids.places, row: [{ field: ids.name }], lens: '@mine' } },
+      { op: 'change_lens', lens: '@mine', name: 'Places first', index: 0 },
+    ])
+    const { lenses, screens } = readSchema(doc)
+    expect(lenses.map((lens) => [lens.name, lens.start])).toEqual([['Places first', 'places'], ['Main view', expect.any(String)]])
+    expect(screens.start).toBe('places')
+    expect(screens.byId.places).toMatchObject({ lens: lenses[0]!.id })
+    applyChanges(doc, [{ op: 'delete_lens', lens: lenses[0]!.id }])
+    expect(readSchema(doc).screens.byId.places).toBeUndefined()
+  })
+
   it('sets screens in any order within one list of changes, with names standing for ids throughout', () => {
     const { doc, ids } = shaped()
     applyChanges(doc, [

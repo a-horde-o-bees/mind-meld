@@ -201,7 +201,7 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
 }
 
 // Everything that says what a document is made of and how it is shown, and nothing anyone has put in it.
-const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'views'] as const
+const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'views', 'lenses'] as const
 const SHAPE_VALUES = ['levels', 'screens'] as const
 
 /** Every customized starting shape, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */

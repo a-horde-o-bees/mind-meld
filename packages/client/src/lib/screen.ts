@@ -5,8 +5,9 @@
  * the fields it shows and the screen it opens, so nothing about what appears
  * where is left to be inferred from the data.
  *
- * People call these views. The code says screen, because a "view" here is
- * already a saved set of filters over a table.
+ * People call these pages. The code says screen, because a "view" here is
+ * already a saved set of filters over a table. What people call a view is a
+ * lens: a named set of screens with one the document opens on.
  */
 
 import { parseNumbering, type Numbering } from './numbering'
@@ -32,6 +33,8 @@ export type ShowItem = { field: string } | { view: string; where?: Record<string
 
 interface Named {
   name: string
+  /** The lens this screen belongs to: one of the document's named views. Left out, or naming none there is, the one the document started with. */
+  lens?: string
 }
 
 /** Screens of many records: `of` is the table they come from, or null for the document's own records. */
@@ -129,6 +132,14 @@ const items = <T>(raw: unknown, read: (each: unknown) => T | null): T[] => (Arra
  * one bad entry never hides the rest of a screen.
  */
 export function parseScreen(input: unknown): Screen | null {
+  const screen = parseKind(input)
+  if (!screen) return null
+  const raw: unknown = typeof input === 'string' ? JSON.parse(input) : input
+  const lens = isObject(raw) ? text(raw.lens) : undefined
+  return lens ? { ...screen, lens } : screen
+}
+
+function parseKind(input: unknown): Screen | null {
   let raw: unknown = input
   if (typeof input === 'string') {
     try {
