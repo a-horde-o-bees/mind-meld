@@ -25,8 +25,8 @@ export type Narrow = Record<string, ScreenValue>
 export const THIS_RECORD = { this: 'record' } as const
 export type ThisRecord = typeof THIS_RECORD
 
-/** One thing on a row: a field of the record, or on a grouped row, one field of each record in the group that holds `where`. */
-export type RowItem = { field: string } | { collect: string; where?: Narrow }
+/** One thing on a row: a field of the record, or on a row for a group, that field of every record in the group. */
+export type RowItem = { field: string }
 
 /** One thing on a record's screen: a field, or another screen narrowed to records that relate to this one. */
 export type ShowItem = { field: string } | { view: string; where?: Record<string, ScreenValue | ThisRecord> }
@@ -37,24 +37,34 @@ interface Named {
   lens?: string
 }
 
-/** Screens of many records: `of` is the table they come from, or null for the document's own records. */
-interface Many extends Named {
-  of: string | null
-  where?: Narrow
+/**
+ * How a page narrows, orders and gathers records. A page placed inside another
+ * (a tab, or a page shown on a record's page) starts from what the outer one
+ * says and adds its own, as a query run on another's results. A page a row
+ * opens is not inside the one the row is on, and takes nothing from it.
+ */
+export interface Passed {
   /** Tests the records shown must pass, each on one field. */
   filters?: Filter[]
-  /** Whether the page only shows: nothing on it can be changed, and no record added. */
-  readOnly?: true
   /** The order the records are always drawn in, first key first, in place of the order set by hand. */
   sort?: Sort[]
+  /** The fields whose values gather the records: the first gathers, the next gathers within it, and so on. */
+  groupBy?: string[]
+}
+
+/** Screens of many records: `of` is the table they come from, or null for the document's own records. */
+interface Many extends Named, Passed {
+  of: string | null
+  where?: Narrow
+  /** Whether the page only shows: nothing on it can be changed, and no record added. */
+  readOnly?: true
   /** Whether a box above the records narrows them to those that hold what is typed. */
   search?: true
 }
 
 export interface ListScreen extends Many {
   kind: 'list'
-  /** One row for each value of these fields together, in place of one for each record: the first gathers, the next gathers within it, and so on. */
-  groupBy?: string[]
+  /** With `groupBy`, one row for each value of those fields together, in place of one for each record. */
   row: RowItem[]
   /** The screen a row opens: a record screen, or for a grouped list a screen of the group's records. */
   open?: string
@@ -62,9 +72,8 @@ export interface ListScreen extends Many {
 
 export interface TableScreen extends Many {
   kind: 'table'
+  /** With `groupBy`, the rows sit under a heading for each value. */
   columns: string[]
-  /** The fields whose values gather the rows under headings: the first gathers, the next gathers within it, and so on. */
-  groupBy?: string[]
   /** The record screen a row opens, in place of the first one of its table. */
   open?: string
   /** How the rows are numbered, a style for each depth. Without it they carry no number. */
@@ -73,20 +82,20 @@ export interface TableScreen extends Many {
   aggregates?: Aggregate[]
 }
 
-export interface ChecklistScreen extends Many {
+export interface ChecklistScreen extends Omit<Many, 'groupBy'> {
   kind: 'checklist'
   /** The checkbox field ticked off. */
   tick?: string
   row: { field: string }[]
 }
 
-export interface RecordScreen extends Named {
+export interface RecordScreen extends Named, Passed {
   kind: 'record'
   of: string | null
   show: ShowItem[]
 }
 
-export interface TabsScreen extends Named {
+export interface TabsScreen extends Named, Passed {
   kind: 'tabs'
   views: string[]
 }
@@ -115,12 +124,17 @@ function narrow(raw: unknown): Narrow | undefined {
 const text = (raw: unknown): string | undefined => (typeof raw === 'string' && raw !== '' ? raw : undefined)
 const fieldOf = (raw: unknown): { field: string } | null => (isObject(raw) && typeof raw.field === 'string' ? { field: raw.field } : null)
 
-function rowItem(raw: unknown): RowItem | null {
-  if (isObject(raw) && typeof raw.collect === 'string') {
-    const where = narrow(raw.where)
-    return { collect: raw.collect, ...(where ? { where } : {}) }
-  }
-  return fieldOf(raw)
+// Before a page's own filter said which of a group's records a row shows, a row item gathered a field itself, as { collect, where }.
+const rowItem = (raw: unknown): RowItem | null => (isObject(raw) && typeof raw.collect === 'string' ? { field: raw.collect } : fieldOf(raw))
+
+/** The filters a row's own narrowing amounted to, from when each item on a row for a group chose which of the group's records it showed. */
+function fromRows(raw: unknown): Filter[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item) =>
+    isObject(item) && typeof item.collect === 'string'
+      ? Object.entries(narrow(item.where) ?? {}).map(([field, value]): Filter => (value === true ? { field, test: 'filled' } : value === false || value === null ? { field, test: 'empty' } : { field, test: 'is', value: String(value) }))
+      : [],
+  )
 }
 
 function showItem(raw: unknown): ShowItem | null {
@@ -157,21 +171,24 @@ function parseKind(input: unknown): Screen | null {
   }
   if (!isObject(raw) || !SCREEN_KINDS.includes(raw.kind as ScreenKind)) return null
   const name = typeof raw.name === 'string' ? raw.name : ''
-  if (raw.kind === 'tabs') return { kind: 'tabs', name, views: items(raw.views, (each) => text(each) ?? null) }
+  // Before records could be gathered within a group, one field was named on its own.
+  const gathered = [...new Set(typeof raw.groupBy === 'string' ? [raw.groupBy] : items(raw.groupBy, (each) => text(each) ?? null))]
+  const groupBy = gathered.length > 0 ? gathered : undefined
+  const sort = items(raw.sort, (each): Sort | null => (isObject(each) && typeof each.field === 'string' && each.field !== '' ? { field: each.field, descending: each.descending === true } : null))
+  const stated = [...parseFilters(raw.filters), ...(raw.kind === 'list' ? fromRows(raw.row) : [])]
+  const filters = stated.filter((each, at) => stated.findIndex((other) => JSON.stringify(other) === JSON.stringify(each)) === at)
+  const passed = { ...(filters.length > 0 ? { filters } : {}), ...(sort.length > 0 ? { sort } : {}) }
+  const outer = { ...passed, ...(groupBy ? { groupBy } : {}) }
+  if (raw.kind === 'tabs') return { kind: 'tabs', name, views: items(raw.views, (each) => text(each) ?? null), ...outer }
   if (raw.kind === 'text') {
     const record = text(raw.record)
     const field = text(raw.field)
     return record && field ? { kind: 'text', name, record, field, ...(raw.plain === true ? { plain: true as const } : {}) } : null
   }
   const of = typeof raw.of === 'string' ? raw.of : null
-  if (raw.kind === 'record') return { kind: 'record', name, of, show: items(raw.show, showItem) }
+  if (raw.kind === 'record') return { kind: 'record', name, of, show: items(raw.show, showItem), ...outer }
   const where = narrow(raw.where)
-  // Before records could be gathered within a group, one field was named on its own.
-  const gathered = [...new Set(typeof raw.groupBy === 'string' ? [raw.groupBy] : items(raw.groupBy, (each) => text(each) ?? null))].filter((field) => field !== '')
-  const groupBy = gathered.length > 0 ? gathered : undefined
-  const sort = items(raw.sort, (each): Sort | null => (isObject(each) && typeof each.field === 'string' && each.field !== '' ? { field: each.field, descending: each.descending === true } : null))
-  const filters = parseFilters(raw.filters)
-  const many = { name, of, ...(where ? { where } : {}), ...(filters.length > 0 ? { filters } : {}), ...(raw.readOnly === true ? { readOnly: true as const } : {}), ...(sort.length > 0 ? { sort } : {}), ...(raw.search === true ? { search: true as const } : {}) }
+  const many = { name, of, ...(where ? { where } : {}), ...passed, ...(raw.readOnly === true ? { readOnly: true as const } : {}), ...(raw.search === true ? { search: true as const } : {}) }
   if (raw.kind === 'table') {
     const numbering = parseNumbering(raw.numbering)
     // Before a field could be worked out in more than one way, the fields to add up were listed as totals.
@@ -201,13 +218,35 @@ export function screensUsedBy(screen: Screen): string[] {
 
 /** Every field a screen names. */
 export function fieldsUsedBy(screen: Screen): string[] {
-  if (screen.kind === 'tabs') return []
   if (screen.kind === 'text') return [screen.field]
-  if (screen.kind === 'record') return screen.show.flatMap((item) => ('field' in item ? [item.field] : Object.keys(item.where ?? {})))
-  const narrowed = [...Object.keys(screen.where ?? {}), ...(screen.sort ?? []).map((sort) => sort.field), ...(screen.filters ?? []).map((filter) => filter.field)]
-  if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ?? []), ...(screen.aggregates ?? []).map((each) => each.field), ...narrowed]
+  const passed = [...(screen.sort ?? []).map((sort) => sort.field), ...(screen.filters ?? []).map((filter) => filter.field), ...(screen.kind === 'checklist' ? [] : (screen.groupBy ?? []))]
+  if (screen.kind === 'tabs') return passed
+  if (screen.kind === 'record') return [...screen.show.flatMap((item) => ('field' in item ? [item.field] : Object.keys(item.where ?? {}))), ...passed]
+  const narrowed = [...Object.keys(screen.where ?? {}), ...passed]
+  if (screen.kind === 'table') return [...screen.columns, ...(screen.aggregates ?? []).map((each) => each.field), ...narrowed]
   if (screen.kind === 'checklist') return [...screen.row.map((item) => item.field), ...(screen.tick ? [screen.tick] : []), ...narrowed]
-  return [...screen.row.flatMap((item) => ('field' in item ? [item.field] : [item.collect, ...Object.keys(item.where ?? {})])), ...(screen.groupBy ?? []), ...narrowed]
+  return [...screen.row.map((item) => item.field), ...narrowed]
+}
+
+/**
+ * What a page placed inside another works with: the outer page's filters,
+ * order and grouping first, then its own. `has` says which fields the inner
+ * page's records carry, since an outer page may hold pages of several tables
+ * and a rule on a field of one says nothing of another's records.
+ */
+export function refined(outer: Passed | undefined, own: Passed, has: (field: string) => boolean): Required<Passed> {
+  const reach = { filters: (outer?.filters ?? []).filter((each) => has(each.field)), sort: (outer?.sort ?? []).filter((each) => has(each.field)), groupBy: (outer?.groupBy ?? []).filter(has) }
+  const sort = [...reach.sort, ...(own.sort ?? [])]
+  return {
+    filters: [...reach.filters, ...(own.filters ?? [])],
+    sort: sort.filter((each, at) => sort.findIndex((other) => other.field === each.field) === at),
+    groupBy: [...new Set([...reach.groupBy, ...(own.groupBy ?? [])])],
+  }
+}
+
+/** What a page hands to the pages inside it: what it was handed, then what it says itself. */
+export function handedOn(outer: Passed | undefined, own: Passed): Passed {
+  return refined(outer, own, () => true)
 }
 
 /** Whether what a row says holds everything typed into a search box: each word, in any order and any case. */

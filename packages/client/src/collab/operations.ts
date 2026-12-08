@@ -272,7 +272,7 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
     const held = Object.entries(page.where ?? {})
     listed = filtered(listed.filter((record) => held.every(([field, value]) => (record.values[field] ?? null) === value)), page.filters ?? [], fields)
     if (page.sort?.length) listed = [...listed].sort(sorter(page.sort, choiceOrder))
-    const named = page.kind === 'table' ? page.columns : [...page.row.map((item) => ('field' in item ? item.field : item.collect)), ...(page.kind === 'checklist' && page.tick ? [page.tick] : [])]
+    const named = page.kind === 'table' ? page.columns : [...page.row.map((item) => item.field), ...(page.kind === 'checklist' && page.tick ? [page.tick] : [])]
     fields = fields.filter((field) => named.includes(field.id))
   }
 

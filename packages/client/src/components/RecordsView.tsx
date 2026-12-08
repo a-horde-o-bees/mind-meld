@@ -4,7 +4,7 @@ import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { derivedId, foldSavedViews, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
-import { rowMatches, type ListScreen, type RecordScreen } from '../lib/screen'
+import { handedOn, refined, rowMatches, type ListScreen, type Passed, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
@@ -1017,13 +1017,16 @@ const lastTab = new Map<string, string>()
 
 /**
  * One screen drawn where it stands: as the document's start, as a tab, or on
- * a record's screen. `where` narrows it further than it narrows itself, and
- * `holder` is the record whose list it shows when it is a screen of a list's items.
+ * a record's screen. `where` narrows it further than it narrows itself,
+ * `passed` is what the pages it stands inside say of filtering, order and
+ * grouping, and `holder` is the record whose list it shows when it is a
+ * screen of a list's items.
  */
 function ScreenBody({
   handle,
   id,
   where,
+  passed,
   holder,
   first,
   depth = 0,
@@ -1031,6 +1034,7 @@ function ScreenBody({
   handle: DocHandle
   id: string
   where?: Through
+  passed?: Passed
   holder?: RecordItem | null
   /** On the document's start screen: what an empty document needs to offer its starting shapes. */
   first?: { synced: boolean; onTemplate: (template: Template) => void }
@@ -1066,7 +1070,7 @@ function ScreenBody({
             </button>
           ))}
         </div>
-        {active ? <ScreenBody key={active.id} handle={handle} id={active.id} where={where} holder={holder} first={first} depth={depth + 1} /> : <p className="records__empty">These tabs hold no views yet.</p>}
+        {active ? <ScreenBody key={active.id} handle={handle} id={active.id} where={where} passed={handedOn(passed, screen)} holder={holder} first={first} depth={depth + 1} /> : <p className="records__empty">These tabs hold no views yet.</p>}
       </>
     )
   }
@@ -1085,13 +1089,15 @@ function ScreenBody({
   const found = parentFor(doc, screen.of, holder)
   if (!found) return null
   const through = screen.where || where ? { ...screen.where, ...where } : undefined
+  const carried = new Set(listFields(doc, found.parent?.field ?? null, { includeHidden: true }).map((field) => field.id))
+  const { filters, sort, groupBy } = refined(passed, screen, (field) => carried.has(field))
   const body =
     screen.kind === 'table' ? (
-      <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy} sort={screen.sort} filters={screen.filters} aggregates={screen.aggregates} numbering={screen.numbering} search={screen.search} opens={screen.open} synced={first?.synced} onTemplate={first?.onTemplate} />
+      <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={groupBy} sort={sort} filters={filters} aggregates={screen.aggregates} numbering={screen.numbering} search={screen.search} opens={screen.open} synced={first?.synced} onTemplate={first?.onTemplate} />
     ) : screen.kind === 'checklist' ? (
-      <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} filters={screen.filters} search={screen.search} />
+      <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={sort} filters={filters} search={screen.search} />
     ) : (
-      <RecordList handle={handle} screen={screen} parent={found.parent} through={through} holder={holder ?? null} />
+      <RecordList handle={handle} screen={{ ...screen, filters, sort, groupBy }} parent={found.parent} through={through} holder={holder ?? null} />
     )
   // A page set to only show is drawn as a document the reader cannot change is: every control that would change something is off.
   return screen.readOnly ? <ReadOnlyProvider value>{body}</ReadOnlyProvider> : body
@@ -1145,7 +1151,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
   // What a row says of one record, for the search box to look through.
   const said = (record: RecordItem) =>
     screen.row.flatMap((item) => {
-      const field = fieldOf('field' in item ? item.field : item.collect)
+      const field = fieldOf(item.field)
       return field ? (frameOf(doc, field, record, name)?.parts ?? []) : []
     })
   const search = screen.search && <SearchBox value={typed} onChange={setTyped} />
@@ -1153,7 +1159,8 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
 
   if (groupFields.length > 0) {
     const labels = (values: Value[]) => values.map((value, at) => groupLabel(doc, groupFields[at]!, value, members))
-    const groups = nested(records, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(doc, field)]))).filter(
+    const order = sortOf(doc, fields, screen.sort)
+    const groups = nested(order ? [...records].sort(order) : records, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(doc, field)]))).filter(
       (group) => !screen.search || rowMatches([...labels(group.values), ...group.records.flatMap(said)], typed),
     )
     const openGroup = (values: Value[]) => target && open(target, { record: holder?.id, where: { ...through, ...Object.fromEntries(groupFields.map((field, at) => [field.id, values[at] ?? null])) } })
@@ -1170,18 +1177,15 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
         {search}
         {groups.map((group) => {
           const parts = screen.row.map((item, at) => {
-            if ('collect' in item) {
-              const field = fieldOf(item.collect)
-              const gathered = field ? pointing(group.records, item.where).flatMap((record) => frameOf(doc, field, record, name)?.parts.join('\n') ?? []) : []
-              return <RowPart key={at} title={false} frame={field && gathered.length > 0 ? { field: field.id, name: field.name || 'Untitled', parts: gathered, gathered: true } : null} />
-            }
             const level = groupFields.findIndex((field) => field.id === item.field)
             if (level >= 0) {
               const by = groupFields[level]!
               return <RowPart key={at} title={at === 0} frame={{ field: by.id, name: by.name || 'Untitled', parts: [labels(group.values)[level]!], gathered: false }} />
             }
+            // A row stands for every record in its group, so a field the group is not gathered by is shown for each of them.
             const field = fieldOf(item.field)
-            return <RowPart key={at} title={at === 0} frame={field && group.records[0] ? frameOf(doc, field, group.records[0], name) : null} />
+            const gathered = field ? group.records.flatMap((record) => frameOf(doc, field, record, name)?.parts.join('\n') ?? []) : []
+            return <RowPart key={at} title={at === 0} frame={field && gathered.length > 0 ? { field: field.id, name: field.name || 'Untitled', parts: gathered, gathered: true } : null} />
           })
           return target ? (
             <button key={JSON.stringify(group.values)} type="button" className="pages__row" onClick={() => openGroup(group.values)}>
@@ -1373,7 +1377,7 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
           return (
             <section key={at} className="page__section">
               <h3>{getScreen(doc, item.view)?.name || 'Untitled'}</h3>
-              <ScreenBody handle={handle} id={item.view} where={where} />
+              <ScreenBody handle={handle} id={item.view} where={where} passed={screen} />
             </section>
           )
         }

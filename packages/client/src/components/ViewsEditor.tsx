@@ -263,7 +263,19 @@ function TextCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   )
 }
 
-type ManyScreen = Extract<Screen, { kind: 'list' | 'table' | 'checklist' }>
+type PagedScreen = Exclude<Screen, TextScreen>
+
+/** The tables whose records the pages placed inside a page show, through its tabs and what its record shows. */
+function tablesInside(doc: Y.Doc, screen: PagedScreen, seen = new Set<string>()): (string | null)[] {
+  if (screen.kind !== 'tabs' && screen.kind !== 'record') return [screen.of]
+  const inside = screen.kind === 'tabs' ? screen.views : screen.show.flatMap((item) => ('view' in item ? [item.view] : []))
+  return inside.flatMap((id) => {
+    if (seen.has(id)) return []
+    seen.add(id)
+    const found = getScreen(doc, id)
+    return found && found.kind !== 'text' ? tablesInside(doc, found, seen) : []
+  })
+}
 
 function describeFilter(doc: Y.Doc, field: Field | undefined, filter: Filter): string {
   const test = (field && TESTS[field.kind]?.find(([each]) => each === filter.test)?.[1]) ?? filter.test
@@ -273,28 +285,31 @@ function describeFilter(doc: Y.Doc, field: Field | undefined, filter: Filter): s
 }
 
 /**
- * What a page of many records does with them, closed to a summary and opened
- * in place to change: whether it only shows, whether it can be searched, how
- * its records are gathered, ordered and narrowed, and what a row opens.
+ * What a page does with records, closed to a summary and opened in place to
+ * change: whether it only shows, whether it can be searched, how its records
+ * are gathered, ordered and narrowed, and what a row opens. A page that holds
+ * other pages says how the records of every page inside it are gathered,
+ * ordered and narrowed, before each does so itself.
  */
-function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: string; screen: ManyScreen; every: { id: string; screen: Screen }[]; save: (next: Screen) => void }) {
-  const fields = listFields(doc, screen.of, { includeHidden: true })
+function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: string; screen: PagedScreen; every: { id: string; screen: Screen }[]; save: (next: Screen) => void }) {
+  const holds = screen.kind === 'tabs' || screen.kind === 'record'
+  const fields = holds ? [...new Set(tablesInside(doc, screen))].flatMap((table) => listFields(doc, table, { includeHidden: true })) : listFields(doc, screen.of, { includeHidden: true })
   const fieldOf = (fieldId: string) => fields.find((field) => field.id === fieldId)
   const groups = screen.kind === 'checklist' ? [] : (screen.groupBy ?? [])
   const sorts = screen.sort ?? []
   const filters = screen.filters ?? []
-  const opens = screen.kind === 'checklist' ? undefined : screen.open
+  const opens = screen.kind === 'list' || screen.kind === 'table' ? screen.open : undefined
   const pageName = (other: string) => getScreen(doc, other)?.name || `${other} (missing)`
   // A row for one record opens that record; a row for a group opens those records.
   const targets =
-    screen.kind === 'checklist'
+    screen.kind !== 'list' && screen.kind !== 'table'
       ? []
       : every.filter((each) => each.id !== id && each.screen.kind !== 'tabs' && each.screen.kind !== 'text' && each.screen.of === screen.of && (each.screen.kind === 'record') === (screen.kind === 'table' || groups.length === 0))
   // Leaving a key out, where setting it to nothing would store a key that says nothing.
   const set = (patch: Record<string, unknown>) => save(Object.fromEntries(Object.entries({ ...screen, ...patch }).filter(([, value]) => value !== undefined)) as unknown as Screen)
   const flag = (key: 'readOnly' | 'search', label: string, hint: string) => (
     <label className="shape__check">
-      <input type="checkbox" checked={screen[key] === true} onChange={(event) => set({ [key]: event.target.checked ? true : undefined })} />
+      <input type="checkbox" checked={!holds && screen[key] === true} onChange={(event) => set({ [key]: event.target.checked ? true : undefined })} />
       <span>
         {label}
         <small>{hint}</small>
@@ -314,8 +329,8 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
     </select>
   )
   const summary = summarisePage({
-    readOnly: screen.readOnly === true,
-    search: screen.search === true,
+    readOnly: !holds && screen.readOnly === true,
+    search: !holds && screen.search === true,
     groups: groups.map((fieldId) => nameOf(fieldOf(fieldId))),
     sorts: sorts.map((sort) => `${nameOf(fieldOf(sort.field))}${sort.descending ? ', Z to A' : ''}`),
     filters: filters.map((filter) => describeFilter(doc, fieldOf(filter.field), filter)),
@@ -332,8 +347,9 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
       <Expandable summary={summary} of={screen.name || 'Untitled'}>
         {() => (
           <div className="level shape__props-panel views__props-panel">
-            {flag('readOnly', 'Read only', 'Nothing on this page can be changed, and no record added.')}
-            {flag('search', 'Search box', 'A box above the records narrows them to what is typed.')}
+            {holds && <p className="shape__hint">These reach every page inside this one. Each can add its own, which apply within these.</p>}
+            {!holds && flag('readOnly', 'Read only', 'Nothing on this page can be changed, and no record added.')}
+            {!holds && flag('search', 'Search box', 'A box above the records narrows them to what is typed.')}
             {screen.kind !== 'checklist' && (
               <Ordered<string>
                 bare
@@ -391,7 +407,7 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
               options={fields.filter(filterable).map((field) => ({ label: nameOf(field), item: blank(field, TESTS[field.kind]![0]![0], doc) }))}
               onChange={(next) => set({ filters: next.length > 0 ? next : undefined })}
             />
-            {screen.kind !== 'checklist' && (
+            {(screen.kind === 'list' || screen.kind === 'table') && (
               <div className="views__ordered">
                 <div className="shape__label">Row opens</div>
                 {opens ? (
@@ -510,7 +526,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
           </label>
         )}
       </div>
-      {screen.kind !== 'tabs' && screen.kind !== 'record' && <PageProperties doc={doc} id={id} screen={screen} every={every} save={save} />}
+      <PageProperties doc={doc} id={id} screen={screen} every={every} save={save} />
 
       {screen.kind === 'table' && (
         <Ordered
@@ -573,45 +589,8 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
         <Ordered<RowItem>
           label="Each row shows"
           items={screen.row}
-          describe={(item) => fieldName('collect' in item ? item.collect : item.field)}
-          detail={(item, replace) => {
-            // Gathering is something a row for a group does: a row for one record has one value to show.
-            if (!screen.groupBy?.length) return null
-            const id = 'collect' in item ? item.collect : item.field
-            const only = 'collect' in item ? (Object.entries(item.where ?? {}).find(([, value]) => value === true)?.[0] ?? '') : ''
-            const said = !('collect' in item) ? 'None' : only ? `Every one in the group where ${fieldName(only)} is ticked` : 'Every one in the group'
-            return (
-              <Menu label={`${said} ▾`} title={`Properties of ${fieldName(id)} on this page`} align="right" className="shape__props-menu">
-                {() => (
-                  <div className="level shape__props-panel">
-                    <label className="shape__check">
-                      <input type="checkbox" checked={'collect' in item} onChange={(event) => replace(event.target.checked ? { collect: id } : { field: id })} />
-                      <span>
-                        Gather from the group
-                        <small>Show this field of every record in the row's group.</small>
-                      </span>
-                    </label>
-                    {'collect' in item && (
-                      <label>
-                        Only from records where
-                        <select value={only} onChange={(event) => replace(event.target.value ? { collect: item.collect, where: { [event.target.value]: true } } : { collect: item.collect })}>
-                          <option value="">(all of them)</option>
-                          {fields
-                            .filter((field) => field.kind === 'checkbox')
-                            .map((field) => (
-                              <option key={field.id} value={field.id}>
-                                {nameOf(field)} is ticked
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                    )}
-                  </div>
-                )}
-              </Menu>
-            )
-          }}
-          options={fieldOptions(screen.row.map((item) => ('field' in item ? item.field : item.collect)))}
+          describe={(item) => fieldName(item.field)}
+          options={fieldOptions(screen.row.map((item) => item.field))}
           onChange={(row) => save({ ...screen, row })}
         />
       )}

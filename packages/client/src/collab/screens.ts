@@ -67,8 +67,8 @@ function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>
   } else if (settings.layout === 'checklist' || (settings.layout === 'groups' && !group)) {
     into.set(ids.many, checklist(name))
   } else if (settings.layout === 'groups' && group) {
-    const collected = title && tick ? [{ collect: title.id, where: { [tick.id]: true } }] : []
-    into.set(ids.many, { kind: 'list', name, of: level, groupBy: [group.id], row: [{ field: group.id }, ...collected], open: ids.group })
+    // Every item is named, ticked or not: a filter to the ticked ones would leave out a group with none, and with it the way to tick one.
+    into.set(ids.many, { kind: 'list', name, of: level, groupBy: [group.id], row: [{ field: group.id }, ...named], open: ids.group })
     into.set(ids.group, checklist(`${name} of one ${(group.name || 'group').toLowerCase()}`))
   } else {
     const { numbering } = settings
@@ -144,6 +144,10 @@ function keep(doc: Y.Doc): void {
 }
 
 function check(doc: Y.Doc, screen: Screen): void {
+  // What a page says for the pages inside it names their fields, which may be of several tables.
+  if (screen.kind === 'tabs' || screen.kind === 'record') {
+    for (const id of [...(screen.filters ?? []).map((each) => each.field), ...(screen.sort ?? []).map((each) => each.field), ...(screen.groupBy ?? [])]) if (!getField(doc, id)) throw new SchemaError(`no field ${id}`)
+  }
   if (screen.kind === 'tabs') return
   if (screen.kind === 'text') {
     const field = getField(doc, screen.field)
