@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addBlock, blockText, blocksIn, getBlock, listBlocks } from './blocks'
+import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, listBlocks } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, setFieldTarget, SchemaError } from './records'
-import { fieldsFor, liftBlock, matchSlots, placeBlock, unfilled } from './saved-blocks'
+import { deleteKept, fieldsFor, keepBlock, keepOver, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -241,5 +241,143 @@ describe('placing a saved block', () => {
     const into = eatery('b')
     expect(() => placeBlock(into, saved, { t1: 'b-restaurants', 't1.f1': 'b-name' })).toThrow('Orders needs a table')
     expect(listBlocks(into)).toEqual([])
+  })
+})
+
+describe('keeping saved blocks in a collection', () => {
+  const lifted = () => {
+    const doc = eatery('a')
+    return liftBlock(doc, screens(doc, 'a')).saved
+  }
+
+  it('lists what was saved in the order it was saved, each readable as it was given', () => {
+    const index = new Y.Doc()
+    const saved = lifted()
+    const first = keepBlock(index, saved)
+    const second = keepBlock(index, { ...saved, name: 'Second' })
+    expect(listKept(index).map((kept) => [kept.id, kept.saved.name])).toEqual([
+      [first.id, 'Restaurants'],
+      [second.id, 'Second'],
+    ])
+    expect(listKept(index)[0]!.saved).toEqual(saved)
+
+    deleteKept(index, first.id)
+    expect(listKept(index).map((kept) => kept.id)).toEqual([second.id])
+  })
+
+  it('gives a block saved over another a new version under the same id', () => {
+    const index = new Y.Doc()
+    const kept = keepBlock(index, lifted())
+    const over = keepOver(index, kept.id, { ...lifted(), name: 'Renamed' })
+    expect(over.id).toBe(kept.id)
+    expect(over.version).not.toBe(kept.version)
+    expect(listKept(index)).toEqual([over])
+    expect(() => keepOver(index, 'gone', lifted())).toThrow('gone')
+  })
+
+  it('leaves out what cannot be read as a saved block', () => {
+    const index = new Y.Doc()
+    keepBlock(index, lifted())
+    const broken = index.getMap<Y.Map<unknown>>('blocks').set('broken', new Y.Map<unknown>())
+    broken.set('version', 'v')
+    broken.set('order', 'a0')
+    broken.set('saved', '{"name":"Broken","blocks":[{"id":"b1","in":null,"block":{"kind":"nonsense"}}],"slots":[]}')
+    expect(listKept(index).map((kept) => kept.saved.name)).toEqual(['Restaurants'])
+  })
+
+  it('reads a saved block only when every piece stands in one before it and every slot says its kind', () => {
+    const saved = lifted()
+    expect(readSaved(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
+    expect(readSaved({ ...saved, blocks: [] })).toBeNull()
+    expect(readSaved({ ...saved, blocks: [saved.blocks[0], { ...saved.blocks[2], in: 'b9' }] })).toBeNull()
+    expect(readSaved({ ...saved, slots: [{ id: 't1', name: 'Restaurants', fields: [{ id: 't1.f1', name: 'Restaurant', kind: 'essay' }] }] })).toBeNull()
+    expect(readSaved('nonsense')).toBeNull()
+  })
+})
+
+describe('a copy placed from a saved block', () => {
+  const from = { collection: 'c1', block: 'k1', version: 'v1' }
+  const placed = () => {
+    const source = eatery('a')
+    const { saved } = liftBlock(source, screens(source, 'a'))
+    const doc = eatery('b')
+    const filling = matchSlots(doc, saved)
+    const ids = placeBlock(doc, saved, filling, { from })
+    return { doc, saved, filling, ids }
+  }
+
+  it('remembers the saved block and version it came from, what filled its slots and which blocks were placed', () => {
+    const { doc, filling, ids } = placed()
+    expect(originOf(doc, ids[0]!)).toEqual({ ...from, filling, pieces: ids })
+    expect(originOf(doc, ids[1]!)).toBeNull()
+  })
+
+  it('has no origin when it was not placed from somewhere, and none once its block is gone', () => {
+    const { doc, saved, filling, ids } = placed()
+    const [plain] = placeBlock(doc, saved, filling)
+    expect(originOf(doc, plain!)).toBeNull()
+    deleteBlock(doc, ids[0]!)
+    expect(originOf(doc, ids[0]!)).toBeNull()
+  })
+
+  it('has a newer version once the saved block it came from is saved over, in the collection it came from', () => {
+    const { doc, saved, ids } = placed()
+    const origin = originOf(doc, ids[0]!)
+    const kept = [{ id: 'k1', version: 'v1', order: 'a0', saved }]
+    expect(newerFor(origin, 'c1', kept)).toBeNull()
+    const newer = [{ ...kept[0]!, version: 'v2' }]
+    expect(newerFor(origin, 'c1', newer)).toEqual(newer[0])
+    expect(newerFor(origin, 'c2', newer)).toBeNull()
+    expect(newerFor(null, 'c1', newer)).toBeNull()
+  })
+
+  it('keeps its slots when the block is changed and saved over, so a copy elsewhere takes the newer one without being asked again', () => {
+    // Someone changes their copy: the list shows another field first, and the table drops its only column for all of them.
+    const { doc: theirs, ids: their } = placed()
+    addField(theirs, { id: 'b-extra', name: 'Extra', kind: 'number', parent: 'b-orders' })
+    changeBlock(theirs, their[4]!, { fields: ['b-extra', 'b-order'] })
+    const resaved = liftBlock(theirs, their[0]!, originOf(theirs, their[0]!)!.filling).saved
+    expect(resaved.slots[1]!.fields.map((field) => [field.id, field.name])).toEqual([
+      ['t2.f1', 'Restaurant'],
+      ['t2.f2', 'Active'],
+      ['t2.f6', 'Extra'],
+      ['t2.f3', 'Order'],
+      ['t2.f5', 'State'],
+    ])
+
+    // Someone else's copy, in a document with the same tables under other ids, takes it.
+    const mine = eatery('c')
+    addField(mine, { id: 'c-extra', name: 'Extra', kind: 'number', parent: 'c-orders' })
+    const source = eatery('a')
+    const first = liftBlock(source, screens(source, 'a')).saved
+    const old = placeBlock(mine, first, matchSlots(mine, first), { from })
+    const origin = originOf(mine, old[0]!)!
+    const filling = { ...matchSlots(mine, resaved), ...origin.filling }
+    const next = replaceCopy(mine, old[0]!, resaved, filling, { ...from, version: 'v2' })
+
+    expect(old.every((id) => getBlock(mine, id) === null)).toBe(true)
+    expect(listBlocks(mine)).toHaveLength(5)
+    expect(getBlock(mine, next[4]!)).toMatchObject({ kind: 'list', fields: ['c-extra', 'c-order'], through: 'c-at' })
+    expect(originOf(mine, next[0]!)).toMatchObject({ version: 'v2', pieces: next })
+  })
+
+  it('takes the place of the copy it replaces, and leaves a page a row outside the copy opens too', () => {
+    const { doc, saved, filling, ids } = placed()
+    const before = addBlock(doc, { kind: 'text', name: 'Before' }, { index: 0 })
+    const other = addBlock(doc, { kind: 'list', name: 'Elsewhere', of: 'b-restaurants', fields: ['b-name'], opens: ids[1]! })
+    const next = replaceCopy(doc, ids[0]!, saved, filling, { ...from, version: 'v2' })
+
+    expect(blocksIn(doc, null).map((block) => block.id).slice(0, 2)).toEqual([before.id, next[0]])
+    expect(getBlock(doc, ids[1]!)).not.toBeNull()
+    expect(getBlock(doc, other.id)).toMatchObject({ opens: ids[1] })
+    expect(getBlock(doc, next[0]!)).toMatchObject({ opens: next[1] })
+  })
+
+  it('is not replaced when the newer one cannot be placed', () => {
+    const { doc, saved, ids } = placed()
+    expect(() => replaceCopy(doc, ids[0]!, saved, { t1: 'b-restaurants' }, { ...from, version: 'v2' })).toThrow(SchemaError)
+    expect(ids.every((id) => getBlock(doc, id) !== null)).toBe(true)
+    expect(originOf(doc, ids[0]!)).toMatchObject({ version: 'v1' })
+    expect(() => replaceCopy(doc, ids[1]!, saved, {}, from)).toThrow('was not placed')
   })
 })
