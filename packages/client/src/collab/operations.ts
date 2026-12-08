@@ -155,9 +155,6 @@ export type ReadValue = Value | string[] | Schedule
 
 export interface ReadRecord {
   id: string
-  /** The record of the same table this one sits under. */
-  under?: string
-  flag?: 'loop' | 'orphan'
   /** By field id: what is stored under a field whose kind it does not fit, left by a change of kind until someone writes or clears the field. */
   unfit?: Record<string, Value>
   /** By field id: the values people set without seeing each other's, none of them the record's until the field is written. */
@@ -206,8 +203,6 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[]): ReadRecord {
   }
   return {
     id: record.id,
-    ...(record.under === null ? {} : { under: record.under }),
-    ...(record.flag ? { flag: record.flag } : {}),
     ...(record.unfit ? { unfit: record.unfit } : {}),
     ...(record.conflicts
       ? { conflicts: Object.fromEntries(Object.entries(record.conflicts).map(([field, candidates]) => [field, candidates.map(({ value, by }) => ({ value, ...(by === null ? {} : { by }) }))])) }
@@ -270,7 +265,6 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
 export interface ReadRow {
   id: string
   name: string
-  under?: string
 }
 
 export interface PageQuery extends RecordQuery {
@@ -310,7 +304,7 @@ function paged<T>(all: T[], query: { limit?: number; cursor?: string }, most = P
 
 function rowOf(doc: Y.Doc, record: { id: string }): ReadRow {
   const item = records.getRecord(doc, record.id)!
-  return { id: item.id, name: recordTitle(doc, item), ...(item.under === null ? {} : { under: item.under }) }
+  return { id: item.id, name: recordTitle(doc, item) }
 }
 
 /**
@@ -558,7 +552,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       screens.setStart(doc, text(args, 'screen'))
       return null
     case 'add_record': {
-      const record = records.addRecord(doc, { parent: parentOf(args), under: nullableText(args, 'under') ?? null })
+      const record = records.addRecord(doc, { parent: parentOf(args) })
       if (args.values !== undefined) putAll(doc, record.id, args.values, context)
       return record.id
     }
@@ -568,11 +562,9 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       return null
     case 'move_record': {
       const id = text(args, 'record')
-      const under = nullableText(args, 'under')
-      if (under !== undefined) records.moveUnder(doc, id, under)
       const index = optionalIndex(args, 'index')
-      if (index !== undefined) records.moveRecord(doc, id, index)
-      if (under === undefined && index === undefined) throw new OperationError('give "under", "index" or both')
+      if (index === undefined) throw new OperationError('"index" must be a position counted from 0')
+      records.moveRecord(doc, id, index)
       return null
     }
     case 'delete_record': {

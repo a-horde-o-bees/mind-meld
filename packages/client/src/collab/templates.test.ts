@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText } from './records'
+import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText } from './records'
 import { MAIN_LENS, hasOwnRecords, listLenses, readScreens } from './screens'
 import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
@@ -39,6 +39,15 @@ describe('templates', () => {
       expect(listFields(doc, 't-tasks').map((field) => field.name)).toEqual(template.fields.map((field) => field.name))
       expect(listChoices(doc, 't-status')).toHaveLength(4)
     }
+  })
+
+  it('nests a task list by the task each is part of, which it belongs to, and opens a task as a page', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
+    const { start, byId } = readScreens(doc)
+    expect(byId.get(start!)).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', open: 'task' })
+    expect(byId.get('task')).toMatchObject({ kind: 'record', of: 't-tasks' })
+    expect(getField(doc, 't-part')).toMatchObject({ name: 'Part of', kind: 'reference', owned: true, target: { level: 't-tasks' } })
   })
 
   it('gives the task list an "Assigned to" field that picks a collection member', () => {
@@ -219,9 +228,10 @@ describe('templates', () => {
     expect(['text', 'markdown', 'list', 'restaurants', 'table'].map(kindOf)).toEqual(['text', 'markdown', 'list', 'list', 'table'])
     const nested = new Y.Doc()
     applyTemplate(nested, TEMPLATES.find((each) => each.key === 'tree')!)
-    const top = addRecord(nested, { parent: inTable('e-items'), values: { 'e-item': 'Top' } })
-    addRecord(nested, { parent: inTable('e-items'), under: top.id, values: { 'e-item': 'Under' } })
     expect(inferBase(nested)).toBe('tree')
+    // An outline is one whether or not anything is nested yet: its page says what its records nest by.
+    expect(readScreens(nested).byId.get('outline')).toMatchObject({ kind: 'table', nestBy: 'e-under' })
+    expect(getField(nested, 'e-under')).toMatchObject({ kind: 'reference', owned: true, several: false, target: { level: 'e-items' } })
   })
 
   it('always lists food orders alphabetically: restaurants by name, and a person\'s orders by what they are', () => {

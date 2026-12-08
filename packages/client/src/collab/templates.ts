@@ -3,7 +3,7 @@ import { BASES, type Base } from '../lib/types'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 import { THIS_RECORD, type Screen } from '../lib/screen'
 import { keepLenses, putScreens, readScreens } from './screens'
-import { addChoice, addField, addRecord, addTable, getRecord, inTable, listRecords, listTables, setFieldListed, setFieldOwned, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
+import { addChoice, addField, addRecord, addTable, getRecord, setFieldListed, setFieldOwned, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
 
 /**
  * Starting shapes for a document. A template adds fields and the pages that
@@ -101,9 +101,12 @@ export const BASIC: Template[] = [
     label: 'Outline',
     hint: 'Items that nest under each other.',
     tables: [{ id: 'e-items', name: 'Outline' }],
-    fields: [{ id: 'e-item', name: 'Item', kind: 'text', parent: 'e-items' }],
+    fields: [
+      { id: 'e-item', name: 'Item', kind: 'text', parent: 'e-items' },
+      { id: 'e-under', name: 'Under', kind: 'reference', parent: 'e-items', target: 'e-items', owned: true },
+    ],
     // An item is its line: there is nothing more of it to open.
-    screens: { start: 'outline', views: { outline: { kind: 'table', name: 'Outline', of: 'e-items', columns: ['e-item'] } } },
+    screens: { start: 'outline', views: { outline: { kind: 'table', name: 'Outline', of: 'e-items', columns: ['e-item'], nestBy: 'e-under' } } },
   },
   {
     key: 'table',
@@ -133,7 +136,15 @@ export const SPECIAL: Template[] = [
       { id: 't-assignee', name: 'Assigned to', kind: 'person', parent: 't-tasks' },
       { id: 't-when', name: 'When', kind: 'schedule', parent: 't-tasks' },
       { id: 't-notes', name: 'Notes', kind: 'richtext', parent: 't-tasks' },
+      { id: 't-part', name: 'Part of', kind: 'reference', parent: 't-tasks', target: 't-tasks', owned: true },
     ],
+    screens: {
+      start: 'tasks',
+      views: {
+        tasks: { kind: 'table', name: 'Tasks', of: 't-tasks', columns: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'], nestBy: 't-part', open: 'task' },
+        task: { kind: 'record', name: 'Task', of: 't-tasks', show: [{ field: 't-title' }, { field: 't-status' }, { field: 't-assignee' }, { field: 't-when' }, { field: 't-notes' }, { field: 't-part' }] },
+      },
+    },
   },
   {
     key: 'restaurants',
@@ -258,8 +269,7 @@ export function inferBase(doc: Y.Doc): Base {
   const start = screens.start ? screens.byId.get(screens.start) : undefined
   if (start?.kind === 'text') return start.plain ? 'text' : 'markdown'
   if (start?.kind === 'checklist' || start?.kind === 'list') return 'list'
-  const nests = (parent: Parameters<typeof listRecords>[1]) => listRecords(doc, parent).some((record) => record.under !== null)
-  return nests(null) || listTables(doc).some((table) => nests(inTable(table.id))) ? 'tree' : 'table'
+  return start?.kind === 'table' && start.nestBy ? 'tree' : 'table'
 }
 
 /**

@@ -2,7 +2,7 @@
  * A view is saved settings over a document's records: which to show, in what
  * order, gathered how. It never changes what is stored.
  *
- * Records form a tree, so a filter keeps a record's ancestors when the record
+ * A block may nest its records, so a filter keeps the records above one that
  * matches, and sorting reorders records among those under the same one.
  */
 
@@ -11,7 +11,8 @@ export type ViewValue = string | number | boolean | null
 export interface ViewRecord {
   id: string
   order: string
-  under: string | null
+  /** The record this one is drawn under, where the block showing it nests its records. */
+  under?: string | null
   values: Record<string, ViewValue>
 }
 
@@ -91,7 +92,7 @@ export function filtered<T extends ViewRecord>(records: T[], filters: Filter[], 
   const kept = new Set<string>()
   for (const record of records) {
     if (!matches(record, filters, fields)) continue
-    for (let at: T | undefined = record; at && !kept.has(at.id); at = at.under === null ? undefined : byId.get(at.under)) {
+    for (let at: T | undefined = record; at && !kept.has(at.id); at = at.under == null ? undefined : byId.get(at.under)) {
       kept.add(at.id)
     }
   }
@@ -144,7 +145,7 @@ export function grouped<T extends ViewRecord>(records: T[], field: string, value
   const top = (record: T): T => {
     let at = record
     const seen = new Set<string>()
-    while (at.under !== null && byId.has(at.under) && !seen.has(at.id)) {
+    while (at.under != null && byId.has(at.under) && !seen.has(at.id)) {
       seen.add(at.id)
       at = byId.get(at.under)!
     }

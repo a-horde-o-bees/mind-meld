@@ -2,7 +2,7 @@ import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import { getField, listChoices, listFields, listTables, type Field } from '../collab/records'
+import { getField, listChoices, listFields, listTables, nests, type Field } from '../collab/records'
 import { copyScreen, deleteScreen, getScreen, hasOwnRecords, listLenses, listScreens, moveScreen, setScreen, setStart, type Lens } from '../collab/screens'
 import { AGGREGATES, type AggregateKind, type Filter, type Sort } from '../lib/view'
 import { summarisePage } from '../lib/properties'
@@ -299,6 +299,8 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
   const filters = screen.filters ?? []
   const opens = screen.kind === 'list' || screen.kind === 'table' ? screen.open : undefined
   const pageName = (other: string) => getScreen(doc, other)?.name || `${other} (missing)`
+  const nestBy = screen.kind === 'list' || screen.kind === 'table' ? screen.nestBy : undefined
+  const nesting = fields.filter(nests)
   // A row for one record opens that record; a row for a group opens those records.
   const targets =
     screen.kind !== 'list' && screen.kind !== 'table'
@@ -335,6 +337,7 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
     sorts: sorts.map((sort) => `${nameOf(fieldOf(sort.field))}${sort.descending ? ', Z to A' : ''}`),
     filters: filters.map((filter) => describeFilter(doc, fieldOf(filter.field), filter)),
     opens: opens ? pageName(opens) : null,
+    nestBy: nestBy ? nameOf(fieldOf(nestBy) ?? getField(doc, nestBy)) : undefined,
     numbered: screen.kind === 'table' && screen.numbering !== undefined,
   })
   const groupable = (field: Field) => GROUPABLE.includes(field.kind) && !field.several && !groups.includes(field.id)
@@ -456,6 +459,23 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
                     )}
                   </Menu>
                 )}
+              </div>
+            )}
+            {(screen.kind === 'list' || screen.kind === 'table') && (
+              <div className="views__ordered">
+                <div className="shape__label">Nest by</div>
+                <div className="shape__field">
+                  <select aria-label="Field to nest by" value={nestBy ?? ''} onChange={(event) => set({ nestBy: event.target.value || undefined })}>
+                    <option value="">Nothing</option>
+                    {nestBy && !nesting.some((field) => field.id === nestBy) && <option value={nestBy}>{nameOf(getField(doc, nestBy))}</option>}
+                    {nesting.map((field) => (
+                      <option key={field.id} value={field.id}>
+                        {nameOf(field)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {nesting.length === 0 && <p className="shape__hint">Records nest by a reference field that points at their own table and holds one record. This table has none yet.</p>}
               </div>
             )}
             {screen.kind === 'table' && <NumberingForm value={screen.numbering} onChange={(numbering) => set({ numbering: numbering ?? undefined })} />}

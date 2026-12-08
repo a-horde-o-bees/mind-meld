@@ -2,7 +2,7 @@ import * as Y from 'yjs'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { makeId } from '../lib/id'
 import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD, type Screen, type ShowItem } from '../lib/screen'
-import { deleteView, getField, listFields, listRecords, listTables, listViews, referringFields, SchemaError } from './records'
+import { deleteView, getField, listFields, listRecords, listTables, listViews, nests, referringFields, SchemaError } from './records'
 
 /**
  * A document's screens: everything it shows, each stored whole under its id.
@@ -127,6 +127,7 @@ function check(doc: Y.Doc, screen: Screen): void {
   // What a record's screen narrows another screen by are that screen's fields, checked where it is stored.
   const named = screen.kind === 'record' ? screen.show.flatMap((item) => ('field' in item ? [item.field] : [])) : fieldsUsedBy(screen)
   for (const id of named) if (!within.has(id)) throw new SchemaError(`field ${id} is not a field of ${screen.of ?? "the document's own records"}`)
+  if (screen.kind !== 'record' && screen.kind !== 'checklist' && screen.nestBy && !nests(getField(doc, screen.nestBy)!)) throw new SchemaError(`field ${screen.nestBy} cannot nest: it is not a reference that holds one record of its own table`)
 }
 
 /** Store a screen under an id, new or not. One value, so two people changing a screen at once keep one person's whole. */

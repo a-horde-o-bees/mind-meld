@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
+import { nest } from '../lib/nest'
 import {
   addTable,
   deleteTable,
@@ -52,7 +53,7 @@ import {
   moveRecord,
   moveInOutline,
   moveShown,
-  moveUnder,
+  nests,
   rememberedName,
   removeLink,
   renameField,
@@ -284,99 +285,122 @@ describe('records', () => {
   })
 })
 
-describe('trees', () => {
-  const shape = (doc: Y.Doc) =>
-    Object.fromEntries(listRecords(doc).map((record) => [record.id, [record.under, record.flag]]))
+describe('nesting by a reference to the same table', () => {
+  const items = (doc: Y.Doc) => {
+    const table = addTable(doc, 'Items').id
+    const under = addField(doc, { name: 'Under', kind: 'reference', parent: table }).id
+    setFieldTarget(doc, under, table)
+    const add = (above: string | null = null) => addRecord(doc, { parent: inTable(table), values: above === null ? {} : { [under]: above } }).id
+    return { table, under, add }
+  }
+  // Where each record is drawn: under another, at the top, or at the top of a circle that closes under another.
+  const drawn = (doc: Y.Doc, table: string, under: string) =>
+    Object.fromEntries(nest(listRecords(doc, inTable(table)), under).map((record) => [record.id, record.closes === null ? record.under : `closes under ${record.closes}`]))
 
-  it('nests to any depth with one write per move', () => {
+  it('nests to any depth by what each record points at, and stores nothing else about it', () => {
     const doc = new Y.Doc()
-    const a = addRecord(doc)
-    const b = addRecord(doc, { under: a.id })
-    const c = addRecord(doc, { under: b.id })
-    const d = addRecord(doc)
-    moveUnder(doc, d.id, c.id)
-    expect(shape(doc)).toEqual({
-      [a.id]: [null, null],
-      [b.id]: [a.id, null],
-      [c.id]: [b.id, null],
-      [d.id]: [c.id, null],
-    })
+    const { table, under, add } = items(doc)
+    const a = add()
+    const b = add(a)
+    const c = add(b)
+    const d = add()
+    setValue(doc, d, under, c)
+    expect(drawn(doc, table, under)).toEqual({ [a]: null, [b]: a, [c]: b, [d]: c })
+    expect(nest(listRecords(doc, inTable(table)), null).every((record) => record.under === null)).toBe(true)
   })
 
-  it('refuses to put a record under itself or its own descendant', () => {
+  it('says which fields a block can nest by', () => {
     const doc = new Y.Doc()
-    const a = addRecord(doc)
-    const b = addRecord(doc, { under: a.id })
-    const c = addRecord(doc, { under: b.id })
-    expect(() => moveUnder(doc, a.id, a.id)).toThrow(SchemaError)
-    expect(() => moveUnder(doc, a.id, c.id)).toThrow(SchemaError)
+    const { table, under } = items(doc)
+    const other = addTable(doc, 'Other').id
+    const away = addField(doc, { name: 'Away', kind: 'reference', parent: table }).id
+    setFieldTarget(doc, away, other)
+    const many = addField(doc, { name: 'Many', kind: 'reference', parent: table }).id
+    setFieldTarget(doc, many, table)
+    setFieldSeveral(doc, many, true)
+    const unset = addField(doc, { name: 'Unset', kind: 'reference', parent: table }).id
+    const title = addField(doc, { name: 'Title', kind: 'text', parent: table }).id
+    expect([under, away, many, unset, title].map((id) => nests(getField(doc, id)!))).toEqual([true, false, false, false, false])
+  })
+
+  it('accepts a record under itself or under what is under it, since a loop is drawn and never refused', () => {
+    const doc = new Y.Doc()
+    const { table, under, add } = items(doc)
+    const a = add()
+    const b = add(a)
+    const c = add(b)
+    setValue(doc, a, under, c)
+    expect(drawn(doc, table, under)).toEqual({ [a]: `closes under ${c}`, [b]: a, [c]: b })
+    setValue(doc, a, under, a)
+    expect(drawn(doc, table, under)).toEqual({ [a]: `closes under ${a}`, [b]: a, [c]: b })
   })
 
   it('refuses to put a record under one from another table', () => {
     const doc = new Y.Doc()
-    const task = addRecord(doc)
+    const { under, add } = items(doc)
     const step = addRecord(doc, { parent: inTable(addTable(doc, 'Steps').id) })
-    expect(() => moveUnder(doc, step.id, task.id)).toThrow(SchemaError)
+    expect(() => setValue(doc, add(), under, step.id)).toThrow(SchemaError)
   })
 
-  it('breaks a loop made by two offline moves the same way on both devices, and flags it', () => {
-    let x = ''
-    let y = ''
-    let child = ''
+  it('keeps a loop made by two offline moves, and draws it the same on both devices', () => {
+    let ids = { table: '', under: '', x: '', y: '', child: '' }
     const [a, b] = pair((doc) => {
-      x = addRecord(doc).id
-      y = addRecord(doc).id
-      child = addRecord(doc, { under: x }).id
+      const { table, under, add } = items(doc)
+      const x = add()
+      const y = add()
+      ids = { table, under, x, y, child: add(x) }
     })
-    moveUnder(a, x, y)
-    moveUnder(b, y, x)
+    setValue(a, ids.x, ids.under, ids.y)
+    setValue(b, ids.y, ids.under, ids.x)
     sync(a, b)
-    const lifted = x < y ? x : y
-    const other = x < y ? y : x
-    expect(shape(a)).toEqual(shape(b))
-    expect(shape(a)).toEqual({
-      [lifted]: [null, 'loop'],
-      [other]: [lifted, null],
-      [child]: [x, null],
-    })
-    moveUnder(a, lifted, null)
-    sync(a, b)
-    expect(shape(b)[lifted]).toEqual([null, null])
+    expect(drawn(a, ids.table, ids.under)).toEqual(drawn(b, ids.table, ids.under))
+    expect(drawn(a, ids.table, ids.under)).toEqual({ [ids.x]: `closes under ${ids.y}`, [ids.y]: ids.x, [ids.child]: ids.x })
+    // Nothing is flagged or lifted in storage: both moves are still what the records hold.
+    expect(getRecord(a, ids.x)!.values[ids.under]).toBe(ids.y)
+    expect(getRecord(a, ids.y)!.values[ids.under]).toBe(ids.x)
   })
 
-  it('surfaces and flags a record moved offline under one deleted meanwhile', () => {
-    let target = ''
-    let moved = ''
+  it('stands a record at the top when the one it was moved under offline was deleted meanwhile', () => {
+    let ids = { table: '', under: '', target: '', moved: '' }
     const [a, b] = pair((doc) => {
-      target = addRecord(doc).id
-      moved = addRecord(doc).id
+      const { table, under, add } = items(doc)
+      ids = { table, under, target: add(), moved: add() }
     })
-    deleteRecord(a, target)
-    moveUnder(b, moved, target)
+    deleteRecord(a, ids.target)
+    setValue(b, ids.moved, ids.under, ids.target)
     sync(a, b)
-    expect(shape(a)).toEqual({ [moved]: [null, 'orphan'] })
-    expect(shape(b)).toEqual(shape(a))
+    expect(drawn(a, ids.table, ids.under)).toEqual({ [ids.moved]: null })
+    expect(drawn(b, ids.table, ids.under)).toEqual(drawn(a, ids.table, ids.under))
   })
 
-  it('deletes a record with everything under it', () => {
+  it('deletes what is nested under a record only where the field says its record belongs', () => {
     const doc = new Y.Doc()
-    const a = addRecord(doc)
-    const b = addRecord(doc, { under: a.id })
-    addRecord(doc, { under: b.id })
-    const kept = addRecord(doc)
-    deleteRecord(doc, a.id)
-    expect(listRecords(doc).map((record) => record.id)).toEqual([kept.id])
+    const { table, under, add } = items(doc)
+    const a = add()
+    const b = add(a)
+    const c = add(b)
+    const kept = add()
+    deleteRecord(doc, c)
+    expect(listRecords(doc, inTable(table)).map((record) => record.id)).toEqual([a, b, kept])
+    deleteRecord(doc, b)
+    expect(listRecords(doc, inTable(table)).map((record) => record.id)).toEqual([a, kept])
+
+    setFieldOwned(doc, under, true)
+    const b2 = add(a)
+    add(b2)
+    deleteRecord(doc, a)
+    expect(listRecords(doc, inTable(table)).map((record) => record.id)).toEqual([kept])
   })
 
-  it('orders a record among the records under the same one', () => {
+  it('orders a record among all the records of its table', () => {
     const doc = new Y.Doc()
-    const a = addRecord(doc)
-    const first = addRecord(doc, { under: a.id })
-    addRecord(doc)
-    const second = addRecord(doc, { under: a.id })
-    moveRecord(doc, second.id, 0)
-    const under = listRecords(doc).filter((record) => record.under === a.id).map((record) => record.id)
-    expect(under).toEqual([second.id, first.id])
+    const { table, add } = items(doc)
+    const a = add()
+    const first = add(a)
+    const between = add()
+    const second = add(a)
+    moveRecord(doc, second, 1)
+    expect(listRecords(doc, inTable(table)).map((record) => record.id)).toEqual([a, second, first, between])
   })
 })
 
@@ -1511,16 +1535,16 @@ describe('what a removal loses', () => {
     expect(lossOf(doc, { field: notes })).toEqual({ ...none, values: 1 })
   })
 
-  it('counts the records nested under a record at every depth', () => {
+  it('counts the records that belong to a record of their own table at every depth', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' }).id
+    const under = addField(doc, { name: 'Under', kind: 'reference' }).id
+    setFieldTarget(doc, under, null)
+    setFieldOwned(doc, under, true)
     const top = addRecord(doc, { values: { [title]: 'Top' } }).id
-    const child = addRecord(doc, { values: { [title]: 'Child' } }).id
-    const grandchild = addRecord(doc, { values: { [title]: 'Grandchild' } }).id
-    const untouched = addRecord(doc).id
-    moveUnder(doc, child, top)
-    moveUnder(doc, grandchild, child)
-    moveUnder(doc, untouched, grandchild)
+    const child = addRecord(doc, { values: { [title]: 'Child', [under]: top } }).id
+    const grandchild = addRecord(doc, { values: { [title]: 'Grandchild', [under]: child } }).id
+    addRecord(doc, { values: { [under]: grandchild } })
     expect(lossOf(doc, { record: top })).toEqual({ ...none, records: 2, belonging: 2 })
   })
 
@@ -1569,7 +1593,9 @@ describe('dragging a row of an outline', () => {
   const seed = () => {
     const doc = new Y.Doc()
     addField(doc, { id: 'name', name: 'Name', kind: 'text' })
-    const add = (name: string, under: string | null = null) => addRecord(doc, { under, values: { name } }).id
+    addField(doc, { id: 'under', name: 'Under', kind: 'reference' })
+    setFieldTarget(doc, 'under', null)
+    const add = (name: string, under: string | null = null) => addRecord(doc, { values: { name, under } }).id
     const a = add('a')
     const b = add('b')
     const c = add('c')
@@ -1577,50 +1603,64 @@ describe('dragging a row of an outline', () => {
     return { doc, ids }
   }
   const rows = (doc: Y.Doc): string[] => {
-    const all = listRecords(doc)
+    const all = nest(listRecords(doc), 'under')
     const walk = (under: string | null): string[] => all.filter((record) => record.under === under).flatMap((record) => [record.id, ...walk(record.id)])
     return walk(null)
   }
   const drawn = (doc: Y.Doc) => {
-    const all = new Map(listRecords(doc).map((record) => [record.id, record]))
+    const all = new Map(nest(listRecords(doc), 'under').map((record) => [record.id, record]))
     const depth = (id: string): number => (all.get(id)!.under === null ? 0 : 1 + depth(all.get(id)!.under!))
     return rows(doc).map((id) => `${'-'.repeat(depth(id))}${all.get(id)!.values.name}`)
   }
 
   it('takes the place and the depth of the row it is dropped on', () => {
     const { doc, ids } = seed()
-    moveInOutline(doc, ids.c, rows(doc), 3)
+    moveInOutline(doc, ids.c, rows(doc), 3, 'under')
     expect(drawn(doc)).toEqual(['a', '-a1', '-a2', 'c', 'b', '-b1'])
   })
 
   it('becomes a first child when dropped on one', () => {
     const { doc, ids } = seed()
-    moveInOutline(doc, ids.c, rows(doc), 1)
+    moveInOutline(doc, ids.c, rows(doc), 1, 'under')
     expect(drawn(doc)).toEqual(['a', '-c', '-a1', '-a2', 'b', '-b1'])
   })
 
   it('puts it among the children of a row when dropped between two of them', () => {
     const { doc, ids } = seed()
-    moveInOutline(doc, ids.b1, rows(doc), 2)
+    moveInOutline(doc, ids.b1, rows(doc), 2, 'under')
     expect(drawn(doc)).toEqual(['a', '-a1', '-b1', '-a2', 'b', 'c'])
   })
 
   it('brings everything under it along, and goes to the very top', () => {
     const { doc, ids } = seed()
-    moveInOutline(doc, ids.b, rows(doc), 0)
+    moveInOutline(doc, ids.b, rows(doc), 0, 'under')
     expect(drawn(doc)).toEqual(['b', '-b1', 'a', '-a1', '-a2', 'c'])
   })
 
   it('changes nothing when dropped among its own children', () => {
     const { doc, ids } = seed()
-    moveInOutline(doc, ids.a, rows(doc), 2)
+    moveInOutline(doc, ids.a, rows(doc), 2, 'under')
     expect(drawn(doc)).toEqual(['a', '-a1', '-a2', 'b', '-b1', 'c'])
   })
 
   it('follows the last row as its sibling when dropped after it', () => {
     const { doc, ids } = seed()
-    moveInOutline(doc, ids.a1, rows(doc), 5)
+    moveInOutline(doc, ids.a1, rows(doc), 5, 'under')
     expect(drawn(doc)).toEqual(['a', '-a2', 'b', '-b1', 'c', 'a1'])
+  })
+
+  it('takes the record a circle is drawn from out of the circle when it is dropped at the top', () => {
+    const { doc, ids } = seed()
+    setValue(doc, ids.a, 'under', ids.a1)
+    expect(getRecord(doc, ids.a)!.values.under).toBe(ids.a1)
+    moveInOutline(doc, ids.a, rows(doc), 5, 'under')
+    expect(getRecord(doc, ids.a)!.values.under).toBeUndefined()
+    expect(drawn(doc)).toEqual(['b', '-b1', 'c', 'a', '-a1', '-a2'])
+  })
+
+  it('refuses a field that cannot nest the record', () => {
+    const { doc, ids } = seed()
+    expect(() => moveInOutline(doc, ids.c, rows(doc), 0, 'name')).toThrow(SchemaError)
   })
 })
 

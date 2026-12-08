@@ -70,6 +70,8 @@ export interface ListScreen extends Many {
   emptyGroups?: true
   /** The screen a row opens: a record screen, or for a grouped list a screen of the group's records. */
   open?: string
+  /** The reference field, pointing at the records' own table, that each record is drawn under the one it points at by. Without it nothing nests. */
+  nestBy?: string
 }
 
 export interface TableScreen extends Many {
@@ -82,6 +84,8 @@ export interface TableScreen extends Many {
   numbering?: Numbering
   /** What is worked out from a field under each group and under everything shown: its sum, count, average, lowest or highest. */
   aggregates?: Aggregate[]
+  /** The reference field, pointing at the records' own table, that each record is drawn under the one it points at by. Without it nothing nests. */
+  nestBy?: string
 }
 
 export interface ChecklistScreen extends Omit<Many, 'groupBy'> {
@@ -190,7 +194,9 @@ function parseKind(input: unknown): Screen | null {
   const of = typeof raw.of === 'string' ? raw.of : null
   if (raw.kind === 'record') return { kind: 'record', name, of, show: items(raw.show, showItem), ...outer }
   const where = narrow(raw.where)
+  const nestBy = text(raw.nestBy)
   const many = { name, of, ...(where ? { where } : {}), ...passed, ...(raw.readOnly === true ? { readOnly: true as const } : {}), ...(raw.search === true ? { search: true as const } : {}) }
+  const nested = nestBy ? { nestBy } : {}
   if (raw.kind === 'table') {
     const numbering = parseNumbering(raw.numbering)
     // Before a field could be worked out in more than one way, the fields to add up were listed as totals.
@@ -200,7 +206,7 @@ function parseKind(input: unknown): Screen | null {
     ]
     const aggregates = listed.filter((each, at) => listed.findIndex((other) => other.field === each.field && other.kind === each.kind) === at)
     const opens = text(raw.open)
-    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}), ...(opens ? { open: opens } : {}), ...(numbering ? { numbering } : {}), ...(aggregates.length > 0 ? { aggregates } : {}) }
+    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}), ...(opens ? { open: opens } : {}), ...(numbering ? { numbering } : {}), ...(aggregates.length > 0 ? { aggregates } : {}), ...nested }
   }
   if (raw.kind === 'checklist') {
     const tick = text(raw.tick)
@@ -209,7 +215,7 @@ function parseKind(input: unknown): Screen | null {
   const open = text(raw.open)
   // A row item that chose which of its group it showed never hid the group's row, so a page read from one keeps every row.
   const emptyGroups = groupBy !== undefined && (raw.emptyGroups === true || fromRows(raw.row).length > 0)
-  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(emptyGroups ? { emptyGroups: true as const } : {}), ...(open ? { open } : {}) }
+  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(emptyGroups ? { emptyGroups: true as const } : {}), ...(open ? { open } : {}), ...nested }
 }
 
 /** Every screen a screen refers to: what it opens, embeds or holds as a tab. */
@@ -226,7 +232,7 @@ export function fieldsUsedBy(screen: Screen): string[] {
   const passed = [...(screen.sort ?? []).map((sort) => sort.field), ...(screen.filters ?? []).map((filter) => filter.field), ...(screen.kind === 'checklist' ? [] : (screen.groupBy ?? []))]
   if (screen.kind === 'tabs') return passed
   if (screen.kind === 'record') return [...screen.show.flatMap((item) => ('field' in item ? [item.field] : Object.keys(item.where ?? {}))), ...passed]
-  const narrowed = [...Object.keys(screen.where ?? {}), ...passed]
+  const narrowed = [...Object.keys(screen.where ?? {}), ...passed, ...(screen.kind !== 'checklist' && screen.nestBy ? [screen.nestBy] : [])]
   if (screen.kind === 'table') return [...screen.columns, ...(screen.aggregates ?? []).map((each) => each.field), ...narrowed]
   if (screen.kind === 'checklist') return [...screen.row.map((item) => item.field), ...(screen.tick ? [screen.tick] : []), ...narrowed]
   return [...screen.row.map((item) => item.field), ...narrowed]

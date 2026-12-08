@@ -160,4 +160,16 @@ describe('searching a list', () => {
     expect(parseScreen({ kind: 'table', of: null, columns: [], numbering: 'yes' })).not.toHaveProperty('numbering')
     expect(parseScreen({ kind: 'checklist', of: null, row: [], numbering })).not.toHaveProperty('numbering')
   })
+
+  it.todo('a table shows one level of what it nests at a time, with a trail to step back up')
+
+  it('keeps the field a list or a table nests by, counts it among the fields named, and no other kind does', () => {
+    const table = parseScreen({ kind: 'table', of: 'tasks', columns: ['title'], nestBy: 'part' })!
+    expect(table).toMatchObject({ nestBy: 'part' })
+    expect(fieldsUsedBy(table)).toContain('part')
+    expect(parseScreen({ kind: 'list', of: 'tasks', row: [], nestBy: 'part' })).toMatchObject({ nestBy: 'part' })
+    expect(parseScreen({ kind: 'table', of: 'tasks', columns: [], nestBy: true })).not.toHaveProperty('nestBy')
+    expect(parseScreen({ kind: 'checklist', of: 'tasks', row: [], nestBy: 'part' })).not.toHaveProperty('nestBy')
+    expect(parseScreen({ kind: 'record', of: 'tasks', show: [], nestBy: 'part' })).not.toHaveProperty('nestBy')
+  })
 })

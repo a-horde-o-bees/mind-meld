@@ -7,6 +7,7 @@ import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { DEFAULTABLE, REQUIRABLE, parseLimits, type Limits } from '../lib/rules'
 import { makeId } from '../lib/id'
+import { nest } from '../lib/nest'
 import type { Loss } from '../lib/delete-prompt'
 
 /**
@@ -92,14 +93,6 @@ export interface RecordItem {
   order: string
   /** The table the record belongs to, as `inTable` names it; null for one of the document's own records. */
   parent: { record: string; field: string } | null
-  /** The record in the same list this one sits under, at any depth, or null at the list's top. */
-  under: string | null
-  /**
-   * Set when the stored position could not be honoured and the record is shown
-   * at the top of its list instead: `loop` when concurrent moves put records
-   * under each other, `orphan` when the record it sat under is gone.
-   */
-  flag: 'loop' | 'orphan' | null
   values: Record<string, Value>
   /** By field id, for each reference field that holds several: the records this one points at, in the order they were arranged. */
   links?: Record<string, string[]>
@@ -196,7 +189,6 @@ export function tableOf(record: { parent: RecordItem['parent'] }): string | null
 const PARENT_RECORD = '$parent'
 const PARENT_FIELD = '$field'
 const ORDER = '$order'
-const UNDER = '$under'
 
 
 function isWebAddress(value: string): boolean {
@@ -619,48 +611,10 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flag
     // A choice that was deleted leaves its id behind, which is nothing anyone wrote.
     else if (CHANGEABLE_KINDS.includes(field.kind) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && field.kind !== 'choice'))) unfit[field.id] = value
   }
-  const under = entry.get(UNDER)
-  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values, ...(Object.keys(links).length > 0 ? { links } : {}), ...(Object.keys(unfit).length > 0 ? { unfit } : {}), ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}) }
+  return { id, order, parent, values, ...(Object.keys(links).length > 0 ? { links } : {}), ...(Object.keys(unfit).length > 0 ? { unfit } : {}), ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}) }
 }
 
-/**
- * Turn stored `under` pointers into a tree every device agrees on. Yjs merges
- * two valid moves into a loop, or keeps a record under one deleted meanwhile,
- * so the stored pointers are a request and this is the ruling: the record
- * with the lowest id in a loop, and any record whose target is missing, is
- * shown at the top of the list and flagged until someone moves it.
- */
-function settleTree(records: RecordItem[]): void {
-  const byId = new Map(records.map((record) => [record.id, record]))
-  for (const record of records) {
-    if (record.under !== null && !byId.has(record.under)) {
-      record.under = null
-      record.flag = 'orphan'
-    }
-  }
-  const settled = new Set<string>()
-  for (const start of records) {
-    const path: string[] = []
-    let current: RecordItem | undefined = start
-    while (current && !settled.has(current.id) && !path.includes(current.id)) {
-      path.push(current.id)
-      current = current.under === null ? undefined : byId.get(current.under)
-    }
-    if (current && !settled.has(current.id)) {
-      const loop = path.slice(path.indexOf(current.id))
-      const lifted = byId.get(loop.reduce((lowest, id) => (id < lowest ? id : lowest)))!
-      lifted.under = null
-      lifted.flag = 'loop'
-    }
-    for (const id of path) settled.add(id)
-  }
-}
-
-/**
- * Every record of a table, as `inTable` names it, or the document's own, in
- * order. They are a tree of any depth: each record's `under` names the one
- * above it.
- */
+/** Every record of a table, as `inTable` names it, or the document's own, in order. */
 export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): RecordItem[] {
   const fields = allFields(doc)
   if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) return []
@@ -673,7 +627,6 @@ export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): Re
     if (!record) continue
     if (parent === null ? record.parent === null : sameParent(record.parent, parent)) records.push(record)
   }
-  settleTree(records)
   return records.sort(byOrder)
 }
 
@@ -712,10 +665,9 @@ export function holds(record: RecordItem, fieldId: string, value: Value): boolea
 export function addRecord(
   doc: Y.Doc,
   // A starting shape passes its own id, so applying it twice merges into one record.
-  input: { parent?: RecordItem['parent']; under?: string | null; values?: Record<string, Value>; id?: string } = {},
+  input: { parent?: RecordItem['parent']; values?: Record<string, Value>; id?: string } = {},
 ): RecordItem {
   const parent = input.parent ?? null
-  const under = input.under ?? null
   if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) throw new SchemaError(`no table ${parent.field}`)
   // A record made among those that point at one through a field that holds several starts with that link.
   const fields = allFields(doc)
@@ -734,16 +686,11 @@ export function addRecord(
   }
   Object.assign(values, given)
 
-  const siblings = listRecords(doc, parent)
-  if (under !== null && !siblings.some((record) => record.id === under)) {
-    throw new SchemaError(`record ${under} is not in this list`)
-  }
   const id = input.id ?? makeId()
-  const order = keyBetween(lastOrder(siblings), null)
+  const order = keyBetween(lastOrder(listRecords(doc, parent)), null)
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     entry.set(ORDER, order)
-    if (under !== null) entry.set(UNDER, under)
     if (parent) {
       entry.set(PARENT_RECORD, parent.record)
       entry.set(PARENT_FIELD, parent.field)
@@ -752,7 +699,7 @@ export function addRecord(
     recordsMap(doc).set(id, entry)
     for (const [fieldId, to] of pointed) linksMap(doc).set(linkKey(fieldId, id, to as string), FIRST_KEY)
   })
-  return { id, order, parent, under, flag: null, values: { ...values }, ...(pointed.length > 0 ? { links: Object.fromEntries(pointed.map(([fieldId, to]) => [fieldId, [to as string]])) } : {}) }
+  return { id, order, parent, values: { ...values }, ...(pointed.length > 0 ? { links: Object.fromEntries(pointed.map(([fieldId, to]) => [fieldId, [to as string]])) } : {}) }
 }
 
 /** How many records hold something under this field that its kind cannot read. */
@@ -811,82 +758,68 @@ export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, cand
   return true
 }
 
-/** Move a record to `index` among the records under the same one. */
+/** Move a record to `index` among the records of its table. */
 export function moveRecord(doc: Y.Doc, id: string, index: number): void {
   const record = requireRecord(doc, id)
-  const siblings = listRecords(doc, record.parent).filter(
-    (other) => other.id !== id && other.under === record.under,
-  )
+  const others = listRecords(doc, record.parent).filter((other) => other.id !== id)
   recordsMap(doc)
     .get(id)!
-    .set(ORDER, orderForIndex(siblings.map((other) => other.order), clamp(index, siblings.length)))
+    .set(ORDER, orderForIndex(others.map((other) => other.order), clamp(index, others.length)))
 }
 
 /**
  * Put a record at `to` among `shown`, the records listed where it was dragged,
- * which can be only some of its list. It lands straight after the one now
+ * which can be only some of its table. It lands straight after the one now
  * above it there, so records not shown keep their places around it.
  */
 export function moveShown(doc: Y.Doc, id: string, shown: string[], to: number): void {
   const record = requireRecord(doc, id)
-  const siblings = listRecords(doc, record.parent).filter((other) => other.id !== id && other.under === record.under)
+  const all = listRecords(doc, record.parent).filter((other) => other.id !== id)
   const others = shown.filter((other) => other !== id)
-  const place = (other: string | undefined) => (other === undefined ? -1 : siblings.findIndex((sibling) => sibling.id === other))
+  const place = (other: string | undefined) => (other === undefined ? -1 : all.findIndex((each) => each.id === other))
   const above = others.slice(0, Math.max(0, to)).reverse().map(place).find((index) => index >= 0)
   const below = others.slice(Math.max(0, to)).map(place).find((index) => index >= 0)
-  moveRecord(doc, id, above !== undefined ? above + 1 : (below ?? siblings.length))
+  moveRecord(doc, id, above !== undefined ? above + 1 : (below ?? all.length))
+}
+
+/** Whether a block can nest a table's records by this field: a reference that holds one record of its own table. */
+export function nests(field: Field): boolean {
+  return field.kind === 'reference' && !field.several && field.target !== null && field.target.level === field.parent
 }
 
 /**
- * Put a record at `to` among `shown`, the rows of an outline top to bottom as
- * it was dragged through them. It takes the place of the row it lands on, at
- * that row's depth, or after the last row as its sibling, and everything
- * under it comes along. A drop among its own children changes nothing.
+ * Put a record at `to` among `shown`, the rows of a block that nests by the
+ * field `nestBy`, top to bottom as it was dragged through them. It takes the
+ * place of the row it lands on, under what that row is under, or goes after
+ * the last row beside it, and everything under it comes along. A drop among
+ * the rows under it changes nothing.
  */
-export function moveInOutline(doc: Y.Doc, id: string, shown: string[], to: number): void {
+export function moveInOutline(doc: Y.Doc, id: string, shown: string[], to: number, nestBy: string): void {
   const record = requireRecord(doc, id)
-  const list = new Map(listRecords(doc, record.parent).map((other) => [other.id, other]))
+  const field = requireField(doc, nestBy)
+  if (!nests(field) || field.parent !== (record.parent?.field ?? null)) throw new SchemaError(`field ${nestBy} does not nest this record`)
+  const list = new Map(nest(listRecords(doc, record.parent), nestBy).map((other) => [other.id, other]))
   const inside = (other: string): boolean => {
     for (let at = list.get(other)?.under ?? null; at !== null; at = list.get(at)?.under ?? null) if (at === id) return true
     return false
   }
   const others = shown.filter((other) => other !== id && list.has(other))
   if (others[to - 1] !== undefined && inside(others[to - 1]!)) return
-  // Its own children follow it, so the rows that say where it lands are those outside it.
+  // What is under it follows it, so the rows that say where it lands are those outside it.
   const rows = others.filter((other) => !inside(other))
   const at = others.slice(0, Math.max(0, to)).length
   const prev = rows[at - 1] === undefined ? undefined : list.get(rows[at - 1]!)
   const next = rows[at] === undefined ? undefined : list.get(rows[at]!)
   const under = next ? next.under : (prev?.under ?? null)
-  const siblings = [...list.values()].filter((other) => other.id !== id && other.under === under)
-  const index = next ? siblings.findIndex((sibling) => sibling.id === next.id) : siblings.length
+  // The order key is one for the whole table, so it is set among the rows it lands between wherever they sit.
+  const beside = [...list.values()].filter((other) => other.id !== id && other.under === under)
+  const index = next ? beside.findIndex((each) => each.id === next.id) : beside.length
+  const keys = beside.map((other) => other.order)
   doc.transact(() => {
-    if (record.under !== under || record.flag !== null) moveUnder(doc, id, under)
-    recordsMap(doc).get(id)!.set(ORDER, orderForIndex(siblings.map((other) => other.order), clamp(index, siblings.length)))
+    const was = list.get(id)!
+    if (was.under !== under || was.closes !== null) setValue(doc, id, nestBy, under)
+    recordsMap(doc).get(id)!.set(ORDER, keyBetween(keys[index - 1] ?? null, keys[index] ?? null))
   })
-}
-
-/**
- * Put a record under another in the same list, or at the list's top with
- * null. Writing the position also settles a flagged record.
- */
-export function moveUnder(doc: Y.Doc, id: string, under: string | null): void {
-  const record = requireRecord(doc, id)
-  if (under !== null) {
-    const list = new Map(listRecords(doc, record.parent).map((other) => [other.id, other]))
-    if (!list.has(under)) throw new SchemaError(`record ${under} is not in this list`)
-    for (let at: string | null = under; at !== null; at = list.get(at)?.under ?? null) {
-      if (at === id) throw new SchemaError('a record cannot sit under itself')
-    }
-  }
-  const entry = recordsMap(doc).get(id)!
-  if (under === null) {
-    // An explicit null, not a delete: it must win over the stale pointer of a
-    // flagged record on every device.
-    entry.set(UNDER, null)
-  } else {
-    entry.set(UNDER, under)
-  }
 }
 
 /** The different texts a text field holds across every record of its level, in alphabetical order. */
@@ -981,8 +914,6 @@ export function countBy(doc: Y.Doc, recordId: string, fieldId: string, by: numbe
 
 /** What ties records to the ones they go with when those are deleted. */
 interface Belonging {
-  /** For each record, the records nested under it. */
-  under: Map<string, string[]>
   /** For each record, the records that point at it through a reference field that says its record is owned. */
   owned: Map<string, string[]>
   /** For each record that is owned, what it points at through each such field. */
@@ -993,11 +924,9 @@ function belonging(doc: Y.Doc): Belonging {
   const fields = allFields(doc)
   const linked = linkedTargets(doc, fields)
   const owning = [...fields.values()].filter((field) => field.owned)
-  const tied: Belonging = { under: new Map(), owned: new Map(), owners: new Map() }
+  const tied: Belonging = { owned: new Map(), owners: new Map() }
   const add = <T>(into: Map<string, T[]>, key: string, item: T) => into.set(key, [...(into.get(key) ?? []), item])
   for (const [recordId, entry] of recordsMap(doc)) {
-    const above = entry.get(UNDER)
-    if (typeof above === 'string' && above !== recordId) add(tied.under, above, recordId)
     const level = readParent(entry)?.field ?? null
     for (const field of owning) {
       // A value left from before the field was pointed elsewhere names a record this one does not belong to.
@@ -1010,11 +939,11 @@ function belonging(doc: Y.Doc): Belonging {
   return tied
 }
 
-// What goes once the records in `gone` have: what is nested under one of them, and what belongs to one of them
-// and, where its field holds several, to nothing else still there.
+// What goes once the records in `gone` have: what belongs to one of them and, where its field holds several, to
+// nothing else still there.
 function taken(tied: Belonging, gone: ReadonlySet<string>, id: string): string[] {
   const freed = (tied.owned.get(id) ?? []).filter((each) => tied.owners.get(each)!.some((targets) => targets.every((target) => gone.has(target))))
-  return [...(tied.under.get(id) ?? []), ...freed].filter((each) => !gone.has(each))
+  return freed.filter((each) => !gone.has(each))
 }
 
 // The records in `seeds` and, at every depth, the records that go once they have.

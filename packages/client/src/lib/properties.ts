@@ -27,6 +27,8 @@ export interface PageSummary {
   filters: string[]
   /** The name of the page a row opens. */
   opens: string | null
+  /** The name of the field the records nest by. */
+  nestBy?: string
   numbered: boolean
 }
 
@@ -39,6 +41,7 @@ export function summarisePage(page: PageSummary): string[] {
     chained('Sort by', page.sorts),
     allOf('Filter where', page.filters),
     page.opens === null ? null : `Row opens ${page.opens}`,
+    page.nestBy ? `Nest by ${page.nestBy}` : null,
     page.numbered ? 'Numbered' : null,
   ].filter((line): line is string => line !== null)
 }
