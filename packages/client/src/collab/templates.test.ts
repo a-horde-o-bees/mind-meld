@@ -79,7 +79,7 @@ describe('templates', () => {
   it('starts a checklist on a page of items to tick off', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'list')!)
-    expect(readScreens(doc).byId.get(readScreens(doc).start!)).toEqual({ kind: 'checklist', name: 'Records', of: null, add: true, tick: 'l-done', row: [{ field: 'l-item' }] })
+    expect(readScreens(doc).byId.get(readScreens(doc).start!)).toEqual({ kind: 'checklist', name: 'Records', of: null, tick: 'l-done', row: [{ field: 'l-item' }] })
   })
 
   it('merges into one pair of tables when two devices apply food orders to the same empty document', () => {

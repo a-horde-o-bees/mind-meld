@@ -162,6 +162,19 @@ export function grouped<T extends ViewRecord>(records: T[], field: string, value
     .sort((a, b) => compare(a.value, b.value, rank))
 }
 
+export interface Nest<T> {
+  /** What the records share in each field they are gathered by, outermost first. */
+  values: ViewValue[]
+  records: T[]
+}
+
+/** Records gathered by one field, then within each group by the next, and so on: one entry for each innermost group, in the order the groups stand. */
+export function nested<T extends ViewRecord>(records: T[], fields: string[], valueOrders: Record<string, string[] | undefined> = {}): Nest<T>[] {
+  const [field, ...rest] = fields
+  if (field === undefined) return [{ values: [], records }]
+  return grouped(records, field, valueOrders[field]).flatMap((group) => nested(group.records, rest, valueOrders).map((inner) => ({ values: [group.value, ...inner.values], records: inner.records })))
+}
+
 const TESTS = ['empty', 'filled', 'contains', 'is', 'isNot', 'below', 'above']
 
 function isFilter(raw: unknown): raw is Filter {

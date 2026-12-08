@@ -10,7 +10,7 @@ import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
 import { useLastEdit } from '../collab/last-edit'
-import { useReadOnly } from '../collab/read-only'
+import { ReadOnlyProvider, useReadOnly } from '../collab/read-only'
 import { sameValue, useVersion, withGone } from '../collab/version'
 import { diffWords } from '../lib/text-diff'
 import {
@@ -66,7 +66,7 @@ import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
-import { NO_SETTINGS, aggregate, filtered, grouped, sorter, type Aggregate, type AggregateKind, type Filter, type Sort, type ViewSettings } from '../lib/view'
+import { NO_SETTINGS, aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Sort, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { ConflictsBadge } from './ConflictsPanel'
 import { DocMeta } from './DocMeta'
@@ -529,6 +529,8 @@ function RecordsTable({
   filters,
   aggregates,
   numbering,
+  search = false,
+  opens,
   canAdd = true,
   synced = true,
   onTemplate,
@@ -538,8 +540,12 @@ function RecordsTable({
   through?: Through
   /** The fields shown, in this order. Left out, every field that is not hidden. */
   columns?: string[]
-  /** The field whose values gather the records. */
-  groupBy: string | null
+  /** The fields whose values gather the records, outermost first. */
+  groupBy?: string[]
+  /** Whether a box above the table narrows its rows to those that hold what is typed. */
+  search?: boolean
+  /** The record screen a row opens, in place of the first one of its table. */
+  opens?: string
   /** The order the records are always drawn in. */
   sort?: Sort[]
   /** Tests the records shown must pass. */
@@ -556,7 +562,9 @@ function RecordsTable({
   const readOnly = useReadOnly()
   const members = useContext(Members)
   const open = useContext(OpenRecord)
+  const openScreen = useContext(OpenScreen)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const [typed, setTyped] = useState('')
 
   const fieldParent = parent?.field ?? null
   const every = listFields(doc, fieldParent, { includeHidden: true })
@@ -564,8 +572,9 @@ function RecordsTable({
   const version = useVersion()
   const listed = version ? withGone(records, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records, gone: NO_RECORDS }
   // Under the record they all point at, gathering by that reference or showing it would say the same thing on every row.
-  const own = { group: groupBy && !fixed(through, groupBy) ? groupBy : null, sorts: sort ?? [], filters: filters ?? [] }
-  const settings: ViewSettings | null = own.group || own.sorts.length + own.filters.length > 0 ? { ...NO_SETTINGS, ...own } : null
+  const groupFields = (groupBy ?? []).flatMap((id) => every.filter((field) => field.id === id && !fixed(through, id)))
+  const own = { sorts: sort ?? [], filters: filters ?? [] }
+  const settings: ViewSettings | null = own.sorts.length + own.filters.length > 0 ? { ...NO_SETTINGS, ...own } : null
   const visible = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id) && !fixed(through, field.id))
   const fields = columns ? columns.flatMap((id) => visible.filter((field) => field.id === id)) : visible
   // Fields the version's changeset removed stand after those still here, drawn from the copy that holds them.
@@ -581,18 +590,22 @@ function RecordsTable({
       })
       .join(' · ')
   const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : [])))
-  const shown = settings ? filtered(listed.records, settings.filters, every) : listed.records
+  const passing = settings ? filtered(listed.records, settings.filters, every) : listed.records
+  const shown = search && typed.trim() !== '' ? passing.filter((record) => rowMatches(fields.flatMap((field) => frameOf(doc, field, record, (id) => personName(doc, members, id))?.parts ?? []), typed)) : passing
   const compare = settings && settings.sorts.length > 0 ? sorter(settings.sorts, choiceOrder) : undefined
-  const groupField = settings?.group ? every.find((field) => field.id === settings.group) : undefined
-  const sections = groupField
-    ? grouped(shown, groupField.id, choiceOrder[groupField.id]).map((group) => ({
-        label: groupLabel(doc, groupField, group.value, members),
-        value: group.value,
-        rows: outline(group.records, compare),
-      }))
-    : [{ label: null, value: null, rows: outline(shown, compare) }]
+  const sections: { label: string | null; values: Value[]; rows: OutlineRow[] }[] =
+    groupFields.length > 0
+      ? nested(shown, groupFields.map((field) => field.id), choiceOrder).map((group) => ({
+          label: group.values.map((value, at) => groupLabel(doc, groupFields[at]!, value, members)).join(' › '),
+          values: group.values,
+          rows: outline(group.records, compare),
+        }))
+      : [{ label: null, values: [], rows: outline(shown, compare) }]
+  // A record added under a heading takes what the heading stands for, where every part of it is something a record can simply be given.
+  const startsWith = (values: Value[]) => (groupFields.every((field, at) => values[at] !== null && ['text', 'choice'].includes(field.kind)) ? Object.fromEntries(groupFields.map((field, at) => [field.id, values[at]!])) : null)
   // Names already typed for the field the records are gathered by, so one person's orders stay in one group.
-  const suggested = groupField?.kind === 'text' ? { field: groupField.id, values: valuesOf(doc, groupField.id) } : null
+  const named = groupFields.find((field) => field.kind === 'text')
+  const suggested = named ? { field: named.id, values: valuesOf(doc, named.id) } : null
   const rows = sections.flatMap((section) => section.rows)
   const repeated = new Map(fields.filter((field) => field.unique).map((field) => [field.id, duplicates(records, field.id)]))
   const glows = useGlows(handle)
@@ -604,7 +617,7 @@ function RecordsTable({
   })
 
   // Where the rows are sorted or gathered, the order drawn is not the order stored, so there is no place to drop on.
-  const draggable = !readOnly && !version && !compare && !groupField
+  const draggable = !readOnly && !version && !compare && groupFields.length === 0
 
   const toggle = (key: string) =>
     setExpanded((current) => {
@@ -641,6 +654,7 @@ function RecordsTable({
 
   return (
     <>
+    {search && <SearchBox value={typed} onChange={setTyped} />}
     <DragDropProvider
       sensors={DRAG_SENSORS}
       onDragEnd={(event) => {
@@ -678,12 +692,12 @@ function RecordsTable({
                 <th colSpan={span}>
                   {section.label} <span className="records__count">{section.rows.length}</span>
                   {totalled.length > 0 && <span className="records__totals">{totals(section.rows)}</span>}
-                  {!readOnly && canAdd && groupField && section.value !== null && ['text', 'choice'].includes(groupField.kind) && (
+                  {!readOnly && canAdd && startsWith(section.values) && (
                     <button
                       type="button"
                       className="records__new"
                       title={`Add to ${section.label}`}
-                      onClick={() => addRecord(doc, { parent, values: { ...pointed(through), [groupField.id]: section.value } })}
+                      onClick={() => addRecord(doc, { parent, values: { ...pointed(through), ...startsWith(section.values) } })}
                     >
                       + Add
                     </button>
@@ -789,7 +803,7 @@ function RecordsTable({
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (
                       <>
-                        <button type="button" onClick={() => { open(record.id); close() }}>
+                        <button type="button" onClick={() => { if (opens) openScreen(opens, { record: record.id }); else open(record.id); close() }}>
                           Open as a page
                         </button>
                         {canAdd && (
@@ -850,7 +864,7 @@ function RecordsTable({
                         />
                       </div>
                     ) : (
-                      <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} groupBy={getLevel(doc, field.id).group} numbering={getLevel(doc, field.id).numbering} />
+                      <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} groupBy={getLevel(doc, field.id).group ? [getLevel(doc, field.id).group!] : undefined} numbering={getLevel(doc, field.id).numbering} />
                     )}
                   </td>
                 </tr>
@@ -879,7 +893,7 @@ function RecordsTable({
         {(readOnly || !canAdd) && rows.length === 0 && (
           <tr>
             <td colSpan={span} className="records__empty">
-              Nothing here yet.
+              {typed.trim() === '' ? 'Nothing here yet.' : 'Nothing matches.'}
             </td>
           </tr>
         )}
@@ -1071,12 +1085,29 @@ function ScreenBody({
   const found = parentFor(doc, screen.of, holder)
   if (!found) return null
   const through = screen.where || where ? { ...screen.where, ...where } : undefined
-  const add = screen.add === true
-  if (screen.kind === 'table') {
-    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} filters={screen.filters} aggregates={screen.aggregates} numbering={screen.numbering} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
-  }
-  if (screen.kind === 'checklist') return <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} filters={screen.filters} canAdd={add} />
-  return <RecordList handle={handle} screen={screen} parent={found.parent} through={through} holder={holder ?? null} />
+  const body =
+    screen.kind === 'table' ? (
+      <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy} sort={screen.sort} filters={screen.filters} aggregates={screen.aggregates} numbering={screen.numbering} search={screen.search} opens={screen.open} synced={first?.synced} onTemplate={first?.onTemplate} />
+    ) : screen.kind === 'checklist' ? (
+      <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} filters={screen.filters} search={screen.search} />
+    ) : (
+      <RecordList handle={handle} screen={screen} parent={found.parent} through={through} holder={holder ?? null} />
+    )
+  // A page set to only show is drawn as a document the reader cannot change is: every control that would change something is off.
+  return screen.readOnly ? <ReadOnlyProvider value>{body}</ReadOnlyProvider> : body
+}
+
+/** The box above a page's records that narrows them to those holding what is typed. */
+function SearchBox({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  return (
+    <label className="pages__search">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="M20 20l-3.5-3.5" />
+      </svg>
+      <input type="search" value={value} placeholder="Search" aria-label="Search this page" onChange={(event) => onChange(event.target.value)} />
+    </label>
+  )
 }
 
 /** What a row says in one field's room. */
@@ -1106,10 +1137,10 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
   const { records, gone } = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
   const name = (id: string) => personName(doc, members, id)
   // Under what every record here already holds, a row for each of its values would be one row.
-  const groupField = screen.groupBy && !fixed(through, screen.groupBy) ? fieldOf(screen.groupBy) : undefined
+  const groupFields = (screen.groupBy ?? []).flatMap((id) => fields.filter((field) => field.id === id && !fixed(through, id)))
   const [draft, setDraft] = useState('')
   const target = screen.open
-  const canAdd = screen.add === true && !readOnly && target !== undefined
+  const canAdd = !readOnly && target !== undefined
   const [typed, setTyped] = useState('')
   // What a row says of one record, for the search box to look through.
   const said = (record: RecordItem) =>
@@ -1117,26 +1148,22 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
       const field = fieldOf('field' in item ? item.field : item.collect)
       return field ? (frameOf(doc, field, record, name)?.parts ?? []) : []
     })
-  const search = screen.search && (
-    <label className="pages__search">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="11" cy="11" r="7" />
-        <path d="M20 20l-3.5-3.5" />
-      </svg>
-      <input type="search" value={typed} placeholder="Search" aria-label={`Search ${screen.name || 'these'}`} onChange={(event) => setTyped(event.target.value)} />
-    </label>
-  )
+  const search = screen.search && <SearchBox value={typed} onChange={setTyped} />
   const nothing = typed.trim() === '' ? 'Nothing here yet.' : 'Nothing matches.'
 
-  if (groupField) {
-    const groups = grouped(records, groupField.id, valueOrder(doc, groupField)).filter(
-      (group) => !screen.search || rowMatches([groupLabel(doc, groupField, group.value, members), ...group.records.flatMap(said)], typed),
+  if (groupFields.length > 0) {
+    const labels = (values: Value[]) => values.map((value, at) => groupLabel(doc, groupFields[at]!, value, members))
+    const groups = nested(records, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(doc, field)]))).filter(
+      (group) => !screen.search || rowMatches([...labels(group.values), ...group.records.flatMap(said)], typed),
     )
-    const openGroup = (value: Value) => target && open(target, { record: holder?.id, where: { ...through, [groupField.id]: value } })
+    const openGroup = (values: Value[]) => target && open(target, { record: holder?.id, where: { ...through, ...Object.fromEntries(groupFields.map((field, at) => [field.id, values[at] ?? null])) } })
+    // A group exists once it holds a record, so a new one is started by naming it, where one text field says what a group is.
+    const groupField = groupFields[0]!
+    const startable = canAdd && groupFields.length === 1 && groupField.kind === 'text'
     const startGroup = () => {
       const typed = draft.trim()
       setDraft('')
-      if (typed !== '') openGroup(typed)
+      if (typed !== '') openGroup([typed])
     }
     return (
       <div className="pages">
@@ -1148,27 +1175,29 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
               const gathered = field ? pointing(group.records, item.where).flatMap((record) => frameOf(doc, field, record, name)?.parts.join('\n') ?? []) : []
               return <RowPart key={at} title={false} frame={field && gathered.length > 0 ? { field: field.id, name: field.name || 'Untitled', parts: gathered, gathered: true } : null} />
             }
-            if (item.field === groupField.id) {
-              return <RowPart key={at} title={at === 0} frame={{ field: groupField.id, name: groupField.name || 'Untitled', parts: [groupLabel(doc, groupField, group.value, members)], gathered: false }} />
+            const level = groupFields.findIndex((field) => field.id === item.field)
+            if (level >= 0) {
+              const by = groupFields[level]!
+              return <RowPart key={at} title={at === 0} frame={{ field: by.id, name: by.name || 'Untitled', parts: [labels(group.values)[level]!], gathered: false }} />
             }
             const field = fieldOf(item.field)
             return <RowPart key={at} title={at === 0} frame={field && group.records[0] ? frameOf(doc, field, group.records[0], name) : null} />
           })
           return target ? (
-            <button key={String(group.value)} type="button" className="pages__row" onClick={() => openGroup(group.value)}>
+            <button key={JSON.stringify(group.values)} type="button" className="pages__row" onClick={() => openGroup(group.values)}>
               {parts}
               <span className="pages__open" aria-hidden="true">
                 ›
               </span>
             </button>
           ) : (
-            <div key={String(group.value)} className="pages__row">
+            <div key={JSON.stringify(group.values)} className="pages__row">
               {parts}
             </div>
           )
         })}
-        {groups.length === 0 && (typed.trim() !== '' || !(canAdd && groupField.kind === 'text')) && <p className="records__empty pages__empty">{nothing}</p>}
-        {canAdd && groupField.kind === 'text' && (
+        {groups.length === 0 && (typed.trim() !== '' || !startable) && <p className="records__empty pages__empty">{nothing}</p>}
+        {startable && (
           <input
             className="table__input pages__start"
             value={draft}
@@ -1436,7 +1465,7 @@ function SortableRow({ id, index, fixed, className, children }: { id: string; in
   )
 }
 
-function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, filters, canAdd }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; tick?: string; row: string[]; sort?: Sort[]; filters?: Filter[]; canAdd: boolean }) {
+function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, filters, search = false }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; tick?: string; row: string[]; sort?: Sort[]; filters?: Filter[]; search?: boolean }) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
@@ -1449,10 +1478,14 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, fil
   const live = filtered(pointing(listRecords(doc, parent), through), filters ?? [], fields)
   const listed = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
   const gone = listed.gone
-  const records = sorted ? [...listed.records].sort(sorted) : listed.records
+  const members = useContext(Members)
+  const [sought, setSought] = useState('')
+  const said = (record: RecordItem) => [title, ...rest].flatMap((field) => (field ? (frameOf(doc, field, record, (id) => personName(doc, members, id))?.parts ?? []) : []))
+  const found = search && sought.trim() !== '' ? listed.records.filter((record) => rowMatches(said(record), sought)) : listed.records
+  const records = sorted ? [...found].sort(sorted) : found
   const drawn = new Set([title, ...rest, tick].flatMap((field) => field?.id ?? []))
   const [draft, setDraft] = useState('')
-  const typed = title?.kind === 'text' && canAdd && !readOnly
+  const typed = title?.kind === 'text' && !readOnly
   const add = () => {
     const text = draft.trim()
     if (text === '' || !title) return
@@ -1470,11 +1503,12 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, fil
       }}
     >
     <div className="checklist">
+      {search && <SearchBox value={sought} onChange={setSought} />}
       {records.map((record, at) => {
         const left = version && gone.has(record.id) ? version : null
         const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
         return (
-        <SortableRow key={record.id} id={record.id} index={at} fixed={readOnly || version !== null || sorted !== undefined} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
+        <SortableRow key={record.id} id={record.id} index={at} fixed={readOnly || version !== null || sorted !== undefined || sought.trim() !== ''} className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}>
           <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} gone={left !== null} />
           {tick && (
             <input
@@ -1497,7 +1531,7 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, fil
         </SortableRow>
         )
       })}
-      {records.length === 0 && !typed && <p className="records__empty">Nothing here yet.</p>}
+      {records.length === 0 && (!typed || sought.trim() !== '') && <p className="records__empty">{sought.trim() === '' ? 'Nothing here yet.' : 'Nothing matches.'}</p>}
       {typed && (
         <div className="checklist__row checklist__row--new">
           <textarea

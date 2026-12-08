@@ -4,10 +4,11 @@ import { fieldsUsedBy, parseScreen, rowMatches, screensUsedBy, THIS_RECORD } fro
 describe('a screen read from storage', () => {
   it('reads each kind back as it was written', () => {
     const screens = [
-      { kind: 'list', name: 'Restaurants', of: 'r', add: true, row: [{ field: 'name' }], open: 'restaurant' },
-      { kind: 'list', name: 'Active', of: 'o', groupBy: 'who', row: [{ field: 'who' }, { collect: 'what', where: { active: true } }], open: 'person' },
-      { kind: 'table', name: 'All', of: null, where: { done: false }, columns: ['a', 'b'], groupBy: 'a' },
-      { kind: 'checklist', name: 'Orders', of: 'o', add: true, tick: 'active', row: [{ field: 'what' }] },
+      { kind: 'list', name: 'Restaurants', of: 'r', row: [{ field: 'name' }], open: 'restaurant' },
+      { kind: 'list', name: 'Active', of: 'o', groupBy: ['who', 'when'], row: [{ field: 'who' }, { collect: 'what', where: { active: true } }], open: 'person' },
+      { kind: 'table', name: 'All', of: null, where: { done: false }, columns: ['a', 'b'], groupBy: ['a'], open: 'one' },
+      { kind: 'checklist', name: 'Fixed', of: null, readOnly: true, search: true, row: [{ field: 'a' }] },
+      { kind: 'checklist', name: 'Orders', of: 'o', tick: 'active', row: [{ field: 'what' }] },
       { kind: 'list', name: 'By name', of: 'r', sort: [{ field: 'name', descending: false }, { field: 'rating', descending: true }], row: [{ field: 'name' }] },
       { kind: 'record', name: 'Restaurant', of: 'r', show: [{ field: 'name' }, { view: 'active', where: { restaurant: THIS_RECORD } }] },
       { kind: 'text', name: 'Text', record: 'body', field: 'p-text', plain: true },
@@ -40,6 +41,20 @@ describe('a screen read from storage', () => {
     expect(screensUsedBy(list)).toEqual(['person'])
     expect(fieldsUsedBy(list).sort()).toEqual(['active', 'what', 'who', 'who'])
     expect(screensUsedBy(parseScreen({ kind: 'tabs', views: ['a', 'b'] })!)).toEqual(['a', 'b'])
+  })
+})
+
+describe('settings a page was stored with before they were reshaped', () => {
+  it('reads one field to gather by as the first of several', () => {
+    expect(parseScreen({ kind: 'table', of: null, columns: [], groupBy: 'a' })).toMatchObject({ groupBy: ['a'] })
+    expect(parseScreen({ kind: 'list', of: null, row: [], groupBy: ['a', 'a', 3, 'b'] })).toMatchObject({ groupBy: ['a', 'b'] })
+    expect(parseScreen({ kind: 'table', of: null, columns: [], groupBy: [] })).not.toHaveProperty('groupBy')
+  })
+
+  it('lets records be added and changed unless the page is read only, whatever it once said about adding', () => {
+    expect(parseScreen({ kind: 'table', of: null, columns: [], add: true })).toEqual({ kind: 'table', name: '', of: null, columns: [] })
+    expect(parseScreen({ kind: 'table', of: null, columns: [], readOnly: true })).toMatchObject({ readOnly: true })
+    expect(parseScreen({ kind: 'table', of: null, columns: [], readOnly: 'yes' })).not.toHaveProperty('readOnly')
   })
 })
 

@@ -2,13 +2,14 @@ import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import { getField, listFields, listTables, type Field } from '../collab/records'
+import { getField, listChoices, listFields, listTables, type Field } from '../collab/records'
 import { copyScreen, deleteScreen, getScreen, hasOwnRecords, listLenses, listScreens, moveScreen, setScreen, setStart, type Lens } from '../collab/screens'
-import { AGGREGATES, type AggregateKind, type Filter } from '../lib/view'
+import { AGGREGATES, type AggregateKind, type Filter, type Sort } from '../lib/view'
+import { summarisePage } from '../lib/properties'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
-import { InlineText, Listed, Menu, RenameInput } from './ui'
+import { Expandable, InlineText, Listed, Menu, RenameInput } from './ui'
 import { screenKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
@@ -62,10 +63,10 @@ function plain(doc: Y.Doc, kind: ScreenKind, name: string, of: string | null): S
   const named = fields.filter((field) => field.kind === 'text').slice(0, 1).map((field) => ({ field: field.id }))
   if (kind === 'tabs') return { kind, name, views: [] }
   if (kind === 'record') return { kind, name, of, show: fields.map((field) => ({ field: field.id })) }
-  if (kind === 'table') return { kind, name, of, add: true, columns: fields.map((field) => field.id) }
+  if (kind === 'table') return { kind, name, of, columns: fields.map((field) => field.id) }
   const tick = fields.find((field) => field.kind === 'checkbox')
-  if (kind === 'checklist') return { kind, name, of, add: true, ...(tick ? { tick: tick.id } : {}), row: named }
-  return { kind, name, of, add: true, row: named }
+  if (kind === 'checklist') return { kind, name, of, ...(tick ? { tick: tick.id } : {}), row: named }
+  return { kind, name, of, row: named }
 }
 
 /** Things in an order that matters: each is dragged to its place by its handle or removed, and more are added from a menu. */
@@ -76,11 +77,14 @@ function Ordered<T>({
   detail,
   options,
   onChange,
+  bare = false,
 }: {
   label: string
   items: T[]
   describe: (item: T) => string
   detail?: (item: T, replace: (next: T) => void) => ReactNode
+  /** Among a thing's properties, where an empty list is said by its Add alone. */
+  bare?: boolean
   options: { label: string; item: T }[]
   onChange: (next: T[]) => void
 }) {
@@ -108,13 +112,13 @@ function Ordered<T>({
       >
         <ul className="shape__fields">
           {items.map((item, at) => (
-            <OrderedRow key={keys[at]} id={keys[at]!} index={at} name={describe(item)} onRemove={() => onChange(items.filter((_, index) => index !== at))}>
+            <OrderedRow key={keys[at]} id={keys[at]!} index={at} name={describe(item)} bare={bare} onRemove={() => onChange(items.filter((_, index) => index !== at))}>
               {detail?.(item, (next) => onChange(items.map((each, index) => (index === at ? next : each))))}
             </OrderedRow>
           ))}
         </ul>
       </DragDropProvider>
-      {items.length === 0 && <p className="shape__hint">Nothing yet.</p>}
+      {items.length === 0 && !bare && <p className="shape__hint">Nothing yet.</p>}
       {options.length > 0 && (
         <Menu label="+ Add" title={`Add to ${label.toLowerCase()}`} align="left" className="records__add">
           {(close) => (
@@ -139,7 +143,7 @@ function Ordered<T>({
   )
 }
 
-function OrderedRow({ id, index, name, onRemove, children }: { id: string; index: number; name: string; onRemove: () => void; children?: ReactNode }) {
+function OrderedRow({ id, index, name, bare, onRemove, children }: { id: string; index: number; name: string; bare: boolean; onRemove: () => void; children?: ReactNode }) {
   const { ref, handleRef, isDragSource } = useSortable({ id, index })
   return (
     <li ref={ref} className={isDragSource ? 'shape__item is-dragging' : 'shape__item'}>
@@ -147,7 +151,7 @@ function OrderedRow({ id, index, name, onRemove, children }: { id: string; index
         <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label={`Drag ${name} to reorder`}>
           ⠿
         </button>
-        <span className="views__item">{name}</span>
+        {!bare && <span className="views__item">{name}</span>}
         {children}
         <span className="shape__tools">
           <button type="button" className="shape__tool is-danger" title={`Take ${name} off this page. Nothing stored is deleted.`} onClick={onRemove}>
@@ -259,6 +263,184 @@ function TextCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   )
 }
 
+type ManyScreen = Extract<Screen, { kind: 'list' | 'table' | 'checklist' }>
+
+function describeFilter(doc: Y.Doc, field: Field | undefined, filter: Filter): string {
+  const test = (field && TESTS[field.kind]?.find(([each]) => each === filter.test)?.[1]) ?? filter.test
+  if (!('value' in filter)) return `${nameOf(field)} ${test}`
+  const value = filter.test === 'is' || filter.test === 'isNot' ? (field ? listChoices(doc, field.id).find((choice) => choice.id === filter.value)?.name || 'Untitled' : String(filter.value)) : String(filter.value)
+  return `${nameOf(field)} ${test} ${value}`
+}
+
+/**
+ * What a page of many records does with them, closed to a summary and opened
+ * in place to change: whether it only shows, whether it can be searched, how
+ * its records are gathered, ordered and narrowed, and what a row opens.
+ */
+function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: string; screen: ManyScreen; every: { id: string; screen: Screen }[]; save: (next: Screen) => void }) {
+  const fields = listFields(doc, screen.of, { includeHidden: true })
+  const fieldOf = (fieldId: string) => fields.find((field) => field.id === fieldId)
+  const groups = screen.kind === 'checklist' ? [] : (screen.groupBy ?? [])
+  const sorts = screen.sort ?? []
+  const filters = screen.filters ?? []
+  const opens = screen.kind === 'checklist' ? undefined : screen.open
+  const pageName = (other: string) => getScreen(doc, other)?.name || `${other} (missing)`
+  // A row for one record opens that record; a row for a group opens those records.
+  const targets =
+    screen.kind === 'checklist'
+      ? []
+      : every.filter((each) => each.id !== id && each.screen.kind !== 'tabs' && each.screen.kind !== 'text' && each.screen.of === screen.of && (each.screen.kind === 'record') === (screen.kind === 'table' || groups.length === 0))
+  // Leaving a key out, where setting it to nothing would store a key that says nothing.
+  const set = (patch: Record<string, unknown>) => save(Object.fromEntries(Object.entries({ ...screen, ...patch }).filter(([, value]) => value !== undefined)) as unknown as Screen)
+  const flag = (key: 'readOnly' | 'search', label: string, hint: string) => (
+    <label className="shape__check">
+      <input type="checkbox" checked={screen[key] === true} onChange={(event) => set({ [key]: event.target.checked ? true : undefined })} />
+      <span>
+        {label}
+        <small>{hint}</small>
+      </span>
+    </label>
+  )
+  const fieldSelect = (value: string, allowed: (field: Field) => boolean, onPick: (fieldId: string) => void, label: string) => (
+    <select aria-label={label} value={value} onChange={(event) => onPick(event.target.value)}>
+      {!fields.some((field) => field.id === value) && <option value={value}>{nameOf(getField(doc, value))}</option>}
+      {fields
+        .filter((field) => field.id === value || allowed(field))
+        .map((field) => (
+          <option key={field.id} value={field.id}>
+            {nameOf(field)}
+          </option>
+        ))}
+    </select>
+  )
+  const summary = summarisePage({
+    readOnly: screen.readOnly === true,
+    search: screen.search === true,
+    groups: groups.map((fieldId) => nameOf(fieldOf(fieldId))),
+    sorts: sorts.map((sort) => `${nameOf(fieldOf(sort.field))}${sort.descending ? ', Z to A' : ''}`),
+    filters: filters.map((filter) => describeFilter(doc, fieldOf(filter.field), filter)),
+    opens: opens ? pageName(opens) : null,
+    numbered: screen.kind === 'table' && screen.numbering !== undefined,
+  })
+  const groupable = (field: Field) => GROUPABLE.includes(field.kind) && !groups.includes(field.id)
+  const sortable = (field: Field) => SORTABLE.includes(field.kind) && !sorts.some((sort) => sort.field === field.id)
+  const filterable = (field: Field) => FILTERABLE.includes(field.kind) && TESTS[field.kind] !== undefined
+
+  return (
+    <div className="views__props">
+      <div className="shape__label">Properties</div>
+      <Expandable summary={summary} of={screen.name || 'Untitled'}>
+        {() => (
+          <div className="level shape__props-panel views__props-panel">
+            {flag('readOnly', 'Read only', 'Nothing on this page can be changed, and no record added.')}
+            {flag('search', 'Search box', 'A box above the records narrows them to what is typed.')}
+            {screen.kind !== 'checklist' && (
+              <Ordered<string>
+                bare
+                label="Group by"
+                items={groups}
+                describe={(fieldId) => nameOf(fieldOf(fieldId))}
+                detail={(fieldId, replace) => fieldSelect(fieldId, groupable, replace, 'Field to group by')}
+                options={fields.filter(groupable).map((field) => ({ label: nameOf(field), item: field.id }))}
+                onChange={(next) => {
+                  // What a row opens depends on whether a row stands for a record or for a group of them.
+                  const kept = screen.kind === 'list' && (next.length === 0) !== (groups.length === 0) ? { open: undefined } : {}
+                  set({ groupBy: next.length > 0 ? next : undefined, ...kept })
+                }}
+              />
+            )}
+            <Ordered<Sort>
+              bare
+              label="Sort by"
+              items={sorts}
+              describe={(sort) => nameOf(fieldOf(sort.field))}
+              detail={(sort, replace) => (
+                <span className="views__rule">
+                  {fieldSelect(sort.field, sortable, (field) => replace({ ...sort, field }), 'Field to sort by')}
+                  <select aria-label="Order" value={sort.descending ? 'down' : 'up'} onChange={(event) => replace({ ...sort, descending: event.target.value === 'down' })}>
+                    <option value="up">A to Z, lowest first</option>
+                    <option value="down">Z to A, highest first</option>
+                  </select>
+                </span>
+              )}
+              options={fields.filter(sortable).map((field) => ({ label: nameOf(field), item: { field: field.id, descending: false } }))}
+              onChange={(next) => set({ sort: next.length > 0 ? next : undefined })}
+            />
+            <Ordered<Filter>
+              bare
+              label="Filter where"
+              items={filters}
+              describe={(filter) => nameOf(fieldOf(filter.field))}
+              detail={(filter, replace) => {
+                const field = fieldOf(filter.field)
+                if (!field) return null
+                return (
+                  <span className="views__rule">
+                    {fieldSelect(filter.field, filterable, (next) => replace(blank(fieldOf(next)!, TESTS[fieldOf(next)!.kind]![0]![0], doc)), 'Field to test')}
+                    <select aria-label="Condition" value={filter.test} onChange={(event) => replace(blank(field, event.target.value as Test, doc))}>
+                      {(TESTS[field.kind] ?? []).map(([test, label]) => (
+                        <option key={test} value={test}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    {'value' in filter && <FilterValue doc={doc} field={field} filter={filter} readOnly={false} onChange={replace} />}
+                  </span>
+                )
+              }}
+              options={fields.filter(filterable).map((field) => ({ label: nameOf(field), item: blank(field, TESTS[field.kind]![0]![0], doc) }))}
+              onChange={(next) => set({ filters: next.length > 0 ? next : undefined })}
+            />
+            {screen.kind !== 'checklist' && (
+              <div className="views__ordered">
+                <div className="shape__label">Row opens</div>
+                {opens ? (
+                  <div className="shape__field">
+                    <select aria-label="Page a row opens" value={opens} onChange={(event) => set({ open: event.target.value })}>
+                      {!targets.some((each) => each.id === opens) && <option value={opens}>{pageName(opens)}</option>}
+                      {targets.map((each) => (
+                        <option key={each.id} value={each.id}>
+                          {each.screen.name || each.id}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="shape__tools">
+                      <button type="button" className="shape__tool is-danger" title="A row opens nothing of this page's choosing" onClick={() => set({ open: undefined })}>
+                        Remove
+                      </button>
+                    </span>
+                  </div>
+                ) : (
+                  <Menu label="+ Add" title={targets.length > 0 ? 'Choose the page a row opens' : 'This view has no page a row could open yet'} align="left" className="records__add">
+                    {(close) => (
+                      <>
+                        {targets.length === 0 && <span className="menu__label">No page to open yet</span>}
+                        {targets.map((each) => (
+                          <button
+                            key={each.id}
+                            type="button"
+                            onClick={() => {
+                              set({ open: each.id })
+                              close()
+                            }}
+                          >
+                            {each.screen.name || each.id}
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </Menu>
+                )}
+              </div>
+            )}
+            {screen.kind === 'table' && <NumberingForm value={screen.numbering} onChange={(numbering) => set({ numbering: numbering ?? undefined })} />}
+          </div>
+        )}
+      </Expandable>
+    </div>
+  )
+}
+
 function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; screen: Exclude<Screen, TextScreen>; start: boolean; lens: string }) {
   // A page opens and holds pages of its own view.
   const every = listScreens(doc, lens)
@@ -269,20 +451,6 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   const fieldName = (fieldId: string) => nameOf(fields.find((field) => field.id === fieldId) ?? getField(doc, fieldId))
   const fieldOptions = (taken: string[]) => fields.filter((field) => !field.hidden && !taken.includes(field.id)).map((field) => ({ label: nameOf(field), item: { field: field.id } }))
   const levels = [...(hasOwnRecords(doc) ? [null] : []), ...listTables(doc).map((table) => table.id)]
-  // The settings a page can do without, said in a line: only those in use are listed.
-  const summary =
-    screen.kind === 'tabs' || screen.kind === 'record'
-      ? []
-      : [
-          ...(screen.kind !== 'checklist' && screen.groupBy ? [screen.kind === 'list' ? `One row for each ${fieldName(screen.groupBy)}` : `Grouped by ${fieldName(screen.groupBy)}`] : []),
-          ...(screen.kind === 'list' && screen.open ? [`A row opens ${viewName(screen.open)}`] : []),
-          ...(screen.sort?.[0] ? [`Sorted by ${fieldName(screen.sort[0].field)}${screen.sort[0].descending ? ', highest first' : ''}`] : []),
-          ...(screen.filters?.length ? [screen.filters.length === 1 ? '1 filter' : `${screen.filters.length} filters`] : []),
-          ...(screen.kind === 'table' && screen.numbering ? ['Numbered'] : []),
-          ...(screen.add ? ['Records can be added'] : []),
-          ...(screen.kind === 'list' && screen.search ? ['Search box'] : []),
-        ]
-
   return (
     <section className="shape__level views__card is-lit">
       <ShapeMark at={screenKey(id)} />
@@ -342,153 +510,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
           </label>
         )}
       </div>
-      {screen.kind !== 'tabs' && screen.kind !== 'record' && (
-        <div className="views__props">
-          Properties
-          <Menu label={<Listed items={summary} after=" ▾" />} title={`Properties of ${screen.name || 'Untitled'}`} align="left" className="shape__props-menu">
-            {() => (
-              <div className="level shape__props-panel views__props-panel">
-          {(screen.kind === 'list' || screen.kind === 'table') && (
-            <label>
-              {screen.kind === 'list' ? 'One row for each' : 'Group by'}
-              <select
-                value={screen.groupBy ?? ''}
-                onChange={(event) => {
-                  const { groupBy: _, ...rest } = screen
-                  save(event.target.value ? { ...rest, groupBy: event.target.value } : rest)
-                }}
-              >
-                <option value="">{screen.kind === 'list' ? 'Record' : 'Nothing'}</option>
-                {fields
-                  .filter((field) => GROUPABLE.includes(field.kind))
-                  .map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {nameOf(field)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          {screen.kind === 'list' && (
-            <label>
-              A row opens
-              <select
-                value={screen.open ?? ''}
-                onChange={(event) => {
-                  const { open: _, ...rest } = screen
-                  save(event.target.value ? { ...rest, open: event.target.value } : rest)
-                }}
-              >
-                <option value="">Nothing</option>
-                {screen.open && !every.some((each) => each.id === screen.open) && <option value={screen.open}>{viewName(screen.open)}</option>}
-                {every
-                  // A row for a record opens that record; a row for a group opens those records.
-                  .filter((each) => each.id !== id && each.screen.kind !== 'tabs' && each.screen.kind !== 'text' && each.screen.of === screen.of && (each.screen.kind === 'record') === !screen.groupBy)
-                  .map((each) => (
-                    <option key={each.id} value={each.id}>
-                      {each.screen.name || each.id}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          {(
-            <label>
-              Always sorted by
-              <span className="views__sort">
-                <select
-                  value={screen.sort?.[0]?.field ?? ''}
-                  onChange={(event) => {
-                    const { sort: _, ...rest } = screen
-                    save(event.target.value ? { ...rest, sort: [{ field: event.target.value, descending: screen.sort?.[0]?.descending ?? false }] } : rest)
-                  }}
-                >
-                  <option value="">The order set by hand</option>
-                  {fields
-                    .filter((field) => SORTABLE.includes(field.kind))
-                    .map((field) => (
-                      <option key={field.id} value={field.id}>
-                        {nameOf(field)}
-                      </option>
-                    ))}
-                </select>
-                {screen.sort?.[0] && (
-                  <select aria-label="Direction" value={screen.sort[0].descending ? 'down' : 'up'} onChange={(event) => save({ ...screen, sort: [{ field: screen.sort![0]!.field, descending: event.target.value === 'down' }] })}>
-                    <option value="up">A to Z, lowest first</option>
-                    <option value="down">Z to A, highest first</option>
-                  </select>
-                )}
-              </span>
-            </label>
-          )}
-          {(
-            <label className="shape__check">
-              <input
-                type="checkbox"
-                checked={screen.add === true}
-                onChange={(event) => {
-                  const { add: _, ...rest } = screen
-                  save(event.target.checked ? { ...rest, add: true } : rest)
-                }}
-              />
-              Records can be added here
-            </label>
-          )}
-          {screen.kind === 'list' && (
-            <label className="shape__check">
-              <input
-                type="checkbox"
-                checked={screen.search === true}
-                onChange={(event) => {
-                  const { search: _, ...rest } = screen
-                  save(event.target.checked ? { ...rest, search: true } : rest)
-                }}
-              />
-              Search box above the rows
-            </label>
-          )}
-          {screen.kind === 'table' && (
-            <NumberingForm
-              value={screen.numbering}
-              onChange={(numbering) => {
-                const { numbering: _, ...rest } = screen
-                save(numbering ? { ...rest, numbering } : rest)
-              }}
-            />
-          )}
-          {(
-            <Ordered<Filter>
-              label="Only records where"
-              items={screen.filters ?? []}
-              describe={(filter) => fieldName(filter.field)}
-              detail={(filter, replace) => {
-                const field = fields.find((each) => each.id === filter.field)
-                if (!field) return null
-                return (
-                  <span className="views__rule">
-                    <select aria-label="Test" value={filter.test} onChange={(event) => replace(blank(field, event.target.value as Test, doc))}>
-                      {(TESTS[field.kind] ?? []).map(([test, label]) => (
-                        <option key={test} value={test}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                    {'value' in filter && <FilterValue doc={doc} field={field} filter={filter} readOnly={false} onChange={replace} />}
-                  </span>
-                )
-              }}
-              options={fields.filter((field) => FILTERABLE.includes(field.kind) && TESTS[field.kind]).map((field) => ({ label: nameOf(field), item: blank(field, TESTS[field.kind]![0]![0], doc) }))}
-              onChange={(filters) => {
-                const { filters: _, ...rest } = screen
-                save(filters.length > 0 ? { ...rest, filters } : rest)
-              }}
-            />
-          )}
-              </div>
-            )}
-          </Menu>
-        </div>
-      )}
+      {screen.kind !== 'tabs' && screen.kind !== 'record' && <PageProperties doc={doc} id={id} screen={screen} every={every} save={save} />}
 
       {screen.kind === 'table' && (
         <Ordered
@@ -554,7 +576,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
           describe={(item) => fieldName('collect' in item ? item.collect : item.field)}
           detail={(item, replace) => {
             // Gathering is something a row for a group does: a row for one record has one value to show.
-            if (!screen.groupBy) return null
+            if (!screen.groupBy?.length) return null
             const id = 'collect' in item ? item.collect : item.field
             const only = 'collect' in item ? (Object.entries(item.where ?? {}).find(([, value]) => value === true)?.[0] ?? '') : ''
             const said = !('collect' in item) ? 'None' : only ? `Every one in the group where ${fieldName(only)} is ticked` : 'Every one in the group'

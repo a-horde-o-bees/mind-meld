@@ -165,6 +165,31 @@ export function Listed({ items, empty = 'None', after }: { items: string[]; empt
   )
 }
 
+/**
+ * What is set on a thing, said in a few lines, and opened where it stands to
+ * be changed. The corner button opens it and closes it again; nothing floats
+ * over the page.
+ */
+export function Expandable({ summary, of, startOpen = false, children }: { summary: string[]; of: string; startOpen?: boolean; children: () => ReactNode }) {
+  const [open, setOpen] = useState(startOpen)
+  return (
+    <div className={open ? 'expandable is-open' : 'expandable'}>
+      <button type="button" className="expandable__corner" aria-expanded={open} title={open ? `Collapse the properties of ${of}` : `Expand the properties of ${of}`} onClick={() => setOpen(!open)}>
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          {open ? <path d="M6.5 2v4.5H2M9.5 14V9.5H14M6.5 6.5 2.5 2.5M9.5 9.5l4 4" /> : <path d="M9.5 2H14v4.5M6.5 14H2V9.5M14 2 9.5 6.5M2 14l4.5-4.5" />}
+        </svg>
+      </button>
+      {open ? (
+        <div className="expandable__body">{children()}</div>
+      ) : (
+        <button type="button" className="expandable__summary" title={`Expand the properties of ${of}`} onClick={() => setOpen(true)}>
+          <Listed items={summary} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function InlineText({
   value,
   onChange,

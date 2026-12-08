@@ -43,27 +43,30 @@ interface Many extends Named {
   where?: Narrow
   /** Tests the records shown must pass, each on one field. */
   filters?: Filter[]
-  /** Whether records can be added here. */
-  add?: boolean
+  /** Whether the page only shows: nothing on it can be changed, and no record added. */
+  readOnly?: true
   /** The order the records are always drawn in, first key first, in place of the order set by hand. */
   sort?: Sort[]
+  /** Whether a box above the records narrows them to those that hold what is typed. */
+  search?: true
 }
 
 export interface ListScreen extends Many {
   kind: 'list'
-  /** One row for each value of this field, in place of one for each record. */
-  groupBy?: string
+  /** One row for each value of these fields together, in place of one for each record: the first gathers, the next gathers within it, and so on. */
+  groupBy?: string[]
   row: RowItem[]
   /** The screen a row opens: a record screen, or for a grouped list a screen of the group's records. */
   open?: string
-  /** Whether a box above the rows narrows them to those that hold what is typed. */
-  search?: boolean
 }
 
 export interface TableScreen extends Many {
   kind: 'table'
   columns: string[]
-  groupBy?: string
+  /** The fields whose values gather the rows under headings: the first gathers, the next gathers within it, and so on. */
+  groupBy?: string[]
+  /** The record screen a row opens, in place of the first one of its table. */
+  open?: string
   /** How the rows are numbered, a style for each depth. Without it they carry no number. */
   numbering?: Numbering
   /** What is worked out from a field under each group and under everything shown: its sum, count, average, lowest or highest. */
@@ -163,10 +166,12 @@ function parseKind(input: unknown): Screen | null {
   const of = typeof raw.of === 'string' ? raw.of : null
   if (raw.kind === 'record') return { kind: 'record', name, of, show: items(raw.show, showItem) }
   const where = narrow(raw.where)
-  const groupBy = text(raw.groupBy)
+  // Before records could be gathered within a group, one field was named on its own.
+  const gathered = [...new Set(typeof raw.groupBy === 'string' ? [raw.groupBy] : items(raw.groupBy, (each) => text(each) ?? null))].filter((field) => field !== '')
+  const groupBy = gathered.length > 0 ? gathered : undefined
   const sort = items(raw.sort, (each): Sort | null => (isObject(each) && typeof each.field === 'string' && each.field !== '' ? { field: each.field, descending: each.descending === true } : null))
   const filters = parseFilters(raw.filters)
-  const many = { name, of, ...(where ? { where } : {}), ...(filters.length > 0 ? { filters } : {}), ...(raw.add === true ? { add: true as const } : {}), ...(sort.length > 0 ? { sort } : {}) }
+  const many = { name, of, ...(where ? { where } : {}), ...(filters.length > 0 ? { filters } : {}), ...(raw.readOnly === true ? { readOnly: true as const } : {}), ...(sort.length > 0 ? { sort } : {}), ...(raw.search === true ? { search: true as const } : {}) }
   if (raw.kind === 'table') {
     const numbering = parseNumbering(raw.numbering)
     // Before a field could be worked out in more than one way, the fields to add up were listed as totals.
@@ -175,14 +180,15 @@ function parseKind(input: unknown): Screen | null {
       ...items(raw.totals, (each): Aggregate | null => (text(each) ? { field: text(each)!, kind: 'sum' } : null)),
     ]
     const aggregates = listed.filter((each, at) => listed.findIndex((other) => other.field === each.field && other.kind === each.kind) === at)
-    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}), ...(numbering ? { numbering } : {}), ...(aggregates.length > 0 ? { aggregates } : {}) }
+    const opens = text(raw.open)
+    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}), ...(opens ? { open: opens } : {}), ...(numbering ? { numbering } : {}), ...(aggregates.length > 0 ? { aggregates } : {}) }
   }
   if (raw.kind === 'checklist') {
     const tick = text(raw.tick)
     return { kind: 'checklist', ...many, ...(tick ? { tick } : {}), row: items(raw.row, fieldOf) }
   }
   const open = text(raw.open)
-  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(open ? { open } : {}), ...(raw.search === true ? { search: true as const } : {}) }
+  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(open ? { open } : {}) }
 }
 
 /** Every screen a screen refers to: what it opens, embeds or holds as a tab. */
@@ -190,7 +196,7 @@ export function screensUsedBy(screen: Screen): string[] {
   if (screen.kind === 'tabs') return screen.views
   if (screen.kind === 'text') return []
   if (screen.kind === 'record') return screen.show.flatMap((item) => ('view' in item ? [item.view] : []))
-  return screen.kind === 'list' && screen.open ? [screen.open] : []
+  return (screen.kind === 'list' || screen.kind === 'table') && screen.open ? [screen.open] : []
 }
 
 /** Every field a screen names. */
@@ -199,9 +205,9 @@ export function fieldsUsedBy(screen: Screen): string[] {
   if (screen.kind === 'text') return [screen.field]
   if (screen.kind === 'record') return screen.show.flatMap((item) => ('field' in item ? [item.field] : Object.keys(item.where ?? {})))
   const narrowed = [...Object.keys(screen.where ?? {}), ...(screen.sort ?? []).map((sort) => sort.field), ...(screen.filters ?? []).map((filter) => filter.field)]
-  if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ? [screen.groupBy] : []), ...(screen.aggregates ?? []).map((each) => each.field), ...narrowed]
+  if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ?? []), ...(screen.aggregates ?? []).map((each) => each.field), ...narrowed]
   if (screen.kind === 'checklist') return [...screen.row.map((item) => item.field), ...(screen.tick ? [screen.tick] : []), ...narrowed]
-  return [...screen.row.flatMap((item) => ('field' in item ? [item.field] : [item.collect, ...Object.keys(item.where ?? {})])), ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]
+  return [...screen.row.flatMap((item) => ('field' in item ? [item.field] : [item.collect, ...Object.keys(item.where ?? {})])), ...(screen.groupBy ?? []), ...narrowed]
 }
 
 /** Whether what a row says holds everything typed into a search box: each word, in any order and any case. */

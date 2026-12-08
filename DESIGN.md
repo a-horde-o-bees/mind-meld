@@ -49,7 +49,8 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **Plain words.** Labels use what an average person would say: "Data model", not "tables" or "schema". Technical terms stay out of the interface.
 - **Tables never squish.** Columns size themselves to what they hold, and a table wider than the screen scrolls sideways.
 - **A list looks like a list everywhere.** One item per line, wherever the list appears, inside a table cell included.
-- **Optional settings appear only when used.** A page or a field shows the properties it has. The rest are added through a Properties menu, not shown as empty controls.
+- **Properties are summed up where they are, and open in place.** A page, a table or a field says what is set on it in a few lines, and those lines expand where they stand into every option it has. Nothing about a thing is edited in a pop-up over the page, and its type is one of its properties.
+- **A page is editable unless it says it is read only.** Records are added and changed wherever they are shown; a page that should only show says so.
 - **Consequential actions sit in a ⋯ menu.** Delete, move and the like are never one stray click away, and nothing that changes data is placed where it is easy to hit by accident. Checkbox columns are avoided for that reason.
 - **Order is changed by dragging a handle.** No up and down arrows.
 - **Things are named and renamed in place.** No dialog for a name.
