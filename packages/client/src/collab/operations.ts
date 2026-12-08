@@ -3,10 +3,12 @@ import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } f
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
+import type { BlockProps } from '../lib/block'
 import { parseScreen, SCREEN_KINDS, type Screen } from '../lib/screen'
 import type { Limits } from '../lib/rules'
 import { lossSummary } from '../lib/delete-prompt'
 import * as records from './records'
+import * as blocks from './blocks'
 import * as screens from './screens'
 import { recordTitle } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
@@ -53,6 +55,8 @@ export interface DocumentShape {
   screens: { start: string | null; stored: boolean; byId: Record<string, Screen> }
   /** The document's named views, in the order they are offered, each with the screen it opens on. The document opens on the first. */
   lenses: { id: string; name: string; start: string | null }[]
+  /** The document's blocks, each straight before what it holds and the blocks in one holder in their order. Where there are any, they are what the document shows, and its screens and lenses are not drawn. */
+  blocks: (BlockProps & { id: string; in: string | null })[]
   /** Names, settings and places that people set without seeing each other's change. `standing` is what holds until one is settled. */
   conflicts?: Collision[]
 }
@@ -100,6 +104,7 @@ export function readSchema(doc: Y.Doc): DocumentShape {
     tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
     screens: { start: shown.start, stored: shown.stored, byId: Object.fromEntries(shown.byId) },
     lenses: screens.listLenses(doc).map(({ id, name, start }) => ({ id, name, start })),
+    blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => block),
     ...conflictsOf(doc),
   }
 }
@@ -390,6 +395,12 @@ function settingsFrom(raw: unknown): ViewSettings {
   return parsed
 }
 
+// Where a block is put: inside the block "in" names, at the top with null, and left out wherever the operation says.
+function holderOf(args: Args): { in?: string | null } {
+  if (args.in === null) return { in: null }
+  return optionalText(args, 'in') === undefined ? {} : { in: text(args, 'in') }
+}
+
 function parentOf(args: Args): RecordItem['parent'] {
   const table = optionalText(args, 'table')
   return table === undefined ? null : records.inTable(table)
@@ -550,6 +561,17 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       return null
     case 'set_start':
       screens.setStart(doc, text(args, 'screen'))
+      return null
+    case 'add_block':
+      return blocks.addBlock(doc, object(args.block, '"block"'), { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}), ...(optionalText(args, 'id') === undefined ? {} : { id: text(args, 'id') }) }).id
+    case 'change_block':
+      blocks.changeBlock(doc, text(args, 'block'), object(args.set, '"set"'))
+      return null
+    case 'move_block':
+      blocks.moveBlock(doc, text(args, 'block'), { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}) })
+      return null
+    case 'delete_block':
+      blocks.deleteBlock(doc, text(args, 'block'))
       return null
     case 'add_record': {
       const record = records.addRecord(doc, { parent: parentOf(args) })
@@ -730,6 +752,11 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
     const missing = screens.readScreens(draft).stored ? screens.missingScreens(draft) : []
     if (missing.length > 0 && changes.some((raw) => ['set_screen', 'delete_screen'].includes((raw as Args).op as string))) {
       throw new OperationError(`a screen names one that does not exist: ${missing.join(', ')}`)
+    }
+    // Blocks too: one a row opens may be added after the block whose rows open it.
+    const unopened = blocks.missingBlocks(draft)
+    if (unopened.length > 0 && changes.some((raw) => ['add_block', 'change_block', 'delete_block'].includes((raw as Args).op as string))) {
+      throw new OperationError(`a block's rows open one that does not exist: ${unopened.join(', ')}`)
     }
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(draft, Y.encodeStateVector(doc)))
   } finally {

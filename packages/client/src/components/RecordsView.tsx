@@ -6,6 +6,7 @@ import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
 import { nest, type Nested } from '../lib/nest'
 import { foldSavedViews, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
+import { blockText, blocksIn, getBlock, listBlocks, openingOn, recordBlockOf } from '../collab/blocks'
 import { handedOn, refined, rowMatches, type ListScreen, type Passed, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -230,16 +231,30 @@ export function DocumentBody({
   const here = route.collectionId === collectionId && route.id === item.id
   const opened = here && route.record ? getRecord(doc, route.record) : null
   // The view this device has chosen, read from whichever copy of the document is drawn: a version that lacks it shows its first.
-  const lens = lensOn(doc, useChosenView(item.id))
+  const chosen = useChosenView(item.id)
+  const lens = lensOn(doc, chosen)
+  const documentTitle = item.title || 'Untitled'
+  // A document that holds blocks is drawn from them, and its screens are not.
+  const drawn = listBlocks(doc).length > 0
+  const opening = openingOn(doc, chosen)
   const page = here && route.screen ? { screen: route.screen, where: route.where } : opened ? { screen: recordScreenOf(doc, opened.parent?.field ?? null, lens.id), where: undefined } : null
   const start = lens.start
+  const named = here && route.record ? opened : undefined
 
   return (
     <Members.Provider value={members}>
       <OpenRecord.Provider value={open}>
         <OpenScreen.Provider value={openScreen}>
-          {page ? (
-            <ScreenPage handle={handle} id={page.screen} record={here && route.record ? opened : undefined} where={page.where} documentTitle={item.title || 'Untitled'} />
+          {drawn ? (
+            page ? (
+              <BlockPage handle={handle} id={here && route.screen ? route.screen : null} record={named} where={page.where} documentTitle={documentTitle} />
+            ) : opening ? (
+              <BlockBody key={opening.id} handle={handle} id={opening.id} />
+            ) : (
+              <p className="records__empty">This document opens on nothing yet: every block at its top is one a row opens.</p>
+            )
+          ) : page ? (
+            <ScreenPage handle={handle} id={page.screen} record={named} where={page.where} documentTitle={documentTitle} />
           ) : start ? (
             <ScreenBody handle={handle} id={start} first={first} />
           ) : (
@@ -1321,16 +1336,12 @@ function ScreenPage({
   )
 }
 
-/** One record on a record screen: the fields and the other screens that screen names, in its order. */
-function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHandle; record: RecordItem; screen: RecordScreen; documentTitle: string }) {
+/** A record opened as a page: where it is, what can be done with it, and under that whatever lays it out. */
+function RecordFrame({ handle, record, documentTitle, children }: { handle: DocHandle; record: RecordItem; documentTitle: string; children: ReactNode }) {
   const doc = handle.doc
   const readOnly = useReadOnly()
-  const version = useVersion()
   const glows = useGlows(handle)
   const open = useContext(OpenRecord)
-  const list = record.parent?.field ?? null
-  const fields = listFields(doc, list, { includeHidden: true })
-  const title = nameField(doc, list)
 
   const above: RecordItem[] = []
   for (let at = record.parent && getRecord(doc, record.parent.record); at; at = at.parent && getRecord(doc, at.parent.record)) {
@@ -1372,7 +1383,43 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
           </Menu>
         )}
       </nav>
+      {children}
+    </article>
+  )
+}
 
+/** One field of one record where a record is laid out: its name, and its value to read and change. The field the record is named by stands as the heading. */
+function FieldRow({ handle, record, field }: { handle: DocHandle; record: RecordItem; field: Field }) {
+  const doc = handle.doc
+  const readOnly = useReadOnly()
+  const version = useVersion()
+  const glows = useGlows(handle)
+  const title = nameField(doc, record.parent?.field ?? null)
+  return (
+    <div className={`page__field${field.id === title?.id ? ' page__field--title' : ''}${glows.has(`${record.id}|${field.id}`) ? ' is-lit' : ''}`}>
+      <Lit glow={glows.get(`${record.id}|${field.id}`)} named />
+      {field.id !== title?.id && <div className="page__label">{field.name || 'Untitled'}</div>}
+      {field.kind === 'richtext' ? (
+        <RichChange handle={handle} record={record.id} field={field.id}>
+          <div className="records__rich">
+            <RichTextEditor fragment={richText(doc, record.id, field.id)} handle={handle} placeholder={field.name || 'Write here'} compact />
+          </div>
+        </RichChange>
+      ) : field.id === title?.id && !version ? (
+        <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => setValue(doc, record.id, field.id, value)} />
+      ) : (
+        <FieldValue handle={handle} field={field} record={record} readOnly={readOnly} />
+      )}
+    </div>
+  )
+}
+
+/** One record on a record screen: the fields and the other screens that screen names, in its order. */
+function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHandle; record: RecordItem; screen: RecordScreen; documentTitle: string }) {
+  const doc = handle.doc
+  const fields = listFields(doc, record.parent?.field ?? null, { includeHidden: true })
+  return (
+    <RecordFrame handle={handle} record={record} documentTitle={documentTitle}>
       {screen.show.map((item, at) => {
         if ('view' in item) {
           const where = Object.fromEntries(Object.entries(item.where ?? {}).map(([field, value]) => [field, typeof value === 'object' && value !== null ? record.id : value]))
@@ -1384,25 +1431,217 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
           )
         }
         const field = fields.find((each) => each.id === item.field)
-        if (!field) return null
-        return (
-          <div key={at} className={`page__field${field.id === title?.id ? ' page__field--title' : ''}${glows.has(`${record.id}|${field.id}`) ? ' is-lit' : ''}`}>
-            <Lit glow={glows.get(`${record.id}|${field.id}`)} named />
-            {field.id !== title?.id && <div className="page__label">{field.name || 'Untitled'}</div>}
-            {field.kind === 'richtext' ? (
-              <RichChange handle={handle} record={record.id} field={field.id}>
-                <div className="records__rich">
-                  <RichTextEditor fragment={richText(doc, record.id, field.id)} handle={handle} placeholder={field.name || 'Write here'} compact />
-                </div>
-              </RichChange>
-            ) : field.id === title?.id && !version ? (
-              <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => setValue(doc, record.id, field.id, value)} />
-            ) : (
-              <FieldValue handle={handle} field={field} record={record} readOnly={readOnly} />
-            )}
-          </div>
-        )
+        return field ? <FieldRow key={at} handle={handle} record={record} field={field} /> : null
       })}
+    </RecordFrame>
+  )
+}
+
+/**
+ * One block drawn where it stands: as what the document opens on, inside a
+ * block that holds it, or as the page a row opened. `record` is the record the
+ * nearest record block around it lays out, `passed` what the blocks around it
+ * say of filtering, order and grouping, and `where` what the group whose row
+ * opened it shares.
+ */
+function BlockBody({
+  handle,
+  id,
+  record,
+  where,
+  passed,
+  headed = false,
+  depth = 0,
+}: {
+  handle: DocHandle
+  id: string
+  record?: RecordItem
+  where?: Through
+  passed?: Passed
+  /** Inside a block that lays others out one under another: a block over records stands under its name. */
+  headed?: boolean
+  depth?: number
+}) {
+  const doc = handle.doc
+  useDocVersion(doc)
+  const block = getBlock(doc, id)
+  const [tab, setTab] = useState(() => lastTab.get(`${doc.guid}:${id}`) ?? null)
+  if (!block || depth > DEEPEST) return <p className="records__empty">This block no longer exists.</p>
+
+  if (block.kind === 'field') {
+    const field = getField(doc, block.field)
+    if (!record || !field || field.parent !== (record.parent?.field ?? null)) return null
+    const row = <FieldRow handle={handle} record={record} field={field} />
+    return block.readOnly ? <ReadOnlyProvider value>{row}</ReadOnlyProvider> : row
+  }
+
+  if (block.kind === 'text') {
+    const words = blockText(doc, id)
+    // Fixed wording nobody has written yet leaves no gap where it will stand.
+    if (!block.editable && words.length === 0) return null
+    const editor = <RichTextEditor fragment={words} handle={handle} placeholder={block.name || 'Write here'} plain={block.plain} framed />
+    // Wording that is not typed while the document is used reads as part of the page: no toolbar, no box, and nothing to type into.
+    return <div className={`${headed ? 'blocks__text' : 'doc__text'}${block.editable ? '' : ' blocks__text--fixed'}`}>{block.editable ? editor : <ReadOnlyProvider value>{editor}</ReadOnlyProvider>}</div>
+  }
+
+  if (block.kind === 'tabs' || block.kind === 'stack' || block.kind === 'record') {
+    // A record block lays out the record it is handed, and without one has nothing to lay out.
+    if (block.kind === 'record' && (!record || block.of !== record.parent?.field)) return null
+    const held = blocksIn(doc, id)
+    const inner = { handle, record, passed: handedOn(passed, block), depth: depth + 1 }
+    const heading = block.kind !== 'record' && block.heading ? <h3 className="blocks__heading">{block.heading}</h3> : null
+    if (block.kind !== 'tabs') {
+      const stacked = held.map((each) => <BlockBody key={each.id} id={each.id} headed {...inner} />)
+      // A record's blocks stand straight on its page; a stack keeps its own together under its heading.
+      return block.kind === 'record' ? (
+        <>{stacked}</>
+      ) : (
+        <div className="blocks__stack">
+          {heading}
+          {stacked}
+        </div>
+      )
+    }
+    const active = held.find((each) => each.id === tab) ?? held[0]
+    return (
+      <>
+        {heading}
+        <div className="records__tables" role="tablist" aria-label={block.name || 'Tabs'}>
+          {held.map((each) => (
+            <button
+              key={each.id}
+              type="button"
+              role="tab"
+              aria-selected={each.id === active?.id}
+              className={each.id === active?.id ? 'is-active' : ''}
+              onClick={() => {
+                lastTab.set(`${doc.guid}:${id}`, each.id)
+                setTab(each.id)
+              }}
+            >
+              {each.name || 'Untitled'}
+            </button>
+          ))}
+        </div>
+        {active ? <BlockBody key={active.id} id={active.id} {...inner} /> : <p className="records__empty">These tabs hold no blocks yet.</p>}
+      </>
+    )
+  }
+
+  if (!listTables(doc).some((table) => table.id === block.of)) return null
+  // Wired through a reference to the record it is handed, it shows nothing where it is handed none.
+  if (block.through && !record) return null
+  const parent = inTable(block.of)
+  const narrowed = { ...where, ...(block.through && record ? { [block.through]: record.id } : {}) }
+  const through = Object.keys(narrowed).length > 0 ? narrowed : undefined
+  const every = listFields(doc, block.of, { includeHidden: true })
+  const carried = new Set(every.map((field) => field.id))
+  const { filters, sort, groupBy } = refined(passed, block, (field) => carried.has(field))
+  const shown = block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : block.fields
+  const body =
+    block.kind === 'table' ? (
+      <RecordsTable handle={handle} parent={parent} through={through} columns={block.fields === 'all' ? undefined : block.fields} groupBy={groupBy} sort={sort} filters={filters} aggregates={block.aggregates} nestBy={block.nestBy} search={block.search} opens={block.opens} />
+    ) : block.tick ? (
+      <RecordChecklist handle={handle} parent={parent} through={through} tick={block.tick} row={shown} sort={sort} filters={filters} search={block.search} />
+    ) : (
+      <RecordList
+        handle={handle}
+        parent={parent}
+        through={through}
+        screen={{ kind: 'list', name: block.name, of: block.of, row: shown.map((field) => ({ field })), filters, sort, groupBy, ...(block.emptyGroups ? { emptyGroups: true } : {}), ...(block.opens ? { open: block.opens } : {}), ...(block.nestBy ? { nestBy: block.nestBy } : {}), ...(block.search ? { search: true } : {}) }}
+      />
+    )
+  // A block set to only show is drawn as a document the reader cannot change is: every control that would change something is off.
+  const guarded = block.readOnly ? <ReadOnlyProvider value>{body}</ReadOnlyProvider> : body
+  return headed ? (
+    <section className="page__section">
+      {block.name !== '' && <h3>{block.name}</h3>}
+      {guarded}
+    </section>
+  ) : (
+    guarded
+  )
+}
+
+/**
+ * A block opened as a page of its own: the record block a row opened, laying
+ * out that row's record, or a block of many records under a heading that says
+ * which. A record that nothing says how to show, reached through a reference
+ * to it, is laid out by the first record block of its table, and where its
+ * table has none, as every field it has.
+ */
+function BlockPage({
+  handle,
+  id,
+  record,
+  where,
+  documentTitle,
+}: {
+  handle: DocHandle
+  /** The block the address names, or null when it names only a record. */
+  id: string | null
+  /** The record the address names: undefined when it names none, null when it names one that is gone. */
+  record: RecordItem | null | undefined
+  where?: Through
+  documentTitle: string
+}) {
+  const doc = handle.doc
+  const members = useContext(Members)
+  const open = useContext(OpenRecord)
+  const table = record?.parent?.field ?? null
+  const block = id !== null ? getBlock(doc, id) : table !== null ? recordBlockOf(doc, table) : null
+  if (record && block?.kind === 'record' && block.of === table) {
+    return (
+      <RecordFrame handle={handle} record={record} documentTitle={documentTitle}>
+        <BlockBody handle={handle} id={block.id} record={record} />
+      </RecordFrame>
+    )
+  }
+  if (record && id === null) {
+    return (
+      <RecordFrame handle={handle} record={record} documentTitle={documentTitle}>
+        {listFields(doc, table).map((field) => (
+          <FieldRow key={field.id} handle={handle} record={record} field={field} />
+        ))}
+      </RecordFrame>
+    )
+  }
+
+  const many = block && (block.kind === 'table' || block.kind === 'list') ? block : null
+  // Opened from a row of the table it shows, a block that nests shows what stands under that row's record.
+  const under = many?.nestBy && record ? { ...where, [many.nestBy]: record.id } : where
+  const narrowed = Object.entries(where ?? {}).flatMap(([fieldId, value]) => {
+    const field = getField(doc, fieldId)
+    return field ? [{ field, value }] : []
+  })
+  // What the records shown all point at leads back there; what else they share names the page.
+  const pointedAt = narrowed.flatMap(({ field, value }) => (field.kind === 'reference' && typeof value === 'string' ? (getRecord(doc, value) ?? []) : []))
+  const shared = narrowed.filter(({ field }) => field.kind !== 'reference').map(({ field, value }) => groupLabel(doc, field, value, members))
+  const found = many !== null && record !== null
+  const label = found ? shared.join(' · ') || many.name || 'Untitled' : 'Not found'
+  return (
+    <article className="page">
+      <nav className="page__crumbs" aria-label="Where this is">
+        <button type="button" onClick={() => open(null)}>
+          {documentTitle}
+        </button>
+        {[...pointedAt, ...(record ? [record] : [])].map((each) => (
+          <Fragment key={each.id}>
+            <span aria-hidden="true">›</span>
+            <button type="button" onClick={() => open(each.id)}>
+              {recordTitle(doc, each)}
+            </button>
+          </Fragment>
+        ))}
+        <span aria-hidden="true">›</span>
+        <span aria-current="page">{label}</span>
+      </nav>
+      {found && (
+        <>
+          <h2 className="page__heading">{label}</h2>
+          <BlockBody handle={handle} id={many.id} where={under} />
+        </>
+      )}
     </article>
   )
 }

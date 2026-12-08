@@ -506,3 +506,68 @@ describe('screens as data', () => {
     expect(readSchema(doc).screens.stored).toBe(false)
   })
 })
+
+describe('blocks through operations', () => {
+  it.todo('reads the records a table or list block shows, as it reads those of a page')
+
+  const shaped = () => {
+    const doc = new Y.Doc()
+    const made = applyChanges(doc, [
+      { op: 'add_table', name: 'Places', as: 'places' },
+      { op: 'add_field', name: 'Name', kind: 'text', table: '@places', as: 'name' },
+      { op: 'add_table', name: 'Orders', as: 'orders' },
+      { op: 'add_field', name: 'What', kind: 'text', table: '@orders', as: 'what' },
+      { op: 'add_field', name: 'At', kind: 'reference', table: '@orders', target: '@places', as: 'at' },
+    ])
+    return { doc, ids: Object.fromEntries(made.map((each) => [each.as, each.id])) as Record<string, string> }
+  }
+
+  it('adds blocks in any order within one list of changes and reads them back from the top down', () => {
+    const { doc, ids } = shaped()
+    const made = applyChanges(doc, [
+      { op: 'add_block', id: 'places', block: { kind: 'list', name: 'Places', of: ids.places, fields: [ids.name], opens: 'place' } },
+      { op: 'add_block', id: 'place', block: { kind: 'record', name: 'Place', of: ids.places } },
+      { op: 'add_block', in: 'place', block: { kind: 'table', name: 'Orders', of: ids.orders, through: ids.at, fields: 'all' }, as: 'orders' },
+      { op: 'add_block', in: 'place', index: 0, block: { kind: 'field', field: ids.name } },
+    ])
+    expect(made.map((each) => each.id).slice(0, 2)).toEqual(['places', 'place'])
+    const { blocks } = readSchema(doc)
+    expect(blocks.map((block) => [block.kind, block.in])).toEqual([
+      ['list', null],
+      ['record', null],
+      ['field', 'place'],
+      ['table', 'place'],
+    ])
+    expect(blocks[3]).toMatchObject({ id: made[2]!.id, name: 'Orders', of: ids.orders, through: ids.at, fields: 'all' })
+    expect(blocks[0]).not.toHaveProperty('order')
+  })
+
+  it('changes only what is given, clears with null, moves and deletes', () => {
+    const { doc, ids } = shaped()
+    applyChanges(doc, [
+      { op: 'add_block', id: 'a', block: { kind: 'table', name: 'A', of: ids.places, fields: 'all', search: true } },
+      { op: 'add_block', id: 'b', block: { kind: 'stack', name: 'B' } },
+      { op: 'add_block', id: 'c', block: { kind: 'text', name: 'C' } },
+    ])
+    applyChanges(doc, [
+      { op: 'change_block', block: 'a', set: { name: 'Every place', search: null, fields: [ids.name] } },
+      { op: 'move_block', block: 'c', in: 'b' },
+      { op: 'move_block', block: 'b', index: 0 },
+    ])
+    expect(readSchema(doc).blocks).toEqual([
+      { id: 'b', in: null, kind: 'stack', name: 'B' },
+      { id: 'c', in: 'b', kind: 'text', name: 'C' },
+      { id: 'a', in: null, kind: 'table', name: 'Every place', of: ids.places, fields: [ids.name] },
+    ])
+    applyChanges(doc, [{ op: 'move_block', block: 'c', in: null }, { op: 'delete_block', block: 'b' }])
+    expect(readSchema(doc).blocks.map((block) => block.id)).toEqual(['a', 'c'])
+  })
+
+  it('refuses a list of changes that leaves rows opening a block that is not there, and changes nothing', () => {
+    const { doc, ids } = shaped()
+    expect(() => applyChanges(doc, [{ op: 'add_block', id: 'places', block: { kind: 'list', of: ids.places, fields: 'all', opens: 'nowhere' } }])).toThrow('places → nowhere')
+    expect(() => applyChanges(doc, [{ op: 'add_block', block: { kind: 'grid' } }])).toThrow('a block needs a kind')
+    expect(() => applyChanges(doc, [{ op: 'add_block', block: { kind: 'field', field: ids.name } }])).toThrow('hands it a record')
+    expect(readSchema(doc).blocks).toEqual([])
+  })
+})
