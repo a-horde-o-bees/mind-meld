@@ -1,8 +1,8 @@
 import * as Y from 'yjs'
-import { BLOCK_PROPS, HOLDERS, fieldsNamedBy, parseBlock, settle, type Block, type BlockKind, type BlockProps } from '../lib/block'
+import { BLOCK_PROPS, HOLDERS, fieldsNamedBy, parseBlock, settle, type Block, type BlockKind, type BlockProps, type Shown } from '../lib/block'
 import { byOrder, orderForIndex } from '../lib/fractional'
 import { makeId } from '../lib/id'
-import { getField, listFields, listTables, nests, SchemaError } from './records'
+import { getField, listFields, listTables, nameField, nests, SchemaError } from './records'
 
 /**
  * A document's blocks: everything it shows. Each is an entry of its own,
@@ -205,12 +205,12 @@ export function addBlock(doc: Y.Doc, given: unknown, place: { in?: string | null
   const beside = blocksIn(doc, holder).filter((each) => each.id !== id)
   const order = orderForIndex(beside.map((each) => each.order), Math.max(0, Math.min(place.index ?? beside.length, beside.length)))
   doc.transact(() => {
-    const entry = new Y.Map<unknown>()
+    // In the document before anything is put in it: a map is only read once it is part of one.
+    const entry = blocksMap(doc).set(id, new Y.Map<unknown>())
     entry.set('kind', block.kind)
     entry.set('order', order)
     if (holder !== null) entry.set('in', holder)
     write(entry, block)
-    blocksMap(doc).set(id, entry)
   })
   return requireBlock(doc, id)
 }
@@ -277,11 +277,15 @@ export function moveBlock(doc: Y.Doc, id: string, to: { in?: string | null; inde
   })
 }
 
-/** Remove a block with every block inside it. A row that opened it opens nothing. */
+/** Remove a block with every block inside it. A row that opened one of them opens nothing. */
 export function deleteBlock(doc: Y.Doc, id: string): void {
   requireBlock(doc, id)
-  const doomed = new Set([id, ...inside(listBlocks(doc), id)])
+  const all = listBlocks(doc)
+  const doomed = new Set([id, ...inside(all, id)])
   doc.transact(() => {
+    for (const block of all) {
+      if (!doomed.has(block.id) && (block.kind === 'table' || block.kind === 'list') && block.opens && doomed.has(block.opens)) blocksMap(doc).get(block.id)!.delete('opens')
+    }
     for (const each of doomed) {
       blocksMap(doc).delete(each)
       // A top-level type cannot be removed from a document, so its content is emptied.
@@ -309,6 +313,108 @@ export function fitsIn(doc: Y.Doc, block: BlockProps, holder: string | null): bo
     if (err instanceof SchemaError) return false
     throw err
   }
+}
+
+/** A block that could be added somewhere, as an editor's menu says it. */
+export interface Offer {
+  kind: BlockKind
+  /** What sets it apart from the others of its kind, or empty where the kind says it all. */
+  label: string
+  block: BlockProps
+}
+
+/**
+ * The blocks that fit in a holder, or with null at the top of the document,
+ * each wired the plainest way: the fields of the record handed there, the
+ * tables whose records point at that record, narrowed to it, every table on
+ * its own, and the blocks that need nothing. A page for one record is offered
+ * only at the top, where a row can open it.
+ */
+export function offers(doc: Y.Doc, holder: string | null): Offer[] {
+  const tables = listTables(doc)
+  const handed = handedIn(doc, holder)
+  const called = (name: string) => name || 'Untitled'
+  // A line of a list says what its record is called; a table shows every field.
+  const shown = (kind: 'table' | 'list', table: string): Shown => {
+    const named = nameField(doc, table)
+    return kind === 'list' && named ? [named.id] : 'all'
+  }
+  const over = (kind: 'table' | 'list'): Offer[] => [
+    ...(handed === null
+      ? []
+      : tables.flatMap((table) =>
+          listFields(doc, table.id, { includeHidden: true })
+            .filter((field) => field.kind === 'reference' && field.target?.level === handed)
+            .map((field): Offer => ({ kind, label: `${called(table.name)}, where ${called(field.name)} is this record`, block: { kind, name: table.name, of: table.id, through: field.id, fields: shown(kind, table.id) } })),
+        )),
+    ...tables.map((table): Offer => ({ kind, label: handed === null ? called(table.name) : `${called(table.name)}, every record`, block: { kind, name: table.name, of: table.id, fields: shown(kind, table.id) } })),
+  ]
+  const found: Offer[] = [
+    ...(handed === null ? [] : listFields(doc, handed).map((field): Offer => ({ kind: 'field', label: called(field.name), block: { kind: 'field', field: field.id } }))),
+    ...over('table'),
+    ...over('list'),
+    ...(holder === null ? tables.map((table): Offer => ({ kind: 'record', label: called(table.name), block: { kind: 'record', name: table.name, of: table.id } })) : []),
+    { kind: 'text', label: '', block: { kind: 'text' } },
+    { kind: 'stack', label: '', block: { kind: 'stack' } },
+    { kind: 'tabs', label: '', block: { kind: 'tabs' } },
+  ]
+  return found.filter((offer) => fitsIn(doc, offer.block, holder))
+}
+
+/**
+ * The blocks a row of a table or list could open: those at the top of the
+ * document over the same table. A row that stands for one record opens a
+ * record block, and a row that stands for a group opens the group's records
+ * as a table or a list.
+ */
+export function opensTargets(doc: Y.Doc, id: string): Block[] {
+  const block = getBlock(doc, id)
+  if (!block || (block.kind !== 'table' && block.kind !== 'list')) return []
+  const grouped = block.kind === 'list' && (block.groupBy ?? []).length > 0
+  return blocksIn(doc, null).filter((each) => each.id !== id && (grouped ? each.kind === 'table' || each.kind === 'list' : each.kind === 'record') && 'of' in each && each.of === block.of)
+}
+
+/** The reference fields a table or list where it stands could be narrowed through: those of its table that point at the table of the record it is handed. */
+export function throughFields(doc: Y.Doc, id: string): string[] {
+  const block = getBlock(doc, id)
+  if (!block || (block.kind !== 'table' && block.kind !== 'list')) return []
+  const handed = handedIn(doc, block.in)
+  if (handed === null) return []
+  return listFields(doc, block.of, { includeHidden: true }).filter((field) => field.kind === 'reference' && field.target?.level === handed).map((field) => field.id)
+}
+
+/** The blocks a block could be moved into: those that hold blocks, are not inside it, and hand it what it needs. */
+export function holdersFor(doc: Y.Doc, id: string): Block[] {
+  const all = listBlocks(doc)
+  const block = all.find((each) => each.id === id)
+  if (!block) return []
+  const { id: _id, in: was, order: _order, ...props } = block
+  const within = new Set([id, ...inside(all, id)])
+  return outlineBlocks(doc).filter((each) => HOLDERS.includes(each.kind) && !within.has(each.id) && each.id !== was && fitsIn(doc, props as BlockProps, each.id))
+}
+
+/** How many blocks a block holds, at every depth. */
+export function countInside(doc: Y.Doc, id: string): number {
+  return inside(listBlocks(doc), id).length
+}
+
+/**
+ * Point a table, list or record block at another table. Everything it said in
+ * terms of the old table's fields goes, since none of them is a field of the
+ * new one, and so does the block its rows opened. A record block that holds
+ * blocks keeps its table: they are wired to its fields.
+ */
+export function rewire(doc: Y.Doc, id: string, of: string): void {
+  const block = requireBlock(doc, id)
+  if (block.kind !== 'table' && block.kind !== 'list' && block.kind !== 'record') throw new SchemaError(`a ${block.kind} block is of no table`)
+  if (block.of === of) return
+  if (block.kind === 'record') {
+    if (countInside(doc, id) > 0) throw new SchemaError('a record block that holds blocks keeps its table: they are wired to its fields')
+    changeBlock(doc, id, { of, filters: null, sort: null, groupBy: null })
+    return
+  }
+  const cleared = Object.fromEntries(BLOCK_PROPS[block.kind].filter((key) => !['of', 'fields', 'search', 'readOnly', 'children', 'numbering'].includes(key)).map((key) => [key, null]))
+  changeBlock(doc, id, { ...cleared, of, fields: 'all' })
 }
 
 export type { Block, BlockKind, BlockProps }

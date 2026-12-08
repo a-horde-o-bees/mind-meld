@@ -1,14 +1,12 @@
-import { DragDropProvider } from '@dnd-kit/react'
-import { isSortable, useSortable } from '@dnd-kit/react/sortable'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import type * as Y from 'yjs'
 import { getField, listChoices, listFields, listTables, nests, type Field } from '../collab/records'
 import { copyScreen, deleteScreen, getScreen, hasOwnRecords, listLenses, listScreens, moveScreen, setScreen, setStart, type Lens } from '../collab/screens'
 import { AGGREGATES, type AggregateKind, type Filter, type Sort } from '../lib/view'
 import { summarisePage } from '../lib/properties'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
-import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
+import { Ordered } from './Ordered'
 import { Expandable, InlineText, Listed, Menu, RenameInput } from './ui'
 import { screenKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
@@ -66,100 +64,6 @@ function plain(doc: Y.Doc, kind: ScreenKind, name: string, of: string | null): S
   const tick = fields.find((field) => field.kind === 'checkbox')
   if (kind === 'checklist') return { kind, name, of, ...(tick ? { tick: tick.id } : {}), row: named }
   return { kind, name, of, row: named }
-}
-
-/** Things in an order that matters: each is dragged to its place by its handle or removed, and more are added from a menu. */
-function Ordered<T>({
-  label,
-  items,
-  describe,
-  detail,
-  options,
-  onChange,
-  bare = false,
-}: {
-  label: string
-  items: T[]
-  describe: (item: T) => string
-  detail?: (item: T, replace: (next: T) => void) => ReactNode
-  /** Among a thing's properties, where an empty list is said by its Add alone. */
-  bare?: boolean
-  options: { label: string; item: T }[]
-  onChange: (next: T[]) => void
-}) {
-  // What is dragged is known by what it is, since an item has no id of its own; the same thing twice is told apart by its turn.
-  const seen = new Map<string, number>()
-  const keys = items.map((item) => {
-    const said = JSON.stringify(item)
-    const turn = seen.get(said) ?? 0
-    seen.set(said, turn + 1)
-    return `${said}#${turn}`
-  })
-  return (
-    <div className="views__ordered">
-      <div className="shape__label">{label}</div>
-      <DragDropProvider
-        sensors={DRAG_SENSORS}
-        onDragEnd={(event) => {
-          const source = event.operation.source
-          if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
-          const next = [...items]
-          const [moved] = next.splice(source.sortable.initialIndex, 1)
-          next.splice(source.sortable.index, 0, moved!)
-          onChange(next)
-        }}
-      >
-        <ul className="shape__fields">
-          {items.map((item, at) => (
-            <OrderedRow key={keys[at]} id={keys[at]!} index={at} name={describe(item)} bare={bare} onRemove={() => onChange(items.filter((_, index) => index !== at))}>
-              {detail?.(item, (next) => onChange(items.map((each, index) => (index === at ? next : each))))}
-            </OrderedRow>
-          ))}
-        </ul>
-      </DragDropProvider>
-      {items.length === 0 && !bare && <p className="shape__hint">Nothing yet.</p>}
-      {options.length > 0 && (
-        <Menu label="+ Add" title={`Add to ${label.toLowerCase()}`} align="left" className="records__add">
-          {(close) => (
-            <>
-              {options.map((option, at) => (
-                <button
-                  key={at}
-                  type="button"
-                  onClick={() => {
-                    onChange([...items, option.item])
-                    close()
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </>
-          )}
-        </Menu>
-      )}
-    </div>
-  )
-}
-
-function OrderedRow({ id, index, name, bare, onRemove, children }: { id: string; index: number; name: string; bare: boolean; onRemove: () => void; children?: ReactNode }) {
-  const { ref, handleRef, isDragSource } = useSortable({ id, index })
-  return (
-    <li ref={ref} className={isDragSource ? 'shape__item is-dragging' : 'shape__item'}>
-      <div className="shape__field">
-        <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label={`Drag ${name} to reorder`}>
-          ⠿
-        </button>
-        {!bare && <span className="views__item">{name}</span>}
-        {children}
-        <span className="shape__tools">
-          <button type="button" className="shape__tool is-danger" title={`Take ${name} off this page. Nothing stored is deleted.`} onClick={onRemove}>
-            Remove
-          </button>
-        </span>
-      </div>
-    </li>
-  )
 }
 
 /** A page's name and, under its ⋯, what can be done to the page as a whole. A page moved or copied to another view goes on opening what it opened. */

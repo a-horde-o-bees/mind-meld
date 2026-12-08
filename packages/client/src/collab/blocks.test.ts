@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, listBlocks, missingBlocks, moveBlock, openingBlocks, openingName, openingOn, outlineBlocks, recordBlockOf } from './blocks'
+import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewire, throughFields } from './blocks'
 import { addField, addTable, setFieldTarget, SchemaError } from './records'
 
 // Restaurants and their orders, the shape Food orders has.
@@ -262,6 +262,15 @@ describe('moving and removing blocks', () => {
     expect(() => deleteBlock(doc, page.id)).toThrow('no block')
   })
 
+  it('leaves a row opening nothing once the block it opened is deleted', () => {
+    const doc = eatery()
+    const page = addBlock(doc, { kind: 'record', of: 'orders' })
+    const list = addBlock(doc, { kind: 'list', of: 'orders', fields: 'all', opens: page.id })
+    deleteBlock(doc, page.id)
+    expect(getBlock(doc, list.id)).not.toHaveProperty('opens')
+    expect(missingBlocks(doc)).toEqual([])
+  })
+
   it('holds words only in a text block', () => {
     const doc = eatery()
     const page = addBlock(doc, { kind: 'stack', name: 'Page' })
@@ -319,5 +328,83 @@ describe('what a document opens on', () => {
     addBlock(doc, { kind: 'table', name: 'Inside', of: 'orders', fields: 'all' }, { in: tabs.id })
     addBlock(doc, { kind: 'text', name: 'Before' }, { index: 0 })
     expect(outlineBlocks(doc).map((block) => block.name)).toEqual(['Before', 'Tabs', 'Inside', 'After'])
+  })
+})
+
+describe('what an editor offers', () => {
+  const said = (doc: Y.Doc, holder: string | null) => offers(doc, holder).map((offer) => `${offer.kind}: ${offer.label}`)
+
+  it('offers at the top every table as a table, a list and a page for one record, and the blocks that need nothing', () => {
+    const doc = eatery()
+    expect(said(doc, null)).toEqual(['table: Restaurants', 'table: Orders', 'list: Restaurants', 'list: Orders', 'record: Restaurants', 'record: Orders', 'text: ', 'stack: ', 'tabs: '])
+    // A line of a list says what its record is called, and a table shows every field.
+    expect(offers(doc, null).find((offer) => offer.kind === 'list')!.block).toMatchObject({ of: 'restaurants', fields: ['name'] })
+    expect(offers(doc, null).find((offer) => offer.kind === 'table')!.block).toMatchObject({ of: 'restaurants', fields: 'all' })
+  })
+
+  it('offers inside a record block its fields and the tables that point at it, narrowed to the record', () => {
+    const doc = eatery()
+    const place = addBlock(doc, { kind: 'record', of: 'restaurants' })
+    expect(said(doc, place.id)).toEqual([
+      'field: Restaurant',
+      'field: Notes',
+      'table: Orders, where Restaurant is this record',
+      'table: Restaurants, every record',
+      'table: Orders, every record',
+      'list: Orders, where Restaurant is this record',
+      'list: Restaurants, every record',
+      'list: Orders, every record',
+      'text: ',
+      'stack: ',
+      'tabs: ',
+    ])
+    const narrowed = offers(doc, place.id).find((offer) => offer.label.includes('where'))!
+    expect(addBlock(doc, narrowed.block, { in: place.id })).toMatchObject({ through: 'at', of: 'orders' })
+    // A stack inside it passes the record on.
+    const stack = addBlock(doc, { kind: 'stack' }, { in: place.id })
+    expect(said(doc, stack.id)).toContain('field: Restaurant')
+  })
+
+  it('names the blocks a row could open: a record block for a row of one record, the records themselves for a row of a group', () => {
+    const doc = eatery()
+    const list = addBlock(doc, { kind: 'list', of: 'orders', fields: ['who'] })
+    const page = addBlock(doc, { kind: 'record', of: 'orders' })
+    const all = addBlock(doc, { kind: 'table', of: 'orders', fields: 'all' })
+    addBlock(doc, { kind: 'record', of: 'restaurants' })
+    const stack = addBlock(doc, { kind: 'stack' })
+    addBlock(doc, { kind: 'table', of: 'orders', fields: 'all' }, { in: stack.id })
+    expect(opensTargets(doc, list.id).map((block) => block.id)).toEqual([page.id])
+    changeBlock(doc, list.id, { groupBy: ['who'] })
+    expect(opensTargets(doc, list.id).map((block) => block.id)).toEqual([all.id])
+    expect(opensTargets(doc, all.id).map((block) => block.id)).toEqual([page.id])
+  })
+
+  it('names the references a block could be narrowed through where it stands, and the blocks it could move into', () => {
+    const doc = eatery()
+    const place = addBlock(doc, { kind: 'record', of: 'restaurants' })
+    const orders = addBlock(doc, { kind: 'table', of: 'orders', fields: 'all' }, { in: place.id })
+    const loose = addBlock(doc, { kind: 'table', of: 'orders', fields: 'all' })
+    const name = addBlock(doc, { kind: 'field', field: 'name' }, { in: place.id })
+    const stack = addBlock(doc, { kind: 'stack' }, { in: place.id })
+    const tabs = addBlock(doc, { kind: 'tabs' })
+    expect(throughFields(doc, orders.id)).toEqual(['at'])
+    expect(throughFields(doc, loose.id)).toEqual([])
+    // A field goes only where a record of its table is handed, and nothing goes inside itself.
+    expect(holdersFor(doc, name.id).map((block) => block.id)).toEqual([stack.id])
+    expect(holdersFor(doc, loose.id).map((block) => block.id)).toEqual([place.id, stack.id, tabs.id])
+    expect(holdersFor(doc, place.id).map((block) => block.id)).toEqual([])
+    expect(countInside(doc, place.id)).toBe(3)
+  })
+
+  it('points a block at another table, dropping what it said in terms of the old one', () => {
+    const doc = eatery()
+    const page = addBlock(doc, { kind: 'record', of: 'orders' })
+    const list = addBlock(doc, { kind: 'list', name: 'Mine', of: 'orders', fields: ['who'], tick: 'active', sort: [{ field: 'who', descending: false }], opens: page.id, search: true })
+    rewire(doc, list.id, 'restaurants')
+    expect(getBlock(doc, list.id)).toEqual({ id: list.id, in: null, order: list.order, kind: 'list', name: 'Mine', of: 'restaurants', fields: 'all', search: true })
+    rewire(doc, page.id, 'restaurants')
+    expect(getBlock(doc, page.id)).toMatchObject({ of: 'restaurants' })
+    addBlock(doc, { kind: 'field', field: 'name' }, { in: page.id })
+    expect(() => rewire(doc, page.id, 'orders')).toThrow('keeps its table')
   })
 })

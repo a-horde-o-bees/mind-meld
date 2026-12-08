@@ -5,7 +5,7 @@ import { chooseView, useChosenView } from '../lib/chosen-view'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
 import { Menu } from './ui'
 
-const SYSTEM: Record<Exclude<DocMode, 'view'>, string> = { shape: 'Edit data model and views', history: 'Version history' }
+const HISTORY = 'Version history'
 
 /**
  * The chooser of what the document shows: one of the blocks it opens through,
@@ -32,6 +32,7 @@ export function ViewMenu({
   const picked = useChosenView(documentId)
   const opening = openingBlocks(doc)
   const drawn = listBlocks(doc).length > 0
+  const labels: Record<Exclude<DocMode, 'view'>, string> = { shape: drawn ? 'Edit data model and blocks' : 'Edit data model and views', history: HISTORY }
   const offered = drawn ? opening.map((block, at) => ({ id: block.id, name: openingName(block, at) })) : listLenses(doc).map((lens) => ({ id: lens.id, name: lens.name || 'Untitled' }))
   const shown = drawn ? (openingOn(doc, picked)?.id ?? null) : lensOn(doc, picked).id
   const current = offered.find((each) => each.id === shown)
@@ -46,7 +47,7 @@ export function ViewMenu({
         close()
       }}
     >
-      {SYSTEM[to]}
+      {labels[to]}
     </button>
   )
   return (
@@ -54,7 +55,7 @@ export function ViewMenu({
       <Menu
         label={
           <>
-            {mode === 'view' ? (current?.name ?? 'Untitled') : SYSTEM[mode]} <span aria-hidden="true">▾</span>
+            {mode === 'view' ? (current?.name ?? 'Untitled') : labels[mode]} <span aria-hidden="true">▾</span>
           </>
         }
         title="Choose what this document shows"

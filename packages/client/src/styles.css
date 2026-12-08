@@ -2778,6 +2778,35 @@ textarea.table__input {
   font-size: 15px;
 }
 
+.blocks__inside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+}
+
+.blocks__card h3 .shape__kind {
+  font-weight: 400;
+}
+
+.blocks__card .shape__check {
+  align-items: start;
+  margin: 0;
+  font-size: 13px;
+}
+
+.blocks__card .shape__check input {
+  flex: none;
+  margin-top: 3px;
+}
+
+.blocks__card .shape__check small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
 .blocks__stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
