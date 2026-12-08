@@ -48,7 +48,7 @@ export function spotsOf(transaction: Y.Transaction): [string | null, string | nu
         const field = choice instanceof Y.Map ? choice.get('field') : undefined
         if (typeof field === 'string') spots.push([null, field])
       }
-    } else if (name === 'links' || name === 'outcomes' || name === 'counts') {
+    } else if (name === 'links' || name === 'outcomes' || name === 'counts' || name === 'conflicts') {
       // Each of these keys its entries by field, then record.
       const entries = entryId !== null ? [entryId] : [...keys]
       for (const key of entries) {

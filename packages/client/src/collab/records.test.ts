@@ -28,6 +28,7 @@ import {
   setFieldKind,
   setFieldRules,
   countUnfit,
+  flagConflict,
   deleteChoice,
   deleteField,
   deleteRecord,
@@ -751,6 +752,37 @@ describe("changing a field's kind", () => {
     setValue(doc, two.id, field.id, null)
     expect(countUnfit(doc, field.id)).toBe(0)
     expect(held(doc, field.id)).toEqual([12, null])
+  })
+
+  it('holds every value of a field in conflict and none as the record’s, until one is written', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Count', kind: 'number' })
+    const record = addRecord(doc, { values: { [field.id]: 4 } })
+    expect(flagConflict(doc, record.id, field.id, [{ value: 7, by: 'Ana' }, { value: 4, by: 'Ben' }])).toBe(true)
+    expect(listRecords(doc)[0]).toMatchObject({ values: {}, conflicts: { [field.id]: [{ value: 7, by: 'Ana' }, { value: 4, by: 'Ben' }] } })
+    setValue(doc, record.id, field.id, 7)
+    expect(listRecords(doc)[0]!.values).toEqual({ [field.id]: 7 })
+    expect(listRecords(doc)[0]!.conflicts).toBeUndefined()
+  })
+
+  it('counts a clearing as a candidate, and what was written without seeing the flag as another', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(doc, { values: { [field.id]: 'later' } })
+    flagConflict(doc, record.id, field.id, [{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }])
+    expect(listRecords(doc)[0]!.conflicts![field.id]).toEqual([{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }, { value: 'later', by: null }])
+  })
+
+  it('flags nothing on a field that holds no value of its own, or that is gone', () => {
+    const doc = new Y.Doc()
+    const list = addField(doc, { name: 'Steps', kind: 'list' })
+    const gone = addField(doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(doc, {})
+    flagConflict(doc, record.id, gone.id, [{ value: 'a', by: null }, { value: 'b', by: null }])
+    deleteField(doc, gone.id)
+    expect(doc.getMap('conflicts').size).toBe(0)
+    expect(flagConflict(doc, record.id, list.id, [{ value: 'a', by: null }])).toBe(false)
+    expect(flagConflict(doc, record.id, gone.id, [{ value: 'a', by: null }])).toBe(false)
   })
 
   it('does not call the id of a deleted choice unfit', () => {

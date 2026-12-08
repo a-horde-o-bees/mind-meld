@@ -62,7 +62,7 @@ const UNDER = '$under'
 /** Stands as the owner of a table's records, which no record holds. */
 const TABLE_OWNER = '$table'
 /** Maps whose entries belong to one record's field, keyed `field|record` and on. */
-const BESIDE = ['links', 'outcomes', 'counts']
+const BESIDE = ['links', 'outcomes', 'counts', 'conflicts']
 
 const entries = (doc: Y.Doc, name: string) => doc.getMap<unknown>(name)
 const recordOf = (doc: Y.Doc, id: string) => entries(doc, 'records').get(id) as Y.Map<unknown> | undefined
@@ -165,7 +165,7 @@ export function restoreRecord(live: Y.Doc, version: Y.Doc, record: string): bool
       const [, from, to] = key.split('|')
       return (back.has(from!) || back.has(to!)) && here(from) && here(to)
     })
-    for (const name of ['outcomes', 'counts']) matchKeys(entries(live, name), entries(version, name), (key) => back.has(key.split('|')[1]!))
+    for (const name of ['outcomes', 'counts', 'conflicts']) matchKeys(entries(live, name), entries(version, name), (key) => back.has(key.split('|')[1]!))
     for (const name of version.share.keys()) {
       if (name.startsWith(RICH_PREFIX) && back.has(name.split('|')[2]!)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))
     }
@@ -227,7 +227,7 @@ export function restoreRemovedField(live: Y.Doc, version: Y.Doc, field: string):
       const [of, from, to] = key.split('|')
       return back.has(of!) && here(from) && here(to)
     })
-    for (const name of ['outcomes', 'counts']) {
+    for (const name of ['outcomes', 'counts', 'conflicts']) {
       matchKeys(entries(live, name), entries(version, name), (key) => {
         const [of, record] = key.split('|')
         return back.has(of!) && here(record)

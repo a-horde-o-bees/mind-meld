@@ -3965,6 +3965,42 @@ button.history__bubble {
   cursor: pointer;
 }
 
+.records__conflict {
+  display: grid;
+  gap: 4px;
+  padding: 4px 8px;
+  min-width: 0;
+}
+
+.records__conflict-note {
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.records__candidate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.records__candidate-value {
+  flex: 1 1 10ch;
+  min-width: 10ch;
+}
+
+.records__candidate-by {
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.records__candidate-keep {
+  font-size: 12px;
+  padding: 2px 8px;
+}
+
 .shape__props-panel > label.shape__check {
   display: flex;
 }
