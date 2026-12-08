@@ -5,7 +5,7 @@ import { makeId } from '../lib/id'
 import type { Filter } from '../lib/view'
 import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, listBlocks, many, type Block } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
-import { FIELD_KINDS, getField, listChoices, listFields, listTables, SchemaError, type Field, type FieldKind } from './records'
+import { addChoice, addField, addTable, FIELD_KINDS, getField, listChoices, listFields, listTables, SchemaError, setFieldSeveral, setFieldTarget, type Field, type FieldKind } from './records'
 
 /**
  * A block kept to be placed again: it, every block inside it and every block
@@ -70,7 +70,7 @@ function properties(block: Block): BlockProps {
  * that slot, so a copy placed from the older one is still wired when it takes
  * the newer.
  */
-export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved: SavedBlock; wired: Filling } {
+export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved: SavedBlock; wired: Filling; pieces: string[] } {
   const all = listBlocks(doc).sort(byOrder)
   const root = all.find((each) => each.id === id)
   if (!root) throw new SchemaError(`no block ${id}`)
@@ -147,7 +147,14 @@ export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved:
     const target = slots.find((each) => wired[each.id] === table)
     if (target) slot.target = target.id
   }
-  return { saved: { name: root.name, blocks, slots }, wired }
+  return { saved: { name: root.name, blocks, slots }, wired, pieces: taken.map((block) => block.id) }
+}
+
+/** A saved block under a name, which a copy of it is then called too where the block had none of its own. */
+export function calledAs(saved: SavedBlock, name: string): SavedBlock {
+  const [first, ...rest] = saved.blocks
+  if (!first || first.block.name) return { ...saved, name: saved.name || name }
+  return { ...saved, name, blocks: [{ ...first, block: { ...first.block, name } }, ...rest] }
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -237,6 +244,12 @@ export function originOf(doc: Y.Doc, id: string): Origin | null {
   }
 }
 
+/** Say where a block came from: the saved block it was placed from, or the one it was itself saved as. */
+export function setOrigin(doc: Y.Doc, id: string, origin: Origin): void {
+  if (!getBlock(doc, id)) throw new SchemaError(`no block ${id}`)
+  origins(doc).set(id, JSON.stringify(origin))
+}
+
 interface Wired {
   id: string
   block: BlockProps
@@ -288,11 +301,45 @@ function rehearsed(doc: Y.Doc, run: (into: Y.Doc) => void): void {
   doc.transact(() => run(doc))
 }
 
+/** Whether a field can be made for a slot: the slot says all there is to know of it. A reference to a table the block does not need, and a calculation, are set up by hand. */
+export function canMake(slot: FieldSlot): boolean {
+  return slot.kind !== 'calculated' && (slot.kind !== 'reference' || slot.target !== undefined)
+}
+
+/**
+ * Make what the document lacks for some slots, under the ids given: a table
+ * for a table slot, with a field for every field slot of it, and a field for
+ * a field slot of a table that is there. A choice field is made with the
+ * choices the block's filters name. Says what now fills those slots.
+ */
+function makeSlots(doc: Y.Doc, saved: SavedBlock, filling: Filling, made: Map<string, string>): Filling {
+  const filled: Filling = {}
+  for (const slot of saved.slots) if (made.has(slot.id)) filled[slot.id] = addTable(doc, slot.name || 'Untitled', made.get(slot.id)).id
+  const tableFor = (slot: string) => filled[slot] ?? filling[slot]
+  for (const slot of saved.slots) {
+    const table = tableFor(slot.id)
+    for (const needed of slot.fields) {
+      const id = made.get(needed.id)
+      if (id === undefined) continue
+      const target = needed.target === undefined ? undefined : tableFor(needed.target)
+      if (table === undefined || !canMake(needed) || (needed.kind === 'reference' && target === undefined)) throw new SchemaError(`${needed.name || 'A field'} cannot be made: choose a field for it`)
+      addField(doc, { id, name: needed.name || 'Untitled', kind: needed.kind, parent: table })
+      if (target !== undefined) setFieldTarget(doc, id, target)
+      if (needed.several) setFieldSeveral(doc, id, true)
+      for (const name of new Set(Object.values(needed.choices ?? {}))) addChoice(doc, id, name)
+      filled[needed.id] = id
+    }
+  }
+  return filled
+}
+
 /** Where a copy is placed, and the saved block it is a copy of where that is kept somewhere. */
 export interface Placing {
   in?: string | null
   index?: number
   from?: Pick<Origin, 'collection' | 'block' | 'version'>
+  /** Slots to make something for in place of filling them: a table slot gets a table with every field it needs, a field slot a field. */
+  make?: string[]
 }
 
 /**
@@ -304,9 +351,23 @@ export interface Placing {
 export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: Placing = {}): string[] {
   const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
   const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
-  const kept = Object.fromEntries(Object.entries(filling).filter(([slot]) => saved.slots.some((table) => table.id === slot || table.fields.some((field) => field.id === slot))))
-  rehearsed(doc, (into) => put(into, wire(into, saved, filling, at.in ?? null, ids), at.index, at.from ? { ...at.from, filling: kept, pieces } : undefined))
+  const made = makeIds(saved, at.make ?? [])
+  rehearsed(doc, (into) => {
+    const full = within(saved, { ...filling, ...makeSlots(into, saved, filling, made) })
+    put(into, wire(into, saved, full, at.in ?? null, ids), at.index, at.from ? { ...at.from, filling: full, pieces } : undefined)
+  })
   return pieces
+}
+
+/** An id for everything to be made, settled before anything is, so a rehearsal and the change itself make the same things. */
+function makeIds(saved: SavedBlock, make: string[]): Map<string, string> {
+  const slots = saved.slots.flatMap((table) => (make.includes(table.id) ? [table.id, ...table.fields.map((field) => field.id)] : table.fields.flatMap((field) => (make.includes(field.id) ? [field.id] : []))))
+  return new Map(slots.map((slot) => [slot, makeId()]))
+}
+
+/** A filling with only the slots the saved block has. */
+function within(saved: SavedBlock, filling: Filling): Filling {
+  return Object.fromEntries(Object.entries(filling).filter(([slot]) => saved.slots.some((table) => table.id === slot || table.fields.some((field) => field.id === slot))))
 }
 
 /**
@@ -315,13 +376,14 @@ export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: 
  * place. A block the copy's rows opened stays where a row outside the copy
  * opens it too.
  */
-export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: Pick<Origin, 'collection' | 'block' | 'version'>): string[] {
+export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: Pick<Origin, 'collection' | 'block' | 'version'>, make: string[] = []): string[] {
   const origin = originOf(doc, id)
   const root = getBlock(doc, id)
   if (!origin || !root) throw new SchemaError(`block ${id} was not placed from a saved block`)
   const index = blocksIn(doc, root.in).findIndex((each) => each.id === id)
   const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
   const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
+  const made = makeIds(saved, make)
   rehearsed(doc, (into) => {
     const outside = listBlocks(into).filter((block) => !origin.pieces.includes(block.id))
     for (const piece of origin.pieces) {
@@ -329,7 +391,8 @@ export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: 
       deleteBlock(into, piece)
     }
     origins(into).delete(id)
-    put(into, wire(into, saved, filling, root.in, ids), index, { ...from, filling, pieces })
+    const full = within(saved, { ...filling, ...makeSlots(into, saved, filling, made) })
+    put(into, wire(into, saved, full, root.in, ids), index, { ...from, filling: full, pieces })
   })
   return pieces
 }

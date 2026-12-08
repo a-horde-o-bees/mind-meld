@@ -39,6 +39,7 @@ import { Ordered } from './Ordered'
 import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
+import { NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
 
 export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns' }
 
@@ -95,6 +96,7 @@ function tablesInside(doc: Y.Doc, id: string): string[] {
 /** The menu that adds a block where it is: only the kinds that fit there, and under each what it could be wired to. */
 export function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null }) {
   const [expanded, setExpanded] = useState<BlockKind | null>(null)
+  const [asking, setAsking] = useState<Parameters<typeof PlaceAsked>[0]['asking']>(null)
   const offered = offers(doc, holder)
   const kinds = [...new Set(offered.map((offer) => offer.kind))]
   const add = (offer: Offer, close: () => void) => {
@@ -103,35 +105,39 @@ export function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null })
     close()
   }
   return (
-    <Menu label="+ Block" title={holder === null ? 'Add a block at the top of the document' : 'Add a block inside this one'} align="left" className="records__add">
-      {(close) => (
-        <>
-          {kinds.map((kind) => {
-            const of = offered.filter((offer) => offer.kind === kind)
-            if (of.length === 1 && of[0]!.label === '') {
+    <>
+      <Menu label="+ Block" title={holder === null ? 'Add a block at the top of the document' : 'Add a block inside this one'} align="left" className="records__add">
+        {(close) => (
+          <>
+            {kinds.map((kind) => {
+              const of = offered.filter((offer) => offer.kind === kind)
+              if (of.length === 1 && of[0]!.label === '') {
+                return (
+                  <button key={kind} type="button" title={KIND_HINTS[kind]} onClick={() => add(of[0]!, close)}>
+                    {KIND_NAMES[kind]}
+                  </button>
+                )
+              }
               return (
-                <button key={kind} type="button" title={KIND_HINTS[kind]} onClick={() => add(of[0]!, close)}>
-                  {KIND_NAMES[kind]}
-                </button>
+                <span key={kind} className="menu__group">
+                  <button type="button" title={KIND_HINTS[kind]} aria-expanded={expanded === kind} onClick={() => setExpanded(expanded === kind ? null : kind)}>
+                    {KIND_NAMES[kind]} <span aria-hidden="true">{expanded === kind ? '▾' : '▸'}</span>
+                  </button>
+                  {expanded === kind &&
+                    of.map((offer, at) => (
+                      <button key={at} type="button" className="menu__nested" onClick={() => add(offer, close)}>
+                        {offer.label}
+                      </button>
+                    ))}
+                </span>
               )
-            }
-            return (
-              <span key={kind} className="menu__group">
-                <button type="button" title={KIND_HINTS[kind]} aria-expanded={expanded === kind} onClick={() => setExpanded(expanded === kind ? null : kind)}>
-                  {KIND_NAMES[kind]} <span aria-hidden="true">{expanded === kind ? '▾' : '▸'}</span>
-                </button>
-                {expanded === kind &&
-                  of.map((offer, at) => (
-                    <button key={at} type="button" className="menu__nested" onClick={() => add(offer, close)}>
-                      {offer.label}
-                    </button>
-                  ))}
-              </span>
-            )
-          })}
-        </>
-      )}
-    </Menu>
+            })}
+            <SavedOffers doc={doc} holder={holder} close={close} onAsk={setAsking} />
+          </>
+        )}
+      </Menu>
+      <PlaceAsked doc={doc} holder={holder} asking={asking} onDone={() => setAsking(null)} />
+    </>
   )
 }
 
@@ -176,6 +182,7 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
               </button>
               {moving && block.in !== null && fitsIn(doc, props as BlockProps, null) && act('The top of the document', () => moveBlock(doc, block.id, { in: null }), { nested: true })}
               {moving && into.map((holder) => <span key={holder.id} className="menu__group">{act(called(doc, holder), () => moveBlock(doc, block.id, { in: holder.id }), { nested: true })}</span>)}
+              <SaveActions doc={doc} block={block} shown={shown} index={index} close={close} />
               {act(
                 'Delete',
                 () => {
@@ -585,6 +592,7 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
   return (
     <section className="shape__level views__card blocks__card">
       <BlockHead doc={doc} block={block} index={index} count={count} standing={standing} />
+      <NewerNotice doc={doc} block={block} />
       <div className="level">{wiring}</div>
       {block.kind !== 'field' && block.kind !== 'text' && <BlockProperties doc={doc} block={block} set={set} />}
       {shows}

@@ -6,7 +6,7 @@ import {
   type IDockviewPanelProps,
 } from 'dockview-react'
 import 'dockview-react/dist/styles/dockview.css'
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { getItem, itemsMap, updateItem } from '../collab/collection-index'
 import { indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
@@ -21,6 +21,7 @@ import { DocumentMenu } from './DocumentMenu'
 import { Overview } from './Overview'
 import { HistoryView } from './HistoryView'
 import { RecordsView } from './RecordsView'
+import type { ShelfSource } from './SavedBlocks'
 import { RenameInput } from './ui'
 
 const Workspace = createContext<{ collections: Collection[]; selfId: string }>({ collections: [], selfId: '' })
@@ -439,9 +440,19 @@ function Thumbnail({ userId, tab }: { userId: string; tab: Tab }) {
 }
 
 function DocPane({ params }: IDockviewPanelProps<Tab>) {
-  const { collection, indexDoc, item } = useItem(params)
+  const { collection, collections, indexDoc, item } = useItem(params)
   const handle = useDoc(item ? roomFor(item.type, item.id) : null, collection?.id ?? null)
   const readOnly = collection !== null && !canWrite(collection)
+  // A block is saved for everyone to the document's collection, and for this person alone to their own.
+  const own = collections.find((each) => each.personal && each.id !== collection?.id) ?? null
+  const ownIndex = useDoc(own ? indexRoomFor(own.id) : null, own?.id ?? null)?.doc ?? null
+  const shelves = useMemo(
+    (): ShelfSource[] => [
+      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Only me' : collection.name, index: indexDoc, canSave: canWrite(collection) }] : []),
+      ...(own && ownIndex ? [{ collection: own.id, label: 'Only me', index: ownIndex, canSave: true }] : []),
+    ],
+    [collection, indexDoc, own, ownIndex],
+  )
   useReadOnlyGuard(handle?.doc ?? null, readOnly)
   const history = useHistoryOpen(item?.id ?? null)
 
@@ -463,7 +474,7 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
           else paneMarkers.delete(id)
         }}
       />
-      {history ? <HistoryView collectionId={collection.id} item={item} live={handle} indexDoc={indexDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} item={item} handle={handle} indexDoc={indexDoc} />}
+      {history ? <HistoryView collectionId={collection.id} item={item} live={handle} indexDoc={indexDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} item={item} handle={handle} indexDoc={indexDoc} shelves={shelves} />}
     </ReadOnlyProvider>
   )
 }
