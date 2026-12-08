@@ -1697,6 +1697,30 @@ button:focus-visible {
   display: inline-block;
 }
 
+.records__children {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.records__children > button {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  padding: 1px 9px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.records__children > button:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.records__trail {
+  margin: 8px 12px;
+}
+
 .records__add {
   border: 1px dashed var(--border-strong);
   border-radius: 6px;

@@ -21,6 +21,10 @@ describe("a page's properties in a few lines", () => {
     ])
   })
 
+  it('names the column that leads to what is under each row', () => {
+    expect(summarisePage({ ...nothing, nestBy: 'Part of', children: 'Subtasks' })).toEqual(['Nest by Part of', 'Children column Subtasks'])
+  })
+
   it('chains what is applied one within the next, and joins tests that must all pass', () => {
     expect(summarisePage({ ...nothing, groups: ['Restaurant', 'Who', 'Status'], sorts: ['Name', 'Age, highest first'], filters: ['Active is ticked', 'Order contains fries'] })).toEqual([
       'Group by Restaurant, then by Who, then by Status',

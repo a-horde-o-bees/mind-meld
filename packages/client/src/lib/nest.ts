@@ -108,3 +108,44 @@ export function outline<T extends { id: string }>(records: Nested<T>[], compare?
   walk(null, [])
   return rows
 }
+
+export interface Level<T> {
+  /** The record whose records are on show, or null at the top. */
+  at: Nested<T> | null
+  /** The records stepped through to reach it, from the top down, ending with `at`. */
+  trail: Nested<T>[]
+  /** The records that stand straight under it. */
+  rows: Nested<T>[]
+  /** The records on the trail that point at it: where a circle closes, each leads back up and is not shown again. */
+  back: Nested<T>[]
+}
+
+/**
+ * One level of nested records: those straight under the record `at`, or those
+ * at the top. A record that is not among them, such as one deleted while its
+ * level was on show, leaves the top on show.
+ */
+export function level<T extends { id: string }>(records: Nested<T>[], at: string | null): Level<T> {
+  const byId = new Map(records.map((record) => [record.id, record]))
+  const found = at === null ? null : (byId.get(at) ?? null)
+  const trail: Nested<T>[] = []
+  for (let each = found; each; each = each.under === null ? null : (byId.get(each.under) ?? null)) trail.unshift(each)
+  return {
+    at: found,
+    trail,
+    rows: records.filter((record) => record.under === (found?.id ?? null)),
+    back: found ? records.filter((record) => record.closes === found.id) : [],
+  }
+}
+
+/** Every record drawn anywhere under each record, by that record's id. */
+export function below<T extends { id: string }>(records: Nested<T>[]): Map<string, Nested<T>[]> {
+  const byId = new Map(records.map((record) => [record.id, record]))
+  const all = new Map<string, Nested<T>[]>()
+  for (const record of records) {
+    for (let above = record.under === null ? undefined : byId.get(record.under); above; above = above.under === null ? undefined : byId.get(above.under)) {
+      all.set(above.id, [...(all.get(above.id) ?? []), record])
+    }
+  }
+  return all
+}

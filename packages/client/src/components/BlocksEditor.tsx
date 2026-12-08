@@ -237,6 +237,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
     opens: over?.opens ? blockName(over.opens) : null,
     nestBy: over?.nestBy ? nameOf(fieldOf(over.nestBy) ?? getField(doc, over.nestBy)) : undefined,
     numbered: block.kind === 'list' && block.numbering !== undefined,
+    children: block.kind === 'table' && block.nestBy ? block.children : undefined,
   })
   return (
     <div className="views__props">
@@ -338,7 +339,15 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
               <div className="views__ordered">
                 <div className="shape__label">Nest by</div>
                 <div className="shape__field">
-                  <select aria-label="Field to nest by" value={over.nestBy ?? ''} onChange={(event) => set({ nestBy: event.target.value || undefined })}>
+                  <select
+                    aria-label="Field to nest by"
+                    value={over.nestBy ?? ''}
+                    onChange={(event) => {
+                      const nestBy = event.target.value || undefined
+                      // A table that starts nesting gets the column that leads down a level, since without one only its top level can be reached.
+                      set(block.kind === 'table' && nestBy && !block.nestBy && !block.children ? { nestBy, children: 'Children' } : { nestBy })
+                    }}
+                  >
                     <option value="">Nothing</option>
                     {over.nestBy && !nesting.some((field) => field.id === over.nestBy) && <option value={over.nestBy}>{nameOf(getField(doc, over.nestBy))}</option>}
                     {nesting.map((field) => (
@@ -349,6 +358,15 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
                   </select>
                 </div>
                 {nesting.length === 0 && <p className="shape__hint">Records nest by a reference field that points at their own table and holds one record. This table has none yet.</p>}
+              </div>
+            )}
+            {block.kind === 'table' && block.nestBy && (
+              <div className="views__ordered">
+                <div className="shape__label">Children column</div>
+                <div className="shape__field">
+                  <InlineText value={block.children ?? ''} onChange={(children) => set({ children: children.trim() === '' ? undefined : children.trim() })} placeholder="None" ariaLabel="Children column" />
+                </div>
+                <p className="shape__hint">A table shows one level at a time. This column counts the records under each row and shows them when clicked. Without a name there is no such column, and the table shows its top level only.</p>
               </div>
             )}
             {block.kind === 'list' && (

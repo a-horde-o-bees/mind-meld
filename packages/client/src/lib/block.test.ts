@@ -74,10 +74,6 @@ describe('where blocks stand', () => {
   })
 })
 
-describe('a table that nests', () => {
-  it.todo('shows one level of what it nests at a time, with a trail to step back up')
-})
-
 describe('a block inside another', () => {
   const outer = { filters: [{ field: 'done', test: 'empty' as const }], sort: [{ field: 'due', descending: false }], groupBy: ['owner'] }
   const all = () => true

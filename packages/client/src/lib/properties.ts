@@ -30,6 +30,8 @@ export interface PageSummary {
   /** The name of the field the records nest by. */
   nestBy?: string
   numbered: boolean
+  /** The heading of the column that leads to what is under each row. */
+  children?: string
 }
 
 export function summarisePage(page: PageSummary): string[] {
@@ -42,6 +44,7 @@ export function summarisePage(page: PageSummary): string[] {
     allOf('Filter where', page.filters),
     page.opens === null ? null : `Row opens ${page.opens}`,
     page.nestBy ? `Nest by ${page.nestBy}` : null,
+    page.children ? `Children column ${page.children}` : null,
     page.numbered ? 'Numbered' : null,
   ].filter((line): line is string => line !== null)
 }
