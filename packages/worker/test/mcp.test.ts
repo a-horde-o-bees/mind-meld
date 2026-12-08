@@ -113,6 +113,9 @@ describe('the tools an agent has', () => {
     expect(records.operations).not.toContain('add_field')
     const shape = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
     expect(shape.operations).toContain('add_block')
+    // The kinds of block follow the line that says a block is one of them, with nothing in between.
+    expect(shape.operations).toMatch(/block is one of:\n {2}\{ kind: "table"/)
+    expect(shape.operations).toContain('place_block')
     expect(shape.operations).not.toContain('set_screen')
     expect(shape.operations).not.toContain('set_level')
     const history = (await call('ana', 'describe_changes', { group: 'history' })).result as unknown as { operations: string }
