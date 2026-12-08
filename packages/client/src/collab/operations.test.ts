@@ -108,6 +108,28 @@ describe('reading a document as data', () => {
     expect(read[1]).toEqual({ id: second!.id, values: { 't-title': 'Buy a can', [blocks]: [first!.id] } })
   })
 
+  it('reads through an upcoming block inside others only what they and it let through, with what has been recorded', () => {
+    const doc = tasks()
+    const weekly = { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } }
+    const done = readSchema(doc).tables[0]!.fields.find((field) => field.id === 't-status')!.choices!.find((choice) => choice.name === 'Done')!.id
+    const [, project, watering] = applyChanges(doc, [
+      { op: 'add_field', table: T, name: 'Part of', kind: 'reference', target: T, as: 'part' },
+      { op: 'add_record', table: T, values: { 't-title': 'Garden' }, as: 'garden' },
+      { op: 'add_record', table: T, values: { 't-title': 'Water plants', 't-when': weekly, '@part': '@garden' }, as: 'watering' },
+      { op: 'add_record', table: T, values: { 't-title': 'Weed', 't-when': weekly, '@part': '@garden', 't-status': done } },
+      { op: 'add_record', table: T, values: { 't-title': 'Elsewhere', 't-when': weekly } },
+      { op: 'set_outcome', record: '@watering', field: 't-when', scheduled: '2026-01-05', state: 'done', on: '2026-01-06' },
+      { op: 'add_block', id: 'page', block: { kind: 'record', of: T } },
+      { op: 'add_block', id: 'open', in: 'page', block: { kind: 'stack', filters: [{ field: 't-status', test: 'empty' }] } },
+      { op: 'add_block', id: 'coming', in: 'open', block: { kind: 'upcoming', of: T, field: 't-when', through: '@part' } },
+    ])
+    // Of the garden's tasks, the one with no status: the stack around the block filters the rest out.
+    expect(readRecords(doc, { block: 'coming', record: project!.id })).toEqual([
+      { id: watering!.id, values: { 't-title': 'Water plants', 't-when': weekly }, due: { 't-when': '2026-01-12' }, outcomes: { 't-when': [{ scheduled: '2026-01-05', state: 'done', on: '2026-01-06' }] } },
+    ])
+    expect(() => readRecords(doc, { block: 'coming' })).toThrow('give that record as "record"')
+  })
+
   it('reads through an upcoming block the records that have a schedule, each with what it is called and what is due', () => {
     const doc = tasks()
     const [watering] = applyChanges(doc, [

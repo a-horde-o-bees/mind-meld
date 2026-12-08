@@ -43,6 +43,26 @@ describe('the channel a block reaches a document through', () => {
   })
 })
 
+describe('watching a document through its channel', () => {
+  it('is told of every change, its own and anyone else\'s, until it stops watching', () => {
+    const doc = tasks()
+    const data = channelOf(doc)
+    let told = 0
+    const stop = data.watch(() => (told += 1))
+    data.change([{ op: 'add_record', table: 'tasks', values: { title: 'Mine' } }])
+    expect(told).toBe(1)
+    // Someone else's change arrives as an update from their copy.
+    const theirs = new Y.Doc()
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(doc))
+    channelOf(theirs).change([{ op: 'add_record', table: 'tasks', values: { title: 'Theirs' } }])
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(theirs, Y.encodeStateVector(doc)))
+    expect(told).toBe(2)
+    stop()
+    data.change([{ op: 'add_record', table: 'tasks', values: { title: 'Unheard' } }])
+    expect(told).toBe(2)
+  })
+})
+
 describe('the views that draw blocks', () => {
   // What a module takes from record storage, by the names it imports.
   const taken = (file: string): string[] => {
