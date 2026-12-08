@@ -449,7 +449,15 @@ button:focus-visible {
 }
 
 .doc__body--table {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+
+/* The status and the view chooser stay put above what scrolls. */
+.doc__body--table > .doc__meta {
+  flex: none;
+  border-bottom: 1px solid var(--border);
 }
 
 .status {
@@ -1157,7 +1165,8 @@ button:focus-visible {
 }
 
 .table__scroll {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 
@@ -3117,8 +3126,8 @@ td.shape__tools {
   color: var(--text);
 }
 
-/* A page's menu sits in its heading and does not take the heading's weight. */
-.views__card h3 .menu__popover button {
+/* A table's or a page's menu sits in its heading and does not take the heading's weight. */
+.shape__level h3 .menu__popover button {
   font-size: 14px;
   font-weight: 400;
 }
@@ -3275,6 +3284,30 @@ td.shape__tools {
 
 .views__ordered {
   margin-top: 8px;
+}
+
+.views__ordered .shape__item.is-dragging {
+  opacity: 0.5;
+}
+
+.views__props {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.views__props .shape__props-menu {
+  text-align: left;
+  white-space: normal;
+}
+
+.views__props-panel {
+  width: min(340px, 80vw);
+  max-width: none;
+  padding: 8px;
 }
 
 .views__stored {
