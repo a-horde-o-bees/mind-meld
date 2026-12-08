@@ -8,50 +8,32 @@ const HISTORY = 'Version history'
 
 /**
  * The chooser of what the document shows: one of the blocks it opens through,
- * or one of the two things the app makes of any document, its shape and its
- * history. It names the one on screen.
+ * or its history. It names the one on screen. Choosing a block while the
+ * document is being changed leaves it being changed.
  */
 export function ViewMenu({
   doc,
   documentId,
-  canShape,
   onHome,
 }: {
   /** The document as it is now, whose opening blocks are offered. */
   doc: Y.Doc
   documentId: string
-  canShape: boolean
   /** Leave whatever page is open for the block chosen. */
   onHome: () => void
 }) {
   const chosen = useMode(documentId)
-  // The shape editor is not offered to a reader or before the document holds anything, so it is not what is on screen either.
-  const mode = chosen === 'shape' && !canShape ? 'view' : chosen
+  const mode: Exclude<DocMode, 'shape'> = chosen === 'history' ? 'history' : 'view'
   const picked = useChosenView(documentId)
-  const labels: Record<Exclude<DocMode, 'view'>, string> = { shape: 'Edit data model and blocks', history: HISTORY }
   const offered = openingBlocks(doc).map((block, at) => ({ id: block.id, name: openingName(block, at) }))
   const shown = openingOn(doc, picked)?.id ?? null
   const current = offered.find((each) => each.id === shown)
-  const system = (to: Exclude<DocMode, 'view'>, close: () => void) => (
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={mode === to}
-      className={mode === to ? 'is-active' : ''}
-      onClick={() => {
-        setMode(documentId, to)
-        close()
-      }}
-    >
-      {labels[to]}
-    </button>
-  )
   return (
     <span className="doc__view">
       <Menu
         label={
           <>
-            {mode === 'view' ? (current?.name ?? 'Untitled') : labels[mode]} <span aria-hidden="true">▾</span>
+            {mode === 'view' ? (current?.name ?? 'Untitled') : HISTORY} <span aria-hidden="true">▾</span>
           </>
         }
         title="Choose what this document shows"
@@ -71,7 +53,7 @@ export function ViewMenu({
                   className={on ? 'is-active' : ''}
                   onClick={() => {
                     chooseView(documentId, block.id)
-                    setMode(documentId, 'view')
+                    if (chosen === 'history') setMode(documentId, 'view')
                     onHome()
                     close()
                   }}
@@ -81,8 +63,18 @@ export function ViewMenu({
               )
             })}
             {offered.length > 0 && <hr className="menu__rule" />}
-            {canShape && system('shape', close)}
-            {system('history', close)}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={mode === 'history'}
+              className={mode === 'history' ? 'is-active' : ''}
+              onClick={() => {
+                setMode(documentId, 'history')
+                close()
+              }}
+            >
+              {HISTORY}
+            </button>
           </>
         )}
       </Menu>

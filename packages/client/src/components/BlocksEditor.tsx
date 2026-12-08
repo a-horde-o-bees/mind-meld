@@ -15,6 +15,7 @@ import {
   offers,
   openingBlocks,
   openingName,
+  outlineBlocks,
   opensTargets,
   recordBlockOf,
   rewire,
@@ -38,7 +39,7 @@ import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 
-const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns' }
+export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns' }
 
 const KIND_HINTS: Record<BlockKind, string> = {
   table: 'Records as rows of cells, edited in place',
@@ -58,7 +59,7 @@ const nameOf = (field: Field | undefined | null) => field?.name || 'Untitled'
 const tableName = (doc: Y.Doc, id: string) => listTables(doc).find((each) => each.id === id)?.name || 'Untitled'
 
 /** What a block is called in this list: its name, and without one what it is and what it is wired to. */
-function called(doc: Y.Doc, block: Block): string {
+export function called(doc: Y.Doc, block: Block): string {
   if (block.name !== '') return block.name
   if (block.kind === 'field') return nameOf(getField(doc, block.field))
   return 'of' in block ? `${KIND_NAMES[block.kind]} of ${tableName(doc, block.of)}` : KIND_NAMES[block.kind]
@@ -87,7 +88,7 @@ function tablesInside(doc: Y.Doc, id: string): string[] {
 }
 
 /** The menu that adds a block where it is: only the kinds that fit there, and under each what it could be wired to. */
-function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null }) {
+export function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null }) {
   const [expanded, setExpanded] = useState<BlockKind | null>(null)
   const offered = offers(doc, holder)
   const kinds = [...new Set(offered.map((offer) => offer.kind))]
@@ -376,7 +377,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
 }
 
 /** One block: what it is wired to, how it is set up, and the blocks inside it, each a card of its own within this one. */
-function BlockCard({ doc, handle, block, index, count, standing }: { doc: Y.Doc; handle?: DocHandle; block: Block; index: number; count: number; standing: string | null }) {
+function BlockCard({ doc, handle, block, index, count, standing, alone = false }: { doc: Y.Doc; handle?: DocHandle; block: Block; index: number; count: number; standing: string | null; /** Without the blocks inside it, which are set up where they stand. */ alone?: boolean }) {
   // Leaving a key out where it is cleared: a property given as null is removed from what is stored.
   const set = (patch: Record<string, unknown>) => attempt(() => changeBlock(doc, block.id, Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value]))))
   const tables = listTables(doc)
@@ -524,7 +525,7 @@ function BlockCard({ doc, handle, block, index, count, standing }: { doc: Y.Doc;
       <div className="level">{wiring}</div>
       {block.kind !== 'field' && block.kind !== 'text' && <BlockProperties doc={doc} block={block} set={set} />}
       {shows}
-      {held && (
+      {held && !alone && (
         <div className="blocks__inside">
           <div className="shape__label">{block.kind === 'tabs' ? 'Tabs' : block.kind === 'columns' ? 'Side by side' : 'Inside it'}</div>
           {held.map((each, at) => (
@@ -545,19 +546,59 @@ function BlockCard({ doc, handle, block, index, count, standing }: { doc: Y.Doc;
  * Every block the document holds, from the top down, each a card that holds
  * the cards of the blocks inside it.
  */
-export function BlocksEditor({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
-  const top = blocksIn(doc, null)
+/** How each block at the top of the document is reached, in a few words. */
+function standings(doc: Y.Doc): (block: Block) => string {
   const opening = openingBlocks(doc)
-  const all = listBlocks(doc)
-  const version = useVersion()
-  const opened = new Set(all.flatMap((block) => ((block.kind === 'table' || block.kind === 'list') && block.opens ? [block.opens] : [])))
-  const standing = (block: Block): string => {
+  const opened = new Set(listBlocks(doc).flatMap((block) => ((block.kind === 'table' || block.kind === 'list') && block.opens ? [block.opens] : [])))
+  return (block) => {
     const at = opening.findIndex((each) => each.id === block.id)
     if (at === 0) return `The document opens here, as “${openingName(block, 0)}”`
     if (at > 0) return `In the menu, as “${openingName(block, at)}”`
     if (opened.has(block.id)) return 'A row opens this'
     return block.kind === 'record' && recordBlockOf(doc, block.of)?.id === block.id ? 'Shown for a record reached through a reference' : 'Nothing opens this yet'
   }
+}
+
+/** One block's name, wiring and properties, opened where the block stands on the page. The blocks inside it are set up where they stand. */
+export function BlockSetup({ doc, handle, block }: { doc: Y.Doc; handle?: DocHandle; block: Block }) {
+  const beside = blocksIn(doc, block.in)
+  return <BlockCard doc={doc} handle={handle} block={block} index={beside.findIndex((each) => each.id === block.id)} count={beside.length} standing={block.in === null ? standings(doc)(block) : null} alone />
+}
+
+/**
+ * Every block the document holds, from the top down, each leading to where it
+ * is shown: a block that nothing opens cannot be reached by moving through
+ * the document.
+ */
+export function AllBlocks({ doc, onOpen }: { doc: Y.Doc; onOpen: (block: string) => void }) {
+  const all = outlineBlocks(doc)
+  const byId = new Map(all.map((block) => [block.id, block]))
+  const depth = (block: Block): number => (block.in !== null && byId.has(block.in) ? 1 + depth(byId.get(block.in)!) : 0)
+  const standing = standings(doc)
+  return (
+    <div className="shape">
+      <p className="shape__hint">Every block in this document. Choosing one shows it where it stands, ready to change. Changes apply at once, for everyone.</p>
+      <ul className="blocks__all">
+        {all.map((block) => (
+          <li key={block.id} style={{ paddingLeft: depth(block) * 20 }}>
+            <button type="button" onClick={() => onOpen(block.id)}>
+              {called(doc, block)}
+            </button>
+            <span className="shape__kind">{KIND_NAMES[block.kind]}</span>
+            {block.in === null && <span className="shape__kind">{standing(block)}</span>}
+          </li>
+        ))}
+      </ul>
+      <AddBlock doc={doc} holder={null} />
+    </div>
+  )
+}
+
+export function BlocksEditor({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
+  const top = blocksIn(doc, null)
+  const all = listBlocks(doc)
+  const version = useVersion()
+  const standing = standings(doc)
   return (
     <>
       <p className="shape__hint">Everything this document shows is a block. The document opens on the first block at its top that no row opens, and its menu offers the others like it. Changes apply at once, for everyone.</p>
