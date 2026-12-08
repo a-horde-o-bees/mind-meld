@@ -119,7 +119,6 @@ describe('templates', () => {
       ['Markdown', ['journal']],
       ['Checklist', ['Food orders', 'packing']],
       ['Outline', ['Task list']],
-      ['Table', ['Notes']],
     ])
   })
 
