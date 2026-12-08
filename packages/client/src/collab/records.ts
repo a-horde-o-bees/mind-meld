@@ -63,6 +63,7 @@ export interface Table {
   shown: boolean
 }
 
+/** What a calculated field reads: the reference field whose records point at its record, or a list field beside it, and the number field of those records to add up, or null to count them. */
 export interface Calculation {
   over: string
   sum: string | null
@@ -508,7 +509,8 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 
 /**
  * The values that are worked out when read: a counter's subtotals added up,
- * and a calculated field's count or sum over a nested list. A counter nobody
+ * and a calculated field's count or sum over the records that point at its
+ * record through a reference field, or over a nested list. A counter nobody
  * has counted on has no value; a calculation always has one.
  */
 function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
@@ -518,22 +520,16 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
     const [field, record] = key.split('|')
     tallies.set(`${field}|${record}`, (tallies.get(`${field}|${record}`) ?? 0) + value)
   }
-  const calculations = [...fields.values()].filter((field) => {
-    if (field.kind !== 'calculated' || !field.calc) return false
-    const over = fields.get(field.calc.over)
-    if (over?.kind !== 'list' || over.parent !== field.parent) return false
-    if (field.calc.sum === null) return true
-    const sum = fields.get(field.calc.sum)
-    return sum?.parent === over.id && (sum.kind === 'number' || sum.kind === 'counter')
-  })
+  const calculations = [...fields.values()].filter((field) => field.kind === 'calculated' && field.calc !== null && readsFrom(fields, field, field.calc) !== undefined)
   const results = new Map<string, number>()
   if (calculations.length > 0) {
     for (const [id, entry] of recordsMap(doc)) {
-      const owner = entry.get(PARENT_RECORD)
-      const list = entry.get(PARENT_FIELD)
-      if (typeof owner !== 'string') continue
+      const level = readParent(entry)?.field ?? null
       for (const field of calculations) {
-        if (field.calc!.over !== list) continue
+        const over = fields.get(field.calc!.over)!
+        // A list's item is counted for the record that holds it; any other record for the one its reference names.
+        const owner = over.kind === 'list' ? (entry.get(PARENT_FIELD) === over.id ? entry.get(PARENT_RECORD) : undefined) : level === over.parent ? entry.get(over.id) : undefined
+        if (typeof owner !== 'string' || (over.kind === 'reference' && !fits(doc, over, owner))) continue
         const sum = field.calc!.sum
         const stored = sum === null ? 1 : fields.get(sum)!.kind === 'counter' ? tallies.get(`${sum}|${id}`) : entry.get(sum)
         const key = `${field.id}|${owner}`
@@ -546,6 +542,32 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
     if (calculations.includes(field)) return results.get(`${field.id}|${record}`) ?? 0
     return undefined
   }
+}
+
+/**
+ * The level whose records a calculation reads, or undefined when it names
+ * nothing it can read: the items of a list beside the field, or the records
+ * that point at the field's own level through a reference field.
+ */
+function readsFrom(fields: Map<string, Field>, field: Field, calc: Calculation): string | null | undefined {
+  const over = fields.get(calc.over)
+  let from: string | null
+  if (over?.kind === 'list' && over.parent === field.parent) from = over.id
+  else if (over?.kind === 'reference' && over.target !== null && over.target.level === field.parent) from = over.parent
+  else return undefined
+  if (calc.sum === null) return from
+  const sum = fields.get(calc.sum)
+  return sum?.parent === from && (sum.kind === 'number' || sum.kind === 'counter') ? from : undefined
+}
+
+/**
+ * What a calculated field of `level` can count or add up: each list field
+ * beside it, and each reference field, in any table, that points at `level`.
+ */
+export function calculationSources(doc: Y.Doc, level: string | null): Field[] {
+  return [...allFields(doc).values()]
+    .filter((field) => (field.kind === 'list' && field.parent === level) || (field.kind === 'reference' && field.target !== null && field.target.level === level))
+    .sort(byOrder)
 }
 
 /** The values flagged against each field of each record, by `field|record`. */
@@ -1217,19 +1239,19 @@ export function duplicates(records: RecordItem[], fieldId: string): Set<string> 
 }
 
 /**
- * Point a calculated field at a list beside it: it counts the list's items, or
- * adds up one of the list's number or counter fields when `sum` names one.
+ * Say what a calculated field reads: the records that point at its record
+ * through a reference field, or the items of a list beside it. It counts
+ * them, or adds up one of their number or counter fields when `sum` names one.
  */
 export function setCalculation(doc: Y.Doc, fieldId: string, calc: Calculation): void {
   const field = requireField(doc, fieldId)
   if (field.kind !== 'calculated') throw new SchemaError(`field ${fieldId} is not calculated`)
-  const over = requireField(doc, calc.over)
-  if (over.kind !== 'list' || over.parent !== field.parent) throw new SchemaError(`field ${calc.over} is not a list beside this field`)
+  requireField(doc, calc.over)
+  const fields = allFields(doc)
+  if (readsFrom(fields, field, { over: calc.over, sum: null }) === undefined) throw new SchemaError(`field ${calc.over} is neither a reference that points at these records nor a list beside this field`)
   if (calc.sum !== null) {
-    const sum = requireField(doc, calc.sum)
-    if (sum.parent !== over.id || (sum.kind !== 'number' && sum.kind !== 'counter')) {
-      throw new SchemaError(`field ${calc.sum} is not a number in that list`)
-    }
+    requireField(doc, calc.sum)
+    if (readsFrom(fields, field, calc) === undefined) throw new SchemaError(`field ${calc.sum} is not a number of the records read`)
   }
   doc.transact(() => {
     const entry = fieldsMap(doc).get(fieldId)!
