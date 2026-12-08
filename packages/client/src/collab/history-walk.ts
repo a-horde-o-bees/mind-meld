@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import type { Author, Glow } from './highlights'
 import { RESTORES, type Restore } from './restore'
+import { shapeChanges } from './shape-diff'
 import { spotsOf } from './spots'
 
 /**
@@ -162,7 +163,8 @@ export function openWalk(download: Download): Walk {
       }
       const doc = after.stand(index).doc
       const was = before.stand(index - 1).doc
-      return { doc, before: was, spots: wholeFields(wholeRecords(changedValues(shown.spots, was, doc), was, doc), was, doc) }
+      const shape: Spot[] = shapeChanges(was, doc).map((key) => [null, key])
+      return { doc, before: was, spots: [...wholeFields(wholeRecords(changedValues(shown.spots, was, doc), was, doc), was, doc), ...shape] }
     },
     destroy() {
       after.destroy()

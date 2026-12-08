@@ -5,6 +5,9 @@ import { deleteScreen, getScreen, hasOwnRecords, listScreens, setScreen, setStar
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { NumberingForm } from './NumberingForm'
 import { InlineText, Menu } from './ui'
+import { screenKey, viewKey } from '../collab/shape-diff'
+import { useVersion } from '../collab/version'
+import { ShapeMark } from './RecordsView'
 import { GROUPABLE } from './ViewBar'
 
 // A text is a document's whole body, set by its starting shape, so it is not among the kinds a view is made as or changed to.
@@ -125,7 +128,8 @@ function Ordered<T>({
 
 function TextCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: TextScreen; start: boolean }) {
   return (
-    <section className="shape__level views__card">
+    <section className="shape__level views__card is-lit">
+      <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
         <InlineText value={screen.name} onChange={(name) => setScreen(doc, id, { ...screen, name })} placeholder="Untitled" ariaLabel="Page name" />
         {start ? (
@@ -153,7 +157,8 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   const levels = [...(hasOwnRecords(doc) ? [null] : []), ...listTables(doc).map((table) => table.id)]
 
   return (
-    <section className="shape__level views__card">
+    <section className="shape__level views__card is-lit">
+      <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
         <InlineText value={screen.name} onChange={(name) => save({ ...screen, name })} placeholder="Untitled" ariaLabel="Page name" />
         {start ? (
@@ -432,6 +437,9 @@ export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
   const screens = listScreens(doc, lens.id)
   const saved = listViews(doc)
   const first = hasOwnRecords(doc) ? null : (listTables(doc)[0]?.id ?? null)
+  const version = useVersion()
+  // A page the changeset took out of this view, whether it deleted it or the view it was in.
+  const removed = version ? listScreens(version.before, lens.id).filter((each) => getScreen(doc, each.id) === null) : []
   return (
     <>
       <p className="shape__hint">
@@ -439,6 +447,12 @@ export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
       </p>
       {screens.map(({ id, screen }) => (
         screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} lens={lens.id} />
+      ))}
+      {removed.map(({ id, screen }) => (
+        <section key={id} className="shape__level views__card is-lit is-gone">
+          <ShapeMark at={screenKey(id)} gone note="removed" />
+          <h3>{screen.name || 'Untitled'}</h3>
+        </section>
       ))}
       <Menu label="+ Page" title="Add a page to this view" align="left" className="records__add">
         {(close) => (
@@ -465,7 +479,8 @@ export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
           <p className="shape__hint">A table's saved filters, sorting and grouping are edited from the bar above the table.</p>
           <ul className="shape__fields">
             {saved.map((view) => (
-              <li key={view.id} className="shape__field">
+              <li key={view.id} className="shape__field is-lit">
+                <ShapeMark at={viewKey(view.id)} />
                 <InlineText value={view.name} onChange={(name) => renameView(doc, view.id, name)} placeholder="Untitled" ariaLabel="Saved view name" />
                 <button
                   type="button"

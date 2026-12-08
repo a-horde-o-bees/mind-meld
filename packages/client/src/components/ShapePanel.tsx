@@ -5,6 +5,7 @@ import {
   addTable,
   deleteField,
   deleteTable,
+  getField,
   getLevel,
   listFields,
   listRecords,
@@ -31,11 +32,13 @@ import {
   type Table,
 } from '../collab/records'
 import { LEVEL_LAYOUTS, canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { addLens, deleteLens, hasOwnRecords, lensOn, listLenses, listScreens, moveLens, renameLens, type Lens } from '../collab/screens'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { readSchema } from '../collab/operations'
-import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, useDocVersion } from './RecordsView'
+import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
+import { lensKey, levelKey, tableKey } from '../collab/shape-diff'
+import { useVersion } from '../collab/version'
 import { ViewsEditor } from './ViewsEditor'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
@@ -154,6 +157,44 @@ export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string
   const pick = (id: string) => {
     chooseView(documentId, id)
     setOnData(false)
+  }
+  const version = useVersion()
+  if (version) {
+    // A version shows every part at once, so each change to the shape is on the one screen.
+    const removed = listTables(version.before).filter((table) => !tables.some((each) => each.id === table.id))
+    const lensesWas = listLenses(version.before)
+    return (
+      <div className="shape shape--version">
+        <h2 className="shape__part">Data</h2>
+        {hasOwnRecords(doc) && <ShapeLevel doc={doc} list={null} name={OWN_RECORDS_NAME} />}
+        {tables.map((table) => (
+          <ShapeLevel key={table.id} doc={doc} list={table.id} name={table.name} table={table} />
+        ))}
+        {removed.map((table) => (
+          <section key={table.id} className="shape__level is-lit is-gone">
+            <ShapeMark at={tableKey(table.id)} gone note="removed" />
+            <h3>{table.name || 'Untitled'}</h3>
+          </section>
+        ))}
+        {lenses.map((lens) => (
+          <Fragment key={lens.id}>
+            <h2 className="shape__part is-lit">
+              <ShapeMark at={lensKey(lens.id)} note={lensesWas.some((each) => each.id === lens.id) ? 'renamed' : 'added'} />
+              View: {lens.name || 'Untitled'}
+            </h2>
+            <ViewsEditor doc={doc} lens={lens} />
+          </Fragment>
+        ))}
+        {lensesWas
+          .filter((lens) => !lenses.some((each) => each.id === lens.id))
+          .map((lens) => (
+            <h2 key={lens.id} className="shape__part is-lit is-gone">
+              <ShapeMark at={lensKey(lens.id)} gone note="removed" />
+              View: {lens.name || 'Untitled'}
+            </h2>
+          ))}
+      </div>
+    )
   }
   return (
     <div className="shape">
@@ -298,10 +339,13 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
   const level = getLevel(doc, list)
   // A list field's items have no view of their own, so how they are shown and numbered is set here.
   const ownViews = table !== undefined || list === null
+  const version = useVersion()
+  const removed = version ? listFields(version.before, list, { includeHidden: true }).filter((field) => getField(doc, field.id) === null) : []
   return (
     <section className="shape__level">
       {table ? (
-        <h3 className="shape__field">
+        <h3 className="shape__field is-lit">
+          <ShapeMark at={tableKey(table.id)} note={version && !listTables(version.before).some((each) => each.id === table.id) ? 'added' : 'renamed'} />
           <InlineText value={table.name} onChange={(next) => renameTable(doc, table.id, next)} placeholder="Untitled" ariaLabel="Table name" />
           <button
             type="button"
@@ -319,7 +363,7 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
       )}
       <div className="shape__columns">
         <div>
-          {fields.length === 0 ? (
+          {fields.length === 0 && removed.length === 0 ? (
             <p className="shape__hint">No fields yet.</p>
           ) : (
             <DragDropProvider
@@ -343,6 +387,29 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
                 {fields.map((field, index) => (
                   <ShapeField key={field.id} doc={doc} field={field} index={index} />
                 ))}
+                {removed.map((field) => (
+                  <tbody key={field.id} className="shape__item is-gone">
+                    <tr className="shape__row">
+                      <td className="shape__grip is-lit">
+                        <ShapeMark at={field.id} gone part="start" />
+                      </td>
+                      <td className="shape__name is-lit">
+                        <ShapeMark at={field.id} gone part="middle" />
+                        {field.name || 'Untitled'}
+                      </td>
+                      <td className="shape__kind is-lit">
+                        <ShapeMark at={field.id} gone part="middle" />
+                        {KIND_LABELS[field.kind]}
+                      </td>
+                      <td className="is-lit">
+                        <ShapeMark at={field.id} gone part="middle" />
+                      </td>
+                      <td className="shape__tools is-lit">
+                        <ShapeMark at={field.id} gone note="removed" part="end" />
+                      </td>
+                    </tr>
+                  </tbody>
+                ))}
               </table>
             </DragDropProvider>
           )}
@@ -365,7 +432,8 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
             )}
           </Menu>
         </div>
-        <div>
+        <div className="is-lit">
+          <ShapeMark at={levelKey(list)} />
           <div className="shape__label">{ownViews ? 'Records' : 'Shown as'}</div>
           {ownViews ? (
             <NamedBy doc={doc} list={list} />
@@ -559,19 +627,26 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
   const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
   const detailed = field.kind === 'choice' || field.kind === 'list'
+  const version = useVersion()
+  const was = version ? getField(version.before, field.id) : null
+  const note = version ? shapeNote(was, field) : undefined
   return (
     <tbody ref={ref} className={`shape__item${field.hidden ? ' is-hidden' : ''}${isDragSource ? ' is-dragging' : ''}`}>
       <tr className="shape__row">
-        <td className="shape__grip">
+        <td className="shape__grip is-lit">
+          <ShapeMark at={field.id} part="start" />
           <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label={`Drag ${name} to reorder`}>
             ⠿
           </button>
         </td>
-        <td className="shape__name">
+        <td className="shape__name is-lit">
+          <ShapeMark at={field.id} part="middle" />
+          {was && was.name !== field.name && <span className="was">{was.name || 'Untitled'} </span>}
           <InlineText value={field.name} onChange={(next) => renameField(doc, field.id, next)} placeholder="Untitled" ariaLabel="Field name" />
           {field.description !== '' && <div className="shape__described">{field.description}</div>}
         </td>
-        <td className="shape__kind">
+        <td className="shape__kind is-lit">
+          <ShapeMark at={field.id} part="middle" />
           {canChangeKind(field) ? (
             <select aria-label={`Type of ${name}`} value={field.kind} onChange={(event) => setFieldKind(doc, field.id, CHANGEABLE_KINDS.find((kind) => kind === event.target.value) ?? field.kind)}>
               {CHANGEABLE_KINDS.map((kind) => (
@@ -589,12 +664,14 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
             </div>
           )}
         </td>
-        <td className="shape__props">
+        <td className="shape__props is-lit">
+          <ShapeMark at={field.id} part="middle" />
           <Menu label={`${[...setup(doc, field), ...summarise({ ...field, unique: field.unique && canBeUnique(field), noLoops: field.noLoops && field.kind === 'relation' })].join(', ') || 'None'} ▾`} title={`Properties of ${name}`} align="right" className="shape__props-menu">
             {() => <FieldProperties doc={doc} field={field} />}
           </Menu>
         </td>
-        <td className="shape__tools">
+        <td className="shape__tools is-lit">
+          <ShapeMark at={field.id} note={note} part="end" />
           {/* Which fields a view shows is the view's to say. This only brings back a field hidden before that was so. */}
           {field.hidden && (
             <button type="button" className="shape__tool" onClick={() => setFieldHidden(doc, field.id, false)}>
