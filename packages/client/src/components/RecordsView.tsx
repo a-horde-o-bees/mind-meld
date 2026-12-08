@@ -57,6 +57,7 @@ import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf, type Numbering } from '../lib/numbering'
+import { broken } from '../lib/rules'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { titleField } from '../lib/level'
@@ -586,7 +587,9 @@ function RecordsTable({
           {fields.map((field) => (
             <th key={field.id}>
               <Lit glow={lit.headings.get(field.id)} named />
-              <span className="table__header-name">{field.name || 'Untitled'}</span>
+              <span className="table__header-name" title={field.description || undefined}>
+                {field.name || 'Untitled'}
+              </span>
             </th>
           ))}
           {version &&
@@ -633,19 +636,21 @@ function RecordsTable({
             <SortableTr id={record.id} index={rows.findIndex((row) => row.record.id === record.id)} fixed={!draggable} className={gone ? 'table__row is-gone' : 'table__row'}>
               {fields.map((field, column) => {
                 const cellGlow = lit.cells.get(`${record.id}:${field.id}`)
+                const wrong = gone ? null : broken(field, record.values[field.id])
+                const unfit = gone ? undefined : record.unfit?.[field.id]
                 return (
                 <td
                   key={field.id}
                   className={
                     [
                       column === 0 && record.flag ? 'is-flagged' : '',
-                      repeated.get(field.id)?.has(record.id) ? 'is-duplicate' : '',
+                      repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined ? 'is-duplicate' : '',
                       rowGlow || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
                     ]
                       .join(' ')
                       .trim() || undefined
                   }
-                  title={repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined}
+                  title={wrong ?? (repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined)}
                   style={column === 0 ? { paddingLeft: 12 + depth * 20 } : undefined}
                 >
                   <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} part={column === 0 ? 'start' : 'middle'} />
@@ -688,6 +693,16 @@ function RecordsTable({
                     />
                   )}
                   </div>
+                  {unfit !== undefined && (
+                    <span className="records__unfit" title={`Left from before this field became ${KIND_LABELS[field.kind].toLowerCase()}. Enter a value that fits, or discard it.`}>
+                      ⚠ {String(unfit)}
+                      {!readOnly && (
+                        <button type="button" aria-label="Discard what does not fit" onClick={() => setValue(doc, record.id, field.id, null)}>
+                          ✕
+                        </button>
+                      )}
+                    </span>
+                  )}
                 </td>
                 )
               })}

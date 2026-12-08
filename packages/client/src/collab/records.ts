@@ -4,6 +4,7 @@ import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional
 import { DEFAULT_LEVEL, parseLevel, type LevelSettings } from '../lib/level'
 import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
+import { DEFAULTABLE, REQUIRABLE, parseLimits, type Limits } from '../lib/rules'
 import { makeId } from '../lib/id'
 
 /**
@@ -42,6 +43,13 @@ export interface Field {
   target: { level: string | null } | null
   /** On a reference field: whether the page of a record it points at lists the records pointing there. */
   listed: boolean
+  /** A value is expected on every record. Like every rule here, flagged when read and never enforced. */
+  required: boolean
+  /** What the field is for, in the words of whoever set it up. */
+  description: string
+  /** The value a new record starts with, or null for none. */
+  defaultValue: Value
+  limits: Limits | null
 }
 
 /** One of the things a document keeps records of, beside its own: a flat set of records with fields. */
@@ -90,6 +98,12 @@ export interface RecordItem {
    */
   flag: 'loop' | 'orphan' | null
   values: Record<string, Value>
+  /**
+   * What is stored under a field whose kind it does not fit, as a change of
+   * kind leaves a value it could not convert. It is no value of the record,
+   * and stays here until someone writes or clears the field.
+   */
+  unfit?: Record<string, Value>
 }
 
 export class SchemaError extends Error {}
@@ -183,6 +197,8 @@ function readField(id: string, entry: Entry): Field | null {
   const over = entry.get('over')
   const sum = entry.get('sum')
   const target = entry.get('target')
+  const description = entry.get('description')
+  const preset = entry.get('default')
   return {
     id,
     kind,
@@ -193,6 +209,10 @@ function readField(id: string, entry: Entry): Field | null {
     noLoops: entry.get('noLoops') === true,
     unique: entry.get('unique') === true,
     listed: entry.get('unlisted') !== true,
+    required: entry.get('required') === true,
+    description: typeof description === 'string' ? description : '',
+    defaultValue: typeof preset === 'string' || typeof preset === 'number' || typeof preset === 'boolean' ? preset : null,
+    limits: parseLimits(entry.get('limits'), kind),
     calc: kind === 'calculated' && typeof over === 'string' ? { over, sum: typeof sum === 'string' ? sum : null } : null,
     target: kind === 'reference' && typeof target === 'string' ? { level: target === OWN_RECORDS ? null : target } : null,
   }
@@ -253,7 +273,7 @@ export function addField(
     if (input.kind === 'reference') entry.set('unlisted', true)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: input.kind !== 'reference' }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: input.kind !== 'reference', required: false, description: '', defaultValue: null, limits: null }
 }
 
 /** Whether `id` names something that has records and fields of its own: a list field or a table. */
@@ -510,6 +530,7 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, id: 
   const parent = readParent(entry)
   if (typeof order !== 'string' || parent === undefined) return null
   const values: Record<string, Value> = {}
+  const unfit: Record<string, Value> = {}
   for (const field of fields.values()) {
     if (field.parent !== (parent?.field ?? null) || ['list', 'relation', 'richtext'].includes(field.kind)) continue
     if (field.kind === 'counter' || field.kind === 'calculated') {
@@ -518,10 +539,13 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, id: 
       continue
     }
     const value = entry.get(field.id)
-    if (value !== undefined && value !== null && fits(doc, field, value)) values[field.id] = value
+    if (value === undefined || value === null) continue
+    if (fits(doc, field, value)) values[field.id] = value
+    // A choice that was deleted leaves its id behind, which is nothing anyone wrote.
+    else if (CHANGEABLE_KINDS.includes(field.kind) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && field.kind !== 'choice'))) unfit[field.id] = value
   }
   const under = entry.get(UNDER)
-  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values }
+  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values, ...(Object.keys(unfit).length > 0 ? { unfit } : {}) }
 }
 
 /**
@@ -617,8 +641,14 @@ export function addRecord(
       throw new SchemaError(`field ${parent.field} is not a list of record ${parent.record}`)
     }
   }
-  const values = input.values ?? {}
-  for (const [fieldId, value] of Object.entries(values)) checkValue(doc, { parent }, fieldId, value)
+  const given = input.values ?? {}
+  for (const [fieldId, value] of Object.entries(given)) checkValue(doc, { parent }, fieldId, value)
+  // A field's default fills in only what was not said: a value given as null stays empty.
+  const values: Record<string, Value> = {}
+  for (const field of allFields(doc).values()) {
+    if (field.parent === (parent?.field ?? null) && field.defaultValue !== null && !(field.id in given) && fits(doc, field, field.defaultValue)) values[field.id] = field.defaultValue
+  }
+  Object.assign(values, given)
 
   const siblings = listRecords(doc, parent)
   if (under !== null && !siblings.some((record) => record.id === under)) {
@@ -638,6 +668,16 @@ export function addRecord(
     recordsMap(doc).set(id, entry)
   })
   return { id, order, parent, under, flag: null, values: { ...values } }
+}
+
+/** How many records hold something under this field that its kind cannot read. */
+export function countUnfit(doc: Y.Doc, fieldId: string): number {
+  const fields = allFields(doc)
+  const field = fields.get(fieldId)
+  if (!field) return 0
+  let count = 0
+  for (const [id, entry] of recordsMap(doc)) if (entry.has(fieldId) && readRecord(doc, new Map([[fieldId, field]]), () => undefined, id, entry)?.unfit) count += 1
+  return count
 }
 
 export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: Value): void {
@@ -931,6 +971,30 @@ const UNIQUE_KINDS: FieldKind[] = ['text', 'number', 'date', 'link', 'document']
 export function setFieldUnique(doc: Y.Doc, fieldId: string, unique: boolean): void {
   if (!UNIQUE_KINDS.includes(requireField(doc, fieldId).kind)) throw new SchemaError(`field ${fieldId} cannot be marked unique`)
   fieldsMap(doc).get(fieldId)!.set('unique', unique)
+}
+
+/** Set what a field asks of its values. What is left out stays as it is; null takes a default or the limits away. */
+export function setFieldRules(doc: Y.Doc, fieldId: string, rules: { required?: boolean; description?: string; defaultValue?: Value; limits?: Limits | null }): void {
+  const field = requireField(doc, fieldId)
+  const entry = fieldsMap(doc).get(fieldId)!
+  doc.transact(() => {
+    if (rules.required !== undefined) {
+      if (rules.required && !REQUIRABLE.includes(field.kind)) throw new SchemaError(`a ${field.kind} field cannot be required`)
+      entry.set('required', rules.required)
+    }
+    if (rules.description !== undefined) entry.set('description', rules.description)
+    if (rules.defaultValue !== undefined) {
+      if (rules.defaultValue === null) entry.delete('default')
+      else if (!DEFAULTABLE.includes(field.kind) || !fits(doc, field, rules.defaultValue)) throw new SchemaError(`value does not fit as the default of ${field.kind} field ${fieldId}`)
+      else entry.set('default', rules.defaultValue)
+    }
+    if (rules.limits !== undefined) {
+      const limits = parseLimits(rules.limits, field.kind)
+      // One value, so two people setting limits at once keep one person's whole.
+      if (limits) entry.set('limits', JSON.stringify(limits))
+      else entry.delete('limits')
+    }
+  })
 }
 
 /** The kinds a field can be changed between: those whose value is one plain thing stored on the record. */
