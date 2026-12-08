@@ -134,7 +134,7 @@ function check(doc: Y.Doc, block: BlockProps, holder: string | null): void {
     if (handed === null || getField(doc, block.field)!.parent !== handed) throw new SchemaError(`a field block sits in a block that hands it a record of its field's table`)
     return
   }
-  if (block.kind === 'text' || block.kind === 'stack' || block.kind === 'tabs') return
+  if (block.kind === 'text' || block.kind === 'stack' || block.kind === 'tabs' || block.kind === 'columns') return
   if (!listTables(doc).some((table) => table.id === block.of)) throw new SchemaError(`no table ${block.of}`)
   // A record block inside another block lays out the record it is handed there, so it is of that record's table.
   if (block.kind === 'record') {
@@ -362,6 +362,7 @@ export function offers(doc: Y.Doc, holder: string | null): Offer[] {
     { kind: 'text', label: '', block: { kind: 'text' } },
     { kind: 'stack', label: '', block: { kind: 'stack' } },
     { kind: 'tabs', label: '', block: { kind: 'tabs' } },
+    { kind: 'columns', label: '', block: { kind: 'columns' } },
   ]
   return found.filter((offer) => fitsIn(doc, offer.block, holder))
 }

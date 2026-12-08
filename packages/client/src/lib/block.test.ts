@@ -11,6 +11,7 @@ describe('a block read from storage', () => {
       { kind: 'text', name: 'Intro', editable: true, plain: true },
       { kind: 'stack', name: 'Page', heading: 'This week' },
       { kind: 'tabs', name: 'Tabs', filters: [{ field: 'active', test: 'filled' }] },
+      { kind: 'columns', name: 'Side by side', heading: 'Today', sort: [{ field: 'name', descending: true }] },
     ]
     for (const block of blocks) expect(parseBlock(block)).toEqual(block)
   })

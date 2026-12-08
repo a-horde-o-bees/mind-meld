@@ -1297,7 +1297,7 @@ function BlockBody({
     return <div className={frame}>{block.editable ? editor : <ReadOnlyProvider value>{editor}</ReadOnlyProvider>}</div>
   }
 
-  if (block.kind === 'tabs' || block.kind === 'stack' || block.kind === 'record') {
+  if (block.kind === 'tabs' || block.kind === 'stack' || block.kind === 'columns' || block.kind === 'record') {
     // A record block lays out the record it is handed, and without one has nothing to lay out.
     if (block.kind === 'record' && (!record || block.of !== record.parent?.field)) return null
     const held = blocksIn(doc, id)
@@ -1306,8 +1306,12 @@ function BlockBody({
     if (block.kind !== 'tabs') {
       const stacked = held.map((each) => <BlockBody key={each.id} id={each.id} headed {...inner} />)
       // A record's blocks stand straight on its page; a stack keeps its own together under its heading.
-      return block.kind === 'record' ? (
-        <>{stacked}</>
+      if (block.kind === 'record') return <>{stacked}</>
+      return block.kind === 'columns' ? (
+        <div className="blocks__stack">
+          {heading}
+          <div className="blocks__columns">{stacked}</div>
+        </div>
       ) : (
         <div className="blocks__stack">
           {heading}

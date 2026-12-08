@@ -2845,6 +2845,18 @@ textarea.table__input {
   padding: 0;
 }
 
+/* As many equal columns as fit at a readable width, so the blocks stand one under another on a narrow screen. */
+.blocks__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 14px 20px;
+  align-items: start;
+}
+
+.blocks__columns > * {
+  min-width: 0;
+}
+
 .blocks__heading {
   margin: 0;
   font-size: 17px;
