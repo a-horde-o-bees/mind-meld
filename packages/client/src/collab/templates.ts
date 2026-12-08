@@ -1,18 +1,19 @@
 import * as Y from 'yjs'
 import { BASES, type Base } from '../lib/types'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
-import { THIS_RECORD, type Screen } from '../lib/screen'
-import { keepLenses, putScreens, readScreens } from './screens'
+import type { BlockProps } from '../lib/block'
+import { addBlock, openingOn } from './blocks'
+import { keepLenses, readScreens } from './screens'
 import { addChoice, addField, addRecord, addTable, getRecord, setFieldListed, setFieldOwned, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
 
 /**
- * Starting shapes for a document. A template adds fields and the pages that
+ * Starting shapes for a document. A template adds fields and the blocks that
  * show them; afterwards the document is reshaped like any other.
  * Each is one of the plain kinds or a customized version of one.
  *
- * Field and choice ids are fixed per template, so two people who pick the same
- * template for the same empty document while offline end up with one set of
- * fields, not two.
+ * Field, choice and block ids are fixed per template, so two people who pick
+ * the same template for the same empty document while offline end up with one
+ * set of fields and blocks, not two.
  */
 interface TemplateField {
   id: string
@@ -43,14 +44,11 @@ export interface Template {
   /** The tables the document keeps, for a shape with more than one kind of thing. */
   tables?: { id: string; name: string; shown?: false }[]
   fields: TemplateField[]
-  /** What the document shows, for a shape whose pages are not simply a table for each table. */
-  screens?: { start: string; views: Record<string, Screen> }
-  /** For a document that is one text: the formatted text field that is its whole body. */
-  body?: { field: string; plain?: true }
+  /** What the document shows, from the top down: each block under the id it is known by, inside the block `in` names or at the top. */
+  blocks: { id: string; in?: string; block: BlockProps }[]
 }
 
-/** The one record a text document keeps its text in. */
-const BODY_RECORD = 'body'
+const fieldBlocks = (within: string, fields: string[]): Template['blocks'] => fields.map((field) => ({ id: `${within}-${field}`, in: within, block: { kind: 'field', field } }))
 
 /** The plain kinds, each just the one thing it is named for. */
 export const BASIC: Template[] = [
@@ -61,8 +59,8 @@ export const BASIC: Template[] = [
     icon: '📃',
     label: 'Plain Text',
     hint: 'One page of text without formatting.',
-    fields: [{ id: 'p-text', name: 'Text', kind: 'richtext' }],
-    body: { field: 'p-text', plain: true },
+    fields: [],
+    blocks: [{ id: 'text', block: { kind: 'text', editable: true, plain: true } }],
   },
   {
     key: 'markdown',
@@ -71,8 +69,8 @@ export const BASIC: Template[] = [
     icon: '📝',
     label: 'Markdown',
     hint: 'One page of formatted text.',
-    fields: [{ id: 'm-text', name: 'Text', kind: 'richtext' }],
-    body: { field: 'm-text' },
+    fields: [],
+    blocks: [{ id: 'text', block: { kind: 'text', editable: true } }],
   },
   {
     key: 'list',
@@ -86,12 +84,7 @@ export const BASIC: Template[] = [
       { id: 'l-item', name: 'Item', kind: 'text', parent: 'l-items' },
       { id: 'l-done', name: 'Done', kind: 'checkbox', parent: 'l-items' },
     ],
-    screens: {
-      start: 'items',
-      views: {
-        items: { kind: 'checklist', name: 'Items', of: 'l-items', tick: 'l-done', row: [{ field: 'l-item' }] },
-      },
-    },
+    blocks: [{ id: 'items', block: { kind: 'list', of: 'l-items', fields: ['l-item'], tick: 'l-done' } }],
   },
   {
     key: 'tree',
@@ -106,7 +99,7 @@ export const BASIC: Template[] = [
       { id: 'e-under', name: 'Under', kind: 'reference', parent: 'e-items', target: 'e-items', owned: true },
     ],
     // An item is its line: there is nothing more of it to open.
-    screens: { start: 'outline', views: { outline: { kind: 'table', name: 'Outline', of: 'e-items', columns: ['e-item'], nestBy: 'e-under' } } },
+    blocks: [{ id: 'outline', block: { kind: 'table', of: 'e-items', fields: ['e-item'], nestBy: 'e-under' } }],
   },
   {
     key: 'table',
@@ -117,6 +110,8 @@ export const BASIC: Template[] = [
     hint: 'A name column to build on.',
     tables: [{ id: 'b-rows', name: 'Records' }],
     fields: [{ id: 'b-name', name: 'Name', kind: 'text', parent: 'b-rows' }],
+    // Every field, so a column added to the data model is a column here.
+    blocks: [{ id: 'records', block: { kind: 'table', of: 'b-rows', fields: 'all' } }],
   },
 ]
 
@@ -138,13 +133,11 @@ export const SPECIAL: Template[] = [
       { id: 't-notes', name: 'Notes', kind: 'richtext', parent: 't-tasks' },
       { id: 't-part', name: 'Part of', kind: 'reference', parent: 't-tasks', target: 't-tasks', owned: true },
     ],
-    screens: {
-      start: 'tasks',
-      views: {
-        tasks: { kind: 'table', name: 'Tasks', of: 't-tasks', columns: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'], nestBy: 't-part', open: 'task' },
-        task: { kind: 'record', name: 'Task', of: 't-tasks', show: [{ field: 't-title' }, { field: 't-status' }, { field: 't-assignee' }, { field: 't-when' }, { field: 't-notes' }, { field: 't-part' }] },
-      },
-    },
+    blocks: [
+      { id: 'tasks', block: { kind: 'table', of: 't-tasks', fields: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'], nestBy: 't-part', opens: 'task' } },
+      { id: 'task', block: { kind: 'record', name: 'Task', of: 't-tasks' } },
+      ...fieldBlocks('task', ['t-title', 't-status', 't-assignee', 't-when', 't-notes', 't-part']),
+    ],
   },
   {
     key: 'restaurants',
@@ -166,31 +159,30 @@ export const SPECIAL: Template[] = [
       { id: 'o-what', name: 'Order', kind: 'text', parent: 'f-orders', names: true },
       { id: 'o-active', name: 'Active', kind: 'checkbox', parent: 'f-orders' },
     ],
-    screens: {
-      start: 'restaurants',
-      views: {
-        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', search: true, sort: [{ field: 'r-name', descending: false }], row: [{ field: 'r-name' }], open: 'restaurant' },
-        restaurant: {
-          kind: 'record',
-          name: 'Restaurant',
-          of: 'f-restaurants',
-          show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }],
-        },
-        'active-orders-by-person': {
+    blocks: [
+      { id: 'restaurants', block: { kind: 'list', of: 'f-restaurants', fields: ['r-name'], search: true, sort: [{ field: 'r-name', descending: false }], opens: 'restaurant' } },
+      { id: 'restaurant', block: { kind: 'record', name: 'Restaurant', of: 'f-restaurants' } },
+      ...fieldBlocks('restaurant', ['r-name']),
+      {
+        id: 'active-orders-by-person',
+        in: 'restaurant',
+        block: {
           kind: 'list',
           name: 'Active orders by person',
           of: 'f-orders',
+          through: 'o-restaurant',
+          fields: ['o-who', 'o-what'],
           groupBy: ['o-who'],
           filters: [{ field: 'o-active', test: 'filled' }],
-          // Someone with nothing ticked keeps their row, or they would add themselves again.
+          // Someone with nothing ticked keeps their line, or they would add themselves again.
           emptyGroups: true,
           sort: [{ field: 'o-what', descending: false }],
-          row: [{ field: 'o-who' }, { field: 'o-what' }],
-          open: 'orders-for-person',
+          opens: 'orders-for-person',
         },
-        'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', sort: [{ field: 'o-what', descending: false }], tick: 'o-active', row: [{ field: 'o-what' }] },
       },
-    },
+      ...fieldBlocks('restaurant', ['r-contact', 'r-notes']),
+      { id: 'orders-for-person', block: { kind: 'list', name: 'Orders for one person', of: 'f-orders', fields: ['o-what'], tick: 'o-active', sort: [{ field: 'o-what', descending: false }] } },
+    ],
   },
 ]
 
@@ -212,17 +204,12 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
       if (field.names) setNameField(doc, field.parent ?? null, field.id)
     }
-    if (template.screens) putScreens(doc, template.screens.start, template.screens.views)
-    if (template.body) {
-      addRecord(doc, { id: BODY_RECORD })
-      putScreens(doc, 'text', { text: { kind: 'text', name: 'Text', record: BODY_RECORD, field: template.body.field, ...(template.body.plain ? { plain: true } : {}) } })
-    }
-    keepLenses(doc)
+    for (const { id, in: within, block } of template.blocks) addBlock(doc, block, { id, ...(within ? { in: within } : {}) })
   })
 }
 
 // Everything that says what a document is made of and how it is shown, and nothing anyone has put in it.
-const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'views', 'lenses'] as const
+const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'blocks', 'views', 'lenses'] as const
 const SHAPE_VALUES = ['screens', 'own'] as const
 
 /** Every customized starting shape, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
@@ -265,6 +252,10 @@ export function applyShape(doc: Y.Doc, shape: Shape): void {
 
 /** The plain kind a document made before kinds were recorded comes closest to. */
 export function inferBase(doc: Y.Doc): Base {
+  const opening = openingOn(doc, null)
+  if (opening?.kind === 'text') return opening.plain ? 'text' : 'markdown'
+  if (opening?.kind === 'list') return 'list'
+  if (opening) return opening.kind === 'table' && opening.nestBy ? 'tree' : 'table'
   const screens = readScreens(doc)
   const start = screens.start ? screens.byId.get(screens.start) : undefined
   if (start?.kind === 'text') return start.plain ? 'text' : 'markdown'

@@ -5,7 +5,7 @@ Collections of documents whose shape you define, updating live as everyone in th
 - **🗂️ Documents** — records with fields you add, rename, reorder and hide by hand. Start from plain text, markdown, a checklist, an outline or a table, or from a template, then reshape it.
 - **Field kinds** — short text, Markdown text, number, checkbox, date, choice, web link, document link, schedule, reference to one or several records of a table, collection member, counter and calculated (a count or sum over the records that point at a record). A field can be marked to flag duplicate values.
 - **↻ Schedules** — a repeat pattern per record, with occurrences ticked off as they happen and an upcoming forecast. A schedule with a time is one moment for everyone, shown in each reader's own time zone.
-- **Views** — saved with the document for everyone: filters, sorts, groups, which fields show, and totals per group.
+- **Blocks** — everything a document shows, saved with it for everyone: tables, lists, a record's page, text and tabs, each with its filters, sorts, groups, which fields show, and totals per group.
 - **Move and copy** — a document moves to another collection keeping its address, or is copied into a separate document.
 - **Trees and graphs** — a list or a table nests records to any depth by a reference that points at their own table, and a reference that holds several links them to each other.
 - **Agents** — an [MCP](https://modelcontextprotocol.io) server at `/mcp`. An agent app signs in as you and reads and changes your documents through the same typed operations the app uses, with the role you have in each collection.
@@ -45,7 +45,7 @@ That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sig
 
 ## Connecting an agent
 
-Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's schema and records, and change fields, views, records and text. It cannot delete a document, create a collection or change who is in one.
+Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's schema and records, and change fields, blocks, records and text. It cannot delete a document, create a collection or change who is in one.
 
 Nothing is configured per environment: the address agents use and the sign-in endpoints all derive from `APP_URL`. An app introduces itself either with a Client ID Metadata Document or by registering itself, and neither grants anything until a signed-in person approves it.
 

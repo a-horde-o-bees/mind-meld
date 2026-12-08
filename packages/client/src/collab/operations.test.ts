@@ -508,8 +508,6 @@ describe('screens as data', () => {
 })
 
 describe('blocks through operations', () => {
-  it.todo('reads the records a table or list block shows, as it reads those of a page')
-
   const shaped = () => {
     const doc = new Y.Doc()
     const made = applyChanges(doc, [
@@ -569,5 +567,42 @@ describe('blocks through operations', () => {
     expect(() => applyChanges(doc, [{ op: 'add_block', block: { kind: 'grid' } }])).toThrow('a block needs a kind')
     expect(() => applyChanges(doc, [{ op: 'add_block', block: { kind: 'field', field: ids.name } }])).toThrow('hands it a record')
     expect(readSchema(doc).blocks).toEqual([])
+  })
+
+  it('reads what a block shows: its records narrowed, filtered and ordered as it and the blocks around it say, with its fields', () => {
+    const { doc, ids } = shaped()
+    const made = applyChanges(doc, [
+      { op: 'add_field', name: 'Done', kind: 'checkbox', table: ids.orders, as: 'done' },
+      { op: 'add_record', table: ids.places, values: { [ids.name!]: 'Diner' }, as: 'diner' },
+      { op: 'add_record', table: ids.places, values: { [ids.name!]: 'Cafe' }, as: 'cafe' },
+      { op: 'add_record', table: ids.orders, values: { [ids.what!]: 'Pancakes', [ids.at!]: '@diner' } },
+      { op: 'add_record', table: ids.orders, values: { [ids.what!]: 'Eggs', [ids.at!]: '@diner', '@done': true } },
+      { op: 'add_record', table: ids.orders, values: { [ids.what!]: 'Coffee', [ids.at!]: '@cafe' } },
+      { op: 'add_block', id: 'place', block: { kind: 'record', of: ids.places } },
+      { op: 'add_block', id: 'open', in: 'place', block: { kind: 'stack', filters: [{ field: '@done', test: 'empty' }] } },
+      { op: 'add_block', id: 'orders', in: 'open', block: { kind: 'list', of: ids.orders, through: ids.at, fields: [ids.what], sort: [{ field: ids.what, descending: true }] } },
+      { op: 'add_block', id: 'all', block: { kind: 'table', of: ids.orders, fields: 'all', sort: [{ field: ids.what, descending: false }] } },
+    ])
+    const id = (as: string) => made.find((each) => each.as === as)!.id
+    const shown = readPaged(doc, { block: 'orders', record: id('diner') }) as ReadList<ReadRecord>
+    expect(shown.records.map((record) => record.values)).toEqual([{ [ids.what!]: 'Pancakes' }])
+    const every = readPaged(doc, { block: 'all', limit: 2 }) as ReadList<ReadRecord>
+    expect(every.total).toBe(3)
+    expect(every.records.map((record) => record.values[ids.what!])).toEqual(['Coffee', 'Eggs'])
+    expect(() => readPaged(doc, { block: 'orders' })).toThrow('give that record as "record"')
+    expect(() => readPaged(doc, { block: 'place' })).toThrow('lists no records')
+    expect(() => readPaged(doc, { block: 'all', table: ids.orders })).toThrow('"block" on its own')
+  })
+
+  it('reads and writes the words of a text block as Markdown', () => {
+    const doc = new Y.Doc()
+    applyChanges(doc, [
+      { op: 'add_block', id: 'text', block: { kind: 'text', editable: true } },
+      { op: 'write_text', block: 'text', markdown: '# Plan\n\nBuy milk.' },
+    ])
+    expect(readPaged(doc, { block: 'text' })).toEqual({ text: '# Plan\n\nBuy milk.' })
+    applyChanges(doc, [{ op: 'edit_text', block: 'text', find: 'milk', replace: 'oat milk' }])
+    expect(readPaged(doc, { block: 'text' })).toEqual({ text: '# Plan\n\nBuy oat milk.' })
+    expect(() => applyChanges(doc, [{ op: 'write_text', block: 'nowhere', markdown: 'x' }])).toThrow('no block nowhere')
   })
 })

@@ -141,7 +141,7 @@ describe('the tools an agent has', () => {
     expect(made.icon).toBe('🍽️')
   })
 
-  it('reads a table as whole records, a page at a time, through a page of a view, and one record with what points at it', async () => {
+  it('reads a table as whole records, a page at a time, through a block that shows some of them, and one record with what points at it', async () => {
     const { result } = await call('ana', 'create_document', { collection: shared, title: 'Places', template: 'restaurants' })
     const id = (result as unknown as { id: string }).id
     const made = await call('ana', 'change_document', {
@@ -159,7 +159,9 @@ describe('the tools an agent has', () => {
       total: 2,
       next: '1',
     })
-    expect((await call('ana', 'read_records', { document: id, page: 'restaurants' })).result).toMatchObject({ total: 2, records: [{ values: { 'r-name': 'Athens Pizza' } }, { values: { 'r-name': 'Cava' } }] })
+    expect((await call('ana', 'read_records', { document: id, block: 'restaurants' })).result).toMatchObject({ total: 2, records: [{ values: { 'r-name': 'Athens Pizza' } }, { values: { 'r-name': 'Cava' } }] })
+    // A block inside a record's layout shows the records pointing at that record, here the ticked ones.
+    expect((await call('ana', 'read_records', { document: id, block: 'active-orders-by-person', record: athens })).result).toMatchObject({ total: 1, records: [{ values: { 'o-who': 'Zach', 'o-what': 'Pizza' } }] })
     expect((await call('ana', 'read_records', { document: id, record: athens })).result).toMatchObject({
       name: 'Athens Pizza',
       referring: { 'o-restaurant': { total: 2, records: [{ id: expect.any(String), name: 'Pizza' }, { id: expect.any(String), name: 'Hummus' }] } },

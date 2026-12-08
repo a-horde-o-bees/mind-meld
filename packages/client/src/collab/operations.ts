@@ -4,7 +4,7 @@ import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from 
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import type { BlockProps } from '../lib/block'
-import { parseScreen, SCREEN_KINDS, type Screen } from '../lib/screen'
+import { handedOn, parseScreen, refined, SCREEN_KINDS, type Passed, type Screen } from '../lib/screen'
 import type { Limits } from '../lib/rules'
 import { lossSummary } from '../lib/delete-prompt'
 import * as records from './records'
@@ -179,8 +179,10 @@ export interface RecordQuery {
   view?: string
   /** A page of many records, to read what it shows: its table's records that pass its filters, in its order, with the fields it names. */
   page?: string
-  /** Read just this record, wherever it sits. */
+  /** Read just this record, wherever it sits. With `block`, the record that block is handed. */
   record?: string
+  /** A table or list block, to read what it shows: its table's records that pass its filters and those of the blocks around it, in its order, with the fields it shows. A text block reads as its words. */
+  block?: string
 }
 
 function describe(doc: Y.Doc, record: RecordItem, fields: Field[]): ReadRecord {
@@ -218,8 +220,38 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[]): ReadRecord {
   }
 }
 
+// What a block shows: its table's records narrowed to those pointing at the record it is handed, passing its filters
+// and those of every block it sits in, in its order, with the fields it shows.
+function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord[] {
+  const all = blocks.listBlocks(doc)
+  const block = all.find((each) => each.id === id)
+  if (!block) throw new OperationError(`no block ${id}`)
+  if (block.kind !== 'table' && block.kind !== 'list') throw new OperationError(`block ${id} is a ${block.kind} block, which lists no records`)
+  const every = records.listFields(doc, block.of, { includeHidden: true })
+  let listed = records.listRecords(doc, records.inTable(block.of))
+  if (block.through) {
+    if (handed === undefined) throw new OperationError(`block ${id} shows the records that point at the record it is handed: give that record as "record"`)
+    if (!records.getRecord(doc, handed)) throw new OperationError(`no record ${handed}`)
+    listed = listed.filter((record) => records.holds(record, block.through!, handed))
+  }
+  const around: Passed[] = []
+  for (let at = block.in === null ? undefined : all.find((each) => each.id === block.in); at; at = at.in === null ? undefined : all.find((each) => each.id === at!.in)) {
+    if (at.kind === 'record' || at.kind === 'stack' || at.kind === 'tabs') around.unshift(at)
+  }
+  const { filters, sort } = refined(around.reduce<Passed | undefined>((outer, own) => handedOn(outer, own), undefined), block, (field) => every.some((each) => each.id === field))
+  const choiceOrder = Object.fromEntries(every.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]))
+  listed = filtered(listed, filters, every)
+  if (sort.length > 0) listed = [...listed].sort(sorter(sort, choiceOrder))
+  const named = block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : [...block.fields, ...(block.kind === 'list' && block.tick ? [block.tick] : [])]
+  return listed.map((record) => describe(doc, record, every.filter((field) => named.includes(field.id))))
+}
+
 export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
   if (query.page !== undefined && (query.record !== undefined || query.table !== undefined || query.view !== undefined)) throw new OperationError('give "page" on its own: it says whose records to read')
+  if (query.block !== undefined) {
+    if (query.page !== undefined || query.table !== undefined || query.view !== undefined) throw new OperationError('give "block" on its own, or with the "record" it is handed')
+    return shownBy(doc, query.block, query.record)
+  }
   let parent: RecordItem['parent'] = null
   let listed: RecordItem[]
   if (query.record !== undefined) {
@@ -293,6 +325,11 @@ export interface ReadPage extends ReadRecord {
   referring?: Record<string, ReadList<ReadRow>>
 }
 
+/** The words of a text block, as Markdown. */
+export interface ReadText {
+  text: string
+}
+
 export const PAGE_DEFAULT = 50
 export const PAGE_MOST = 200
 /** How many of the records pointing at it a record's page starts with. */
@@ -318,8 +355,12 @@ function rowOf(doc: Y.Doc, record: { id: string }): ReadRow {
  * reads with all its values and, for each field that points at it, the names
  * and ids of the first records there.
  */
-export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecord> | ReadPage {
+export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecord> | ReadPage | ReadText {
   const { limit, cursor, ...which } = query
+  if (which.block !== undefined) {
+    if (blocks.getBlock(doc, which.block)?.kind === 'text') return { text: readMarkdown(blocks.blockText(doc, which.block)) }
+    return paged(readRecords(doc, which), { limit, cursor })
+  }
   if (which.record !== undefined) {
     const [record] = readRecords(doc, which)
     const item = records.getRecord(doc, which.record)!
@@ -393,6 +434,12 @@ function settingsFrom(raw: unknown): ViewSettings {
     throw new OperationError('a filter or sort in "settings" is not one a view understands')
   }
   return parsed
+}
+
+// The text a change is made to: a text block's own words, or a record's formatted text field.
+function wordsOf(doc: Y.Doc, args: Args): Y.XmlFragment {
+  if (args.block !== undefined) return blocks.blockText(doc, text(args, 'block'))
+  return records.richText(doc, text(args, 'record'), text(args, 'field'))
 }
 
 // Where a block is put: inside the block "in" names, at the top with null, and left out wherever the operation says.
@@ -632,10 +679,10 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       records.clearOutcome(doc, text(args, 'field'), text(args, 'record'), text(args, 'scheduled'))
       return null
     case 'write_text':
-      writeMarkdown(records.richText(doc, text(args, 'record'), text(args, 'field')), text(args, 'markdown'), optionalText(args, 'base'))
+      writeMarkdown(wordsOf(doc, args), text(args, 'markdown'), optionalText(args, 'base'))
       return null
     case 'edit_text': {
-      const fragment = records.richText(doc, text(args, 'record'), text(args, 'field'))
+      const fragment = wordsOf(doc, args)
       const current = readMarkdown(fragment)
       const find = text(args, 'find')
       const found = find === '' ? 0 : current.split(find).length - 1

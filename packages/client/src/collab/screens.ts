@@ -1,3 +1,4 @@
+import { listBlocks } from './blocks'
 import * as Y from 'yjs'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { makeId } from '../lib/id'
@@ -30,9 +31,9 @@ export function hasOwnRecords(doc: Y.Doc): boolean {
   return listTables(doc).length === 0 || listFields(doc, null, { includeHidden: true }).length > 0 || listRecords(doc).length > 0
 }
 
-/** Whether the document holds anything a shape editor could show: a table or a field. */
+/** Whether the document holds anything a shape editor could show: a table, a field or a block. */
 export function hasShape(doc: Y.Doc): boolean {
-  return listTables(doc).length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
+  return listTables(doc).length > 0 || listFields(doc, null, { includeHidden: true }).length > 0 || listBlocks(doc).length > 0
 }
 
 const keyOf = (level: string | null) => level ?? 'own'

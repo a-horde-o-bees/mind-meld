@@ -18,4 +18,5 @@ export const LOOSE_TASKS: Template = {
     { id: 't-when', name: 'When', kind: 'schedule' },
     { id: 't-notes', name: 'Notes', kind: 'richtext' },
   ],
+  blocks: [],
 }

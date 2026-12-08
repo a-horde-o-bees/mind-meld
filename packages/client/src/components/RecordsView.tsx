@@ -184,6 +184,33 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   )
 }
 
+/** What a document that holds nothing yet shows: the starting shapes to choose from, once this device knows it has the whole document. */
+function StartChooser({ doc, synced, onTemplate }: { doc: Y.Doc; synced: boolean; onTemplate: (template: Template) => void }) {
+  if (!synced) return <div className="records__start">Checking for the latest version…</div>
+  return (
+    <div className="records__start">
+      <p>Choose what this document is. Everything can be changed afterwards.</p>
+      <div className="records__templates">
+        {BASIC.map((template) => (
+          <button
+            key={template.key}
+            type="button"
+            onClick={() => {
+              applyTemplate(doc, template)
+              onTemplate(template)
+            }}
+          >
+            <strong>
+              <span aria-hidden="true">{template.icon}</span> {template.label}
+            </strong>
+            <span>{template.hint}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 /**
  * A document's screens, drawn from whichever copy of it the handle holds: the
  * live one, or one standing at an earlier version.
@@ -237,6 +264,9 @@ export function DocumentBody({
   // A document that holds blocks is drawn from them, and its screens are not.
   const drawn = listBlocks(doc).length > 0
   const opening = openingOn(doc, chosen)
+  const readOnly = useReadOnly()
+  // A document nobody has given a shape or a record offers its starting shapes, where it may: never on a copy standing at an earlier version.
+  const blank = first !== undefined && !readOnly && !hasShape(doc) && listRecords(doc, null).length === 0
   const page = here && route.screen ? { screen: route.screen, where: route.where } : opened ? { screen: recordScreenOf(doc, opened.parent?.field ?? null, lens.id), where: undefined } : null
   const start = lens.start
   const named = here && route.record ? opened : undefined
@@ -245,7 +275,9 @@ export function DocumentBody({
     <Members.Provider value={members}>
       <OpenRecord.Provider value={open}>
         <OpenScreen.Provider value={openScreen}>
-          {drawn ? (
+          {blank ? (
+            <StartChooser doc={doc} synced={first.synced} onTemplate={first.onTemplate} />
+          ) : drawn ? (
             page ? (
               <BlockPage handle={handle} id={here && route.screen ? route.screen : null} record={named} where={page.where} documentTitle={documentTitle} />
             ) : opening ? (
@@ -256,7 +288,7 @@ export function DocumentBody({
           ) : page ? (
             <ScreenPage handle={handle} id={page.screen} record={named} where={page.where} documentTitle={documentTitle} />
           ) : start ? (
-            <ScreenBody handle={handle} id={start} first={first} />
+            <ScreenBody handle={handle} id={start} />
           ) : (
             <p className="records__empty">This view shows nothing yet. Add a page to it under Edit data model and views.</p>
           )}
@@ -554,8 +586,6 @@ function RecordsTable({
   search = false,
   opens,
   canAdd = true,
-  synced = true,
-  onTemplate,
 }: {
   handle: DocHandle
   parent: RecordItem['parent']
@@ -578,8 +608,6 @@ function RecordsTable({
   /** The reference field each record is drawn under the one it points at by. */
   nestBy?: string
   canAdd?: boolean
-  synced?: boolean
-  onTemplate?: (template: Template) => void
 }) {
   const doc = handle.doc
   useDocVersion(doc)
@@ -650,32 +678,6 @@ function RecordsTable({
       if (!next.delete(key)) next.add(key)
       return next
     })
-
-  if (parent === null && !through && every.length === 0 && records.length === 0 && !readOnly) {
-    if (!synced) return <div className="records__start">Checking for the latest version…</div>
-    return (
-      <div className="records__start">
-        <p>Choose what this document is. Everything can be changed afterwards.</p>
-        <div className="records__templates">
-          {BASIC.map((template) => (
-            <button
-              key={template.key}
-              type="button"
-              onClick={() => {
-                applyTemplate(doc, template)
-                onTemplate?.(template)
-              }}
-            >
-              <strong>
-                <span aria-hidden="true">{template.icon}</span> {template.label}
-              </strong>
-              <span>{template.hint}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    )
-  }
 
   return (
     <>
@@ -1032,15 +1034,12 @@ function ScreenBody({
   id,
   where,
   passed,
-  first,
   depth = 0,
 }: {
   handle: DocHandle
   id: string
   where?: Through
   passed?: Passed
-  /** On the document's start screen: what an empty document needs to offer its starting shapes. */
-  first?: { synced: boolean; onTemplate: (template: Template) => void }
   depth?: number
 }) {
   const doc = handle.doc
@@ -1073,7 +1072,7 @@ function ScreenBody({
             </button>
           ))}
         </div>
-        {active ? <ScreenBody key={active.id} handle={handle} id={active.id} where={where} passed={handedOn(passed, screen)} first={first} depth={depth + 1} /> : <p className="records__empty">These tabs hold no views yet.</p>}
+        {active ? <ScreenBody key={active.id} handle={handle} id={active.id} where={where} passed={handedOn(passed, screen)} depth={depth + 1} /> : <p className="records__empty">These tabs hold no views yet.</p>}
       </>
     )
   }
@@ -1096,7 +1095,7 @@ function ScreenBody({
   const { filters, sort, groupBy } = refined(passed, screen, (field) => carried.has(field))
   const body =
     screen.kind === 'table' ? (
-      <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={groupBy} sort={sort} filters={filters} aggregates={screen.aggregates} numbering={screen.numbering} nestBy={screen.nestBy} search={screen.search} opens={screen.open} synced={first?.synced} onTemplate={first?.onTemplate} />
+      <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={groupBy} sort={sort} filters={filters} aggregates={screen.aggregates} numbering={screen.numbering} nestBy={screen.nestBy} search={screen.search} opens={screen.open} />
     ) : screen.kind === 'checklist' ? (
       <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={sort} filters={filters} search={screen.search} />
     ) : (
@@ -1466,6 +1465,7 @@ function BlockBody({
   useDocVersion(doc)
   const block = getBlock(doc, id)
   const [tab, setTab] = useState(() => lastTab.get(`${doc.guid}:${id}`) ?? null)
+  const version = useVersion()
   if (!block || depth > DEEPEST) return <p className="records__empty">This block no longer exists.</p>
 
   if (block.kind === 'field') {
@@ -1479,9 +1479,19 @@ function BlockBody({
     const words = blockText(doc, id)
     // Fixed wording nobody has written yet leaves no gap where it will stand.
     if (!block.editable && words.length === 0) return null
+    const frame = `${headed ? 'blocks__text' : 'doc__text'}${block.editable ? '' : ' blocks__text--fixed'}`
+    // At a version, words the changeset changed are shown as what went and what came.
+    const before = version && getBlock(version.before, id)?.kind === 'text' ? fragmentText(blockText(version.before, id)) : null
+    if (before !== null && before !== fragmentText(words)) {
+      return (
+        <div className={frame}>
+          <TextDiff before={before} after={fragmentText(words)} />
+        </div>
+      )
+    }
     const editor = <RichTextEditor fragment={words} handle={handle} placeholder={block.name || 'Write here'} plain={block.plain} framed />
     // Wording that is not typed while the document is used reads as part of the page: no toolbar, no box, and nothing to type into.
-    return <div className={`${headed ? 'blocks__text' : 'doc__text'}${block.editable ? '' : ' blocks__text--fixed'}`}>{block.editable ? editor : <ReadOnlyProvider value>{editor}</ReadOnlyProvider>}</div>
+    return <div className={frame}>{block.editable ? editor : <ReadOnlyProvider value>{editor}</ReadOnlyProvider>}</div>
   }
 
   if (block.kind === 'tabs' || block.kind === 'stack' || block.kind === 'record') {
