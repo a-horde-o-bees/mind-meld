@@ -410,6 +410,25 @@ button:focus-visible {
   font-size: 12px;
 }
 
+/* The chooser of what the document shows stands opposite its status. */
+.doc__view {
+  margin-left: auto;
+}
+
+.menu__trigger.doc__view-trigger {
+  border-color: var(--border);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.menu__rule {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
 .doc__count,
 .doc__updated {
   white-space: nowrap;
@@ -3204,11 +3223,6 @@ td.shape__tools {
   display: flex;
   margin: 0;
   font-size: 13px;
-}
-
-.views__id {
-  font-size: 12px;
-  color: var(--text-dim);
 }
 
 .views__item {

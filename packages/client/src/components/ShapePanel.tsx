@@ -151,7 +151,7 @@ export function ShapePanel({ doc }: { doc: Y.Doc }) {
     <div className="shape">
       <div className="records__tables" role="tablist" aria-label="Parts of the shape">
         <button type="button" role="tab" aria-selected={tab === 'tables'} className={tab === 'tables' ? 'is-active' : ''} onClick={() => setTab('tables')}>
-          Tables
+          Data
         </button>
         <button type="button" role="tab" aria-selected={tab === 'views'} className={tab === 'views' ? 'is-active' : ''} onClick={() => setTab('views')}>
           Views

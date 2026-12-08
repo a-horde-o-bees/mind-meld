@@ -128,7 +128,6 @@ function TextCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
     <section className="shape__level views__card">
       <h3 className="shape__field">
         <InlineText value={screen.name} onChange={(name) => setScreen(doc, id, { ...screen, name })} placeholder="Untitled" ariaLabel="View name" />
-        <code className="views__id">{id}</code>
         {start ? (
           <span className="shape__kind">The document opens here</span>
         ) : (
@@ -155,7 +154,6 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
     <section className="shape__level views__card">
       <h3 className="shape__field">
         <InlineText value={screen.name} onChange={(name) => save({ ...screen, name })} placeholder="Untitled" ariaLabel="View name" />
-        <code className="views__id">{id}</code>
         {start ? (
           <span className="shape__kind">The document opens here</span>
         ) : (
@@ -418,7 +416,7 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
       )}
       <details className="views__stored">
         <summary>As stored</summary>
-        <pre>{JSON.stringify(screen, null, 2)}</pre>
+        <pre>{JSON.stringify({ id, ...screen }, null, 2)}</pre>
       </details>
     </section>
   )
