@@ -252,7 +252,7 @@ export function HistoryView({
               {shape ? 'Show document' : 'Show shape'}
             </button>
           )}
-          <ViewMenu doc={live.doc} documentId={item.id} canShape={canRestore && hasShape(live.doc)} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
+          <ViewMenu doc={live.doc} documentId={item.id} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
         </div>
         <div className="table__scroll" ref={body} inert={picking || restoring || picked !== null}>
           <ReadOnlyProvider value={true}>

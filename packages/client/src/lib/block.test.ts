@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldsNamedBy, parseBlock, settle, handedOn, refined, rowMatches, rowActions } from './block'
+import { fieldsNamedBy, parseBlock, settle, handedOn, refined, rowMatches, rowActions, topOf } from './block'
 
 describe('a block read from storage', () => {
   it('reads each kind back with what it is wired to and how it is set up', () => {
@@ -137,5 +137,25 @@ describe('the buttons on a row', () => {
 
   it('has no such button on a list, which shows everything under a line already', () => {
     expect(rowActions({ kind: 'list', nests: true, opens: 'page' })).toEqual(['open'])
+  })
+})
+
+describe('the block at the top that a block sits in', () => {
+  const blocks = [
+    { id: 'page', in: null },
+    { id: 'tabs', in: 'page' },
+    { id: 'orders', in: 'tabs' },
+    { id: 'alone', in: null },
+  ]
+
+  it('is the block itself at the top, and otherwise the outermost block around it', () => {
+    expect(topOf(blocks, 'alone')).toBe('alone')
+    expect(topOf(blocks, 'tabs')).toBe('page')
+    expect(topOf(blocks, 'orders')).toBe('page')
+  })
+
+  it('stops at a block whose holder is gone, and never walks a circle twice', () => {
+    expect(topOf([{ id: 'lost', in: 'nowhere' }], 'lost')).toBe('lost')
+    expect(['a', 'b']).toContain(topOf([{ id: 'a', in: 'b' }, { id: 'b', in: 'a' }], 'a'))
   })
 })

@@ -233,6 +233,18 @@ interface Standing {
   in: string | null
 }
 
+/** The block at the top of the document that a block sits in, however deep, or the block itself when it is at the top. */
+export function topOf(blocks: Standing[], id: string): string {
+  const byId = new Map(blocks.map((block) => [block.id, block]))
+  const seen = new Set<string>()
+  let at = id
+  for (let holder = byId.get(at)?.in ?? null; holder !== null && byId.has(holder) && !seen.has(holder); holder = byId.get(at)?.in ?? null) {
+    seen.add(at)
+    at = holder
+  }
+  return at
+}
+
 /**
  * Where each block stands once what is stored has been read. A block whose
  * holder is gone, or is of a kind that holds nothing, stands at the top, and

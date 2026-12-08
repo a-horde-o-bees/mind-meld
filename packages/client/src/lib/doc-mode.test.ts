@@ -10,7 +10,7 @@ describe('the face of a document on screen', () => {
     expect(modeOf('mode-b')).toBe('view')
   })
 
-  it('leaves the shape editor when history is chosen, and history when the shape editor is', () => {
+  it('stops changing the document in place when history is chosen, and leaves history when changing it is', () => {
     setMode('mode-c', 'shape')
     setMode('mode-c', 'history')
     expect(modeOf('mode-c')).toBe('history')

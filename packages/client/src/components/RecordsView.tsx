@@ -5,8 +5,8 @@ import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
-import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingOn, recordBlockOf } from '../collab/blocks'
-import { handedOn, refined, rowActions, rowMatches, type Passed } from '../lib/block'
+import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingBlocks, openingOn, recordBlockOf } from '../collab/blocks'
+import { HOLDERS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
@@ -62,7 +62,8 @@ import { numberOf, type Numbering } from '../lib/numbering'
 import { broken } from '../lib/rules'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
-import { useChosenView } from '../lib/chosen-view'
+import { chooseView, useChosenView } from '../lib/chosen-view'
+import { setMode } from '../lib/doc-mode'
 import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
@@ -77,6 +78,7 @@ import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { InlineText, Menu, Sized } from './ui'
 import { chosenLabel } from '../lib/sizing'
 import { ShapePanel } from './ShapePanel'
+import { AddBlock, AllBlocks, BlockSetup, KIND_NAMES, called } from './BlocksEditor'
 import { Grip, SortableRow, SortableTr } from './SortableRows'
 import { ViewMenu } from './ViewMenu'
 
@@ -120,6 +122,9 @@ interface At {
 /** Open one of the document's blocks as a page. */
 const OpenBlock = createContext<(block: string, at: At) => void>(() => {})
 
+// Whether the document is being changed where it is used: each block then stands in its outline with its setup to hand, and no value in it can be changed.
+const Editing = createContext(false)
+
 /** Delete a record, asking first when it takes with it something anyone filled in. Says whether it went. */
 function removeRecord(doc: Y.Doc, record: RecordItem): boolean {
   const ask = deletePrompt(recordTitle(doc, record), lossOf(doc, { record: record.id }))
@@ -154,25 +159,72 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const canShape = hasShape(doc) && !readOnly
   const [, navigate] = useRoute()
   const shaping = useShaping(item.id) && canShape
+  // What edit mode has on screen: the document itself, every block it holds, or its data model.
+  const [part, setPart] = useState<'page' | 'blocks' | 'model'>('page')
+  const home = () => navigate({ collectionId, type: item.type, id: item.id })
+  const body = (
+    <DocumentBody
+      collectionId={collectionId}
+      item={item}
+      handle={handle}
+      first={{ synced, onTemplate: (template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template), base: template.base }) }}
+    />
+  )
+  // A block is shown where it stands: through the menu when the document opens on the block at the top around it, and on a page of its own otherwise.
+  const show = (block: string) => {
+    const top = topOf(listBlocks(doc), block)
+    if (openingBlocks(doc).some((each) => each.id === top)) {
+      chooseView(item.id, top)
+      home()
+    } else navigate({ collectionId, type: item.type, id: item.id, block: top })
+    setPart('page')
+  }
 
   return (
     <div className="doc">
       <div className="doc__body doc__body--table">
         <DocMeta editedAt={editedAt} handle={handle}>
           <ConflictsBadge doc={doc} readOnly={readOnly} />
-          <ViewMenu doc={doc} documentId={item.id} canShape={canShape} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
-        </DocMeta>
-        <div className="table__scroll">
-          {shaping ? (
-            <ShapePanel doc={doc} handle={handle} />
-          ) : (
-            <DocumentBody
-              collectionId={collectionId}
-              item={item}
-              handle={handle}
-              first={{ synced, onTemplate: (template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template), base: template.base }) }}
-            />
+          {canShape && (
+            <button
+              type="button"
+              className={shaping ? 'doc__edit is-active' : 'doc__edit'}
+              aria-pressed={shaping}
+              title={shaping ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
+              onClick={() => {
+                setPart('page')
+                setMode(item.id, shaping ? 'view' : 'shape')
+              }}
+            >
+              {shaping ? 'Done' : 'Edit'}
+            </button>
           )}
+          <ViewMenu
+            doc={doc}
+            documentId={item.id}
+            onHome={() => {
+              setPart('page')
+              home()
+            }}
+          />
+        </DocMeta>
+        {shaping && (
+          <div className="records__tables edit__bar" role="tablist" aria-label="What is being changed">
+            {(
+              [
+                ['page', 'This page'],
+                ['blocks', 'All blocks'],
+                ['model', 'Data model'],
+              ] as const
+            ).map(([to, label]) => (
+              <button key={to} type="button" role="tab" aria-selected={part === to} className={part === to ? 'is-active' : ''} onClick={() => setPart(to)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="table__scroll">
+          {!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks doc={doc} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}
         </div>
       </div>
     </div>
@@ -275,7 +327,7 @@ export function DocumentBody({
           ) : listBlocks(doc).length > 0 ? (
             <p className="records__start">This document opens on nothing yet: every block at its top is one a row opens.</p>
           ) : (
-            <p className="records__start">This document holds no blocks, so it shows nothing. Add one under Edit data model and blocks.</p>
+            <p className="records__start">This document holds no blocks, so it shows nothing. Choose Edit, then add one under All blocks.</p>
           )}
         </OpenBlock.Provider>
       </OpenRecord.Provider>
@@ -1164,7 +1216,8 @@ function GroupedList({ handle, list, parent, through }: ListProps) {
 /** A record opened as a page: where it is, what can be done with it, and under that whatever lays it out. */
 function RecordFrame({ handle, record, documentTitle, children }: { handle: DocHandle; record: RecordItem; documentTitle: string; children: ReactNode }) {
   const doc = handle.doc
-  const readOnly = useReadOnly()
+  // Nothing about a record is changed while the document is being changed, its deletion included.
+  const readOnly = useReadOnly() || useContext(Editing)
   const glows = useGlows(handle)
   const open = useContext(OpenRecord)
 
@@ -1246,7 +1299,7 @@ function FieldRow({ handle, record, field }: { handle: DocHandle; record: Record
  * say of filtering, order and grouping, and `where` what the group whose row
  * opened it shares.
  */
-function BlockBody({
+function BlockContent({
   handle,
   id,
   record,
@@ -1269,19 +1322,29 @@ function BlockBody({
   const block = getBlock(doc, id)
   const [tab, setTab] = useState(() => lastTab.get(`${doc.guid}:${id}`) ?? null)
   const version = useVersion()
+  // While the document is being changed a block shows what it has, and where it has no record to show, what would stand there.
+  const editing = useContext(Editing)
   if (!block || depth > DEEPEST) return <p className="records__empty">This block no longer exists.</p>
 
   if (block.kind === 'field') {
     const field = getField(doc, block.field)
-    if (!record || !field || field.parent !== (record.parent?.field ?? null)) return null
+    if (!field) return null
+    if (!record || field.parent !== (record.parent?.field ?? null)) {
+      return editing ? (
+        <div className="edit__placeholder">
+          <strong>{field.name || 'Untitled'}</strong>
+          <span className="records__empty">—</span>
+        </div>
+      ) : null
+    }
     const row = <FieldRow handle={handle} record={record} field={field} />
-    return block.readOnly ? <ReadOnlyProvider value>{row}</ReadOnlyProvider> : row
+    return block.readOnly || editing ? <ReadOnlyProvider value>{row}</ReadOnlyProvider> : row
   }
 
   if (block.kind === 'text') {
     const words = blockText(doc, id)
     // Fixed wording nobody has written yet leaves no gap where it will stand.
-    if (!block.editable && words.length === 0) return null
+    if (!block.editable && words.length === 0) return editing ? <p className="records__empty">Fixed wording, not written yet. Open this block to write it.</p> : null
     const frame = `${headed ? 'blocks__text' : 'doc__text'}${block.editable ? '' : ' blocks__text--fixed'}`
     // At a version, words the changeset changed are shown as what went and what came.
     const before = version && getBlock(version.before, id)?.kind === 'text' ? fragmentText(blockText(version.before, id)) : null
@@ -1294,12 +1357,12 @@ function BlockBody({
     }
     const editor = <RichTextEditor fragment={words} handle={handle} placeholder={block.name || 'Write here'} plain={block.plain} framed />
     // Wording that is not typed while the document is used reads as part of the page: no toolbar, no box, and nothing to type into.
-    return <div className={frame}>{block.editable ? editor : <ReadOnlyProvider value>{editor}</ReadOnlyProvider>}</div>
+    return <div className={frame}>{block.editable && !editing ? editor : <ReadOnlyProvider value>{editor}</ReadOnlyProvider>}</div>
   }
 
   if (block.kind === 'tabs' || block.kind === 'stack' || block.kind === 'columns' || block.kind === 'record') {
     // A record block lays out the record it is handed, and without one has nothing to lay out.
-    if (block.kind === 'record' && (!record || block.of !== record.parent?.field)) return null
+    if (block.kind === 'record' && (!record || block.of !== record.parent?.field) && !(editing && !record)) return null
     const held = blocksIn(doc, id)
     const inner = { handle, record, passed: handedOn(passed, block), depth: depth + 1 }
     const heading = block.kind !== 'record' && block.heading ? <h3 className="blocks__heading">{block.heading}</h3> : null
@@ -1347,7 +1410,7 @@ function BlockBody({
 
   if (!listTables(doc).some((table) => table.id === block.of)) return null
   // Wired through a reference to the record it is handed, it shows nothing where it is handed none.
-  if (block.through && !record) return null
+  if (block.through && !record) return editing ? <p className="records__empty">Shows the records that point at the record on its page.</p> : null
   const parent = inTable(block.of)
   const narrowed = { ...where, ...(block.through && record ? { [block.through]: record.id } : {}) }
   const through = Object.keys(narrowed).length > 0 ? narrowed : undefined
@@ -1367,7 +1430,7 @@ function BlockBody({
       />
     )
   // A block set to only show is drawn as a document the reader cannot change is: every control that would change something is off.
-  const guarded = block.readOnly ? <ReadOnlyProvider value>{body}</ReadOnlyProvider> : body
+  const guarded = block.readOnly || editing ? <ReadOnlyProvider value>{body}</ReadOnlyProvider> : body
   return headed ? (
     <section className="page__section">
       {block.name !== '' && <h3>{block.name}</h3>}
@@ -1375,6 +1438,30 @@ function BlockBody({
     </section>
   ) : (
     guarded
+  )
+}
+
+/**
+ * A block as the document shows it. While the document is being changed it
+ * stands in an outline under a handle that opens its setup in place, and a
+ * block that holds others ends with a place to add one.
+ */
+function BlockBody(props: Parameters<typeof BlockContent>[0]) {
+  const editing = useContext(Editing)
+  const doc = props.handle.doc
+  useDocVersion(doc)
+  const [open, setOpen] = useState(false)
+  const block = editing ? getBlock(doc, props.id) : null
+  if (!block) return <BlockContent {...props} />
+  return (
+    <div className={open ? 'edit__block is-open' : 'edit__block'}>
+      <button type="button" className="edit__handle" aria-expanded={open} title="Change this block" onClick={() => setOpen(!open)}>
+        <span className="edit__kind">{KIND_NAMES[block.kind]}</span> {called(doc, block)} <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && <BlockSetup doc={doc} handle={props.handle} block={block} />}
+      <BlockContent {...props} />
+      {HOLDERS.includes(block.kind) && <AddBlock doc={doc} holder={block.id} />}
+    </div>
   )
 }
 
@@ -1403,6 +1490,7 @@ function BlockPage({
   const doc = handle.doc
   const members = useContext(Members)
   const open = useContext(OpenRecord)
+  const editing = useContext(Editing)
   const table = record?.parent?.field ?? null
   const block = id !== null ? getBlock(doc, id) : table !== null ? recordBlockOf(doc, table) : null
   if (record && block?.kind === 'record' && block.of === table) {
@@ -1423,6 +1511,21 @@ function BlockPage({
   }
 
   const many = block && (block.kind === 'table' || block.kind === 'list') ? block : null
+  // A block that only a row opens, or that nothing opens, is reached from the list of every block while the document is being changed.
+  if (editing && block && !many) {
+    return (
+      <article className="page">
+        <nav className="page__crumbs" aria-label="Where this is">
+          <button type="button" onClick={() => open(null)}>
+            {documentTitle}
+          </button>
+          <span aria-hidden="true">›</span>
+          <span aria-current="page">{called(doc, block)}</span>
+        </nav>
+        <BlockBody handle={handle} id={block.id} />
+      </article>
+    )
+  }
   // Opened from a row of the table it shows, a block that nests shows what stands under that row's record.
   const under = many?.nestBy && record ? { ...where, [many.nestBy]: record.id } : where
   const narrowed = Object.entries(where ?? {}).flatMap(([fieldId, value]) => {

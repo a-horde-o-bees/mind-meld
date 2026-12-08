@@ -73,7 +73,6 @@ function NamedBy({ doc, list }: { doc: Y.Doc; list: string }) {
  */
 export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
   useDocVersion(doc)
-  const [onData, setOnData] = useState(false)
   const tables = listTables(doc)
   const version = useVersion()
   if (version) {
@@ -98,27 +97,13 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
   }
   return (
     <div className="shape">
-      <div className="records__tables" role="tablist" aria-label="Parts of the shape">
-        <button type="button" role="tab" aria-selected={onData} className={onData ? 'is-active' : ''} onClick={() => setOnData(true)}>
-          Data model
-        </button>
-        <button type="button" role="tab" aria-selected={!onData} className={!onData ? 'is-active' : ''} onClick={() => setOnData(false)}>
-          Blocks
-        </button>
-      </div>
-      {!onData ? (
-        <BlocksEditor doc={doc} handle={handle} />
-      ) : (
-        <>
-          <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
-          {tables.map((table) => (
-            <ShapeLevel key={table.id} doc={doc} table={table} />
-          ))}
-          <button type="button" className="records__new" onClick={() => addTable(doc, 'New table')}>
-            + Table
-          </button>
-        </>
-      )}
+      <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
+      {tables.map((table) => (
+        <ShapeLevel key={table.id} doc={doc} table={table} />
+      ))}
+      <button type="button" className="records__new" onClick={() => addTable(doc, 'New table')}>
+        + Table
+      </button>
     </div>
   )
 }
