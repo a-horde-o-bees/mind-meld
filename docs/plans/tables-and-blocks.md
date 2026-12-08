@@ -14,7 +14,7 @@ A table is the only thing that holds records, and a reference is the only tie be
 | What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Upcoming, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
 | Saving a block | To the document, to a collection or to an account. Outside its document a block holds no data and is rewired through named slots when placed. Placing copies it in, and the copy shows "Newer version available" when its original changes | Decided by the user |
 | Custom blocks | Composed from shipped blocks, or coded and run in a sandbox with only the typed layer. No chart block ships: a chart is something an agent codes when a document needs one | Decided by the user |
-| Built-in blocks and the typed layer | They move onto it before coded blocks are built. Their changes to records are on it. What they read moves next, one kind of block at a time, starting with Upcoming | Decided by the user |
+| Built-in blocks and the typed layer | They move onto it before coded blocks are built. Their changes to records are on it, and Upcoming reads through it. Table, List, Record and Field still read storage | Decided by the user |
 | History | Each change records the block it was made in, and history opens that block as it was | Decided by the user |
 
 ## Order of work

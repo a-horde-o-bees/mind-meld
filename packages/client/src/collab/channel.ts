@@ -32,6 +32,8 @@ export interface Channel {
   read(query: RecordQuery): ReadRecord[]
   /** Make a list of changes, all of them or none. Answers with what they created. */
   change(changes: Change[]): Created[]
+  /** Be told after every change to the document, whoever made it, until the answer is called. What was read before may no longer hold. */
+  watch(changed: () => void): () => void
 }
 
 /** The channel onto a document. `context` is asked at each change, so it can say who is in the collection now. */
@@ -40,5 +42,10 @@ export function channelOf(doc: Y.Doc, context: () => ChangeContext = () => ({}))
     schema: () => readSchema(doc),
     read: (query) => readRecords(doc, query),
     change: (changes) => applyChanges(doc, changes, context()),
+    watch: (changed) => {
+      const heard = () => changed()
+      doc.on('update', heard)
+      return () => doc.off('update', heard)
+    },
   }
 }

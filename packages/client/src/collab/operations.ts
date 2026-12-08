@@ -225,7 +225,8 @@ function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord
   if (sort.length > 0) listed = [...listed].sort(sorter(sort, choiceOrder))
   if (block.kind === 'upcoming') {
     const called = records.nameField(doc, block.of)?.id
-    return listed.filter((record) => record.values[block.field] != null).map((record) => describe(doc, record, every.filter((field) => field.id === called || field.id === block.field)))
+    // Read first: a schedule that cannot be read is left out of a record's values, and is nothing coming.
+    return listed.map((record) => describe(doc, record, every.filter((field) => field.id === called || field.id === block.field))).filter((read) => read.values[block.field] !== undefined)
   }
   const named = block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : [...block.fields, ...(block.kind === 'list' && block.tick ? [block.tick] : [])]
   return listed.map((record) => describe(doc, record, every.filter((field) => named.includes(field.id))))

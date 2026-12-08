@@ -5,7 +5,7 @@ import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { deletePrompt } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
-import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingBlocks, openingOn, recordBlockOf } from '../collab/blocks'
+import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingBlocks, openingOn, recordBlockOf, type Block } from '../collab/blocks'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
 import { channelOf, type Change, type Channel } from '../collab/channel'
 import { paint } from '../collab/colours'
@@ -53,7 +53,7 @@ import { setMode } from '../lib/doc-mode'
 import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
-import { forecast, parseSchedule } from '../lib/schedule'
+import { forecast, parseSchedule, type Schedule } from '../lib/schedule'
 import { aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Sort } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { ConflictsBadge } from './ConflictsPanel'
@@ -129,6 +129,22 @@ function given(field: Field | null | undefined, value: Value): unknown {
 }
 
 const setting = (record: string, field: Field, value: Value): Change => ({ op: 'set_values', record, values: { [field.id]: given(field, value) } })
+
+/** Draw again whenever the document a channel reaches has changed: what was read through it may no longer hold. */
+function useChanges(data: Channel): void {
+  const store = useMemo(() => {
+    let version = 0
+    return {
+      subscribe: (changed: () => void) =>
+        data.watch(() => {
+          version += 1
+          changed()
+        }),
+      read: () => version,
+    }
+  }, [data])
+  useSyncExternalStore(store.subscribe, store.read, store.read)
+}
 
 const adding = (doc: Y.Doc, parent: NonNullable<RecordItem['parent']>, values: Record<string, Value> = {}): Change => ({
   op: 'add_record',
@@ -1444,7 +1460,7 @@ function BlockContent({
   const body =
     block.kind === 'upcoming' ? (
       scheduled ? (
-        <UpcomingLines doc={doc} field={scheduled} records={filtered(pointing(listRecords(doc, parent), through), filters, every)} days={block.days ?? UPCOMING_DAYS} opens={block.opens} />
+        <UpcomingLines block={block} handed={block.through ? record?.id : undefined} />
       ) : editing ? (
         <p className="records__empty">Its schedule field is gone. Open this block to choose another.</p>
       ) : null
@@ -1775,20 +1791,19 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
 }
 
 /**
- * What is coming for some records by one of their schedule fields, soonest
- * first. The occurrence due now is ticked off here, and the ones after it
- * follow from that.
+ * What is coming for the records an upcoming block covers, soonest first,
+ * read through the channel as the block shows them. The occurrence due now
+ * is ticked off here, and the ones after it follow from that.
  */
-function UpcomingLines({ doc, field, records, days, opens }: { doc: Y.Doc; field: Field; records: RecordItem[]; days: number; opens?: string }) {
+function UpcomingLines({ block, handed }: { block: Extract<Block, { kind: 'upcoming' }>; /** The record it is handed, where it shows only the records that point at one. */ handed?: string }) {
   const readOnly = useReadOnly()
   const openBlock = useContext(OpenBlock)
   const data = useData()
+  useChanges(data)
+  const days = block.days ?? UPCOMING_DAYS
+  const called = data.schema().tables.find((table) => table.id === block.of)?.nameBy
   const lines = forecast(
-    records.flatMap((record) => {
-      const value = record.values[field.id]
-      const schedule = typeof value === 'string' ? parseSchedule(value) : null
-      return schedule ? [{ of: { record, schedule }, schedule, outcomes: listOutcomes(doc, field.id, record.id) }] : []
-    }),
+    data.read({ block: block.id, ...(handed === undefined ? {} : { record: handed }) }).map((record) => ({ of: record, schedule: record.values[block.field] as Schedule, outcomes: record.outcomes?.[block.field] ?? [] })),
     days,
   )
   return (
@@ -1797,9 +1812,10 @@ function UpcomingLines({ doc, field, records, days, opens }: { doc: Y.Doc; field
       {lines.length === 0 && <p className="records__empty">Nothing scheduled.</p>}
       <ul>
         {lines.map((line) => {
-          const { record, schedule } = line.of
-          const when = whenLabel(schedule, line.date)
-          const title = recordTitle(doc, record) || 'Untitled'
+          const record = line.of
+          const when = whenLabel(record.values[block.field] as Schedule, line.date)
+          const name = called === undefined ? undefined : record.values[called]
+          const title = typeof name === 'string' && name !== '' ? name : 'Untitled'
           return (
             <li key={`${record.id}:${line.scheduled}`} className={when.overdue ? 'is-overdue' : ''}>
               <span className="upcoming__date">{when.text}</span>
@@ -1811,12 +1827,12 @@ function UpcomingLines({ doc, field, records, days, opens }: { doc: Y.Doc; field
                 </span>
               )}
               {line.due && !readOnly && (
-                <button type="button" className="upcoming__done" title="Mark done" aria-label={`Mark ${title} done`} onClick={() => data.change([{ op: 'set_outcome', record: record.id, field: field.id, scheduled: line.scheduled, state: 'done', on: line.today }])}>
+                <button type="button" className="upcoming__done" title="Mark done" aria-label={`Mark ${title} done`} onClick={() => data.change([{ op: 'set_outcome', record: record.id, field: block.field, scheduled: line.scheduled, state: 'done', on: line.today }])}>
                   ✓
                 </button>
               )}
-              {opens && (
-                <button type="button" className="checklist__open" title="Open" aria-label={`Open ${title}`} onClick={() => openBlock(opens, { record: record.id })}>
+              {block.opens && (
+                <button type="button" className="checklist__open" title="Open" aria-label={`Open ${title}`} onClick={() => openBlock(block.opens!, { record: record.id })}>
                   ›
                 </button>
               )}
