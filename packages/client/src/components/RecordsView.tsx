@@ -66,7 +66,7 @@ import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
-import { NO_SETTINGS, filtered, grouped, sorter, total, type Filter, type Sort, type ViewSettings } from '../lib/view'
+import { NO_SETTINGS, aggregate, filtered, grouped, sorter, type Aggregate, type AggregateKind, type Filter, type Sort, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { ConflictsBadge } from './ConflictsPanel'
 import { DocMeta } from './DocMeta'
@@ -101,6 +101,8 @@ export const KIND_LABELS: Record<FieldKind, string> = {
   person: 'Collection member',
   reference: 'Reference',
 }
+
+export const AGGREGATE_LABELS: Record<AggregateKind, string> = { sum: 'Total', count: 'Count', average: 'Average', min: 'Lowest', max: 'Highest' }
 
 /** Who can open the collection this document is in: the people a person field picks from. */
 const Members = createContext<Member[]>([])
@@ -524,7 +526,7 @@ function RecordsTable({
   groupBy,
   sort,
   filters,
-  totals: totalOf,
+  aggregates,
   numbering,
   canAdd = true,
   synced = true,
@@ -541,8 +543,8 @@ function RecordsTable({
   sort?: Sort[]
   /** Tests the records shown must pass. */
   filters?: Filter[]
-  /** Number fields added up under each group and under everything shown. */
-  totals?: string[]
+  /** What is worked out from a field under each group and under everything shown. */
+  aggregates?: Aggregate[]
   numbering?: Numbering
   canAdd?: boolean
   synced?: boolean
@@ -561,16 +563,22 @@ function RecordsTable({
   const version = useVersion()
   const listed = version ? withGone(records, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records, gone: NO_RECORDS }
   // Under the record they all point at, gathering by that reference or showing it would say the same thing on every row.
-  const own = { group: groupBy && !fixed(through, groupBy) ? groupBy : null, sorts: sort ?? [], filters: filters ?? [], totals: totalOf ?? [] }
-  const settings: ViewSettings | null = own.group || own.sorts.length + own.filters.length + own.totals.length > 0 ? { ...NO_SETTINGS, ...own } : null
+  const own = { group: groupBy && !fixed(through, groupBy) ? groupBy : null, sorts: sort ?? [], filters: filters ?? [] }
+  const settings: ViewSettings | null = own.group || own.sorts.length + own.filters.length > 0 ? { ...NO_SETTINGS, ...own } : null
   const visible = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id) && !fixed(through, field.id))
   const fields = columns ? columns.flatMap((id) => visible.filter((field) => field.id === id)) : visible
   // Fields the version's changeset removed stand after those still here, drawn from the copy that holds them.
   const removed = version ? listFields(version.before, fieldParent).filter((field) => getField(doc, field.id) === null && !fixed(through, field.id)) : []
   const span = fields.length + removed.length + 1
-  const totalled = (settings?.totals ?? []).flatMap((id) => every.filter((field) => field.id === id))
+  // Each field once, with everything worked out from it: "Cost: total 12, average 4".
+  const totalled = every.filter((field) => (aggregates ?? []).some((each) => each.field === field.id))
   const totals = (rows: OutlineRow[]) =>
-    totalled.map((field) => `${field.name || 'Untitled'} ${total(rows.map((row) => row.record), field.id)}`).join(' · ')
+    totalled
+      .map((field) => {
+        const worked = (aggregates ?? []).filter((each) => each.field === field.id).map((each) => `${AGGREGATE_LABELS[each.kind].toLowerCase()} ${aggregate(rows.map((row) => row.record), field.id, each.kind) ?? '—'}`)
+        return `${field.name || 'Untitled'}: ${worked.join(', ')}`
+      })
+      .join(' · ')
   const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : [])))
   const shown = settings ? filtered(listed.records, settings.filters, every) : listed.records
   const compare = settings && settings.sorts.length > 0 ? sorter(settings.sorts, choiceOrder) : undefined
@@ -854,7 +862,7 @@ function RecordsTable({
         {totalled.length > 0 && (
           <tr className="table__group">
             <th colSpan={span}>
-              Total <span className="records__totals">{totals(rows)}</span>
+              All <span className="records__totals">{totals(rows)}</span>
             </th>
           </tr>
         )}
@@ -1064,7 +1072,7 @@ function ScreenBody({
   const through = screen.where || where ? { ...screen.where, ...where } : undefined
   const add = screen.add === true
   if (screen.kind === 'table') {
-    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} filters={screen.filters} totals={screen.totals} numbering={screen.numbering} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
+    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} filters={screen.filters} aggregates={screen.aggregates} numbering={screen.numbering} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
   }
   if (screen.kind === 'checklist') return <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} filters={screen.filters} canAdd={add} />
   return <RecordList handle={handle} screen={screen} parent={found.parent} through={through} holder={holder ?? null} />

@@ -4,19 +4,27 @@ import { useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { getField, listFields, listTables, type Field } from '../collab/records'
 import { copyScreen, deleteScreen, getScreen, hasOwnRecords, listLenses, listScreens, moveScreen, setScreen, setStart, type Lens } from '../collab/screens'
-import type { Filter } from '../lib/view'
+import { AGGREGATES, type AggregateKind, type Filter } from '../lib/view'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
 import { InlineText, Menu, RenameInput } from './ui'
 import { screenKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
-import { ShapeMark } from './RecordsView'
+import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
 
 // A text is a document's whole body, set by its starting shape, so it is not among the kinds a view is made as or changed to.
 type ScreenKind = Exclude<AnyKind, 'text'>
 const KINDS = SCREEN_KINDS.filter((kind): kind is ScreenKind => kind !== 'text')
+
+const AGGREGATE_HINTS: Record<AggregateKind, string> = {
+  sum: 'Every number added up.',
+  count: 'How many records hold something here.',
+  average: 'The total divided by how many hold a number.',
+  min: 'The smallest number.',
+  max: 'The largest number.',
+}
 
 // Kinds whose values have an order to sort by.
 const SORTABLE = ['text', 'number', 'checkbox', 'date', 'choice', 'link']
@@ -489,27 +497,33 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
           describe={fieldName}
           detail={(column) => {
             const field = fields.find((each) => each.id === column)
-            if (!field || !NUMERIC.includes(field.kind)) return null
-            const totalled = (screen.totals ?? []).includes(column)
+            if (!field) return null
+            // Anything can be counted; the rest is worked out from numbers.
+            const kinds = AGGREGATES.filter((kind) => kind === 'count' || NUMERIC.includes(field.kind))
+            const others = (screen.aggregates ?? []).filter((each) => each.field !== column)
+            const on = (screen.aggregates ?? []).filter((each) => each.field === column).map((each) => each.kind)
             return (
-              <Menu label={`${totalled ? 'Total' : 'None'} ▾`} title={`Properties of ${nameOf(field)} on this page`} align="right" className="shape__props-menu">
+              <Menu label={`${kinds.filter((kind) => on.includes(kind)).map((kind) => AGGREGATE_LABELS[kind]).join(', ') || 'None'} ▾`} title={`Properties of ${nameOf(field)} on this page`} align="right" className="shape__props-menu">
                 {() => (
                   <div className="level shape__props-panel">
-                    <label className="shape__check">
-                      <input
-                        type="checkbox"
-                        checked={totalled}
-                        onChange={(event) => {
-                          const { totals: _, ...rest } = screen
-                          const totals = event.target.checked ? [...(screen.totals ?? []), column] : (screen.totals ?? []).filter((each) => each !== column)
-                          save(totals.length > 0 ? { ...rest, totals } : rest)
-                        }}
-                      />
-                      <span>
-                        Total
-                        <small>Add this column up under each group and under the table.</small>
-                      </span>
-                    </label>
+                    <div className="shape__label">Under each group and under the table, show its</div>
+                    {kinds.map((kind) => (
+                      <label key={kind} className="shape__check">
+                        <input
+                          type="checkbox"
+                          checked={on.includes(kind)}
+                          onChange={(event) => {
+                            const { aggregates: _, ...rest } = screen
+                            const aggregates = [...others, ...kinds.filter((each) => (each === kind ? event.target.checked : on.includes(each))).map((each) => ({ field: column, kind: each }))]
+                            save(aggregates.length > 0 ? { ...rest, aggregates } : rest)
+                          }}
+                        />
+                        <span>
+                          {AGGREGATE_LABELS[kind]}
+                          <small>{AGGREGATE_HINTS[kind]}</small>
+                        </span>
+                      </label>
+                    ))}
                   </div>
                 )}
               </Menu>
@@ -517,10 +531,10 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
           }}
           options={fieldOptions(screen.columns).map((option) => ({ label: option.label, item: option.item.field }))}
           onChange={(columns) => {
-            // A column taken off takes its total with it.
-            const { totals: _, ...rest } = screen
-            const totals = (screen.totals ?? []).filter((each) => columns.includes(each))
-            save({ ...rest, columns, ...(totals.length > 0 ? { totals } : {}) })
+            // A column taken off takes what was worked out from it with it.
+            const { aggregates: _, ...rest } = screen
+            const aggregates = (screen.aggregates ?? []).filter((each) => columns.includes(each.field))
+            save({ ...rest, columns, ...(aggregates.length > 0 ? { aggregates } : {}) })
           }}
         />
       )}

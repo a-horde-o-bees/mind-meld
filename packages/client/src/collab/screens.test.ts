@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { DEFAULT_LEVEL } from '../lib/level'
-import { THIS_RECORD } from '../lib/screen'
+import { THIS_RECORD, parseScreen } from '../lib/screen'
 import { addField, addTable, addView, getLevel, listViews, setFieldListed, setFieldTarget, setLevel, setTableShown, setViewSettings } from './records'
 import { MAIN_LENS, addLens, copyScreen, foldSavedViews, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
 import { NESTED } from './nested-shape'
@@ -343,6 +343,12 @@ describe('a page with filters', () => {
     setScreen(doc, 'open', { kind: 'checklist', name: 'Open', of: null, row: [{ field: 't-title' }], filters: [{ field: 't-status', test: 'filled' }] })
     expect(getScreen(doc, 'open')).toMatchObject({ filters: [{ field: 't-status', test: 'filled' }] })
     expect(() => setScreen(doc, 'bad', { kind: 'table', name: 'Bad', of: null, columns: [], filters: [{ field: 'nowhere', test: 'empty' }] })).toThrow(/not a field/)
-    expect(() => setScreen(doc, 'bad', { kind: 'table', name: 'Bad', of: null, columns: [], totals: ['nowhere'] })).toThrow(/not a field/)
+    expect(() => setScreen(doc, 'bad', { kind: 'table', name: 'Bad', of: null, columns: [], aggregates: [{ field: 'nowhere', kind: 'sum' }] })).toThrow(/not a field/)
+  })
+
+  it('reads the fields once listed to be added up as sums, beside what else is worked out, each once', () => {
+    expect(parseScreen({ kind: 'table', name: 'T', of: null, columns: ['a'], totals: ['a', 'b'], aggregates: [{ field: 'a', kind: 'average' }, { field: 'a', kind: 'sum' }, { field: 'a', kind: 'median' }] })).toMatchObject({
+      aggregates: [{ field: 'a', kind: 'average' }, { field: 'a', kind: 'sum' }, { field: 'b', kind: 'sum' }],
+    })
   })
 })
