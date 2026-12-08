@@ -84,10 +84,10 @@ export function broken(field: { kind: string; required: boolean; limits: Limits 
 /** A field's rules in a few words, in the order they are set, for where its row sums them up. */
 export function summarise(field: { unique: boolean; required: boolean; noLoops: boolean; defaultValue: unknown; limits: Limits | null }): string[] {
   const words: string[] = []
-  if (field.required) words.push('Required')
   if (field.defaultValue !== null) words.push('Default')
+  if (field.required) words.push('Required')
+  if (field.unique) words.push('Unique')
   if (field.limits) words.push('Limits')
-  if (field.unique) words.push('No duplicates')
   if (field.noLoops) words.push('No loops')
   return words
 }

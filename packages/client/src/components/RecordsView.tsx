@@ -91,7 +91,7 @@ export const KIND_LABELS: Record<FieldKind, string> = {
   date: 'Date',
   choice: 'Choice',
   richtext: 'Text',
-  link: 'Web link',
+  link: 'URL',
   document: 'Document link',
   schedule: 'Schedule',
   relation: 'Relation',
