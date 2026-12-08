@@ -3117,6 +3117,12 @@ td.shape__tools {
   color: var(--text);
 }
 
+/* A page's menu sits in its heading and does not take the heading's weight. */
+.views__card h3 .menu__popover button {
+  font-size: 14px;
+  font-weight: 400;
+}
+
 /* A view's tab and its menu are one pill. */
 .shape__view-tab {
   display: inline-flex;

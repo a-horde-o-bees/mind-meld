@@ -1,11 +1,12 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import { deleteView, getField, listFields, listTables, listViews, renameView, type Field } from '../collab/records'
-import { deleteScreen, getScreen, hasOwnRecords, listScreens, setScreen, setStart, type Lens } from '../collab/screens'
+import { getField, listFields, listTables, type Field } from '../collab/records'
+import { copyScreen, deleteScreen, getScreen, hasOwnRecords, listLenses, listScreens, moveScreen, setScreen, setStart, type Lens } from '../collab/screens'
+import type { Filter } from '../lib/view'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { NumberingForm } from './NumberingForm'
-import { InlineText, Menu } from './ui'
-import { GROUPABLE } from './ViewBar'
+import { InlineText, Menu, RenameInput } from './ui'
+import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
 
 // A text is a document's whole body, set by its starting shape, so it is not among the kinds a view is made as or changed to.
 type ScreenKind = Exclude<AnyKind, 'text'>
@@ -123,18 +124,99 @@ function Ordered<T>({
   )
 }
 
-function TextCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: TextScreen; start: boolean }) {
+/** A page's name and, under its ⋯, what can be done to the page as a whole. A page moved or copied to another view goes on opening what it opened. */
+function PageHead({ doc, id, name, start, lens, onRename }: { doc: Y.Doc; id: string; name: string; start: boolean; lens: string; onRename: (name: string) => void }) {
+  const [renaming, setRenaming] = useState(false)
+  const [expanded, setExpanded] = useState<'move' | 'copy' | null>(null)
+  const lenses = listLenses(doc)
+  const shown = name || 'Untitled'
+  const to = (kind: 'move' | 'copy', label: string, close: () => void) => {
+    const targets = kind === 'move' ? lenses.filter((each) => each.id !== lens) : lenses
+    return (
+      <>
+        <button type="button" aria-expanded={expanded === kind} disabled={targets.length === 0} title={targets.length === 0 ? 'There is no other view' : undefined} onClick={() => setExpanded(expanded === kind ? null : kind)}>
+          {label} <span aria-hidden="true">{expanded === kind ? '▾' : '▸'}</span>
+        </button>
+        {expanded === kind &&
+          targets.map((target) => (
+            <button
+              key={target.id}
+              type="button"
+              className="menu__nested"
+              onClick={() => {
+                if (kind === 'move') moveScreen(doc, id, target.id)
+                else copyScreen(doc, id, target.id)
+                close()
+              }}
+            >
+              {target.name || 'Untitled'}
+            </button>
+          ))}
+      </>
+    )
+  }
+  return (
+    <>
+      {renaming ? (
+        <RenameInput
+          value={name}
+          label="Page name"
+          onDone={(next) => {
+            setRenaming(false)
+            if (next !== null) onRename(next)
+          }}
+        />
+      ) : (
+        <InlineText value={name} onChange={onRename} placeholder="Untitled" ariaLabel="Page name" />
+      )}
+      {start && <span className="shape__kind">The view opens here</span>}
+      <Menu label="⋯" title={`${shown} actions`} align="left">
+        {(close) => (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setRenaming(true)
+                close()
+              }}
+            >
+              Rename
+            </button>
+            {to('move', 'Move to', close)}
+            {to('copy', 'Copy to', close)}
+            <button
+              type="button"
+              disabled={start}
+              title={start ? 'The view already opens here' : undefined}
+              onClick={() => {
+                setStart(doc, id)
+                close()
+              }}
+            >
+              Open the view here
+            </button>
+            <button
+              type="button"
+              className="is-danger"
+              onClick={() => {
+                if (window.confirm(`Delete the page “${shown}”? The records stay.`)) deleteScreen(doc, id)
+                close()
+              }}
+            >
+              Delete
+            </button>
+          </>
+        )}
+      </Menu>
+    </>
+  )
+}
+
+function TextCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; screen: TextScreen; start: boolean; lens: string }) {
   return (
     <section className="shape__level views__card">
       <h3 className="shape__field">
-        <InlineText value={screen.name} onChange={(name) => setScreen(doc, id, { ...screen, name })} placeholder="Untitled" ariaLabel="Page name" />
-        {start ? (
-          <span className="shape__kind">The view opens here</span>
-        ) : (
-          <button type="button" className="shape__tool" onClick={() => setStart(doc, id)}>
-            Open the view here
-          </button>
-        )}
+        <PageHead doc={doc} id={id} name={screen.name} start={start} lens={lens} onRename={(name) => setScreen(doc, id, { ...screen, name })} />
       </h3>
       <p className="shape__hint">{screen.plain ? 'One text without formatting, filling the page.' : 'One formatted text, filling the page.'}</p>
     </section>
@@ -155,23 +237,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   return (
     <section className="shape__level views__card">
       <h3 className="shape__field">
-        <InlineText value={screen.name} onChange={(name) => save({ ...screen, name })} placeholder="Untitled" ariaLabel="Page name" />
-        {start ? (
-          <span className="shape__kind">The view opens here</span>
-        ) : (
-          <button type="button" className="shape__tool" onClick={() => setStart(doc, id)}>
-            Open the view here
-          </button>
-        )}
-        <button
-          type="button"
-          className="shape__tool is-danger"
-          onClick={() => {
-            if (window.confirm(`Delete the page “${screen.name || 'Untitled'}”? The records stay.`)) deleteScreen(doc, id)
-          }}
-        >
-          Delete
-        </button>
+        <PageHead doc={doc} id={id} name={screen.name} start={start} lens={lens} onRename={(name) => save({ ...screen, name })} />
       </h3>
       <div className="level">
         <label>
@@ -335,6 +401,46 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
           }}
         />
       )}
+      {screen.kind !== 'tabs' && screen.kind !== 'record' && (
+        <Ordered<Filter>
+          label="Only records where"
+          items={screen.filters ?? []}
+          describe={(filter) => fieldName(filter.field)}
+          detail={(filter, replace) => {
+            const field = fields.find((each) => each.id === filter.field)
+            if (!field) return null
+            return (
+              <span className="views__rule">
+                <select aria-label="Test" value={filter.test} onChange={(event) => replace(blank(field, event.target.value as Test, doc))}>
+                  {(TESTS[field.kind] ?? []).map(([test, label]) => (
+                    <option key={test} value={test}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                {'value' in filter && <FilterValue doc={doc} field={field} filter={filter} readOnly={false} onChange={replace} />}
+              </span>
+            )
+          }}
+          options={fields.filter((field) => FILTERABLE.includes(field.kind) && TESTS[field.kind]).map((field) => ({ label: nameOf(field), item: blank(field, TESTS[field.kind]![0]![0], doc) }))}
+          onChange={(filters) => {
+            const { filters: _, ...rest } = screen
+            save(filters.length > 0 ? { ...rest, filters } : rest)
+          }}
+        />
+      )}
+      {screen.kind === 'table' && (
+        <Ordered
+          label="Totals"
+          items={screen.totals ?? []}
+          describe={fieldName}
+          options={fields.filter((field) => NUMERIC.includes(field.kind) && !(screen.totals ?? []).includes(field.id)).map((field) => ({ label: nameOf(field), item: field.id }))}
+          onChange={(totals) => {
+            const { totals: _, ...rest } = screen
+            save(totals.length > 0 ? { ...rest, totals } : rest)
+          }}
+        />
+      )}
       {screen.kind === 'table' && (
         <Ordered
           label="Columns"
@@ -430,7 +536,6 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
  */
 export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
   const screens = listScreens(doc, lens.id)
-  const saved = listViews(doc)
   const first = hasOwnRecords(doc) ? null : (listTables(doc)[0]?.id ?? null)
   return (
     <>
@@ -438,7 +543,7 @@ export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
         Each page is one thing this view shows, and shows only the fields listed on it. A page that opens or holds another names it, and that one has its own entry here.
       </p>
       {screens.map(({ id, screen }) => (
-        screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} lens={lens.id} />
+        screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} lens={lens.id} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} lens={lens.id} />
       ))}
       <Menu label="+ Page" title="Add a page to this view" align="left" className="records__add">
         {(close) => (
@@ -459,28 +564,6 @@ export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
           </>
         )}
       </Menu>
-      {saved.length > 0 && (
-        <section className="shape__level">
-          <h3>Saved table views</h3>
-          <p className="shape__hint">A table's saved filters, sorting and grouping are edited from the bar above the table.</p>
-          <ul className="shape__fields">
-            {saved.map((view) => (
-              <li key={view.id} className="shape__field">
-                <InlineText value={view.name} onChange={(name) => renameView(doc, view.id, name)} placeholder="Untitled" ariaLabel="Saved view name" />
-                <button
-                  type="button"
-                  className="shape__tool is-danger"
-                  onClick={() => {
-                    if (window.confirm(`Delete “${view.name || 'Untitled'}”? The records stay.`)) deleteView(doc, view.id)
-                  }}
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </>
   )
 }
