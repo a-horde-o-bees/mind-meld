@@ -1,0 +1,10 @@
+/**
+ * What to ask before a record is deleted, or null when nothing else goes with
+ * it. The count is of the records that belong to it directly: what those hold
+ * in turn is said, not counted.
+ */
+export function deletePrompt(title: string, belonging: { direct: number; deeper: boolean }): string | null {
+  if (belonging.direct === 0) return null
+  const records = belonging.direct === 1 ? 'the 1 record that belongs to it' : `the ${belonging.direct} records that belong to it`
+  return `Delete “${title}” and ${records}${belonging.deeper ? ', and everything under them' : ''}?`
+}

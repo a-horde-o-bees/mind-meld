@@ -43,6 +43,8 @@ export interface Field {
   target: { level: string | null } | null
   /** On a reference field: whether the page of a record it points at lists the records pointing there. */
   listed: boolean
+  /** On a reference field: its record belongs to the record it points at, and is deleted with it. */
+  owned: boolean
   /** A value is expected on every record. Like every rule here, flagged when read and never enforced. */
   required: boolean
   /** What the field is for, in the words of whoever set it up. */
@@ -228,6 +230,7 @@ function readField(id: string, entry: Entry): Field | null {
     noLoops: entry.get('noLoops') === true,
     unique: entry.get('unique') === true,
     listed: entry.get('unlisted') !== true,
+    owned: kind === 'reference' && entry.get('owned') === true,
     required: entry.get('required') === true,
     description: typeof description === 'string' ? description : '',
     defaultValue: typeof preset === 'string' || typeof preset === 'number' || typeof preset === 'boolean' ? preset : null,
@@ -292,7 +295,7 @@ export function addField(
     if (input.kind === 'reference') entry.set('unlisted', true)
     fieldsMap(doc).set(id, entry)
   })
-  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: input.kind !== 'reference', required: false, description: '', defaultValue: null, limits: null }
+  return { id, name: input.name, kind: input.kind, order, hidden: false, parent, noLoops: false, unique: false, calc: null, target: null, listed: input.kind !== 'reference', owned: false, required: false, description: '', defaultValue: null, limits: null }
 }
 
 /** Whether `id` names something that has records and fields of its own: a list field or a table. */
@@ -875,6 +878,16 @@ export function setFieldListed(doc: Y.Doc, fieldId: string, listed: boolean): vo
 }
 
 /**
+ * Whether a reference field's record belongs to the record it points at. One
+ * that does is deleted with it; one that does not only loses what it pointed at.
+ */
+export function setFieldOwned(doc: Y.Doc, fieldId: string, owned: boolean): void {
+  if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
+  if (owned) fieldsMap(doc).get(fieldId)!.set('owned', true)
+  else fieldsMap(doc).get(fieldId)!.delete('owned')
+}
+
+/**
  * The reference fields through which other records point at the records of
  * `level`, for a record's page to list them by: the document's own first,
  * then each table's. A list's items are reached through their owner, so a
@@ -951,13 +964,43 @@ export function countBy(doc: Y.Doc, recordId: string, fieldId: string, by: numbe
 }
 
 /** Remove a record and everything nested under it. */
-export function deleteRecord(doc: Y.Doc, id: string): void {
-  const children = new Map<string, string[]>()
+/**
+ * For each record, the records that go when it is deleted: a list's items,
+ * what is nested under it, and whatever points at it through a reference field
+ * that says its record is owned.
+ */
+function belongings(doc: Y.Doc): Map<string, string[]> {
+  const owning = [...allFields(doc).values()].filter((field) => field.kind === 'reference' && field.owned)
+  const held = new Map<string, string[]>()
+  const hold = (owner: unknown, recordId: string) => {
+    if (typeof owner === 'string' && owner !== recordId && !held.get(owner)?.includes(recordId)) held.set(owner, [...(held.get(owner) ?? []), recordId])
+  }
   for (const [recordId, entry] of recordsMap(doc)) {
-    for (const owner of [entry.get(PARENT_RECORD), entry.get(UNDER)]) {
-      if (typeof owner === 'string') children.set(owner, [...(children.get(owner) ?? []), recordId])
+    hold(entry.get(PARENT_RECORD), recordId)
+    hold(entry.get(UNDER), recordId)
+    const level = readParent(entry)?.field ?? null
+    for (const field of owning) {
+      const owner = entry.get(field.id)
+      // A value left from before the field was pointed elsewhere names a record this one does not belong to.
+      if (field.parent === level && fits(doc, field, owner)) hold(owner, recordId)
     }
   }
+  return held
+}
+
+/**
+ * How much goes with a record when it is deleted: how many records belong to
+ * it directly, and whether any of those has records of its own.
+ */
+export function belongingTo(doc: Y.Doc, id: string): { direct: number; deeper: boolean } {
+  const held = belongings(doc)
+  const direct = (held.get(id) ?? []).filter((each) => recordsMap(doc).has(each))
+  return { direct: direct.length, deeper: direct.some((each) => (held.get(each) ?? []).some((below) => below !== id && recordsMap(doc).has(below))) }
+}
+
+/** Delete a record and, at every depth, the records that belong to it. */
+export function deleteRecord(doc: Y.Doc, id: string): void {
+  const children = belongings(doc)
   const doomed = new Set<string>()
   const collect = (recordId: string) => {
     if (doomed.has(recordId)) return

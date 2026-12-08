@@ -35,6 +35,8 @@ export interface FieldShape {
   target?: string | null
   /** On a reference field whose records are listed on the page of the record they point at. */
   listed?: true
+  /** On a reference field whose record belongs to the record it points at, and is deleted with it. */
+  owned?: true
   required?: true
   description?: string
   default?: records.Value
@@ -75,6 +77,7 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id), ...namedBy(doc, field.id) } : {}),
     ...(field.target ? { target: field.target.level } : {}),
     ...(field.kind === 'reference' && field.listed ? { listed: true as const } : {}),
+    ...(field.owned ? { owned: true as const } : {}),
     ...(field.required ? { required: true as const } : {}),
     ...(field.description !== '' ? { description: field.description } : {}),
     ...(field.defaultValue !== null ? { default: field.defaultValue } : {}),
@@ -678,6 +681,8 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   if (noLoops !== undefined) records.setFieldNoLoops(doc, id, noLoops)
   const listed = optionalFlag(args, 'listed')
   if (listed !== undefined) records.setFieldListed(doc, id, listed)
+  const owned = optionalFlag(args, 'owned')
+  if (owned !== undefined) records.setFieldOwned(doc, id, owned)
   const target = nullableText(args, 'target')
   if (target !== undefined) records.setFieldTarget(doc, id, target)
   if (args.calc !== undefined) {

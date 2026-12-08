@@ -24,6 +24,7 @@ import {
   type Value,
   setFieldHidden,
   setFieldNoLoops,
+  setFieldOwned,
   setFieldTarget,
   setFieldUnique,
   nameField,
@@ -407,7 +408,7 @@ function setup(doc: Y.Doc, field: Field): string[] {
   if (field.kind === 'reference') {
     if (!field.target) return ['Points nowhere yet']
     const level = field.target.level
-    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || "a list's items"}`]
+    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || "a list's items"}`, ...(field.owned ? ['Deleted with what it points at'] : [])]
   }
   if (field.kind === 'calculated') return [field.calc ? (field.calc.sum ? 'Adds up a list' : 'Counts a list') : 'Not set up yet']
   return []
@@ -501,6 +502,15 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
               </option>
             ))}
             {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
+          </select>
+        </label>
+      )}
+      {field.kind === 'reference' && (
+        <label>
+          When that record is deleted
+          <select value={field.owned ? 'owned' : 'related'} onChange={(event) => setFieldOwned(doc, field.id, event.target.value === 'owned')}>
+            <option value="related">Keep this one, with the field left empty</option>
+            <option value="owned">Delete this one too, since it belongs to it</option>
           </select>
         </label>
       )}

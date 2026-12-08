@@ -4,7 +4,7 @@ import type { LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 import { THIS_RECORD, type Screen } from '../lib/screen'
 import { keepLenses, putScreens, readScreens } from './screens'
-import { addChoice, addField, addRecord, addTable, getRecord, listRecords, setFieldListed, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
+import { addChoice, addField, addRecord, addTable, getRecord, listRecords, setFieldListed, setFieldOwned, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
 
 /**
  * Starting shapes for a document. A template adds fields and the pages that
@@ -26,6 +26,8 @@ interface TemplateField {
   target?: string
   /** On a reference field: list its records on the page of the record they point at. */
   listed?: true
+  /** On a reference field: its record belongs to the record it points at, and is deleted with it. */
+  owned?: true
   /** On a text field that is not the first of its table: the one the table's records are named by. */
   names?: true
 }
@@ -147,7 +149,7 @@ export const SPECIAL: Template[] = [
       { id: 'r-name', name: 'Restaurant', kind: 'text', parent: 'f-restaurants' },
       { id: 'r-contact', name: 'Phone or rewards number', kind: 'text', parent: 'f-restaurants' },
       { id: 'r-notes', name: 'Notes', kind: 'text', parent: 'f-restaurants' },
-      { id: 'o-restaurant', name: 'Restaurant', kind: 'reference', parent: 'f-orders', target: 'f-restaurants', listed: true },
+      { id: 'o-restaurant', name: 'Restaurant', kind: 'reference', parent: 'f-orders', target: 'f-restaurants', listed: true, owned: true },
       { id: 'o-who', name: 'Who', kind: 'text', parent: 'f-orders' },
       { id: 'o-what', name: 'Order', kind: 'text', parent: 'f-orders', names: true },
       { id: 'o-active', name: 'Active', kind: 'checkbox', parent: 'f-orders' },
@@ -194,6 +196,7 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
       addField(doc, { id: field.id, name: field.name, kind: field.kind, parent: field.parent ?? null })
       if (field.target) setFieldTarget(doc, field.id, field.target)
       if (field.listed) setFieldListed(doc, field.id, true)
+      if (field.owned) setFieldOwned(doc, field.id, true)
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
       if (field.names) setNameField(doc, field.parent ?? null, field.id)
     }
