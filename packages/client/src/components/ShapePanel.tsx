@@ -23,7 +23,8 @@ import {
   SchemaError,
   type Value,
   setFieldHidden,
-  setFieldNoLoops,
+  setFieldSeveral,
+  countSeveral,
   setFieldOwned,
   setFieldTarget,
   setFieldUnique,
@@ -43,6 +44,7 @@ import { ViewsEditor } from './ViewsEditor'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
+import { trimPrompt } from '../lib/delete-prompt'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
@@ -406,7 +408,7 @@ function setup(doc: Y.Doc, field: Field): string[] {
   if (field.kind === 'reference') {
     if (!field.target) return ['Points nowhere yet']
     const level = field.target.level
-    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.owned ? ['Deleted with what it points at'] : [])]
+    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.several ? ['Holds several'] : []), ...(field.owned ? ['Deleted with what it points at'] : [])]
   }
   if (field.kind === 'calculated') {
     if (!field.calc) return ['Not set up yet']
@@ -493,7 +495,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
       </label>
       {field.kind === 'reference' && (
         <label>
-          Points at one of
+          Points at
           <select value={field.target ? (field.target.level ?? OWN) : ''} onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}>
             {!field.target && <option value="">Choose a table</option>}
             {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
@@ -508,10 +510,25 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
       )}
       {field.kind === 'reference' && (
         <label>
-          When that record is deleted
+          Holds
+          <select
+            value={field.several ? 'several' : 'one'}
+            onChange={(event) => {
+              const ask = event.target.value === 'one' ? trimPrompt(field.name || 'Untitled', countSeveral(doc, field.id)) : null
+              if (ask === null || window.confirm(ask)) setFieldSeveral(doc, field.id, event.target.value === 'several')
+            }}
+          >
+            <option value="one">One record</option>
+            <option value="several">Several records</option>
+          </select>
+        </label>
+      )}
+      {field.kind === 'reference' && (
+        <label>
+          {field.several ? 'When those records are deleted' : 'When that record is deleted'}
           <select value={field.owned ? 'owned' : 'related'} onChange={(event) => setFieldOwned(doc, field.id, event.target.value === 'owned')}>
-            <option value="related">Keep this one, with the field left empty</option>
-            <option value="owned">Delete this one too, since it belongs to it</option>
+            <option value="related">{field.several ? 'Keep this one, without them' : 'Keep this one, with the field left empty'}</option>
+            <option value="owned">{field.several ? 'Delete this one too, once the last of them is gone' : 'Delete this one too, since it belongs to it'}</option>
           </select>
         </label>
       )}
@@ -571,15 +588,6 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
           )}
         </fieldset>
       )}
-      {field.kind === 'relation' && (
-        <label className="shape__check">
-          <input type="checkbox" checked={field.noLoops} onChange={(event) => setFieldNoLoops(doc, field.id, event.target.checked)} />
-          <span>
-            No loops
-            <small>Refuses a link that would lead back to the record it starts from.</small>
-          </span>
-        </label>
-      )}
     </div>
   )
 }
@@ -616,7 +624,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
               KIND_LABELS[field.kind],
               ...(unfit > 0 ? [unfit === 1 ? '⚠ 1 value does not fit' : `⚠ ${unfit} values do not fit`] : []),
               ...setup(doc, field),
-              ...summarise({ ...field, unique: field.unique && canBeUnique(field), noLoops: field.noLoops && field.kind === 'relation' }),
+              ...summarise({ ...field, unique: field.unique && canBeUnique(field) }),
             ]}
           >
             {() => <FieldProperties doc={doc} field={field} />}

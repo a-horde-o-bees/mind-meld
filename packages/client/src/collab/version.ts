@@ -45,7 +45,7 @@ const NONE: ReadonlySet<string> = new Set()
 /** Whether a record holds the same thing in a field in two copies of the document. */
 export function sameValue(field: Field, record: string, was: { doc: Y.Doc; record: RecordItem }, now: { doc: Y.Doc; record: RecordItem }): boolean {
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-  if (field.kind === 'relation') {
+  if (field.several) {
     const linked = (doc: Y.Doc) =>
       listLinks(doc, field.id)
         .filter((link) => link.from === record)

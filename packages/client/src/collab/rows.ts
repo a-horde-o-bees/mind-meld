@@ -13,6 +13,8 @@ const remembered = (doc: Y.Doc): PersonName => (id) => rememberedName(doc, id) ?
 
 // What a field has to say, as written.
 function frameParts(doc: Y.Doc, field: Field, record: RecordItem, personName: PersonName): string[] {
+  const held = record.links?.[field.id]
+  if (held) return held.flatMap((id) => getRecord(doc, id) ?? []).map((target) => recordTitle(doc, target))
   const value = record.values[field.id]
   // A checkbox can be stored as false as well as left out, and both mean not ticked.
   if (value === undefined || value === null || value === '' || value === false) return []

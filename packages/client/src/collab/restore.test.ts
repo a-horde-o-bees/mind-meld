@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { fragmentText } from './rich-text'
-import { addChoice, addField, addLink, addRecord, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldTarget, listChoices, listFields, listLinks, listRecords, renameField, richText, setValue } from './records'
+import { addChoice, addField, addLink, addRecord, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldSeveral, setFieldTarget, listChoices, listFields, listLinks, listRecords, renameField, richText, setValue } from './records'
 import { fieldBlocked, recordBlocked, removedFieldBlocked, RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
 
 const copy = (doc: Y.Doc) => {
@@ -120,9 +120,11 @@ describe('restoring one change', () => {
     expect(fragmentText(richText(doc, first, notes))).toBe('as it was')
   })
 
-  it('puts back what a relation linked to', () => {
+  it('puts back what a reference that holds several pointed at', () => {
     const { doc, first, second } = document()
-    const related = addField(doc, { name: 'Related', kind: 'relation' }).id
+    const related = addField(doc, { name: 'Related', kind: 'reference' }).id
+    setFieldTarget(doc, related, null)
+    setFieldSeveral(doc, related, true)
     addLink(doc, related, first, second)
     const version = copy(doc)
     const third = addRecord(doc).id

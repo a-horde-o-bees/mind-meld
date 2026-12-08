@@ -89,7 +89,7 @@ export function fieldBlocked(live: Y.Doc, version: Y.Doc, record: string, field:
   const value = recordOf(version, record)?.get(field)
   if (kind === 'choice' && typeof value === 'string' && !entries(live, 'choices').has(value)) return 'The option it held has since been removed.'
   if (kind === 'reference' && typeof value === 'string' && !recordOf(live, value)) return 'The record it pointed at has since been deleted.'
-  if (kind === 'relation') {
+  if (kind === 'reference') {
     for (const key of entries(version, 'links').keys()) {
       const [of, from, to] = key.split('|')
       if (of === field && from === record && to && !recordOf(live, to)) return 'A record it linked to has since been deleted.'

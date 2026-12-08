@@ -25,7 +25,6 @@ export interface FieldShape {
   kind: FieldKind
   hidden?: true
   unique?: true
-  noLoops?: true
   calc?: records.Calculation
   choices?: { id: string; name: string }[]
   /** On a reference field that has been pointed somewhere: the table whose records it holds one of, or null for the document's own. */
@@ -34,6 +33,8 @@ export interface FieldShape {
   listed?: true
   /** On a reference field whose record belongs to the record it points at, and is deleted with it. */
   owned?: true
+  /** On a reference field that holds any number of records, where it otherwise holds one. */
+  several?: true
   required?: true
   description?: string
   default?: records.Value
@@ -67,12 +68,12 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     kind: field.kind,
     ...(field.hidden ? { hidden: true as const } : {}),
     ...(field.unique ? { unique: true as const } : {}),
-    ...(field.noLoops ? { noLoops: true as const } : {}),
     ...(field.calc ? { calc: field.calc } : {}),
     ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
     ...(field.target ? { target: field.target.level } : {}),
     ...(field.kind === 'reference' && field.listed ? { listed: true as const } : {}),
     ...(field.owned ? { owned: true as const } : {}),
+    ...(field.several ? { several: true as const } : {}),
     ...(field.required ? { required: true as const } : {}),
     ...(field.description !== '' ? { description: field.description } : {}),
     ...(field.defaultValue !== null ? { default: field.defaultValue } : {}),
@@ -160,7 +161,7 @@ export interface ReadRecord {
   unfit?: Record<string, Value>
   /** By field id: the values people set without seeing each other's, none of them the record's until the field is written. */
   conflicts?: Record<string, { value: Value; by?: string }[]>
-  /** By field id. Text is Markdown, a relation is the ids it links to, a schedule is its pattern. */
+  /** By field id. Text is Markdown, a reference that holds several is the ids it points at, a schedule is its pattern. */
   values: Record<string, ReadValue>
   /** For each schedule field with a pattern: the next date that is neither done nor skipped, or null when it has run out. */
   due?: Record<string, string | null>
@@ -179,7 +180,7 @@ export interface RecordQuery {
   record?: string
 }
 
-function describe(doc: Y.Doc, record: RecordItem, fields: Field[], linked: Map<string, records.Link[]>): ReadRecord {
+function describe(doc: Y.Doc, record: RecordItem, fields: Field[]): ReadRecord {
   const values: Record<string, ReadValue> = {}
   const due: Record<string, string | null> = {}
   const outcomes: Record<string, Outcome[]> = {}
@@ -187,9 +188,9 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[], linked: Map<s
     if (field.kind === 'richtext') {
       const markdown = readMarkdown(records.richText(doc, record.id, field.id))
       if (markdown !== '') values[field.id] = markdown
-    } else if (field.kind === 'relation') {
-      const targets = (linked.get(field.id) ?? []).filter((link) => link.from === record.id).map((link) => link.to)
-      if (targets.length > 0) values[field.id] = targets
+    } else if (field.several) {
+      const targets = record.links?.[field.id]
+      if (targets) values[field.id] = targets
     } else if (field.kind === 'schedule') {
       const stored = record.values[field.id]
       const schedule = typeof stored === 'string' ? parseSchedule(stored) : null
@@ -255,14 +256,13 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
       fields.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]),
     )
     const held = Object.entries(page.where ?? {})
-    listed = filtered(listed.filter((record) => held.every(([field, value]) => (record.values[field] ?? null) === value)), page.filters ?? [], fields)
+    listed = filtered(listed.filter((record) => held.every(([field, value]) => records.holds(record, field, value))), page.filters ?? [], fields)
     if (page.sort?.length) listed = [...listed].sort(sorter(page.sort, choiceOrder))
     const named = page.kind === 'table' ? page.columns : [...page.row.map((item) => item.field), ...(page.kind === 'checklist' && page.tick ? [page.tick] : [])]
     fields = fields.filter((field) => named.includes(field.id))
   }
 
-  const linked = new Map(fields.filter((field) => field.kind === 'relation').map((field) => [field.id, records.listLinks(doc, field.id)]))
-  return listed.map((record) => describe(doc, record, fields, linked))
+  return listed.map((record) => describe(doc, record, fields))
 }
 
 /** A pointer to a record listed on another's page: what it is called and the id to read it by. */
@@ -405,8 +405,10 @@ function put(doc: Y.Doc, recordId: string, fieldId: string, value: unknown, cont
   const field = records.getField(doc, fieldId)
   if (!field) throw new OperationError(`no field ${fieldId}`)
   switch (field.kind) {
-    case 'choice':
     case 'reference':
+      if (field.several) return putLinks(doc, recordId, fieldId, resolve(value, context.named))
+      return records.setValue(doc, recordId, fieldId, resolve(value, context.named) as Value)
+    case 'choice':
       return records.setValue(doc, recordId, fieldId, resolve(value, context.named) as Value)
     case 'richtext':
       if (value !== null && typeof value !== 'string') throw new OperationError(`field ${fieldId} takes Markdown`)
@@ -424,8 +426,6 @@ function put(doc: Y.Doc, recordId: string, fieldId: string, value: unknown, cont
       if (!schedule) throw new OperationError(`field ${fieldId} takes a schedule: { start, repeat, until?, time?, zone? }`)
       return records.setValue(doc, recordId, fieldId, formatSchedule(schedule))
     }
-    case 'relation':
-      throw new OperationError(`field ${fieldId} is a relation: use add_link and remove_link`)
     case 'counter':
       throw new OperationError(`field ${fieldId} is a counter: use count`)
     case 'calculated':
@@ -433,6 +433,17 @@ function put(doc: Y.Doc, recordId: string, fieldId: string, value: unknown, cont
     default:
       return records.setValue(doc, recordId, fieldId, value as Value)
   }
+}
+
+/** Make a record point at exactly these records, in this order, through a reference field that holds several. */
+function putLinks(doc: Y.Doc, recordId: string, fieldId: string, value: unknown): void {
+  const wanted = value === null ? [] : value
+  if (!Array.isArray(wanted) || wanted.some((id) => typeof id !== 'string')) throw new OperationError(`field ${fieldId} holds several records: give a list of record ids`)
+  for (const link of records.listLinks(doc, fieldId)) if (link.from === recordId && !wanted.includes(link.to)) records.removeLink(doc, fieldId, recordId, link.to)
+  ;(wanted as string[]).forEach((to, index) => {
+    records.addLink(doc, fieldId, recordId, to)
+    records.moveLink(doc, fieldId, recordId, to, index)
+  })
 }
 
 function putAll(doc: Y.Doc, recordId: string, values: unknown, context: Making): void {
@@ -633,14 +644,14 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   if (required !== undefined || description !== undefined || preset !== undefined || limits !== undefined) {
     records.setFieldRules(doc, id, { ...(required !== undefined ? { required } : {}), ...(description !== undefined ? { description } : {}), ...(preset !== undefined ? { defaultValue: preset } : {}), ...(limits !== undefined ? { limits } : {}) })
   }
-  const noLoops = optionalFlag(args, 'noLoops')
-  if (noLoops !== undefined) records.setFieldNoLoops(doc, id, noLoops)
   const listed = optionalFlag(args, 'listed')
   if (listed !== undefined) records.setFieldListed(doc, id, listed)
   const owned = optionalFlag(args, 'owned')
   if (owned !== undefined) records.setFieldOwned(doc, id, owned)
   const target = nullableText(args, 'target')
   if (target !== undefined) records.setFieldTarget(doc, id, target)
+  const several = optionalFlag(args, 'several')
+  if (several !== undefined) records.setFieldSeveral(doc, id, several)
   if (args.calc !== undefined) {
     const calc = object(args.calc, '"calc"')
     records.setCalculation(doc, id, { over: text(calc, 'over'), sum: nullableText(calc, 'sum') ?? null })

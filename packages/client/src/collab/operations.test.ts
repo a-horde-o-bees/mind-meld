@@ -72,10 +72,10 @@ describe('reading a document as data', () => {
     expect(schema.views).toMatchObject([{ name: 'Open', settings: { filters: [{ field: 't-status', test: 'isNot', value: 't-status-3' }] } }])
   })
 
-  it('reads text as Markdown, relations as the ids they link to, and schedules with what is due', () => {
+  it('reads text as Markdown, a reference that holds several as the ids it points at, and schedules with what is due', () => {
     const doc = tasks()
     const [, first, second] = applyChanges(doc, [
-      { op: 'add_field', name: 'Blocks', kind: 'relation', as: 'blocks' },
+      { op: 'add_field', name: 'Blocks', kind: 'reference', target: null, several: true, as: 'blocks' },
       { op: 'add_record', as: 'a', values: { 't-title': 'Water plants', 't-notes': 'Use the **small** can.', 't-when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } } } },
       { op: 'add_record', as: 'b', values: { 't-title': 'Buy a can' } },
       { op: 'add_link', field: '@blocks', from: '@b', to: '@a' },
@@ -354,6 +354,29 @@ describe('tables and references as data', () => {
     expect(outline.tables![1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
     expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
     expect(readOutline(tasks()).tables).toBeUndefined()
+  })
+
+  it('sets every record a reference that holds several points at in one value, and narrows a page by any of them', () => {
+    const { doc, ids } = orders()
+    const [also, , cafe] = applyChanges(doc, [
+      { op: 'add_field', name: 'Also from', kind: 'reference', table: ids.orders, target: ids.restaurants, several: true, as: 'also' },
+      { op: 'add_record', table: ids.orders, values: { [ids.what!]: 'Waffles' }, as: 'waffles' },
+      { op: 'add_record', table: ids.restaurants, values: { [ids.name!]: 'Cafe' }, as: 'cafe' },
+      { op: 'set_values', record: ids.pancakes, values: { '@also': ['@cafe', ids.diner] } },
+      { op: 'set_values', record: '@waffles', values: { '@also': [ids.diner] } },
+      { op: 'set_screen', id: 'from-cafe', screen: { kind: 'table', name: 'From the cafe', of: ids.orders, columns: [ids.what], where: { '@also': '@cafe' } } },
+    ])
+    expect(readSchema(doc).tables[1]!.fields[2]).toMatchObject({ kind: 'reference', several: true })
+    expect(readRecords(doc, { record: ids.pancakes! })[0]!.values[also!.id]).toEqual([cafe!.id, ids.diner])
+    expect((readPaged(doc, { page: 'from-cafe' }) as ReadList<ReadRecord>).records.map((record) => record.values[ids.what!])).toEqual(['Pancakes'])
+
+    applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: [ids.diner] } }])
+    expect(readRecords(doc, { record: ids.pancakes! })[0]!.values[also!.id]).toEqual([ids.diner])
+    expect(() => applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: ids.diner } }])).toThrow('give a list of record ids')
+
+    applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: [cafe!.id, ids.diner] } }, { op: 'change_field', field: also!.id, several: false }])
+    expect(readRecords(doc, { record: ids.pancakes! })[0]!.values[also!.id]).toBe(cafe!.id)
+    expect(readSchema(doc).tables[1]!.fields[2]).not.toHaveProperty('several')
   })
 
   it('refuses a reference to a record of another table, and a table that is not there', () => {

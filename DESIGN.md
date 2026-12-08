@@ -12,6 +12,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **Field kinds are a fixed vocabulary.** Shapes are composed freely from kinds the platform defines. Nobody, agent or person, defines a new kind with its own behaviour, so every interface can read every document.
 - **Every record belongs to exactly one table.** A table is the only thing that holds records, and a reference is the only tie between them. A record nests under another through a reference that points at its own table.
 - **Each fact is stored once.** One table per kind of thing, tied together by references. A thing has no "real" place it lives; any block may show it from any side.
+- **A reference holds one record or several, as its field says.** Several are as many links, each added and removed on its own, so two people adding one at the same moment both keep theirs. A table between two others is for a link that needs fields of its own.
 - **A reference says whether its record belongs to what it points at.** One that belongs is deleted with it, at every depth, after the person is told how many records go. One that is only related stays, with its field empty. The choice is made once, on the field, never at the moment of deleting.
 - **Text is what Markdown can express, and no more.** The data matters, not its styling. Text is stored as structure so it merges cleanly, and is read and written as Markdown.
 - **The app stores no files.** A picture or attachment is a web link.
