@@ -288,8 +288,20 @@ function Lit({
   )
 }
 
+/**
+ * The mark on a part of the shape the version's changeset changed, or took away:
+ * a field by its id, anything else by its key from `shape-diff.ts`. Draws
+ * nothing on the live document.
+ */
+export function ShapeMark({ at, gone = false, note, part }: { at: string; gone?: boolean; note?: string; part?: 'start' | 'middle' | 'end' }) {
+  const version = useVersion()
+  if (!version || !(gone || version.changed.has(`|${at}`))) return null
+  // Only a field that was removed can be put back from here.
+  return <Lit glow={{ record: null, field: at, author: version.author, hue: version.hue, at: version.at }} named={part !== 'start' && part !== 'middle'} note={note} gone={gone && !at.includes('/')} part={part} />
+}
+
 /** What a changeset did to a field's shape, in a word or two for the name on its heading. */
-function shapeNote(was: Field | null, now: Field): string | undefined {
+export function shapeNote(was: Field | null, now: Field): string | undefined {
   if (!was) return 'added'
   if (was.kind !== now.kind) return `${KIND_LABELS[was.kind]} to ${KIND_LABELS[now.kind]}`
   if (was.name !== now.name) return 'renamed'

@@ -3457,6 +3457,50 @@ td.shape__tools {
   stroke-linejoin: round;
 }
 
+/* The shape at a version is for reading: its marks say what changed, and nothing on it answers but the name on a change. */
+.shape--version {
+  pointer-events: none;
+}
+
+.shape--version .lit__tag--pick {
+  pointer-events: auto;
+}
+
+.shape--version .shape__tool,
+.shape--version .records__add,
+.shape--version .records__new,
+.shape--version .checklist__grip,
+.shape--version .views__stored {
+  display: none;
+}
+
+.shape__part {
+  margin: 6px 0 0;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.shape--version .is-gone {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.history__part {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.history__part:hover {
+  border-color: var(--border-strong);
+}
+
 /* Where a changeset's changes show together, the one the Change stepper stands on is the strong one. */
 .history .lit:not([data-current]) {
   box-shadow: inset 0 0 0 1px hsl(var(--lit-hue) 60% calc(60% + var(--lit-shade, 0%)) / 45%);

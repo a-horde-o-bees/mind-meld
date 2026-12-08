@@ -5,6 +5,9 @@ import { deleteScreen, getScreen, hasOwnRecords, listScreens, readScreens, setSc
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { NumberingForm } from './NumberingForm'
 import { InlineText, Menu } from './ui'
+import { screenKey, viewKey } from '../collab/shape-diff'
+import { useVersion } from '../collab/version'
+import { ShapeMark } from './RecordsView'
 import { GROUPABLE } from './ViewBar'
 
 // A text is a document's whole body, set by its starting shape, so it is not among the kinds a view is made as or changed to.
@@ -125,7 +128,8 @@ function Ordered<T>({
 
 function TextCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: TextScreen; start: boolean }) {
   return (
-    <section className="shape__level views__card">
+    <section className="shape__level views__card is-lit">
+      <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
         <InlineText value={screen.name} onChange={(name) => setScreen(doc, id, { ...screen, name })} placeholder="Untitled" ariaLabel="View name" />
         {start ? (
@@ -151,7 +155,8 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
   const levels = [...(hasOwnRecords(doc) ? [null] : []), ...listTables(doc).map((table) => table.id)]
 
   return (
-    <section className="shape__level views__card">
+    <section className="shape__level views__card is-lit">
+      <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
         <InlineText value={screen.name} onChange={(name) => save({ ...screen, name })} placeholder="Untitled" ariaLabel="View name" />
         {start ? (
@@ -431,6 +436,8 @@ export function ViewsEditor({ doc }: { doc: Y.Doc }) {
   const screens = listScreens(doc)
   const saved = listViews(doc)
   const first = hasOwnRecords(doc) ? null : (listTables(doc)[0]?.id ?? null)
+  const version = useVersion()
+  const removed = version ? listScreens(version.before).filter((each) => !screens.some((kept) => kept.id === each.id)) : []
   return (
     <>
       <p className="shape__hint">
@@ -438,6 +445,12 @@ export function ViewsEditor({ doc }: { doc: Y.Doc }) {
       </p>
       {screens.map(({ id, screen }) => (
         screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === start} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === start} />
+      ))}
+      {removed.map(({ id, screen }) => (
+        <section key={id} className="shape__level views__card is-lit is-gone">
+          <ShapeMark at={screenKey(id)} gone note="removed" />
+          <h3>{screen.name || 'Untitled'}</h3>
+        </section>
       ))}
       <Menu label="+ View" title="Add a view" align="left" className="records__add">
         {(close) => (
@@ -464,7 +477,8 @@ export function ViewsEditor({ doc }: { doc: Y.Doc }) {
           <p className="shape__hint">A table's saved filters, sorting and grouping are edited from the bar above the table.</p>
           <ul className="shape__fields">
             {saved.map((view) => (
-              <li key={view.id} className="shape__field">
+              <li key={view.id} className="shape__field is-lit">
+                <ShapeMark at={viewKey(view.id)} />
                 <InlineText value={view.name} onChange={(name) => renameView(doc, view.id, name)} placeholder="Untitled" ariaLabel="Saved view name" />
                 <button
                   type="button"

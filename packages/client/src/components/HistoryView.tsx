@@ -21,6 +21,7 @@ import { makeId } from '../lib/id'
 import { buildHash, useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { DocumentBody } from './RecordsView'
+import { ShapePanel } from './ShapePanel'
 import { ViewMenu } from './ViewMenu'
 
 const DAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
@@ -80,6 +81,8 @@ export function HistoryView({
   const [picking, setPicking] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [picked, setPicked] = useState<Picked | null>(null)
+  // Whether the version shows its shape in place of its views.
+  const [shape, setShape] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const standing = useRef<ReturnType<typeof standingHandle> | null>(null)
@@ -103,7 +106,10 @@ export function HistoryView({
       if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc, from.colours)
       standing.current.show(glowsOf(spots, author, hue, changeset.to))
       setPicked(null)
-      setShown({ index, doc, handle: standing.current.handle, version: { before, author, hue, at: changeset.to, ...(canRestore ? { pick } : {}) }, spots: spots.map(([record, field]) => `${record ?? ''}|${field ?? ''}`) })
+      const keys = spots.map(([record, field]) => `${record ?? ''}|${field ?? ''}`)
+      setShown({ index, doc, handle: standing.current.handle, version: { before, author, hue, at: changeset.to, changed: new Set(keys), ...(canRestore ? { pick } : {}) }, spots: keys })
+      // A changeset that changed only the shape is shown on the shape, where its changes are.
+      setShape(spots.length > 0 && spots.every(([record]) => record === null) && hasShape(doc))
     },
     [room, canRestore, pick],
   )
@@ -171,7 +177,8 @@ export function HistoryView({
     const exact = new Set(marks.filter((mark) => mark.dataset.exact !== undefined).map((mark) => mark.dataset.change))
     const missing = shown.spots.find((spot) => !exact.has(spot))
     // A changeset that only deleted things touched nothing that is left, and shows by the marks on what it took.
-    if (missing === undefined && (shown.spots.length > 0 || marks.length > 0)) looking.current.places = []
+    // The shape is one screen, with nowhere further to look.
+    if (shape || (missing === undefined && (shown.spots.length > 0 || marks.length > 0))) looking.current.places = []
     if (looking.current.places === null) {
       // The document's first screen, then the changed record's own.
       const here = { collectionId, type: item.type, id: item.id }
@@ -183,7 +190,7 @@ export function HistoryView({
     // Following a change is not somewhere the person went, so it leaves no step for the back button.
     window.history.replaceState(null, '', next)
     window.dispatchEvent(new HashChangeEvent('hashchange'))
-  }, [shown, route, toChange, collectionId, item.type, item.id])
+  }, [shown, shape, route, toChange, collectionId, item.type, item.id])
 
   // The arrow keys work from the moment there is a version to step from.
   const ready = shown !== null
@@ -241,12 +248,17 @@ export function HistoryView({
               History
             </span>
             <span>{dayAndTime(changeset.to)}</span>
+            {hasShape(shown.doc) && (
+              <button type="button" className="history__part" aria-pressed={shape} title={shape ? 'Show what the document held at this version' : 'Show the fields, tables and views at this version'} onClick={() => setShape(!shape)}>
+                {shape ? 'Show document' : 'Show shape'}
+              </button>
+            )}
             <ViewMenu documentId={item.id} canShape={canRestore && hasShape(live.doc)} />
           </div>
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
               {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
-              <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />
+              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
             </VersionProvider>
           </ReadOnlyProvider>
         </div>
