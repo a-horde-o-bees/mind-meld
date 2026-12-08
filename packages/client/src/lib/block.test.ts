@@ -6,6 +6,7 @@ describe('a block read from storage', () => {
     const blocks = [
       { kind: 'table', name: 'Restaurants', of: 'restaurants', fields: 'all', search: true, opens: 'restaurant', sort: [{ field: 'name', descending: false }], nestBy: 'part', children: 'Contents', aggregates: [{ field: 'cost', kind: 'sum' }] },
       { kind: 'list', name: 'By person', of: 'orders', through: 'restaurant', fields: ['who', 'what'], groupBy: ['who'], emptyGroups: true, filters: [{ field: 'active', test: 'filled' }], tick: 'active', numbering: [{ style: '1', joined: true }], readOnly: true },
+      { kind: 'upcoming', name: 'Upcoming', of: 'tasks', field: 'when', through: 'project', days: 14, filters: [{ field: 'active', test: 'filled' }], readOnly: true, opens: 'task' },
       { kind: 'record', name: 'Restaurant', of: 'restaurants' },
       { kind: 'field', name: '', field: 'name', readOnly: true },
       { kind: 'text', name: 'Intro', editable: true, plain: true },
@@ -22,6 +23,8 @@ describe('a block read from storage', () => {
     expect(parseBlock({ kind: 'table', fields: 'all' })).toBeNull()
     expect(parseBlock({ kind: 'record' })).toBeNull()
     expect(parseBlock({ kind: 'field' })).toBeNull()
+    expect(parseBlock({ kind: 'upcoming', of: 'tasks' })).toBeNull()
+    expect(parseBlock({ kind: 'upcoming', field: 'when' })).toBeNull()
   })
 
   it('drops what it cannot read and keeps the rest', () => {
@@ -32,6 +35,16 @@ describe('a block read from storage', () => {
       sort: [{ field: 'a', descending: false }],
       aggregates: [{ field: 'a', kind: 'sum' }],
     })
+  })
+
+  it('looks ahead a whole number of days, and where the number given is not one, as far as it does unasked', () => {
+    const upcoming = { kind: 'upcoming', of: 'tasks', field: 'when' }
+    expect(parseBlock({ ...upcoming, days: 7 })).toEqual({ ...upcoming, days: 7 })
+    for (const days of [0, -3, 1.5, '7', 100_000]) expect(parseBlock({ ...upcoming, days })).toEqual(upcoming)
+  })
+
+  it('names for an upcoming block its schedule field and the fields it narrows by', () => {
+    expect(fieldsNamedBy({ kind: 'upcoming', of: 'tasks', field: 'when', through: 'project', filters: [{ field: 'active', test: 'filled' }] })).toEqual(['when', 'project', 'active'])
   })
 
   it('shows no field until some are named or all are asked for', () => {

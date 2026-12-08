@@ -2002,7 +2002,7 @@ button:focus-visible {
 }
 
 .schedule__done,
-.upcoming li button {
+.upcoming__done {
   width: 22px;
   height: 22px;
   border: 1px solid var(--border-strong);
@@ -2015,7 +2015,7 @@ button:focus-visible {
 }
 
 .schedule__done:hover,
-.upcoming li button:hover {
+.upcoming__done:hover {
   border-color: var(--ok);
   background: var(--ok-soft);
   color: var(--ok);
@@ -2081,7 +2081,7 @@ button:focus-visible {
   padding: 20px 16px 32px;
 }
 
-.upcoming h2 {
+.upcoming__span {
   margin: 0 0 8px;
   font-size: 13px;
   color: var(--text-dim);

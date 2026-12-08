@@ -11,16 +11,14 @@ A table is the only thing that holds records, and a reference is the only tie be
 | Question | Decision | Why |
 |---|---|---|
 | Older documents | Not converted. Food orders is the one document carried over, and it already has the shape | Decided by the user |
-| What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Record, Field, Text, Stack, Tabs, Columns. Still to ship: Upcoming | Decided by the user. Two people changing different blocks of one screen both keep their work |
+| What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Upcoming, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
 | Saving a block | To the document, to a collection or to an account. Outside its document a block holds no data and is rewired through named slots when placed. Placing copies it in, and the copy shows "Newer version available" when its original changes | Decided by the user |
 | Custom blocks | Composed from shipped blocks, or coded and run in a sandbox with only the typed layer. No chart block ships: a chart is something an agent codes when a document needs one | Decided by the user |
 | Built-in blocks and the typed layer | They move onto it before coded blocks are built | Decided by the user |
 | History | Each change records the block it was made in, and history opens that block as it was | Decided by the user |
-| Upcoming occurrences | A block over a table's schedule field, built after step 3. The list drawn under a document reads only records from before tables, so no document made now shows one until then | Decided by the user |
 
 ## Order of work
 
-3. The Upcoming block.
 4. Built-in blocks on the typed layer.
 5. History opens the block a change was made in.
 6. Saving blocks, with rewiring.

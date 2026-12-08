@@ -344,6 +344,80 @@ describe('what a document opens on', () => {
   })
 })
 
+// Orders that repeat: a schedule field on the orders of an eatery.
+function standing(): Y.Doc {
+  const doc = eatery()
+  addField(doc, { id: 'when', name: 'When', kind: 'schedule', parent: 'orders' })
+  return doc
+}
+
+describe('a block of what is coming', () => {
+  it('is wired to a schedule field of its table', () => {
+    const doc = standing()
+    expect(addBlock(doc, { kind: 'upcoming', name: 'Upcoming', of: 'orders', field: 'when', days: 14 })).toMatchObject({ kind: 'upcoming', of: 'orders', field: 'when', days: 14, in: null })
+    expect(() => addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'who' })).toThrow('field who is not a schedule')
+    expect(() => addBlock(doc, { kind: 'upcoming', of: 'restaurants', field: 'when' })).toThrow('field when is not a field of table restaurants')
+    expect(() => addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'gone' })).toThrow('no field gone')
+    expect(() => addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'when', sort: [{ field: 'who' }] })).toThrow('an upcoming block has no "sort"')
+  })
+
+  it('is one of the blocks a document opens through', () => {
+    const doc = standing()
+    addBlock(doc, { kind: 'table', of: 'orders', fields: 'all' })
+    addBlock(doc, { kind: 'upcoming', name: 'Upcoming', of: 'orders', field: 'when' })
+    expect(openingBlocks(doc).map(openingName)).toEqual(['Default', 'Upcoming'])
+  })
+
+  it('narrows to the orders of the restaurant it is handed, as a table there does', () => {
+    const doc = standing()
+    const record = addBlock(doc, { kind: 'record', name: 'Restaurant', of: 'restaurants' })
+    const inside = addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'when', through: 'at' }, { in: record.id })
+    expect(throughFields(doc, inside.id)).toEqual(['at'])
+    expect(() => addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'when', through: 'at' })).toThrow('"through" is for a block inside one that hands it a record')
+  })
+
+  it('opens from a line the page of that line’s record, and nothing once that page is deleted', () => {
+    const doc = standing()
+    const page = addBlock(doc, { kind: 'record', name: 'Order', of: 'orders' })
+    const table = addBlock(doc, { kind: 'table', name: 'All', of: 'orders', fields: 'all' })
+    const coming = addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'when', opens: page.id })
+    expect(opensTargets(doc, coming.id).map((block) => block.id)).toEqual([page.id])
+    // A line stands for one record, so it never opens a block of many.
+    expect(() => changeBlock(doc, coming.id, { opens: table.id })).toThrow('opens a record block of the same table')
+    expect(openingBlocks(doc).map((block) => block.id)).toEqual([table.id, coming.id])
+    deleteBlock(doc, page.id)
+    expect(getBlock(doc, coming.id)).not.toHaveProperty('opens')
+  })
+
+  it('names a block its line opens that is not there', () => {
+    const doc = standing()
+    const coming = addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'when', opens: 'order' })
+    expect(missingBlocks(doc)).toEqual([`${coming.id} → order`])
+  })
+
+  it('is offered for each schedule field, and for none where no table has one', () => {
+    expect(offers(eatery(), null).some((offer) => offer.kind === 'upcoming')).toBe(false)
+    const doc = standing()
+    const offered = offers(doc, null).filter((offer) => offer.kind === 'upcoming')
+    expect(offered.map((offer) => offer.label)).toEqual(['Orders, by When'])
+    expect(addBlock(doc, offered[0]!.block)).toMatchObject({ kind: 'upcoming', name: 'Upcoming', of: 'orders', field: 'when' })
+    // Inside a restaurant's page it is offered narrowed to that restaurant's orders first.
+    const place = addBlock(doc, { kind: 'record', of: 'restaurants' })
+    const inside = offers(doc, place.id).filter((offer) => offer.kind === 'upcoming')
+    expect(inside.map((offer) => offer.label)).toEqual(['Orders, by When, where Restaurant is this record', 'Orders, by When, every record'])
+    expect(addBlock(doc, inside[0]!.block, { in: place.id })).toMatchObject({ through: 'at' })
+  })
+
+  it('is pointed at another schedule by changing its table and field together', () => {
+    const doc = standing()
+    addField(doc, { id: 'opens', name: 'Opening', kind: 'schedule', parent: 'restaurants' })
+    const coming = addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'when' })
+    expect(() => rewire(doc, coming.id, 'restaurants')).toThrow('change its "of" and "field" together')
+    changeBlock(doc, coming.id, { of: 'restaurants', field: 'opens' })
+    expect(getBlock(doc, coming.id)).toMatchObject({ of: 'restaurants', field: 'opens' })
+  })
+})
+
 describe('what an editor offers', () => {
   const said = (doc: Y.Doc, holder: string | null) => offers(doc, holder).map((offer) => `${offer.kind}: ${offer.label}`)
 

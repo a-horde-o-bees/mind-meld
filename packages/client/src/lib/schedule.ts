@@ -307,6 +307,34 @@ export function todayFor(schedule: Schedule, now = new Date()): string {
   return schedule.zone !== undefined ? dateInZone(now.getTime(), schedule.zone) : localToday(now)
 }
 
+/** One line of what is coming for several scheduled things: an occurrence and the thing it is of. */
+export interface Coming<T> extends Upcoming {
+  of: T
+  /** The date that was today for its schedule, which is the day it is done on when it is ticked off now. */
+  today: string
+  /** Whether it is the occurrence due now, the only one that can be ticked off: the later ones follow from it. */
+  due: boolean
+  /** The moment it falls at, for telling which of two comes first. */
+  at: number
+}
+
+/**
+ * What is coming over the next `days` for several scheduled things, soonest
+ * first. Each is forecast from its own today, since a timed schedule is dated
+ * in its own zone.
+ */
+export function forecast<T>(scheduled: { of: T; schedule: Schedule; outcomes: Outcome[] }[], days: number, now = new Date()): Coming<T>[] {
+  const lines = scheduled.flatMap(({ of, schedule, outcomes }) => {
+    const today = todayFor(schedule, now)
+    const next = nextDue(schedule, outcomes)
+    return upcoming(schedule, outcomes, today, addDays(today, days)).map((item): Coming<T> => {
+      const [year, month, day] = item.date.split('-').map(Number) as [number, number, number]
+      return { ...item, of, today, due: item.scheduled === next, at: occurrenceMoment(schedule, item.date) ?? new Date(year, month - 1, day).getTime() }
+    })
+  })
+  return lines.sort((a, b) => a.at - b.at)
+}
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 /** The pattern in words, such as "Every 2 weeks on Mon, Thu". */

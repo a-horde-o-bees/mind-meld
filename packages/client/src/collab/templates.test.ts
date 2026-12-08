@@ -49,11 +49,12 @@ describe('templates', () => {
     }
   })
 
-  it('shows a task list as a list and as a table of the same tasks, each nested by the task it is part of and opening a task as a page', () => {
+  it('shows a task list as a list and as a table of the same tasks, each nested by the task it is part of and opening a task as a page, and what is coming by their schedules', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
     expect(openingOn(doc, null)).toMatchObject({ kind: 'list', of: 't-tasks', nestBy: 't-part', opens: 'task' })
-    expect(openingBlocks(doc).map(openingName)).toEqual(['Default', 'Table'])
+    expect(openingBlocks(doc).map(openingName)).toEqual(['Default', 'Table', 'Upcoming'])
+    expect(openingOn(doc, 'tasks-upcoming')).toMatchObject({ kind: 'upcoming', of: 't-tasks', field: 't-when', opens: 'task' })
     expect(openingOn(doc, 'tasks-table')).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', opens: 'task' })
     expect(getBlock(doc, 'task')).toMatchObject({ kind: 'record', of: 't-tasks', in: null })
     expect(blocksIn(doc, 'task').map((block) => (block.kind === 'field' ? block.field : block.kind))).toEqual(['t-title', 't-status', 't-assignee', 't-when', 't-notes', 't-part'])

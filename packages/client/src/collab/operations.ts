@@ -201,12 +201,13 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[]): ReadRecord {
 }
 
 // What a block shows: its table's records narrowed to those pointing at the record it is handed, passing its filters
-// and those of every block it sits in, in its order, with the fields it shows.
+// and those of every block it sits in, in its order, with the fields it shows. An upcoming block shows the records
+// that have a schedule in its field, each with what it is called and that schedule: what is due is read from it.
 function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord[] {
   const all = blocks.listBlocks(doc)
   const block = all.find((each) => each.id === id)
   if (!block) throw new OperationError(`no block ${id}`)
-  if (block.kind !== 'table' && block.kind !== 'list') throw new OperationError(`block ${id} is a ${block.kind} block, which lists no records`)
+  if (!blocks.many(block)) throw new OperationError(`block ${id} is a ${block.kind} block, which lists no records`)
   const every = records.listFields(doc, block.of, { includeHidden: true })
   let listed = records.listRecords(doc, records.inTable(block.of))
   if (block.through) {
@@ -222,6 +223,10 @@ function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord
   const choiceOrder = Object.fromEntries(every.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]))
   listed = filtered(listed, filters, every)
   if (sort.length > 0) listed = [...listed].sort(sorter(sort, choiceOrder))
+  if (block.kind === 'upcoming') {
+    const called = records.nameField(doc, block.of)?.id
+    return listed.filter((record) => record.values[block.field] != null).map((record) => describe(doc, record, every.filter((field) => field.id === called || field.id === block.field)))
+  }
   const named = block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : [...block.fields, ...(block.kind === 'list' && block.tick ? [block.tick] : [])]
   return listed.map((record) => describe(doc, record, every.filter((field) => named.includes(field.id))))
 }
