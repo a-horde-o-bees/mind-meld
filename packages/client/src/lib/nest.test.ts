@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nest } from './nest'
+import { nest, outline } from './nest'
 
 const records = (pointing: Record<string, string | null>) => Object.entries(pointing).map(([id, parent]) => ({ id, values: { parent } }))
 const placed = (pointing: Record<string, string | null>, field: string | null = 'parent') => Object.fromEntries(nest(records(pointing), field).map((record) => [record.id, record.closes === null ? record.under : `top, closes under ${record.closes}`]))
@@ -35,5 +35,43 @@ describe('nest', () => {
 
   it('draws each of two circles from its own first record', () => {
     expect(placed({ a: 'b', b: 'a', c: 'd', d: 'c' })).toEqual({ a: 'top, closes under b', b: 'a', c: 'top, closes under d', d: 'c' })
+  })
+})
+
+describe('outline', () => {
+  const lines = (pointing: Record<string, string | null>, compare?: (a: { id: string }, b: { id: string }) => number) =>
+    outline(nest(records(pointing), 'parent'), compare).map((row) => `${row.path.join('.')} ${row.record.id}`)
+
+  it('puts each record straight before what stands under it, numbered by where it stands', () => {
+    expect(lines({ a: null, b: null, a1: 'a', b1: 'b', a2: 'a', a1x: 'a1' })).toEqual(['1 a', '1.1 a1', '1.1.1 a1x', '1.2 a2', '2 b', '2.1 b1'])
+  })
+
+  it('says how deep a record stands and which records stand beside it', () => {
+    const rows = outline(nest(records({ a: null, a1: 'a', a2: 'a' }), 'parent'))
+    expect(rows.map((row) => [row.record.id, row.depth, row.index, row.siblings.map((record) => record.id)])).toEqual([
+      ['a', 0, 0, ['a']],
+      ['a1', 1, 0, ['a1', 'a2']],
+      ['a2', 1, 1, ['a1', 'a2']],
+    ])
+  })
+
+  it('starts a branch at the top from a record whose parent is not among those shown', () => {
+    // What is shown may be only some of a table: a filter can hide the parent and keep the child.
+    const shown = nest(records({ a: null, a1: 'a', a1x: 'a1' }), 'parent').filter((record) => record.id !== 'a1')
+    expect(outline(shown).map((row) => `${row.path.join('.')} ${row.record.id}`)).toEqual(['1 a', '2 a1x'])
+  })
+
+  it('orders the records under one parent among themselves, never across parents', () => {
+    const backwards = (a: { id: string }, b: { id: string }) => b.id.localeCompare(a.id)
+    expect(lines({ a: null, b: null, a1: 'a', a2: 'a', b1: 'b' }, backwards)).toEqual(['1 b', '1.1 b1', '2 a', '2.1 a2', '2.2 a1'])
+  })
+
+  it('names, under the record a circle closes at, the record it leads back to', () => {
+    const rows = outline(nest(records({ a: 'c', b: 'a', c: 'b' }), 'parent'))
+    expect(rows.map((row) => [row.record.id, row.depth, row.closing.map((record) => record.id)])).toEqual([
+      ['a', 0, []],
+      ['b', 1, []],
+      ['c', 2, ['a']],
+    ])
   })
 })
