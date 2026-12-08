@@ -69,6 +69,7 @@ describe('a row item that once chose which of its group it showed', () => {
       of: 'o',
       groupBy: ['who'],
       filters: [{ field: 'active', test: 'filled' }],
+      emptyGroups: true,
       row: [{ field: 'who' }, { field: 'what' }],
     })
     expect(parseScreen({ kind: 'list', of: 'o', row: [{ collect: 'what', where: { status: 'open', done: false } }] })).toMatchObject({
@@ -84,6 +85,18 @@ describe('a row item that once chose which of its group it showed', () => {
     expect(once).toMatchObject({ filters: [{ field: 'active', test: 'filled' }] })
     expect(fieldsUsedBy(once!).filter((field) => field === 'active')).toHaveLength(1)
     expect(parseScreen({ kind: 'list', of: 'o', row: [{ collect: 'what' }] })).not.toHaveProperty('filters')
+  })
+})
+
+describe('a grouped list whose filters leave a group nothing to show', () => {
+  it('keeps the row of such a group only when it says so', () => {
+    expect(parseScreen({ kind: 'list', of: 'o', groupBy: ['who'], row: [], emptyGroups: true })).toMatchObject({ emptyGroups: true })
+    expect(parseScreen({ kind: 'list', of: 'o', groupBy: ['who'], row: [] })).not.toHaveProperty('emptyGroups')
+    expect(parseScreen({ kind: 'list', of: 'o', groupBy: ['who'], row: [], emptyGroups: 'yes' })).not.toHaveProperty('emptyGroups')
+  })
+
+  it('says nothing of it without groups', () => {
+    expect(parseScreen({ kind: 'list', of: 'o', row: [], emptyGroups: true })).not.toHaveProperty('emptyGroups')
   })
 })
 
