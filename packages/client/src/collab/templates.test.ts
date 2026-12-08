@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText } from './records'
-import { MAIN_LENS, hasOwnRecords, listLenses, readScreens } from './screens'
+import { blockText, blocksIn, getBlock, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
+import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
+import { hasOwnRecords, hasShape } from './screens'
 import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 
@@ -11,8 +12,14 @@ describe('templates', () => {
     expect(TEMPLATES.every((template) => template.title.trim() !== '')).toBe(true)
   })
 
-  it('leaves no shape without a field, so a new document is never undefined', () => {
-    expect(TEMPLATES.every((template) => template.fields.length > 0)).toBe(true)
+  it('leaves no shape without a block to open on, so a new document is never undefined and can always be reshaped', () => {
+    for (const template of TEMPLATES) {
+      const doc = new Y.Doc()
+      applyTemplate(doc, template)
+      expect(openingOn(doc, null), template.key).not.toBeNull()
+      expect(hasShape(doc), template.key).toBe(true)
+      expect(missingBlocks(doc), template.key).toEqual([])
+    }
   })
 
   it.each(TEMPLATES)('$label adds its fields in order', (template) => {
@@ -38,15 +45,17 @@ describe('templates', () => {
       expect(listTables(doc).map((table) => table.name)).toEqual(['Tasks'])
       expect(listFields(doc, 't-tasks').map((field) => field.name)).toEqual(template.fields.map((field) => field.name))
       expect(listChoices(doc, 't-status')).toHaveLength(4)
+      expect(listBlocks(doc).map((block) => block.id).sort()).toEqual(template.blocks.map((each) => each.id).sort())
+      expect(blocksIn(doc, 'task').map((block) => block.id)).toEqual(template.blocks.filter((each) => each.in === 'task').map((each) => each.id))
     }
   })
 
   it('nests a task list by the task each is part of, which it belongs to, and opens a task as a page', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
-    const { start, byId } = readScreens(doc)
-    expect(byId.get(start!)).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', open: 'task' })
-    expect(byId.get('task')).toMatchObject({ kind: 'record', of: 't-tasks' })
+    expect(openingOn(doc, null)).toMatchObject({ kind: 'table', of: 't-tasks', nestBy: 't-part', opens: 'task' })
+    expect(getBlock(doc, 'task')).toMatchObject({ kind: 'record', of: 't-tasks', in: null })
+    expect(blocksIn(doc, 'task').map((block) => (block.kind === 'field' ? block.field : block.kind))).toEqual(['t-title', 't-status', 't-assignee', 't-when', 't-notes', 't-part'])
     expect(getField(doc, 't-part')).toMatchObject({ name: 'Part of', kind: 'reference', owned: true, target: { level: 't-tasks' } })
   })
 
@@ -76,30 +85,37 @@ describe('templates', () => {
     expect(nameField(doc, 'f-orders')?.id).toBe('o-what')
   })
 
-  it('gives every starting shape its pages and a Main view from the start', () => {
+  it('opens every starting shape on one block, called Default until someone names it', () => {
     for (const template of TEMPLATES) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
-      const screens = readScreens(doc)
-      expect(screens.stored, template.key).toBe(true)
-      expect(listLenses(doc), template.key).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: screens.start, stored: true })])
+      expect(openingBlocks(doc).map(openingName), template.key).toEqual(['Default'])
     }
   })
 
-  it('starts a checklist on a page of items to tick off', () => {
+  it('starts a checklist on a list of items with a box to tick each off', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'list')!)
-    expect(readScreens(doc).byId.get(readScreens(doc).start!)).toEqual({ kind: 'checklist', name: 'Items', of: 'l-items', tick: 'l-done', row: [{ field: 'l-item' }] })
+    expect(openingOn(doc, null)).toMatchObject({ kind: 'list', of: 'l-items', tick: 'l-done', fields: ['l-item'] })
   })
 
-  it('keeps the records of every shape in a table, leaving only a text document its one text outside', () => {
+  it('lays a restaurant out as its name, its active orders by person, then its number and notes', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    expect(openingOn(doc, null)).toMatchObject({ kind: 'list', of: 'f-restaurants', fields: ['r-name'], search: true, opens: 'restaurant' })
+    expect(blocksIn(doc, 'restaurant').map((block) => (block.kind === 'field' ? block.field : block.id))).toEqual(['r-name', 'active-orders-by-person', 'r-contact', 'r-notes'])
+    // Someone with nothing ticked keeps their line, and their line opens their orders at that restaurant.
+    expect(getBlock(doc, 'active-orders-by-person')).toMatchObject({ kind: 'list', of: 'f-orders', through: 'o-restaurant', groupBy: ['o-who'], emptyGroups: true, filters: [{ field: 'o-active', test: 'filled' }], opens: 'orders-for-person' })
+    expect(getBlock(doc, 'orders-for-person')).toMatchObject({ kind: 'list', of: 'f-orders', tick: 'o-active', in: null })
+  })
+
+  it('keeps the records of every shape in a table, and makes no record outside one', () => {
     for (const template of TEMPLATES) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
-      if (template.body) continue
-      expect(listTables(doc).length, template.key).toBeGreaterThan(0)
       expect(listFields(doc), template.key).toEqual([])
-      expect(hasOwnRecords(doc), template.key).toBe(false)
+      expect(listRecords(doc), template.key).toEqual([])
+      if (template.tables) expect(hasOwnRecords(doc), template.key).toBe(false)
     }
   })
 
@@ -129,12 +145,15 @@ describe('templates', () => {
     expect(template.fields.some((field) => field.kind === 'person')).toBe(false)
   })
 
-  it('leaves every other shape as a plain table', () => {
+  it('leaves every other shape as a plain table, and the plain one showing every field its data model gains', () => {
     for (const template of TEMPLATES.filter((each) => !['restaurants', 'list', 'text', 'markdown'].includes(each.key))) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
-      expect(readScreens(doc).byId.get(readScreens(doc).start!)?.kind).toBe('table')
+      expect(openingOn(doc, null)?.kind).toBe('table')
     }
+    const plain = new Y.Doc()
+    applyTemplate(plain, TEMPLATES.find((each) => each.key === 'table')!)
+    expect(openingOn(plain, null)).toMatchObject({ of: 'b-rows', fields: 'all' })
   })
 
   it('gives a document its shape\'s icon unless someone picked one by hand', () => {
@@ -162,35 +181,32 @@ describe('templates', () => {
   it.each([
     ['text', true],
     ['markdown', false],
-  ])('makes a %s document one text that fills the page, not a table of texts', (key, plain) => {
-    const template = TEMPLATES.find((each) => each.key === key)!
+  ])('makes a %s document one text block that holds its own words and is typed into in use', (key, plain) => {
     const doc = new Y.Doc()
-    applyTemplate(doc, template)
-    const records = listRecords(doc)
-    expect(records).toHaveLength(1)
-    const { start, byId } = readScreens(doc)
-    expect(byId.get(start!)).toEqual({ kind: 'text', name: 'Text', record: records[0]!.id, field: template.fields[0]!.id, ...(plain ? { plain: true } : {}) })
+    applyTemplate(doc, TEMPLATES.find((each) => each.key === key)!)
+    expect(listBlocks(doc)).toHaveLength(1)
+    expect(openingOn(doc, null)).toEqual({ id: 'text', in: null, order: expect.any(String), name: '', kind: 'text', editable: true, ...(plain ? { plain: true } : {}) })
+    expect(listTables(doc)).toEqual([])
+    expect(listRecords(doc)).toEqual([])
   })
 
-  it('keeps one text when two devices make the same text document apart', () => {
+  it('keeps one text when two devices make the same text document apart, with what each typed', () => {
     const template = TEMPLATES.find((each) => each.key === 'text')!
     const a = new Y.Doc()
     const b = new Y.Doc()
     applyTemplate(a, template)
     applyTemplate(b, template)
+    blockText(a, 'text').insert(0, [new Y.XmlText('from a')])
+    blockText(b, 'text').insert(0, [new Y.XmlText('from b')])
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
     Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
-    for (const doc of [a, b]) expect(listRecords(doc)).toHaveLength(1)
+    for (const doc of [a, b]) {
+      expect(listBlocks(doc)).toHaveLength(1)
+      expect(blockText(doc, 'text').length).toBe(2)
+    }
   })
 
-  it('makes a checklist items to tick off, not a table', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, TEMPLATES.find((each) => each.key === 'list')!)
-    const { start, byId } = readScreens(doc)
-    expect(byId.get(start!)).toMatchObject({ kind: 'checklist', tick: 'l-done', row: [{ field: 'l-item' }] })
-  })
-
-  it('saves a document as a shape that keeps its fields, choices and views and none of its content', () => {
+  it('saves a document as a shape that keeps its fields, choices and blocks and none of its content', () => {
     const source = new Y.Doc()
     applyTemplate(source, TEMPLATES.find((each) => each.key === 'tasks')!)
     const extra = addField(source, { name: 'Estimate', kind: 'number', parent: 't-tasks' })
@@ -204,20 +220,21 @@ describe('templates', () => {
     expect(listChoices(made, 't-status')).toEqual(listChoices(source, 't-status'))
     expect(listRecords(source, inTable('t-tasks'))).toHaveLength(1)
     expect(listRecords(made, inTable('t-tasks'))).toEqual([])
+    expect(listBlocks(made)).toEqual(listBlocks(source))
   })
 
   it('starts a document made from a saved text shape with an empty text of its own', () => {
     const source = new Y.Doc()
     applyTemplate(source, TEMPLATES.find((each) => each.key === 'markdown')!)
-    const written = richText(source, listRecords(source)[0]!.id, 'm-text')
-    written.insert(0, [new Y.XmlText('private words')])
+    blockText(source, 'text').insert(0, [new Y.XmlText('private words')])
 
     const made = new Y.Doc()
     applyShape(made, readShape(source))
-    expect(readScreens(made).byId.get('text')).toMatchObject({ kind: 'text', field: 'm-text' })
-    expect(listRecords(made)).toHaveLength(1)
-    expect(richText(made, listRecords(made)[0]!.id, 'm-text').length).toBe(0)
+    expect(openingOn(made, null)).toMatchObject({ kind: 'text', editable: true })
+    expect(blockText(made, 'text').length).toBe(0)
   })
+
+  it.todo('carries the fixed wording of a text block with a saved shape')
 
   it('reads the plain kind of a document made before kinds were recorded from what it opens on', () => {
     const kindOf = (key: string) => {
@@ -229,16 +246,15 @@ describe('templates', () => {
     const nested = new Y.Doc()
     applyTemplate(nested, TEMPLATES.find((each) => each.key === 'tree')!)
     expect(inferBase(nested)).toBe('tree')
-    // An outline is one whether or not anything is nested yet: its page says what its records nest by.
-    expect(readScreens(nested).byId.get('outline')).toMatchObject({ kind: 'table', nestBy: 'e-under' })
+    // An outline is one whether or not anything is nested yet: its block says what its records nest by.
+    expect(getBlock(nested, 'outline')).toMatchObject({ kind: 'table', nestBy: 'e-under' })
     expect(getField(nested, 'e-under')).toMatchObject({ kind: 'reference', owned: true, several: false, target: { level: 'e-items' } })
   })
 
   it('always lists food orders alphabetically: restaurants by name, and a person\'s orders by what they are', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((each) => each.key === 'restaurants')!)
-    const { byId } = readScreens(doc)
-    expect(byId.get('restaurants')).toMatchObject({ sort: [{ field: 'r-name', descending: false }] })
-    expect(byId.get('orders-for-person')).toMatchObject({ sort: [{ field: 'o-what', descending: false }] })
+    expect(getBlock(doc, 'restaurants')).toMatchObject({ sort: [{ field: 'r-name', descending: false }] })
+    expect(getBlock(doc, 'orders-for-person')).toMatchObject({ sort: [{ field: 'o-what', descending: false }] })
   })
 })

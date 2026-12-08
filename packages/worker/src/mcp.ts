@@ -104,9 +104,9 @@ const CHANGE_REFERENCE = {
 - count { record, field, by } adds to a counter field.
 - add_link { field, from, to, index? }, move_link { field, from, to, index }, remove_link { field, from, to } add, place and remove one record a reference field that holds several points at: from is the record holding the field, to the record pointed at.
 - set_outcome { record, field, scheduled, state, on?, movedTo? } records what happened to the occurrence of a schedule that falls on the date "scheduled": state is done, skipped or open. clear_outcome { record, field, scheduled } forgets it.`,
-  text: `Text (richtext fields):
-- edit_text { record, field, find, replace } replaces the one place the Markdown "find" occurs. Prefer this for small edits.
-- write_text { record, field, markdown, base? } stores new Markdown. Pass as "base" the Markdown you read before editing, so only the parts you changed are touched and someone else's typing elsewhere is kept; the write is refused if they changed the same part, and you should read the text again.`,
+  text: `Text: a record's richtext field, named by record and field, or a text block's own words, named by block in their place. A text or markdown document is one text block, and read_records with that block reads it.
+- edit_text { record, field, find, replace } or { block, find, replace } replaces the one place the Markdown "find" occurs. Prefer this for small edits.
+- write_text { record, field, markdown, base? } or { block, markdown, base? } stores new Markdown. Pass as "base" the Markdown you read before editing, so only the parts you changed are touched and someone else's typing elsewhere is kept; the write is refused if they changed the same part, and you should read the text again.`,
   history: `Reading the past, with read_history. Nothing here is a change: to put something back, read it and make the change with change_document.
 - It answers with sessions, newest first: stretches of work with less than an hour of quiet inside them, each { from, to, by, shape, steps }, and a page counts steps, so a session can run on into the next page. Steps: each is { version, from, to, by, shape }. by is the account ids of who made it, with "agent:" before an id for that person's agent. One person's changes to one field are one step, as is a single change made to several places at once, and older steps are merged a day at a time. shape is true when fields, choices or tables changed in the step rather than records only. "oldest" is the earliest state still kept, itself a version. How long history is kept is set for each collection by its owner.
 - Pass a version to read_schema or read_records to read the document as it stood after that step. The version just before a step with shape true shows the old shape with the data that was in it, which is what to read when moving edits made against the old shape into the new one.
@@ -210,12 +210,13 @@ export const TOOLS = [
     name: 'read_records',
     title: 'Read records',
     description:
-      'Read records in full, a page at a time: each with all its values keyed by field id, with "total" and, when there are more, "next" to pass as cursor. With table, that table\'s records; with page, what that page of a view shows: the records passing its filters, in its order, with only the fields it names. With record, that one record and, under "referring" for each reference field pointing at it, the id and name of the first records there. In values, rich text is Markdown, a reference that holds several the ids it points at, and a schedule its pattern, with "due" giving its next open date.',
+      'Read records in full, a page at a time: each with all its values keyed by field id, with "total" and, when there are more, "next" to pass as cursor. With table, that table\'s records; with block, what that table or list block shows: the records passing its filters and those of the blocks around it, in its order, with only the fields it shows, and for a text block its words as { text } in Markdown; with page, the same for a page of a view. With record, that one record and, under "referring" for each reference field pointing at it, the id and name of the first records there. In values, rich text is Markdown, a reference that holds several the ids it points at, and a schedule its pattern, with "due" giving its next open date.',
     input: z.object({
       document,
       table: z.string().optional().describe("Read this table's records."),
       record: z.string().optional().describe('Read only this record.'),
       view: z.string().optional().describe('A saved view id: apply its filters and sorts and leave out the fields it hides.'),
+      block: z.string().optional().describe('A table, list or text block id, given on its own, or with record where the block shows the records pointing at the record it is handed.'),
       page: z.string().optional().describe('A list, table or checklist screen id, given on its own.'),
       limit: z.number().int().min(1).max(200).optional().describe('Records per page. 50 when left out.'),
       cursor: z.string().optional().describe('The "next" of the page before.'),

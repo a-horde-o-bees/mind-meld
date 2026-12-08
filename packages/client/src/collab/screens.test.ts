@@ -2,11 +2,25 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { THIS_RECORD, parseScreen } from '../lib/screen'
 import { addField, addTable, addView, listViews, setFieldListed, setFieldTarget, setTableShown, setViewSettings } from './records'
-import { MAIN_LENS, addLens, copyScreen, foldSavedViews, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
+import { MAIN_LENS, addLens, copyScreen, foldSavedViews, deleteLens, deleteScreen, deriveScreens, getScreen, keepLenses, lensOf, lensOn, listLenses, listScreens, missingScreens, moveLens, moveScreen, putScreens, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
 import { LOOSE_TASKS } from './loose-shape'
 import { TEMPLATES, applyTemplate } from './templates'
 
 const template = (key: string) => TEMPLATES.find((each) => each.key === key)!
+
+// Food orders with the pages it stored before a starting shape made blocks: screens that open and hold one another.
+function foodOrderPages(): Y.Doc {
+  const doc = new Y.Doc()
+  applyTemplate(doc, template('restaurants'))
+  putScreens(doc, 'restaurants', {
+    restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', search: true, sort: [{ field: 'r-name', descending: false }], row: [{ field: 'r-name' }], open: 'restaurant' },
+    restaurant: { kind: 'record', name: 'Restaurant', of: 'f-restaurants', show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }] },
+    'active-orders-by-person': { kind: 'list', name: 'Active orders by person', of: 'f-orders', groupBy: ['o-who'], filters: [{ field: 'o-active', test: 'filled' }], emptyGroups: true, row: [{ field: 'o-who' }, { field: 'o-what' }], open: 'orders-for-person' },
+    'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', tick: 'o-active', row: [{ field: 'o-what' }] },
+  })
+  keepLenses(doc)
+  return doc
+}
 
 describe('a document without screens of its own', () => {
   it('shows its own records as a table of every field that is not hidden', () => {
@@ -102,22 +116,19 @@ describe('stored screens', () => {
   })
 
   it('names the screens that point at one that is gone', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, template('restaurants'))
+    const doc = foodOrderPages()
     expect(missingScreens(doc)).toEqual([])
     deleteScreen(doc, 'orders-for-person')
     expect(missingScreens(doc)).toEqual(['active-orders-by-person → orders-for-person'])
   })
 
   it('lists them from the start in the order one leads to the next', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, template('restaurants'))
+    const doc = foodOrderPages()
     expect(listScreens(doc).map((each) => each.id)).toEqual(['restaurants', 'restaurant', 'active-orders-by-person', 'orders-for-person'])
   })
 
   it('merge whole: two people changing one screen at once keep one of the two, never a mix', () => {
-    const a = new Y.Doc()
-    applyTemplate(a, template('restaurants'))
+    const a = foodOrderPages()
     const b = new Y.Doc()
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
     setScreen(a, 'restaurants', { kind: 'list', name: 'A', of: 'f-restaurants', row: [{ field: 'r-name' }, { field: 'r-notes' }] })
@@ -129,20 +140,6 @@ describe('stored screens', () => {
   })
 })
 
-describe('the food orders shape', () => {
-  it('opens on restaurants by name, each opening to its active orders by person, each of those to that person\'s checklist', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, template('restaurants'))
-    const { start, byId, stored } = readScreens(doc)
-    expect(stored).toBe(true)
-    expect(start).toBe('restaurants')
-    expect(byId.get('restaurants')).toMatchObject({ kind: 'list', row: [{ field: 'r-name' }], open: 'restaurant' })
-    expect(byId.get('restaurant')).toMatchObject({ show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }] })
-    expect(byId.get('active-orders-by-person')).toMatchObject({ groupBy: ['o-who'], filters: [{ field: 'o-active', test: 'filled' }], emptyGroups: true, row: [{ field: 'o-who' }, { field: 'o-what' }], open: 'orders-for-person' })
-    expect(byId.get('orders-for-person')).toMatchObject({ kind: 'checklist', tick: 'o-active', row: [{ field: 'o-what' }] })
-  })
-})
-
 describe("a document's lenses", () => {
   const tasks = () => {
     const doc = new Y.Doc()
@@ -150,9 +147,9 @@ describe("a document's lenses", () => {
     return doc
   }
 
-  it('has one that holds every screen until a second is added, stored from the start by a starting shape and not before', () => {
+  it('has one that holds every screen until a second is added, and stores none before then', () => {
     const doc = tasks()
-    expect(listLenses(doc)).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: 'v-own', stored: true })])
+    expect(listLenses(doc)).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: 'v-own', stored: false })])
     expect(lensOf(doc, 'v-own-record')).toBe(MAIN_LENS)
 
     const bare = new Y.Doc()
@@ -174,8 +171,7 @@ describe("a document's lenses", () => {
   })
 
   it('copies every screen of the lens a new one is made from, each copy opening the copies', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, template('restaurants'))
+    const doc = foodOrderPages()
     const before = listScreens(doc, MAIN_LENS)
     const second = addLens(doc, 'Copy', MAIN_LENS)
     const copies = listScreens(doc, second)
