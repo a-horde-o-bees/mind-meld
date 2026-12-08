@@ -197,7 +197,11 @@ describe('changing a document through named operations', () => {
     expect(readRecords(doc)[1]).toMatchObject({ id: b!.id, under: a!.id })
     expect(() => applyChanges(doc, [{ op: 'move_record', record: a!.id, under: b!.id }])).toThrow('cannot sit under itself')
 
-    applyChanges(doc, [{ op: 'delete_record', record: a!.id }, { op: 'delete_field', field: 't-when' }])
+    // The record under it was filled in, and so was the field: neither goes until the change says it knows.
+    expect(() => applyChanges(doc, [{ op: 'delete_record', record: a!.id }])).toThrow('it would lose what people filled in (1 filled-in record deleted); repeat it with "confirm": true to go ahead')
+    expect(() => applyChanges(doc, [{ op: 'delete_field', field: 't-title' }])).toThrow('2 values emptied in records that stay')
+    expect(readRecords(doc)).toHaveLength(2)
+    applyChanges(doc, [{ op: 'delete_record', record: a!.id, confirm: true }, { op: 'delete_field', field: 't-when' }])
     expect(readRecords(doc)).toEqual([])
     expect(readSchema(doc).fields.some((field) => field.id === 't-when')).toBe(false)
   })
@@ -374,7 +378,9 @@ describe('tables and references as data', () => {
     expect(readRecords(doc, { record: ids.pancakes! })[0]!.values[also!.id]).toEqual([ids.diner])
     expect(() => applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: ids.diner } }])).toThrow('give a list of record ids')
 
-    applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: [cafe!.id, ids.diner] } }, { op: 'change_field', field: also!.id, several: false }])
+    const narrow = [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: [cafe!.id, ids.diner] } }, { op: 'change_field', field: also!.id, several: false }]
+    expect(() => applyChanges(doc, narrow)).toThrow('records that keep only the first they point at: 1')
+    applyChanges(doc, [narrow[0]!, { ...narrow[1]!, confirm: true }])
     expect(readRecords(doc, { record: ids.pancakes! })[0]!.values[also!.id]).toBe(cafe!.id)
     expect(readSchema(doc).tables[1]!.fields[2]).not.toHaveProperty('several')
   })
@@ -388,7 +394,8 @@ describe('tables and references as data', () => {
 
   it('renames a table, and deletes one with its records', () => {
     const { doc, ids } = orders()
-    applyChanges(doc, [{ op: 'change_table', table: ids.orders, name: 'Meals', shown: false }, { op: 'delete_table', table: ids.restaurants }])
+    expect(() => applyChanges(doc, [{ op: 'delete_table', table: ids.restaurants }])).toThrow('1 filled-in record deleted; 1 value emptied in records that stay')
+    applyChanges(doc, [{ op: 'change_table', table: ids.orders, name: 'Meals', shown: false }, { op: 'delete_table', table: ids.restaurants, confirm: true }])
     expect(readSchema(doc).tables).toMatchObject([{ name: 'Meals', shown: false }])
     expect(() => applyChanges(doc, [{ op: 'change_table', table: ids.orders }])).toThrow(OperationError)
     expect(readOutline(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
@@ -412,7 +419,7 @@ describe('tables and references as data', () => {
 
     applyChanges(doc, [{ op: 'change_field', field: ids.at, owned: true }])
     expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ owned: true })
-    applyChanges(doc, [{ op: 'delete_record', record: ids.diner }])
+    applyChanges(doc, [{ op: 'delete_record', record: ids.diner, confirm: true }])
     expect(() => readPaged(doc, { record: ids.pancakes! })).toThrow(OperationError)
   })
 

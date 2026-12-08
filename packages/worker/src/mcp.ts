@@ -64,7 +64,7 @@ const CHANGES =
   'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call describe_changes for the operations and their fields before the first change of a kind you have not made yet.'
 
 const HOW_CHANGES_WORK =
-  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes.'
+  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A change that removes something (delete_record, delete_table, delete_field, delete_choice, or change_field with several false) is refused when it would lose what people filled in, and the refusal counts it: the filled-in records deleted with it and the values emptied in records that stay, followed to every depth. Repeat that change with "confirm": true once the loss is meant.'
 
 /** What each kind of change takes, given to an agent when it asks and not before. */
 const CHANGE_REFERENCE = {

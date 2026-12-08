@@ -61,3 +61,13 @@ export function trimPrompt(name: string, loss: Loss): string | null {
   if (loss.values === 0) return null
   return `${count(loss.values, 'record points', 'records point')} at more than one through “${name}”. Each keeps the first and loses the rest. Make it hold one record?`
 }
+
+/** What a removal would lose in one line for an agent, or null when it loses nothing anyone filled in. */
+export function lossSummary(loss: Loss): string | null {
+  const parts = [
+    ...(loss.records > 0 ? [`${count(loss.records, 'filled-in record')} deleted`] : []),
+    ...(loss.values > 0 ? [`${count(loss.values, 'value')} emptied in records that stay`] : []),
+    ...(loss.stopped.length > 0 ? [`calculated fields that stop working: ${loss.stopped.map((name) => name || 'Untitled').join(', ')}`] : []),
+  ]
+  return parts.length === 0 ? null : parts.join('; ')
+}

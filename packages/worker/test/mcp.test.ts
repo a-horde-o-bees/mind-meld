@@ -275,7 +275,10 @@ describe('reading the past', () => {
     const id = (made as unknown as { id: string }).id
     const [{ id: dish }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_field', name: 'Dish', kind: 'text' }] })).result as unknown as [{ id: string }]
     await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', values: { [dish!]: 'Soup' } }] })
-    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }, { op: 'add_field', name: 'Meal', kind: 'text' }] })
+    // An agent is told what a removal loses before it is made, as a person is.
+    const refused = await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }] })
+    expect(refused.error).toContain('it would lose what people filled in (1 value emptied in records that stay); repeat it with "confirm": true to go ahead')
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish, confirm: true }, { op: 'add_field', name: 'Meal', kind: 'text' }] })
 
     const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[]; shape: boolean; steps: { version: number; shape: boolean; by: string[] }[] }[]; oldest: number }
     expect(read.sessions).toHaveLength(1)
