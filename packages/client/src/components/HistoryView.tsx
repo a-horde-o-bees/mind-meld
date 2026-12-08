@@ -159,7 +159,7 @@ export function HistoryView({
   }, [])
   // The places this version has yet to look for its change. It looks in each once, then leaves the screen to the person.
   const looking = useRef<{ index: number; places: string[] | null }>({ index: -1, places: [] })
-  const [route] = useRoute()
+  const [route, navigate] = useRoute()
   useLayoutEffect(() => {
     if (!shown) return
     const marks = [...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])]
@@ -241,7 +241,7 @@ export function HistoryView({
               History
             </span>
             <span>{dayAndTime(changeset.to)}</span>
-            <ViewMenu documentId={item.id} canShape={canRestore && hasShape(live.doc)} />
+            <ViewMenu doc={live.doc} documentId={item.id} canShape={canRestore && hasShape(live.doc)} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
           </div>
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>

@@ -1,4 +1,6 @@
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
+import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
+import { makeId } from '../lib/id'
 import { summaryFields, titleField } from '../lib/level'
 import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD, type Screen, type ShowItem } from '../lib/screen'
 import { getField, getLevel, listFields, listRecords, listTables, referringFields, SchemaError } from './records'
@@ -112,8 +114,14 @@ function storedScreens(doc: Y.Doc): Map<string, Screen> {
 export function readScreens(doc: Y.Doc): Screens {
   const byId = storedScreens(doc)
   if (byId.size === 0) return deriveScreens(doc)
+  const first = storedLenses(doc)[0]
+  return { start: first ? startOf(doc, first, byId) : ownStart(doc, byId), byId, stored: true }
+}
+
+// The start of a document that stores no lenses: the one kept beside its screens.
+function ownStart(doc: Y.Doc, byId: Map<string, Screen>): string | null {
   const start = screensMap(doc).get(START)
-  return { start: typeof start === 'string' && byId.has(start) ? start : ([...byId.keys()][0] ?? null), byId, stored: true }
+  return typeof start === 'string' && byId.has(start) ? start : ([...byId.keys()][0] ?? null)
 }
 
 /** One screen by id: one of the document's, or one that shows a list field's items. */
@@ -121,10 +129,10 @@ export function getScreen(doc: Y.Doc, id: string): Screen | null {
   return readScreens(doc).byId.get(id) ?? listScreen(doc, id)
 }
 
-/** The screen a record opens on where nothing names one: the first record screen of its level. */
-export function recordScreenOf(doc: Y.Doc, level: string | null): string {
-  for (const [id, screen] of readScreens(doc).byId) if (screen.kind === 'record' && screen.of === level) return id
-  return derivedId(level).record
+/** The screen a record opens on where nothing names one: the first record screen of its level, of the lens on show if it has one. */
+export function recordScreenOf(doc: Y.Doc, level: string | null, lens?: string): string {
+  const fitting = [...readScreens(doc).byId].filter(([, screen]) => screen.kind === 'record' && screen.of === level).map(([id]) => id)
+  return fitting.find((id) => lens !== undefined && lensOf(doc, id) === lens) ?? fitting[0] ?? derivedId(level).record
 }
 
 // Stores what the levels amount to, so a first change to one screen leaves the others as they were shown.
@@ -155,6 +163,7 @@ function check(doc: Y.Doc, screen: Screen): void {
 export function setScreen(doc: Y.Doc, id: string, screen: Screen): void {
   if (id === '' || id.startsWith('$')) throw new SchemaError('a screen id is a name of your own, not starting with $')
   check(doc, screen)
+  if (screen.lens !== undefined && !listLenses(doc).some((lens) => lens.id === screen.lens)) throw new SchemaError(`no lens ${screen.lens}`)
   doc.transact(() => {
     keep(doc)
     screensMap(doc).set(id, JSON.stringify(screen))
@@ -182,11 +191,14 @@ export function deleteScreen(doc: Y.Doc, id: string): void {
   })
 }
 
+/** Open the screen's lens on it. The document opens on the start of its first lens. */
 export function setStart(doc: Y.Doc, id: string): void {
   doc.transact(() => {
     keep(doc)
     if (!storedScreens(doc).has(id)) throw new SchemaError(`no screen ${id}`)
-    screensMap(doc).set(START, id)
+    const entry = lensesMap(doc).get(lensOf(doc, id))
+    if (entry) entry.set('start', id)
+    else screensMap(doc).set(START, id)
   })
 }
 
@@ -196,9 +208,12 @@ export function missingScreens(doc: Y.Doc): string[] {
   return [...byId].flatMap(([id, screen]) => screensUsedBy(screen).filter((used) => getScreen(doc, used) === null).map((used) => `${id} → ${used}`))
 }
 
-/** The screens in the order they are reached from the start, then the rest by name. */
-export function listScreens(doc: Y.Doc): { id: string; screen: Screen }[] {
-  const { start, byId } = readScreens(doc)
+/** The screens, or those of one lens, in the order they are reached from the start, then the rest by name. */
+export function listScreens(doc: Y.Doc, lens?: string): { id: string; screen: Screen }[] {
+  const all = readScreens(doc)
+  const within = lens === undefined ? null : listLenses(doc).find((each) => each.id === lens)
+  const byId = within ? new Map([...all.byId].filter(([id]) => lensOf(doc, id) === within.id)) : all.byId
+  const start = within ? within.start : all.start
   const seen = new Set<string>()
   const visit = (id: string) => {
     const screen = byId.get(id)
@@ -209,4 +224,177 @@ export function listScreens(doc: Y.Doc): { id: string; screen: Screen }[] {
   if (start) visit(start)
   const rest = [...byId.keys()].filter((id) => !seen.has(id)).sort((a, b) => (byId.get(a)!.name || a).localeCompare(byId.get(b)!.name || b))
   return [...seen, ...rest].map((id) => ({ id, screen: byId.get(id)! }))
+}
+
+/**
+ * A document's lenses: what people call its views. Each is a named set of
+ * screens with one it opens on, and the document opens on the first. A
+ * document that has stored none has one, holding every screen.
+ */
+export interface Lens {
+  id: string
+  name: string
+  order: string
+  /** The screen the lens opens on. */
+  start: string | null
+  /** Whether it is stored, or stands for a document that has no lenses of its own. */
+  stored: boolean
+}
+
+export const MAIN_LENS = 'main'
+export const MAIN_LENS_NAME = 'Main view'
+
+const lensesMap = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('lenses')
+
+function storedLenses(doc: Y.Doc): { id: string; name: string; order: string; start: unknown }[] {
+  const lenses = []
+  for (const [id, entry] of lensesMap(doc)) {
+    const order = entry.get('order')
+    if (typeof order !== 'string') continue
+    const name = entry.get('name')
+    lenses.push({ id, order, name: typeof name === 'string' ? name : '', start: entry.get('start') })
+  }
+  return lenses.sort(byOrder)
+}
+
+// Where a screen that names no lens belongs: the lens the document started with, so a reorder moves no screen, and once that is gone the first.
+function homeLens(doc: Y.Doc): string {
+  return lensesMap(doc).has(MAIN_LENS) ? MAIN_LENS : (storedLenses(doc)[0]?.id ?? MAIN_LENS)
+}
+
+// A lens opens on the screen it names while that is one of its own, and failing that on the first it holds.
+function startOf(doc: Y.Doc, lens: { id: string; start: unknown }, byId: Map<string, Screen>): string | null {
+  const home = homeLens(doc)
+  const own = [...byId].filter(([, screen]) => (screen.lens !== undefined && lensesMap(doc).has(screen.lens) ? screen.lens : home) === lens.id).map(([id]) => id)
+  return typeof lens.start === 'string' && own.includes(lens.start) ? lens.start : (own[0] ?? null)
+}
+
+export function listLenses(doc: Y.Doc): Lens[] {
+  const stored = storedLenses(doc)
+  if (stored.length === 0) return [{ id: MAIN_LENS, name: MAIN_LENS_NAME, order: FIRST_KEY, start: readScreens(doc).start, stored: false }]
+  const byId = storedScreens(doc)
+  return stored.map((lens) => ({ id: lens.id, name: lens.name, order: lens.order, start: startOf(doc, lens, byId), stored: true }))
+}
+
+/** The lens a screen belongs to: the one it names, or where it names none there is, the one the document started with. */
+export function lensOf(doc: Y.Doc, screen: string): string {
+  const named = readScreens(doc).byId.get(screen)?.lens
+  return named !== undefined && lensesMap(doc).has(named) ? named : homeLens(doc)
+}
+
+/** The lens to show where one was chosen: that one while the document still has it, and failing that the first. */
+export function lensOn(doc: Y.Doc, chosen: string | null): Lens {
+  const lenses = listLenses(doc)
+  return lenses.find((lens) => lens.id === chosen) ?? lenses[0]!
+}
+
+// Stores the one lens a document without any is shown through, so a second can stand beside it.
+function keepLenses(doc: Y.Doc): void {
+  keep(doc)
+  if (storedLenses(doc).length > 0) return
+  const entry = new Y.Map<unknown>()
+  entry.set('name', MAIN_LENS_NAME)
+  entry.set('order', FIRST_KEY)
+  const start = readScreens(doc).start
+  if (start) entry.set('start', start)
+  lensesMap(doc).set(MAIN_LENS, entry)
+}
+
+function requireLens(doc: Y.Doc, id: string): Y.Map<unknown> {
+  const entry = lensesMap(doc).get(id)
+  if (!entry) throw new SchemaError(`no lens ${id}`)
+  return entry
+}
+
+const screenId = () => `view-${makeId().slice(0, 6).toLowerCase()}`
+
+// Writes copies of screens into a lens. What a copy opens or holds is the copy of it where that came along, and the original where it did not.
+function copyInto(doc: Y.Doc, ids: string[], lens: string): Map<string, string> {
+  const { byId } = readScreens(doc)
+  const fresh = new Map(ids.filter((id) => byId.has(id)).map((id) => [id, screenId()]))
+  const to = (id: string) => fresh.get(id) ?? id
+  for (const [from, id] of fresh) {
+    const screen = byId.get(from)!
+    const copy: Screen =
+      screen.kind === 'tabs'
+        ? { ...screen, views: screen.views.map(to) }
+        : screen.kind === 'record'
+          ? { ...screen, show: screen.show.map((item) => ('view' in item ? { ...item, view: to(item.view) } : item)) }
+          : screen.kind === 'list' && screen.open
+            ? { ...screen, open: to(screen.open) }
+            : screen
+    screensMap(doc).set(id, JSON.stringify({ ...copy, lens }))
+  }
+  return fresh
+}
+
+/** Add a lens after the others: empty, or holding a copy of every screen of another. */
+export function addLens(doc: Y.Doc, name: string, copyOf?: string): string {
+  const id = makeId()
+  doc.transact(() => {
+    keepLenses(doc)
+    const from = copyOf === undefined ? null : listLenses(doc).find((lens) => lens.id === copyOf)
+    if (copyOf !== undefined && !from) throw new SchemaError(`no lens ${copyOf}`)
+    const entry = new Y.Map<unknown>()
+    entry.set('name', name)
+    entry.set('order', keyBetween(storedLenses(doc).at(-1)?.order ?? null, null))
+    lensesMap(doc).set(id, entry)
+    if (from) {
+      const fresh = copyInto(doc, listScreens(doc, from.id).map((each) => each.id), id)
+      const start = from.start ? fresh.get(from.start) : undefined
+      if (start) entry.set('start', start)
+    }
+  })
+  return id
+}
+
+export function renameLens(doc: Y.Doc, id: string, name: string): void {
+  doc.transact(() => {
+    keepLenses(doc)
+    requireLens(doc, id).set('name', name)
+  })
+}
+
+/** Put a lens at a place among the others. The document opens on whichever is first. */
+export function moveLens(doc: Y.Doc, id: string, index: number): void {
+  doc.transact(() => {
+    keepLenses(doc)
+    const entry = requireLens(doc, id)
+    const others = storedLenses(doc).filter((lens) => lens.id !== id)
+    entry.set('order', orderForIndex(others.map((lens) => lens.order), Math.max(0, Math.min(index, others.length))))
+  })
+}
+
+/** Remove a lens and the screens it holds. A document keeps at least one. */
+export function deleteLens(doc: Y.Doc, id: string): void {
+  doc.transact(() => {
+    keepLenses(doc)
+    requireLens(doc, id)
+    if (storedLenses(doc).length === 1) throw new SchemaError('a document keeps at least one view')
+    for (const each of listScreens(doc, id)) screensMap(doc).delete(each.id)
+    lensesMap(doc).delete(id)
+  })
+}
+
+/** Move a screen to another lens. Whatever opens or holds it goes on naming it. */
+export function moveScreen(doc: Y.Doc, id: string, lens: string): void {
+  doc.transact(() => {
+    keepLenses(doc)
+    requireLens(doc, lens)
+    const screen = storedScreens(doc).get(id)
+    if (!screen) throw new SchemaError(`no screen ${id}`)
+    screensMap(doc).set(id, JSON.stringify({ ...screen, lens }))
+  })
+}
+
+/** Copy a screen into a lens, its own or another, and return the copy's id. */
+export function copyScreen(doc: Y.Doc, id: string, lens: string): string {
+  let copy = ''
+  doc.transact(() => {
+    keepLenses(doc)
+    requireLens(doc, lens)
+    if (!storedScreens(doc).has(id)) throw new SchemaError(`no screen ${id}`)
+    copy = copyInto(doc, [id], lens).get(id)!
+  })
+  return copy
 }
