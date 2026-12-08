@@ -476,7 +476,9 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   const fields = screen.kind === 'tabs' ? [] : listFields(doc, screen.of, { includeHidden: true })
   const fieldName = (fieldId: string) => nameOf(fields.find((field) => field.id === fieldId) ?? getField(doc, fieldId))
   const fieldOptions = (taken: string[]) => fields.filter((field) => !field.hidden && !taken.includes(field.id)).map((field) => ({ label: nameOf(field), item: { field: field.id } }))
-  const levels = [...(hasOwnRecords(doc) ? [null] : []), ...listTables(doc).map((table) => table.id)]
+  // A page can show a table's records, the document's own, or the items of a list field, however deep the list sits.
+  const levels: (string | null)[] = [...(hasOwnRecords(doc) ? [null] : []), ...listTables(doc).map((table) => table.id)]
+  for (let at = 0; at < levels.length; at += 1) for (const field of listFields(doc, levels[at]!, { includeHidden: true })) if (field.kind === 'list') levels.push(field.id)
   return (
     <section className="shape__level views__card is-lit">
       <ShapeMark at={screenKey(id)} />

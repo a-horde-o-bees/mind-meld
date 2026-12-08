@@ -6,7 +6,6 @@ import {
   deleteField,
   deleteTable,
   getField,
-  getLevel,
   listFields,
   listRecords,
   listTables,
@@ -27,13 +26,11 @@ import {
   setFieldNoLoops,
   setFieldTarget,
   setFieldUnique,
-  setLevel,
   nameField,
   setNameField,
   type Field,
   type Table,
 } from '../collab/records'
-import { LEVEL_LAYOUTS, type LevelSettings } from '../lib/level'
 import { Fragment, useState } from 'react'
 import { addLens, deleteLens, hasOwnRecords, lensOn, listLenses, listScreens, moveLens, renameLens, type Lens } from '../collab/screens'
 import { chooseView, useChosenView } from '../lib/chosen-view'
@@ -45,46 +42,11 @@ import { ViewsEditor } from './ViewsEditor'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
-import { NumberingForm } from './NumberingForm'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { Expandable, InlineText, Menu, RenameInput } from './ui'
-import { GROUPABLE } from './Filters'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
 const OWN = '$own'
-
-/** How a list field's items are shown on the record that holds them. A table's records are shown by the document's views. */
-function LevelForm({ doc, list }: { doc: Y.Doc; list: string }) {
-  const level = getLevel(doc, list)
-  const fields = listFields(doc, list, { includeHidden: true })
-  const change = (patch: Partial<LevelSettings>) => setLevel(doc, list, { ...level, ...patch })
-  return (
-    <>
-      <label>
-        Show as
-        <select value={level.layout} onChange={(event) => change({ layout: LEVEL_LAYOUTS.find((layout) => layout === event.target.value) ?? 'table' })}>
-          <option value="table">Table: every field, edited in place</option>
-          <option value="pages">List: a row per record, opening as a page</option>
-          <option value="checklist">Checklist: names to tick off</option>
-          <option value="groups">Groups: a row per group, opening as a checklist</option>
-        </select>
-      </label>
-      <label>
-        Group by
-        <select value={fields.some((field) => field.id === level.group) ? level.group! : ''} onChange={(event) => change({ group: event.target.value || null })}>
-          <option value="">Nothing</option>
-          {fields
-            .filter((field) => GROUPABLE.includes(field.kind))
-            .map((field) => (
-              <option key={field.id} value={field.id}>
-                {field.name || 'Untitled'}
-              </option>
-            ))}
-        </select>
-      </label>
-    </>
-  )
-}
 
 /** The text field a level's records are called by, wherever one of them is named. */
 function NamedBy({ doc, list }: { doc: Y.Doc; list: string | null }) {
@@ -299,9 +261,6 @@ function LensTab({
 
 function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | null; name: string; table?: Table }) {
   const fields = listFields(doc, list, { includeHidden: true })
-  const level = getLevel(doc, list)
-  // A list field's items have no page of their own, so how they are shown and numbered is a property of the list.
-  const ownViews = table !== undefined || list === null
   const version = useVersion()
   const removed = version ? listFields(version.before, list, { includeHidden: true }).filter((field) => getField(doc, field.id) === null) : []
   const [renaming, setRenaming] = useState(false)
@@ -357,18 +316,6 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
         <div className="shape__label">Properties</div>
         <div className="level">
           <NamedBy doc={doc} list={list} />
-          {list !== null && !ownViews && (
-            <>
-              <LevelForm doc={doc} list={list} />
-              <NumberingForm
-                value={level.numbering}
-                onChange={(numbering) => {
-                  const { numbering: _, ...rest } = level
-                  setLevel(doc, list, numbering ? { ...rest, numbering } : rest)
-                }}
-              />
-            </>
-          )}
         </div>
       </div>
       <div>
@@ -439,7 +386,7 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
             )}
           </Menu>
         </div>
-      {ownViews && (
+      {(table !== undefined || list === null) && (
         <details className="views__stored">
           <summary>As stored</summary>
           <pre>{JSON.stringify(stored(doc, table), null, 2)}</pre>

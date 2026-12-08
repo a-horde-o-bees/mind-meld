@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { DEFAULT_LEVEL } from '../lib/level'
 import { THIS_RECORD, parseScreen } from '../lib/screen'
-import { addField, addTable, addView, getLevel, listViews, setFieldListed, setFieldTarget, setLevel, setTableShown, setViewSettings } from './records'
-import { MAIN_LENS, addLens, copyScreen, foldSavedViews, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
+import { addField, addTable, addView, listViews, setFieldListed, setFieldTarget, setTableShown, setViewSettings } from './records'
+import { MAIN_LENS, addLens, copyScreen, foldSavedViews, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listPageOf, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
 import { NESTED } from './nested-shape'
 import { TEMPLATES, applyTemplate } from './templates'
 
@@ -17,15 +16,39 @@ describe('a document without screens of its own', () => {
     expect(stored).toBe(false)
     expect(start).toBe('v-own')
     const fields = ['t-title', 't-status', 't-assignee', 't-when', 't-notes']
-    expect(byId.get('v-own')).toEqual({ kind: 'table', name: 'Records', of: null, columns: fields })
+    expect(byId.get('v-own')).toEqual({ kind: 'table', name: 'Records', of: null, columns: fields, open: 'v-own-record' })
     expect(byId.get('v-own-record')).toEqual({ kind: 'record', name: 'One of Records', of: null, show: fields.map((field) => ({ field })) })
   })
 
-  it("carries numbering set on a list into the table that shows its items", () => {
+  // What a document made before pages showed a list's items said on the list.
+  const setLevel = (doc: Y.Doc, list: string, settings: unknown) => doc.getMap('levels').set(list, JSON.stringify(settings))
+
+  it("carries numbering an older document set on a list into the table that shows its items", () => {
     const doc = new Y.Doc()
     applyTemplate(doc, NESTED)
-    setLevel(doc, 'r-orders', { ...getLevel(doc, 'r-orders'), layout: 'table', numbering: [{ style: '1', joined: true }] })
+    setLevel(doc, 'r-orders', { layout: 'table', group: null, numbering: [{ style: '1', joined: true }] })
     expect(getScreen(doc, 'v-r-orders')).toMatchObject({ kind: 'table', numbering: [{ style: '1', joined: true }] })
+  })
+
+  it("shows a list field's items through the first page stored for that list, and until there is one through a plain page worked out for it", () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, NESTED)
+    expect(listPageOf(doc, 'o-items')).toBe('v-o-items')
+    setScreen(doc, 'ticks', { kind: 'table', name: 'Items', of: 'o-items', columns: ['i-what'], numbering: [{ style: '1' }] })
+    expect(listPageOf(doc, 'o-items')).toBe('ticks')
+    // A record page of the list's items is not a page that lists them.
+    setScreen(doc, 'one', { kind: 'record', name: 'Order', of: 'r-orders', show: [] })
+    expect(listPageOf(doc, 'r-orders')).toBe('v-r-orders')
+  })
+
+  it('shows the same list a different way in each view that stores a page for it', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, NESTED)
+    const second = addLens(doc, 'Kitchen')
+    setScreen(doc, 'plain', { kind: 'table', name: 'Items', of: 'o-items', columns: ['i-what'] })
+    setScreen(doc, 'ticked', { kind: 'checklist', name: 'Items', of: 'o-items', tick: 'i-active', row: [{ field: 'i-what' }], lens: second })
+    expect(listPageOf(doc, 'o-items', second)).toBe('ticked')
+    expect(listPageOf(doc, 'o-items', lensOf(doc, 'plain'))).toBe('plain')
   })
 
   it('shows each table plainly, with the records that point at one listed on its page', () => {
@@ -44,9 +67,9 @@ describe('a document without screens of its own', () => {
 
     const { start, byId } = deriveScreens(doc)
     expect(start).toBe('v-places')
-    expect(byId.get('v-places')).toEqual({ kind: 'table', name: 'Places', of: 'places', columns: ['p-name', 'p-phone'] })
+    expect(byId.get('v-places')).toEqual({ kind: 'table', name: 'Places', of: 'places', columns: ['p-name', 'p-phone'], open: 'v-places-record' })
     expect(byId.get('v-places-record')).toMatchObject({ show: [{ field: 'p-name' }, { field: 'p-phone' }, { view: 'v-orders', where: { 'o-place': THIS_RECORD } }] })
-    expect(byId.get('v-orders')).toEqual({ kind: 'table', name: 'Orders', of: 'orders', columns: ['o-place', 'o-who', 'o-what', 'o-active'] })
+    expect(byId.get('v-orders')).toEqual({ kind: 'table', name: 'Orders', of: 'orders', columns: ['o-place', 'o-who', 'o-what', 'o-active'], open: 'v-orders-record' })
   })
 
   it("turns each layout of a list field into the screens that show its items the same way", () => {
@@ -320,7 +343,7 @@ describe('saved filters from before lenses', () => {
       columns: ['t-title', 't-status', 't-assignee', 't-when'],
     })
     expect(lens.start).toBe(`v-own-${view.id}`)
-    expect(getScreen(doc, 'v-own')).toEqual({ kind: 'table', name: 'Records', of: null, columns: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'] })
+    expect(getScreen(doc, 'v-own')).toEqual({ kind: 'table', name: 'Records', of: null, columns: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'], open: 'v-own-record' })
   })
 
   it('done on two devices at once leave one lens for each, not two', () => {

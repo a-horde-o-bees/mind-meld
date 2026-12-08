@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
-import { derivedId, foldSavedViews, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
+import { foldSavedViews, getScreen, hasShape, lensOn, listPageOf, recordScreenOf } from '../collab/screens'
 import { handedOn, refined, rowMatches, type ListScreen, type Passed, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -22,7 +22,6 @@ import {
   deleteRecord,
   duplicates,
   getField,
-  getLevel,
   nameField,
   getRecord,
   inTable,
@@ -119,6 +118,8 @@ interface At {
 
 /** Open one of the document's screens as a page. */
 const OpenScreen = createContext<(screen: string, at: At) => void>(() => {})
+/** The view on show, which says whose page shows a list field's items. */
+const LensOn = createContext<string | undefined>(undefined)
 
 function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
@@ -231,6 +232,7 @@ export function DocumentBody({
     <Members.Provider value={members}>
       <OpenRecord.Provider value={open}>
         <OpenScreen.Provider value={openScreen}>
+          <LensOn.Provider value={lens.id}>
           {page ? (
             <ScreenPage handle={handle} id={page.screen} record={here && route.record ? opened : undefined} where={page.where} documentTitle={item.title || 'Untitled'} />
           ) : start ? (
@@ -238,6 +240,7 @@ export function DocumentBody({
           ) : (
             <p className="records__empty">This view shows nothing yet. Add a page to it under Edit data model and views.</p>
           )}
+          </LensOn.Provider>
         </OpenScreen.Provider>
       </OpenRecord.Provider>
       {!page && <UpcomingList doc={doc} />}
@@ -563,6 +566,7 @@ function RecordsTable({
   const members = useContext(Members)
   const open = useContext(OpenRecord)
   const openScreen = useContext(OpenScreen)
+  const lensId = useContext(LensOn)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [typed, setTyped] = useState('')
 
@@ -803,9 +807,11 @@ function RecordsTable({
                   <Menu label="⋯" title="Record actions" align="right">
                     {(close) => (
                       <>
-                        <button type="button" onClick={() => { if (opens) openScreen(opens, { record: record.id }); else open(record.id); close() }}>
-                          Open as a page
-                        </button>
+                        {opens && (
+                          <button type="button" onClick={() => { openScreen(opens, { record: record.id }); close() }}>
+                            Open as a page
+                          </button>
+                        )}
                         {canAdd && (
                           <button type="button" onClick={() => { addRecord(doc, { parent, under: record.id, values: pointed(through) }); close() }}>
                             Add under
@@ -864,7 +870,7 @@ function RecordsTable({
                         />
                       </div>
                     ) : (
-                      <RecordsTable handle={handle} parent={{ record: record.id, field: field.id }} groupBy={getLevel(doc, field.id).group ? [getLevel(doc, field.id).group!] : undefined} numbering={getLevel(doc, field.id).numbering} />
+                      <ScreenBody handle={handle} id={listPageOf(doc, field.id, lensId)} holder={record} />
                     )}
                   </td>
                 </tr>
@@ -1328,6 +1334,7 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
   const readOnly = useReadOnly()
   const version = useVersion()
   const glows = useGlows(handle)
+  const lensId = useContext(LensOn)
   const open = useContext(OpenRecord)
   const list = record.parent?.field ?? null
   const fields = listFields(doc, list, { includeHidden: true })
@@ -1382,7 +1389,7 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
           return (
             <section key={at} className="page__section">
               <h3>{getScreen(doc, item.view)?.name || 'Untitled'}</h3>
-              <ScreenBody handle={handle} id={item.view} where={where} passed={screen} />
+              <ScreenBody handle={handle} id={item.view} where={where} passed={screen} holder={record} />
             </section>
           )
         }
@@ -1392,7 +1399,7 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
           return (
             <section key={at} className="page__section">
               <h3>{field.name || 'Untitled'}</h3>
-              <ScreenBody handle={handle} id={derivedId(field.id).many} holder={record} />
+              <ScreenBody handle={handle} id={listPageOf(doc, field.id, lensId)} passed={screen} holder={record} />
             </section>
           )
         }

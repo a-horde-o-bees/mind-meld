@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addTable, deleteField, renameTable, setLevel, setNameField, getLevel } from './records'
+import { addField, addTable, deleteField, renameTable, setNameField } from './records'
 import { addLens, listScreens, renameLens, setScreen } from './screens'
 import { lensKey, levelKey, screenKey, shapeChanges, tableKey } from './shape-diff'
 
@@ -62,14 +62,12 @@ describe('telling two versions of a shape apart', () => {
     expect(shapeChanges(then, doc)).toEqual([lensKey(added)])
   })
 
-  it("names a list whose settings changed, and a level whose records are named by another field", () => {
+  it("names a level whose records are named by another field", () => {
     const doc = shaped()
-    const list = addField(doc, { name: 'Steps', kind: 'list', parent: null })
     const other = addField(doc, { name: 'Nickname', kind: 'text', parent: null })
     const before = copyOf(doc)
-    setLevel(doc, list.id, { ...getLevel(doc, list.id), layout: 'pages' })
     setNameField(doc, null, other.id)
-    expect(shapeChanges(before, doc)).toEqual(expect.arrayContaining([levelKey(list.id), levelKey(null)]))
+    expect(shapeChanges(before, doc)).toEqual(expect.arrayContaining([levelKey(null)]))
   })
 
   it('leaves a name that only followed its field to the field', () => {
