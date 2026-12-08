@@ -6,6 +6,9 @@ import type { Filter } from '../lib/view'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { NumberingForm } from './NumberingForm'
 import { InlineText, Menu, RenameInput } from './ui'
+import { screenKey } from '../collab/shape-diff'
+import { useVersion } from '../collab/version'
+import { ShapeMark } from './RecordsView'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
 
 // A text is a document's whole body, set by its starting shape, so it is not among the kinds a view is made as or changed to.
@@ -214,7 +217,8 @@ function PageHead({ doc, id, name, start, lens, onRename }: { doc: Y.Doc; id: st
 
 function TextCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; screen: TextScreen; start: boolean; lens: string }) {
   return (
-    <section className="shape__level views__card">
+    <section className="shape__level views__card is-lit">
+      <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
         <PageHead doc={doc} id={id} name={screen.name} start={start} lens={lens} onRename={(name) => setScreen(doc, id, { ...screen, name })} />
       </h3>
@@ -235,7 +239,8 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   const levels = [...(hasOwnRecords(doc) ? [null] : []), ...listTables(doc).map((table) => table.id)]
 
   return (
-    <section className="shape__level views__card">
+    <section className="shape__level views__card is-lit">
+      <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
         <PageHead doc={doc} id={id} name={screen.name} start={start} lens={lens} onRename={(name) => save({ ...screen, name })} />
       </h3>
@@ -537,6 +542,9 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
 export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
   const screens = listScreens(doc, lens.id)
   const first = hasOwnRecords(doc) ? null : (listTables(doc)[0]?.id ?? null)
+  const version = useVersion()
+  // A page the changeset took out of this view, whether it deleted it or the view it was in.
+  const removed = version ? listScreens(version.before, lens.id).filter((each) => getScreen(doc, each.id) === null) : []
   return (
     <>
       <p className="shape__hint">
@@ -544,6 +552,12 @@ export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
       </p>
       {screens.map(({ id, screen }) => (
         screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} lens={lens.id} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} lens={lens.id} />
+      ))}
+      {removed.map(({ id, screen }) => (
+        <section key={id} className="shape__level views__card is-lit is-gone">
+          <ShapeMark at={screenKey(id)} gone note="removed" />
+          <h3>{screen.name || 'Untitled'}</h3>
+        </section>
       ))}
       <Menu label="+ Page" title="Add a page to this view" align="left" className="records__add">
         {(close) => (

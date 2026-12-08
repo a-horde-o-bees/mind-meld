@@ -14,6 +14,8 @@ export interface Version {
   /** The colour the author's changes show in. */
   hue: number
   at: number
+  /** What the changeset changed, each as `record|field` with either left empty: a field alone is a change to the shape, as is a key of `shape-diff.ts`. */
+  changed: ReadonlySet<string>
   /** Open the restoring of one of the changeset's changes: a field of a record, with no field a record it deleted, or with no record a field it removed. Left out where nothing can be restored. */
   pick?: (record: string | null, field: string | null) => void
 }
