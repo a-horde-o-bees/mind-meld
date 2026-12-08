@@ -50,6 +50,8 @@ export interface DocumentShape {
   tables: { id: string; name: string; shown: boolean; fields: FieldShape[] }[]
   /** What the document shows: the screen it opens on and every screen by id. `stored` false means they are worked out from the levels, until one is set. */
   screens: { start: string | null; stored: boolean; byId: Record<string, Screen> }
+  /** The document's named views, in the order they are offered, each with the screen it opens on. The document opens on the first. */
+  lenses: { id: string; name: string; start: string | null }[]
   /** Names, settings and places that people set without seeing each other's change. `standing` is what holds until one is settled. */
   conflicts?: Collision[]
 }
@@ -91,6 +93,7 @@ export function readSchema(doc: Y.Doc): DocumentShape {
     levels: records.listLevels(doc),
     tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, fields: shapesUnder(doc, id) })),
     screens: { start: shown.start, stored: shown.stored, byId: Object.fromEntries(shown.byId) },
+    lenses: screens.listLenses(doc).map(({ id, name, start }) => ({ id, name, start })),
     ...conflictsOf(doc),
   }
 }
@@ -533,6 +536,18 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     }
     case 'delete_screen':
       screens.deleteScreen(doc, text(args, 'id'))
+      return null
+    case 'add_lens':
+      return screens.addLens(doc, text(args, 'name'), optionalText(args, 'copyOf'))
+    case 'change_lens': {
+      const id = text(args, 'lens')
+      const name = optionalText(args, 'name')
+      if (name !== undefined) screens.renameLens(doc, id, name)
+      if (typeof args.index === 'number') screens.moveLens(doc, id, args.index)
+      return null
+    }
+    case 'delete_lens':
+      screens.deleteLens(doc, text(args, 'lens'))
       return null
     case 'set_start':
       screens.setStart(doc, text(args, 'screen'))

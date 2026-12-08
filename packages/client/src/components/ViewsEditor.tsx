@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { deleteView, getField, listFields, listTables, listViews, renameView, type Field } from '../collab/records'
-import { deleteScreen, getScreen, hasOwnRecords, listScreens, readScreens, setScreen, setStart } from '../collab/screens'
+import { deleteScreen, getScreen, hasOwnRecords, listScreens, setScreen, setStart, type Lens } from '../collab/screens'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { NumberingForm } from './NumberingForm'
 import { InlineText, Menu } from './ui'
@@ -26,11 +26,11 @@ const KIND_NAMES: Record<ScreenKind, string> = {
 }
 
 const KIND_HINTS: Record<ScreenKind, string> = {
-  list: 'A row for each record, or for each group of them, that opens another view',
+  list: 'A row for each record, or for each group of them, that opens another page',
   table: 'Every record as a row of cells, edited in place',
   checklist: 'Records to tick off, edited in place',
   record: 'One record on its own',
-  tabs: 'Other views side by side as tabs',
+  tabs: 'Other pages side by side as tabs',
 }
 
 // Stands for the document's own records in a chooser, where an empty value means nothing is chosen.
@@ -131,12 +131,12 @@ function TextCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
     <section className="shape__level views__card is-lit">
       <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
-        <InlineText value={screen.name} onChange={(name) => setScreen(doc, id, { ...screen, name })} placeholder="Untitled" ariaLabel="View name" />
+        <InlineText value={screen.name} onChange={(name) => setScreen(doc, id, { ...screen, name })} placeholder="Untitled" ariaLabel="Page name" />
         {start ? (
-          <span className="shape__kind">The document opens here</span>
+          <span className="shape__kind">The view opens here</span>
         ) : (
           <button type="button" className="shape__tool" onClick={() => setStart(doc, id)}>
-            Open the document here
+            Open the view here
           </button>
         )}
       </h3>
@@ -145,9 +145,11 @@ function TextCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
   )
 }
 
-function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: Exclude<Screen, TextScreen>; start: boolean }) {
-  const every = listScreens(doc)
-  const save = (next: Screen) => setScreen(doc, id, next)
+function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; screen: Exclude<Screen, TextScreen>; start: boolean; lens: string }) {
+  // A page opens and holds pages of its own view.
+  const every = listScreens(doc, lens)
+  // A page made anew from a kind or a table stays in the view it was in.
+  const save = (next: Screen) => setScreen(doc, id, screen.lens ? { ...next, lens: screen.lens } : next)
   const viewName = (other: string) => getScreen(doc, other)?.name || `${other} (missing)`
   const fields = screen.kind === 'tabs' ? [] : listFields(doc, screen.of, { includeHidden: true })
   const fieldName = (fieldId: string) => nameOf(fields.find((field) => field.id === fieldId) ?? getField(doc, fieldId))
@@ -158,19 +160,19 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
     <section className="shape__level views__card is-lit">
       <ShapeMark at={screenKey(id)} />
       <h3 className="shape__field">
-        <InlineText value={screen.name} onChange={(name) => save({ ...screen, name })} placeholder="Untitled" ariaLabel="View name" />
+        <InlineText value={screen.name} onChange={(name) => save({ ...screen, name })} placeholder="Untitled" ariaLabel="Page name" />
         {start ? (
-          <span className="shape__kind">The document opens here</span>
+          <span className="shape__kind">The view opens here</span>
         ) : (
           <button type="button" className="shape__tool" onClick={() => setStart(doc, id)}>
-            Open the document here
+            Open the view here
           </button>
         )}
         <button
           type="button"
           className="shape__tool is-danger"
           onClick={() => {
-            if (window.confirm(`Delete the view “${screen.name || 'Untitled'}”? The records stay.`)) deleteScreen(doc, id)
+            if (window.confirm(`Delete the page “${screen.name || 'Untitled'}”? The records stay.`)) deleteScreen(doc, id)
           }}
         >
           Delete
@@ -394,7 +396,7 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
           describe={(item) => {
             if ('field' in item) return fieldName(item.field)
             const through = Object.keys(item.where ?? {}).map((field) => nameOf(getField(doc, field)))
-            return through.length > 0 ? `View: ${viewName(item.view)}, where ${through.join(' and ')} is this record` : `View: ${viewName(item.view)}`
+            return through.length > 0 ? `Page: ${viewName(item.view)}, where ${through.join(' and ')} is this record` : `Page: ${viewName(item.view)}`
           }}
           options={[
             ...fieldOptions(screen.show.flatMap((item) => ('field' in item ? [item.field] : []))),
@@ -404,7 +406,7 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
                 ? []
                 : listFields(doc, each.screen.of)
                     .filter((field) => field.kind === 'reference' && field.target?.level === screen.of)
-                    .map((field) => ({ label: `View: ${each.screen.name || each.id}, where ${nameOf(field)} is this record`, item: { view: each.id, where: { [field.id]: THIS_RECORD } } as ShowItem })),
+                    .map((field) => ({ label: `Page: ${each.screen.name || each.id}, where ${nameOf(field)} is this record`, item: { view: each.id, where: { [field.id]: THIS_RECORD } } as ShowItem })),
             ),
           ]}
           onChange={(show) => save({ ...screen, show })}
@@ -428,23 +430,23 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
 }
 
 /**
- * Everything the document shows, one entry for each view. Nothing is nested:
- * a view that opens or holds another names it, and the other has its own entry.
+ * Everything one of the document's views shows, one entry for each page. Nothing is nested:
+ * a page that opens or holds another names it, and the other has its own entry.
  */
-export function ViewsEditor({ doc }: { doc: Y.Doc }) {
-  const { start } = readScreens(doc)
-  const screens = listScreens(doc)
+export function ViewsEditor({ doc, lens }: { doc: Y.Doc; lens: Lens }) {
+  const screens = listScreens(doc, lens.id)
   const saved = listViews(doc)
   const first = hasOwnRecords(doc) ? null : (listTables(doc)[0]?.id ?? null)
   const version = useVersion()
-  const removed = version ? listScreens(version.before).filter((each) => !screens.some((kept) => kept.id === each.id)) : []
+  // A page the changeset took out of this view, whether it deleted it or the view it was in.
+  const removed = version ? listScreens(version.before, lens.id).filter((each) => getScreen(doc, each.id) === null) : []
   return (
     <>
       <p className="shape__hint">
-        Each view is one thing the document shows, and shows only the fields listed on it. A view that opens or holds another names it, and that one has its own entry here.
+        Each page is one thing this view shows, and shows only the fields listed on it. A page that opens or holds another names it, and that one has its own entry here.
       </p>
       {screens.map(({ id, screen }) => (
-        screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === start} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === start} />
+        screen.kind === 'text' ? <TextCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} /> : <ViewCard key={id} doc={doc} id={id} screen={screen} start={id === lens.start} lens={lens.id} />
       ))}
       {removed.map(({ id, screen }) => (
         <section key={id} className="shape__level views__card is-lit is-gone">
@@ -452,7 +454,7 @@ export function ViewsEditor({ doc }: { doc: Y.Doc }) {
           <h3>{screen.name || 'Untitled'}</h3>
         </section>
       ))}
-      <Menu label="+ View" title="Add a view" align="left" className="records__add">
+      <Menu label="+ Page" title="Add a page to this view" align="left" className="records__add">
         {(close) => (
           <>
             {KINDS.map((kind) => (
@@ -461,7 +463,7 @@ export function ViewsEditor({ doc }: { doc: Y.Doc }) {
                 type="button"
                 title={KIND_HINTS[kind]}
                 onClick={() => {
-                  setScreen(doc, `view-${Math.random().toString(36).slice(2, 8)}`, plain(doc, kind, `New ${KIND_NAMES[kind].toLowerCase()}`, first))
+                  setScreen(doc, `view-${Math.random().toString(36).slice(2, 8)}`, { ...plain(doc, kind, `New ${KIND_NAMES[kind].toLowerCase()}`, first), ...(lens.stored ? { lens: lens.id } : {}) })
                   close()
                 }}
               >

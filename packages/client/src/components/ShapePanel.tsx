@@ -32,11 +32,12 @@ import {
   type Table,
 } from '../collab/records'
 import { LEVEL_LAYOUTS, canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
-import { useState } from 'react'
-import { hasOwnRecords } from '../collab/screens'
+import { Fragment, useState } from 'react'
+import { addLens, deleteLens, hasOwnRecords, lensOn, listLenses, listScreens, moveLens, renameLens, type Lens } from '../collab/screens'
+import { chooseView, useChosenView } from '../lib/chosen-view'
 import { readSchema } from '../collab/operations'
 import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
-import { levelKey, tableKey } from '../collab/shape-diff'
+import { lensKey, levelKey, tableKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { ViewsEditor } from './ViewsEditor'
 import { DragDropProvider } from '@dnd-kit/react'
@@ -44,7 +45,7 @@ import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
-import { InlineText, Menu } from './ui'
+import { InlineText, Menu, RenameInput } from './ui'
 import { GROUPABLE } from './ViewBar'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
@@ -143,17 +144,25 @@ function NamedBy({ doc, list }: { doc: Y.Doc; list: string | null }) {
 }
 
 /**
- * A document's whole shape, in two parts: the tables that say what it holds,
- * and the views that say what it shows of them.
+ * A document's whole shape: its data, which says what it holds, and one tab
+ * for each of its views, which say what is shown of that.
  */
-export function ShapePanel({ doc }: { doc: Y.Doc }) {
+export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string }) {
   useDocVersion(doc)
-  const version = useVersion()
-  const [tab, setTab] = useState<'tables' | 'views'>('tables')
+  const lenses = listLenses(doc)
+  // The editor opens on the view the person came from, and the view it is left on is the one they go back to.
+  const chosen = lensOn(doc, useChosenView(documentId))
+  const [onData, setOnData] = useState(false)
   const tables = listTables(doc)
+  const pick = (id: string) => {
+    chooseView(documentId, id)
+    setOnData(false)
+  }
+  const version = useVersion()
   if (version) {
-    // A version shows both parts at once, so every change to the shape is on the one screen.
+    // A version shows every part at once, so each change to the shape is on the one screen.
     const removed = listTables(version.before).filter((table) => !tables.some((each) => each.id === table.id))
+    const lensesWas = listLenses(version.before)
     return (
       <div className="shape shape--version">
         <h2 className="shape__part">Data</h2>
@@ -167,23 +176,71 @@ export function ShapePanel({ doc }: { doc: Y.Doc }) {
             <h3>{table.name || 'Untitled'}</h3>
           </section>
         ))}
-        <h2 className="shape__part">Views</h2>
-        <ViewsEditor doc={doc} />
+        {lenses.map((lens) => (
+          <Fragment key={lens.id}>
+            <h2 className="shape__part is-lit">
+              <ShapeMark at={lensKey(lens.id)} note={lensesWas.some((each) => each.id === lens.id) ? 'renamed' : 'added'} />
+              View: {lens.name || 'Untitled'}
+            </h2>
+            <ViewsEditor doc={doc} lens={lens} />
+          </Fragment>
+        ))}
+        {lensesWas
+          .filter((lens) => !lenses.some((each) => each.id === lens.id))
+          .map((lens) => (
+            <h2 key={lens.id} className="shape__part is-lit is-gone">
+              <ShapeMark at={lensKey(lens.id)} gone note="removed" />
+              View: {lens.name || 'Untitled'}
+            </h2>
+          ))}
       </div>
     )
   }
   return (
     <div className="shape">
       <div className="records__tables" role="tablist" aria-label="Parts of the shape">
-        <button type="button" role="tab" aria-selected={tab === 'tables'} className={tab === 'tables' ? 'is-active' : ''} onClick={() => setTab('tables')}>
+        <button type="button" role="tab" aria-selected={onData} className={onData ? 'is-active' : ''} onClick={() => setOnData(true)}>
           Data
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'views'} className={tab === 'views' ? 'is-active' : ''} onClick={() => setTab('views')}>
-          Views
-        </button>
+        <DragDropProvider
+          sensors={DRAG_SENSORS}
+          onDragEnd={(event) => {
+            const source = event.operation.source
+            if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
+            moveLens(doc, String(source.id), source.sortable.index)
+          }}
+        >
+          {lenses.map((lens, index) => (
+            <LensTab key={lens.id} doc={doc} lens={lens} index={index} count={lenses.length} selected={!onData && lens.id === chosen.id} onSelect={() => pick(lens.id)} onMade={pick} />
+          ))}
+        </DragDropProvider>
+        <Menu label="+ View" title="Add a view of this document" align="left" className="shape__add-view" floating>
+          {(close) => (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  pick(addLens(doc, 'New view', chosen.id))
+                  close()
+                }}
+              >
+                Copy of {chosen.name || 'Untitled'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  pick(addLens(doc, 'New view'))
+                  close()
+                }}
+              >
+                Blank view
+              </button>
+            </>
+          )}
+        </Menu>
       </div>
-      {tab === 'views' ? (
-        <ViewsEditor doc={doc} />
+      {!onData ? (
+        <ViewsEditor key={chosen.id} doc={doc} lens={chosen} />
       ) : (
         <>
           <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
@@ -197,6 +254,83 @@ export function ShapePanel({ doc }: { doc: Y.Doc }) {
         </>
       )}
     </div>
+  )
+}
+
+/** One view's tab: dragged to a new place among the views, with what can be done to the view as a whole under its ⋯. */
+function LensTab({
+  doc,
+  lens,
+  index,
+  count,
+  selected,
+  onSelect,
+  onMade,
+}: {
+  doc: Y.Doc
+  lens: Lens
+  index: number
+  count: number
+  selected: boolean
+  onSelect: () => void
+  /** Go to a view this one's menu has just made. */
+  onMade: (id: string) => void
+}) {
+  const { ref } = useSortable({ id: lens.id, index })
+  const [renaming, setRenaming] = useState(false)
+  const name = lens.name || 'Untitled'
+  if (renaming) {
+    return (
+      <RenameInput
+        value={lens.name}
+        label="View name"
+        onDone={(next) => {
+          setRenaming(false)
+          if (next !== null) renameLens(doc, lens.id, next)
+        }}
+      />
+    )
+  }
+  return (
+    <span ref={ref} className={selected ? 'shape__view-tab is-active' : 'shape__view-tab'}>
+      <button type="button" role="tab" aria-selected={selected} title="Drag to reorder. Double-click to rename." onClick={onSelect} onDoubleClick={() => setRenaming(true)}>
+        {name}
+      </button>
+      <Menu label="⋯" title={`${name} actions`} align="left" floating>
+        {(close) => {
+          const act = (label: string, run: () => void, more: { disabled?: boolean; title?: string; danger?: boolean } = {}) => (
+            <button
+              type="button"
+              className={more.danger ? 'is-danger' : ''}
+              disabled={more.disabled}
+              title={more.title}
+              onClick={() => {
+                run()
+                close()
+              }}
+            >
+              {label}
+            </button>
+          )
+          return (
+            <>
+              {act('Rename', () => setRenaming(true))}
+              {act('Duplicate', () => onMade(addLens(doc, `${name} copy`, lens.id)))}
+              {act('Move left', () => moveLens(doc, lens.id, index - 1), { disabled: index === 0 })}
+              {act('Move right', () => moveLens(doc, lens.id, index + 1), { disabled: index === count - 1 })}
+              {act(
+                'Delete',
+                () => {
+                  const pages = listScreens(doc, lens.id).length
+                  if (window.confirm(`Delete the view “${name}” and its ${pages === 1 ? 'one page' : `${pages} pages`}? The records stay.`)) deleteLens(doc, lens.id)
+                },
+                { danger: true, disabled: count === 1, title: count === 1 ? 'A document keeps at least one view' : undefined },
+              )}
+            </>
+          )
+        }}
+      </Menu>
+    </span>
   )
 }
 

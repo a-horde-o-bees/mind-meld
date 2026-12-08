@@ -1,8 +1,8 @@
+import type * as Y from 'yjs'
+import { addLens, lensOn, listLenses } from '../collab/screens'
+import { chooseView, useChosenView } from '../lib/chosen-view'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
 import { Menu } from './ui'
-
-/** What the document's own view is called until it is given a name. */
-export const MAIN_VIEW = 'Main view'
 
 const SYSTEM: Record<Exclude<DocMode, 'view'>, string> = { shape: 'Edit shape', history: 'Version history' }
 
@@ -11,11 +11,25 @@ const SYSTEM: Record<Exclude<DocMode, 'view'>, string> = { shape: 'Edit shape', 
  * the app makes of any document, its shape and its history. It names the one
  * on screen.
  */
-export function ViewMenu({ documentId, canShape }: { documentId: string; canShape: boolean }) {
+export function ViewMenu({
+  doc,
+  documentId,
+  canShape,
+  onHome,
+}: {
+  /** The document as it is now, whose views are offered. */
+  doc: Y.Doc
+  documentId: string
+  canShape: boolean
+  /** Leave whatever page is open for the start of the view chosen. */
+  onHome: () => void
+}) {
   const chosen = useMode(documentId)
   // The shape editor is not offered to a reader or before the document holds anything, so it is not what is on screen either.
   const mode = chosen === 'shape' && !canShape ? 'view' : chosen
-  const option = (to: DocMode, label: string) => (close: () => void) => (
+  const lenses = listLenses(doc)
+  const current = lensOn(doc, useChosenView(documentId))
+  const system = (to: Exclude<DocMode, 'view'>, close: () => void) => (
     <button
       type="button"
       role="menuitemradio"
@@ -26,7 +40,7 @@ export function ViewMenu({ documentId, canShape }: { documentId: string; canShap
         close()
       }}
     >
-      {label}
+      {SYSTEM[to]}
     </button>
   )
   return (
@@ -34,7 +48,7 @@ export function ViewMenu({ documentId, canShape }: { documentId: string; canShap
       <Menu
         label={
           <>
-            {mode === 'view' ? MAIN_VIEW : SYSTEM[mode]} <span aria-hidden="true">▾</span>
+            {mode === 'view' ? current.name || 'Untitled' : SYSTEM[mode]} <span aria-hidden="true">▾</span>
           </>
         }
         title="Choose what this document shows"
@@ -43,10 +57,42 @@ export function ViewMenu({ documentId, canShape }: { documentId: string; canShap
       >
         {(close) => (
           <>
-            {option('view', MAIN_VIEW)(close)}
+            {lenses.map((lens) => {
+              const on = mode === 'view' && lens.id === current.id
+              return (
+                <button
+                  key={lens.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={on}
+                  className={on ? 'is-active' : ''}
+                  onClick={() => {
+                    chooseView(documentId, lens.id)
+                    setMode(documentId, 'view')
+                    onHome()
+                    close()
+                  }}
+                >
+                  {lens.name || 'Untitled'}
+                </button>
+              )
+            })}
+            {canShape && (
+              <button
+                type="button"
+                title={`Start a view as a copy of ${current.name || 'Untitled'} and shape it`}
+                onClick={() => {
+                  chooseView(documentId, addLens(doc, 'New view', current.id))
+                  setMode(documentId, 'shape')
+                  close()
+                }}
+              >
+                + New view
+              </button>
+            )}
             <hr className="menu__rule" />
-            {canShape && option('shape', SYSTEM.shape)(close)}
-            {option('history', SYSTEM.history)(close)}
+            {canShape && system('shape', close)}
+            {system('history', close)}
           </>
         )}
       </Menu>

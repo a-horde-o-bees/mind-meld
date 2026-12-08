@@ -1,10 +1,10 @@
 import type * as Y from 'yjs'
 import { getLevel, listFields, listTables, listViews } from './records'
-import { readScreens } from './screens'
+import { listLenses, readScreens } from './screens'
 
 /**
  * The parts of a document's shape that differ between two copies of it, other
- * than its fields: each table, view, saved table view and level that is new or
+ * than its fields: each table, view, page of a view, saved table view and level that is new or
  * reads differently. Read as the app reads them, so a change that only stores
  * what was worked out before is no change.
  *
@@ -29,6 +29,13 @@ export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
     if (!was || differs(was, screen) || (screens.start === id) !== (screensWas.start === id)) keys.push(screenKey(id))
   }
 
+  // The one view a document without any is shown through keeps its id when it is stored, so storing it is no change.
+  const lensesWas = new Map(listLenses(before).map((lens) => [lens.id, lens]))
+  for (const lens of listLenses(after)) {
+    const was = lensesWas.get(lens.id)
+    if (!was || was.name !== lens.name) keys.push(lensKey(lens.id))
+  }
+
   const viewsWas = new Map(listViews(before).map((view) => [view.id, view]))
   for (const view of listViews(after)) {
     const was = viewsWas.get(view.id)
@@ -47,5 +54,6 @@ export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
 
 export const tableKey = (id: string) => `table/${id}`
 export const screenKey = (id: string) => `screen/${id}`
+export const lensKey = (id: string) => `lens/${id}`
 export const viewKey = (id: string) => `view/${id}`
 export const levelKey = (list: string | null) => `level/${list ?? ''}`

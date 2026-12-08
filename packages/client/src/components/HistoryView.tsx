@@ -165,7 +165,7 @@ export function HistoryView({
   }, [])
   // The places this version has yet to look for its change. It looks in each once, then leaves the screen to the person.
   const looking = useRef<{ index: number; places: string[] | null }>({ index: -1, places: [] })
-  const [route] = useRoute()
+  const [route, navigate] = useRoute()
   useLayoutEffect(() => {
     if (!shown) return
     const marks = [...(body.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])]
@@ -253,12 +253,12 @@ export function HistoryView({
                 {shape ? 'Show document' : 'Show shape'}
               </button>
             )}
-            <ViewMenu documentId={item.id} canShape={canRestore && hasShape(live.doc)} />
+            <ViewMenu doc={live.doc} documentId={item.id} canShape={canRestore && hasShape(live.doc)} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
           </div>
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
               {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
-              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
+              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} documentId={item.id} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
             </VersionProvider>
           </ReadOnlyProvider>
         </div>

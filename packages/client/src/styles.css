@@ -3117,6 +3117,35 @@ td.shape__tools {
   color: var(--text);
 }
 
+/* A view's tab and its menu are one pill. */
+.shape__view-tab {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+}
+
+.shape__view-tab.is-active {
+  background: var(--accent-soft);
+}
+
+.shape__view-tab.is-active > button {
+  color: var(--text);
+}
+
+.shape__view-tab > button {
+  padding-right: 4px;
+}
+
+.shape__view-tab .menu__trigger {
+  padding: 4px 8px 4px 4px;
+  font-weight: 400;
+}
+
+.records__tables .shape__add-view {
+  border: 1px dashed var(--border);
+  font-weight: 400;
+}
+
 .records__reference {
   display: flex;
   align-items: center;
