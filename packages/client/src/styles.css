@@ -4441,3 +4441,10 @@ button.history__bubble {
   padding: 0;
   margin: 0;
 }
+
+/* Where records that point at each other in a circle close: the one already drawn above, named and not drawn again. */
+.records__back td,
+.pages__back {
+  color: var(--text-dim);
+  font-style: italic;
+}

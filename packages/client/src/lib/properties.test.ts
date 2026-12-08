@@ -9,13 +9,14 @@ describe("a page's properties in a few lines", () => {
   })
 
   it('says each thing set on a line of its own, in the order the properties are listed', () => {
-    expect(summarisePage({ readOnly: true, search: true, groups: ['Who'], sorts: ['Order'], filters: ['Active is ticked'], opens: 'Orders for one person', numbered: true })).toEqual([
+    expect(summarisePage({ readOnly: true, search: true, groups: ['Who'], sorts: ['Order'], filters: ['Active is ticked'], opens: 'Orders for one person', nestBy: 'Part of', numbered: true })).toEqual([
       'Read only',
       'Search box',
       'Group by Who',
       'Sort by Order',
       'Filter where Active is ticked',
       'Row opens Orders for one person',
+      'Nest by Part of',
       'Numbered',
     ])
   })

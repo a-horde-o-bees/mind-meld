@@ -4,6 +4,7 @@ import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
+import { nest, type Nested } from '../lib/nest'
 import { foldSavedViews, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
 import { handedOn, refined, rowMatches, type ListScreen, type Passed, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
@@ -35,10 +36,9 @@ import {
   listOutcomes,
   listRecords,
   listTables,
-  moveRecord,
   moveInOutline,
   moveShown,
-  moveUnder,
+  nests,
   rememberedName,
   removeLink,
   renameChoice,
@@ -440,29 +440,30 @@ function preview(fragment: Y.XmlFragment): string {
   return text.length > 60 ? `${text.slice(0, 60)}…` : text
 }
 
-const FLAG_TITLES = {
-  loop: 'Two people moved records under each other at the same time, so this one was placed here. Move it where it belongs, or keep it here.',
-  orphan: 'The record this one was moved under has been deleted, so it was placed here. Move it where it belongs, or keep it here.',
-}
+const BACK_TITLE = 'These records point at each other in a circle, so it is drawn once and closes here.'
 
 interface OutlineRow {
-  record: RecordItem
+  record: Nested<RecordItem>
   depth: number
   /** Position among the records under the same one. */
   index: number
   /** Its place among its siblings at each depth, counted from 1 and ending with its own. */
   path: number[]
-  siblings: RecordItem[]
+  siblings: Nested<RecordItem>[]
+  /** The records already above this one that point at it: where a circle closes, each is named and not drawn again. */
+  closing: Nested<RecordItem>[]
 }
 
-/** The list's tree, flattened top to bottom for rendering as rows. */
-function outline(records: RecordItem[], compare?: (a: RecordItem, b: RecordItem) => number): OutlineRow[] {
-  const under = new Map<string | null, RecordItem[]>()
+/** The records a block nests, flattened top to bottom for rendering as rows. */
+function outline(records: Nested<RecordItem>[], compare?: (a: RecordItem, b: RecordItem) => number): OutlineRow[] {
+  const under = new Map<string | null, Nested<RecordItem>[]>()
+  const closing = new Map<string, Nested<RecordItem>[]>()
   const known = new Set(records.map((record) => record.id))
   for (const record of records) {
     // A group holds only some of the list, so a record whose parent sits elsewhere starts a branch here.
     const key = record.under !== null && known.has(record.under) ? record.under : null
     under.set(key, [...(under.get(key) ?? []), record])
+    if (record.closes !== null) closing.set(record.closes, [...(closing.get(record.closes) ?? []), record])
   }
   if (compare) for (const siblings of under.values()) siblings.sort(compare)
   const rows: OutlineRow[] = []
@@ -470,7 +471,7 @@ function outline(records: RecordItem[], compare?: (a: RecordItem, b: RecordItem)
     const siblings = under.get(parent) ?? []
     siblings.forEach((record, index) => {
       const path = [...above, index + 1]
-      rows.push({ record, depth: above.length, index, path, siblings })
+      rows.push({ record, depth: above.length, index, path, siblings, closing: closing.get(record.id) ?? [] })
       walk(record.id, path)
     })
   }
@@ -534,6 +535,7 @@ function RecordsTable({
   filters,
   aggregates,
   numbering,
+  nestBy,
   search = false,
   opens,
   canAdd = true,
@@ -558,6 +560,8 @@ function RecordsTable({
   /** What is worked out from a field under each group and under everything shown. */
   aggregates?: Aggregate[]
   numbering?: Numbering
+  /** The reference field each record is drawn under the one it points at by. */
+  nestBy?: string
   canAdd?: boolean
   synced?: boolean
   onTemplate?: (template: Template) => void
@@ -595,7 +599,9 @@ function RecordsTable({
       })
       .join(' · ')
   const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : [])))
-  const passing = settings ? filtered(listed.records, settings.filters, every) : listed.records
+  const nestField = every.find((field) => field.id === nestBy && nests(field) && !fixed(through, field.id))
+  const tree = nest(listed.records, nestField?.id)
+  const passing = settings ? filtered(tree, settings.filters, every) : tree
   const shown = search && typed.trim() !== '' ? passing.filter((record) => rowMatches(fields.flatMap((field) => frameOf(doc, field, record, (id) => personName(doc, members, id))?.parts ?? []), typed)) : passing
   const compare = settings && settings.sorts.length > 0 ? sorter(settings.sorts, choiceOrder) : undefined
   const sections: { label: string | null; values: Value[]; rows: OutlineRow[] }[] =
@@ -620,8 +626,8 @@ function RecordsTable({
     isOpen: (record, field) => expanded.has(`${record}:${field}`),
   })
 
-  // Where the rows are sorted or gathered, the order drawn is not the order stored, so there is no place to drop on.
-  const draggable = !readOnly && !version && !compare && groupFields.length === 0
+  // Where the rows are sorted, gathered or searched, the order drawn is not the order stored, so there is no place to drop on.
+  const draggable = !readOnly && !version && !compare && groupFields.length === 0 && !(search && typed.trim() !== '')
 
   const toggle = (key: string) =>
     setExpanded((current) => {
@@ -664,7 +670,9 @@ function RecordsTable({
       onDragEnd={(event) => {
         const source = event.operation.source
         if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
-        moveInOutline(doc, String(source.id), rows.map((row) => row.record.id), source.sortable.index)
+        const shownIds = rows.map((row) => row.record.id)
+        if (nestField) moveInOutline(doc, String(source.id), shownIds, source.sortable.index, nestField.id)
+        else moveShown(doc, String(source.id), shownIds, source.sortable.index)
       }}
     >
     <table className={`table records ${parent ? 'records--nested' : ''}`}>
@@ -709,14 +717,14 @@ function RecordsTable({
                 </th>
               </tr>
             )}
-        {section.rows.map(({ record, depth, index, path, siblings }) => {
+        {section.rows.map(({ record, depth, index, path, siblings, closing }) => {
           // A record the changeset deleted is drawn from the copy that still holds it.
           const gone = version && listed.gone.has(record.id) ? version : null
           const source = gone ? gone.before : doc
           const rowGlow = gone ? { record: record.id, field: null, author: gone.author, hue: gone.hue, at: gone.at } : lit.rows.get(record.id)
           const rowExact = rowGlow?.record === record.id && rowGlow.field === null
           const was = version && !gone && rowExact ? getRecord(version.before, record.id) : null
-          const moved = was && (was.order !== record.order || was.under !== record.under) ? 'moved' : undefined
+          const moved = was && was.order !== record.order ? 'moved' : undefined
           return (
           <Fragment key={record.id}>
             <SortableTr id={record.id} index={rows.findIndex((row) => row.record.id === record.id)} fixed={!draggable} className={gone ? 'table__row is-gone' : 'table__row'}>
@@ -729,7 +737,6 @@ function RecordsTable({
                   key={field.id}
                   className={
                     [
-                      column === 0 && record.flag ? 'is-flagged' : '',
                       repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined || (!gone && record.conflicts?.[field.id]) ? 'is-duplicate' : '',
                       rowGlow || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
                     ]
@@ -741,11 +748,6 @@ function RecordsTable({
                 >
                   <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} part={column === 0 ? 'start' : 'middle'} />
                   <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
-                  {column === 0 && record.flag && (
-                    <span className="records__flag" title={FLAG_TITLES[record.flag]}>
-                      ⚠
-                    </span>
-                  )}
                   <div className={column === 0 ? 'records__numbered' : 'records__cell'}>
                   {column === 0 && <Grip />}
                   {column === 0 && numbering && <span className="records__number">{numberOf(path, numbering)}</span>}
@@ -805,39 +807,44 @@ function RecordsTable({
                             Open as a page
                           </button>
                         )}
-                        {canAdd && (
-                          <button type="button" onClick={() => { addRecord(doc, { parent, under: record.id, values: pointed(through) }); close() }}>
+                        {canAdd && nestField && (
+                          <button type="button" onClick={() => { addRecord(doc, { parent, values: { ...pointed(through), [nestField.id]: record.id } }); close() }}>
                             Add under
                           </button>
                         )}
-                        <button type="button" disabled={index === 0 || compare !== undefined} onClick={() => { moveRecord(doc, record.id, index - 1); close() }}>
+                        <button
+                          type="button"
+                          disabled={index === 0 || compare !== undefined}
+                          onClick={() => { moveShown(doc, record.id, siblings.map((each) => each.id), index - 1); close() }}
+                        >
                           Move up
                         </button>
                         <button
                           type="button"
                           disabled={index === siblings.length - 1 || compare !== undefined}
-                          onClick={() => { moveRecord(doc, record.id, index + 1); close() }}
+                          onClick={() => { moveShown(doc, record.id, siblings.map((each) => each.id), index + 1); close() }}
                         >
                           Move down
                         </button>
-                        <button
-                          type="button"
-                          disabled={index === 0}
-                          onClick={() => { moveUnder(doc, record.id, siblings[index - 1]!.id); close() }}
-                        >
-                          Indent
-                        </button>
-                        <button
-                          type="button"
-                          disabled={record.under === null && record.flag === null}
-                          onClick={() => {
-                            const above = rows.find((row) => row.record.id === record.under)
-                            moveUnder(doc, record.id, above?.record.under ?? null)
-                            close()
-                          }}
-                        >
-                          {record.flag ? 'Keep here' : 'Outdent'}
-                        </button>
+                        {nestField && (
+                          <button type="button" disabled={index === 0} onClick={() => { setValue(doc, record.id, nestField.id, siblings[index - 1]!.id); close() }}>
+                            Indent
+                          </button>
+                        )}
+                        {nestField && (
+                          <button
+                            type="button"
+                            disabled={record.under === null && record.closes === null}
+                            onClick={() => {
+                              // A record a circle is drawn from is taken out of it; any other moves beside the one it was under.
+                              const above = rows.find((row) => row.record.id === record.under)
+                              setValue(doc, record.id, nestField.id, above?.record.under ?? null)
+                              close()
+                            }}
+                          >
+                            Outdent
+                          </button>
+                        )}
                         <button type="button" className="is-danger" onClick={() => { close(); removeRecord(doc, record) }}>
                           Delete
                         </button>
@@ -847,6 +854,13 @@ function RecordsTable({
                 )}
               </td>
             </SortableTr>
+            {closing.map((back) => (
+              <tr key={`back:${back.id}`} className="records__back">
+                <td colSpan={span} style={{ paddingLeft: 12 + (depth + 1) * 20 }} title={BACK_TITLE}>
+                  ↩ {recordTitle(doc, back) || 'Untitled'}
+                </td>
+              </tr>
+            ))}
             {fields
               .filter((field) => !gone && field.kind === 'richtext' && expanded.has(`${record.id}:${field.id}`))
               .map((field) => (
@@ -1067,7 +1081,7 @@ function ScreenBody({
   const { filters, sort, groupBy } = refined(passed, screen, (field) => carried.has(field))
   const body =
     screen.kind === 'table' ? (
-      <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={groupBy} sort={sort} filters={filters} aggregates={screen.aggregates} numbering={screen.numbering} search={screen.search} opens={screen.open} synced={first?.synced} onTemplate={first?.onTemplate} />
+      <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={groupBy} sort={sort} filters={filters} aggregates={screen.aggregates} numbering={screen.numbering} nestBy={screen.nestBy} search={screen.search} opens={screen.open} synced={first?.synced} onTemplate={first?.onTemplate} />
     ) : screen.kind === 'checklist' ? (
       <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={sort} filters={filters} search={screen.search} />
     ) : (
@@ -1203,7 +1217,7 @@ function RecordList({ handle, screen, parent, through }: { handle: DocHandle; sc
   return (
     <div className="pages">
       {search}
-      {outline(found, sortOf(doc, fields, screen.sort)).map(({ record, depth }) => {
+      {outline(nest(found, fields.find((field) => field.id === screen.nestBy && nests(field) && !fixed(through, field.id))?.id), sortOf(doc, fields, screen.sort)).map(({ record, depth, closing }) => {
         const left = version && gone.has(record.id) ? version : null
         const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
         const parts = screen.row.map((item, at) => {
@@ -1214,19 +1228,30 @@ function RecordList({ handle, screen, parent, through }: { handle: DocHandle; sc
         // A row says what its record holds, but only the record's own screen shows a field itself.
         const mark = <Lit glow={glow} named exact={glow?.field === null} gone={left !== null} />
         const className = `pages__row${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`
-        return target && !left ? (
-          <button key={record.id} type="button" className={className} style={style} onClick={() => open(target, { record: record.id })}>
-            {mark}
-            {parts}
-            <span className="pages__open" aria-hidden="true">
-              ›
-            </span>
-          </button>
-        ) : (
-          <div key={record.id} className={className} style={style}>
-            {mark}
-            {parts}
-          </div>
+        const row =
+          target && !left ? (
+            <button type="button" className={className} style={style} onClick={() => open(target, { record: record.id })}>
+              {mark}
+              {parts}
+              <span className="pages__open" aria-hidden="true">
+                ›
+              </span>
+            </button>
+          ) : (
+            <div className={className} style={style}>
+              {mark}
+              {parts}
+            </div>
+          )
+        return (
+          <Fragment key={record.id}>
+            {row}
+            {closing.map((back) => (
+              <div key={back.id} className="pages__row pages__back" style={{ paddingLeft: 12 + (depth + 1) * 20 }} title={BACK_TITLE}>
+                ↩ {recordTitle(doc, back) || 'Untitled'}
+              </div>
+            ))}
+          </Fragment>
         )
       })}
       {found.length === 0 && <p className="records__empty pages__empty">{nothing}</p>}

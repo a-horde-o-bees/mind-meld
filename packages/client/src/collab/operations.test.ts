@@ -178,24 +178,30 @@ describe('changing a document through named operations', () => {
     expect(() => edit('zz')).toThrow('matches 0')
   })
 
-  it('reshapes fields, moves records into a tree and removes them', () => {
+  it('reshapes fields, nests records by a reference to their own table and removes them', () => {
     const doc = tasks()
     const [a, b] = applyChanges(doc, [
       { op: 'add_record', values: { 't-title': 'A' } },
       { op: 'add_record', values: { 't-title': 'B' } },
     ])
-    applyChanges(doc, [
+    const [part] = applyChanges(doc, [
+      { op: 'add_field', name: 'Part of', kind: 'reference', target: null, owned: true },
       { op: 'change_field', field: 't-title', name: 'Title', index: 1 },
       { op: 'change_field', field: 't-notes', hidden: true },
-      { op: 'move_record', record: b!.id, under: a!.id },
       { op: 'add_choice', field: 't-status', name: 'Waiting' },
+    ])
+    applyChanges(doc, [
+      { op: 'set_values', record: b!.id, values: { [part!.id]: a!.id } },
+      { op: 'move_record', record: b!.id, index: 0 },
     ])
     const schema = readSchema(doc)
     expect(schema.fields.slice(0, 2).map((field) => field.name)).toEqual(['Status', 'Title'])
     expect(schema.fields.find((field) => field.id === 't-notes')!.hidden).toBe(true)
     expect(schema.fields[0]!.choices!.at(-1)!.name).toBe('Waiting')
-    expect(readRecords(doc)[1]).toMatchObject({ id: b!.id, under: a!.id })
-    expect(() => applyChanges(doc, [{ op: 'move_record', record: a!.id, under: b!.id }])).toThrow('cannot sit under itself')
+    // What a record sits under is a value like any other, and its place is among all the records of its table.
+    expect(readRecords(doc)[0]).toMatchObject({ id: b!.id, values: { [part!.id]: a!.id } })
+    expect(readRecords(doc)[0]).not.toHaveProperty('under')
+    expect(() => applyChanges(doc, [{ op: 'move_record', record: a!.id, under: b!.id }])).toThrow('"index" must be a position counted from 0')
 
     // The record under it was filled in, and so was the field: neither goes until the change says it knows.
     expect(() => applyChanges(doc, [{ op: 'delete_record', record: a!.id }])).toThrow('it would lose what people filled in (1 filled-in record deleted); repeat it with "confirm": true to go ahead')
@@ -208,12 +214,13 @@ describe('changing a document through named operations', () => {
 
   it('keeps text that merely looks like a name given earlier', () => {
     const doc = tasks()
-    applyChanges(doc, [
+    const [part] = applyChanges(doc, [
+      { op: 'add_field', as: 'part', name: 'Part of', kind: 'reference', target: null },
       { op: 'add_record', as: 'home', values: { 't-title': 'First' } },
-      { op: 'add_record', values: { 't-title': '@work', 't-notes': '@home' }, under: '@home' },
+      { op: 'add_record', values: { 't-title': '@work', 't-notes': '@home', '@part': '@home' } },
     ])
     const [first, second] = readRecords(doc)
-    expect(second).toMatchObject({ under: first!.id, values: { 't-title': '@work', 't-notes': '@home' } })
+    expect(second).toMatchObject({ values: { 't-title': '@work', 't-notes': '@home', [part!.id]: first!.id } })
   })
 
   it('picks a choice made earlier in the same list by the name it was given', () => {

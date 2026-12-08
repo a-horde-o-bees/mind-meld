@@ -7,7 +7,7 @@ Collections of documents whose shape you define, updating live as everyone in th
 - **↻ Schedules** — a repeat pattern per record, with occurrences ticked off as they happen and an upcoming forecast. A schedule with a time is one moment for everyone, shown in each reader's own time zone.
 - **Views** — saved with the document for everyone: filters, sorts, groups, which fields show, and totals per group.
 - **Move and copy** — a document moves to another collection keeping its address, or is copied into a separate document.
-- **Trees and graphs** — records nest to any depth, and a reference that holds several links them to each other.
+- **Trees and graphs** — a list or a table nests records to any depth by a reference that points at their own table, and a reference that holds several links them to each other.
 - **Agents** — an [MCP](https://modelcontextprotocol.io) server at `/mcp`. An agent app signs in as you and reads and changes your documents through the same typed operations the app uses, with the role you have in each collection.
 
 Everything works offline and re-syncs on reconnect, so the installable app is usable on a phone with no signal.

@@ -173,7 +173,7 @@ describe('the tools an agent has', () => {
     const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { fields: unknown[]; tables: { name: string; fields: { name: string }[] }[] }
     expect(schema.fields).toEqual([])
     expect(schema.tables.map((table) => table.name)).toEqual(['Tasks'])
-    expect(schema.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes'])
+    expect(schema.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes', 'Part of'])
 
     const changed = await call('ana', 'change_document', {
       document: id,

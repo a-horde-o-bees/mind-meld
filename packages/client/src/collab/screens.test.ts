@@ -83,6 +83,24 @@ describe('stored screens', () => {
     expect(readScreens(doc).stored).toBe(false)
   })
 
+  it('nests a page only by a reference that holds one record of the page\'s own table', () => {
+    const doc = new Y.Doc()
+    addTable(doc, 'One', 'one')
+    addTable(doc, 'Two', 'two')
+    addField(doc, { id: 'title', name: 'Title', kind: 'text', parent: 'one' })
+    addField(doc, { id: 'under', name: 'Under', kind: 'reference', parent: 'one' })
+    addField(doc, { id: 'away', name: 'Away', kind: 'reference', parent: 'one' })
+    setFieldTarget(doc, 'under', 'one')
+    setFieldTarget(doc, 'away', 'two')
+    for (const nestBy of ['title', 'away']) expect(() => setScreen(doc, 'x', { kind: 'table', name: '', of: 'one', columns: [], nestBy })).toThrow('cannot nest')
+    expect(() => setScreen(doc, 'x', { kind: 'list', name: '', of: 'two', row: [], nestBy: 'under' })).toThrow('not a field')
+    setScreen(doc, 'x', { kind: 'table', name: '', of: 'one', columns: ['title'], nestBy: 'under' })
+    expect(getScreen(doc, 'x')).toMatchObject({ nestBy: 'under' })
+    // Nothing about the table says it nests: a page beside this one shows the same records flat.
+    setScreen(doc, 'flat', { kind: 'list', name: '', of: 'one', row: [{ field: 'title' }] })
+    expect(getScreen(doc, 'flat')).not.toHaveProperty('nestBy')
+  })
+
   it('names the screens that point at one that is gone', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, template('restaurants'))
