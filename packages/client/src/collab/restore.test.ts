@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { fragmentText } from './rich-text'
+import { addBlock, blockText } from './blocks'
+import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addLink, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldSeveral, setFieldTarget, listChoices, listLinks, renameField, richText, setValue } from './records'
 import { addField, addRecord, listFields, listRecords, THINGS } from './things'
 import { fieldBlocked, recordBlocked, removedFieldBlocked, RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
@@ -52,6 +54,18 @@ describe('restoring a version', () => {
     write(doc, first, notes, 'rewritten since')
     restoreInto(doc, version, { id: 'r1', of: 5 })
     expect(fragmentText(richText(doc, first, notes))).toBe('as it was')
+  })
+
+  it('brings back the words of a text block, in a document already open with them on screen', () => {
+    const live = new Y.Doc()
+    const note = addBlock(live, { kind: 'text', name: 'Note' })
+    writeMarkdown(blockText(live, note.id), 'First words.')
+    const version = new Y.Doc()
+    Y.applyUpdate(version, Y.encodeStateAsUpdate(live))
+    writeMarkdown(blockText(live, note.id), 'Later words.')
+
+    expect(restoreInto(live, version, { id: 'r1', of: 1 })).toBe(true)
+    expect(readMarkdown(blockText(live, note.id))).toBe('First words.')
   })
 
   it('is one change, which everyone else receives like any other', () => {

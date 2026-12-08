@@ -10,6 +10,8 @@ import { withBelongings } from './records'
  */
 
 const RICH_PREFIX = 'rt|'
+// A text block's own words, which are text as a formatted field's are and no map.
+const BLOCK_TEXT_PREFIX = 'bt|'
 
 /** Where each restore leaves its mark. It is not part of what a version holds, so restoring never removes one. */
 export const RESTORES = 'restores'
@@ -47,7 +49,7 @@ export function restoreInto(live: Y.Doc, version: Y.Doc, mark: Restore & { id: s
   live.transact((transaction) => {
     for (const name of new Set([...live.share.keys(), ...version.share.keys()])) {
       if (name === RESTORES) continue
-      if (name.startsWith(RICH_PREFIX)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))
+      if (name.startsWith(RICH_PREFIX) || name.startsWith(BLOCK_TEXT_PREFIX)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))
       else matchMap(live.getMap(name), version.getMap(name))
     }
     changed = transaction.changed.size > 0
