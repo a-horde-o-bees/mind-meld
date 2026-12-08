@@ -9,6 +9,7 @@
  * already a saved set of filters over a table.
  */
 
+import { parseNumbering, type Numbering } from './numbering'
 import type { Sort } from './view'
 
 export const SCREEN_KINDS = ['list', 'table', 'checklist', 'record', 'tabs', 'text'] as const
@@ -58,6 +59,8 @@ export interface TableScreen extends Many {
   kind: 'table'
   columns: string[]
   groupBy?: string
+  /** How the rows are numbered, a style for each depth. Without it they carry no number. */
+  numbering?: Numbering
 }
 
 export interface ChecklistScreen extends Many {
@@ -149,7 +152,8 @@ export function parseScreen(input: unknown): Screen | null {
   const sort = items(raw.sort, (each): Sort | null => (isObject(each) && typeof each.field === 'string' && each.field !== '' ? { field: each.field, descending: each.descending === true } : null))
   const many = { name, of, ...(where ? { where } : {}), ...(raw.add === true ? { add: true as const } : {}), ...(sort.length > 0 ? { sort } : {}) }
   if (raw.kind === 'table') {
-    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}) }
+    const numbering = parseNumbering(raw.numbering)
+    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}), ...(numbering ? { numbering } : {}) }
   }
   if (raw.kind === 'checklist') {
     const tick = text(raw.tick)

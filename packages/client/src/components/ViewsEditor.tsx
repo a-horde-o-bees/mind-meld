@@ -3,6 +3,7 @@ import type * as Y from 'yjs'
 import { deleteView, getField, listFields, listTables, listViews, renameView, type Field } from '../collab/records'
 import { deleteScreen, getScreen, hasOwnRecords, listScreens, readScreens, setScreen, setStart } from '../collab/screens'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
+import { NumberingForm } from './NumberingForm'
 import { InlineText, Menu } from './ui'
 import { GROUPABLE } from './ViewBar'
 
@@ -325,6 +326,15 @@ function ViewCard({ doc, id, screen, start }: { doc: Y.Doc; id: string; screen: 
         )}
       </div>
 
+      {screen.kind === 'table' && (
+        <NumberingForm
+          value={screen.numbering}
+          onChange={(numbering) => {
+            const { numbering: _, ...rest } = screen
+            save(numbering ? { ...rest, numbering } : rest)
+          }}
+        />
+      )}
       {screen.kind === 'table' && (
         <Ordered
           label="Columns"

@@ -27,7 +27,10 @@ import { useState } from 'react'
 import { hasOwnRecords } from '../collab/screens'
 import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, useDocVersion } from './RecordsView'
 import { ViewsEditor } from './ViewsEditor'
-import { NUMBER_PRESETS, NUMBER_STYLES, type LevelNumber, type NumberStyle, type Numbering } from '../lib/numbering'
+import { DragDropProvider } from '@dnd-kit/react'
+import { isSortable, useSortable } from '@dnd-kit/react/sortable'
+import { DRAG_SENSORS } from '../lib/drag'
+import { NumberingForm } from './NumberingForm'
 import { InlineText, Menu } from './ui'
 import { GROUPABLE } from './ViewBar'
 
@@ -103,73 +106,6 @@ function LevelForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
 }
 
 /** The text field a level's records are called by, wherever one of them is named. */
-const STYLE_NAMES: Record<NumberStyle, string> = { '1': '1, 2, 3', A: 'A, B, C', a: 'a, b, c', I: 'I, II, III', i: 'i, ii, iii', none: 'No number' }
-
-/** How a level's records are numbered where they are listed as a table: a preset, or a style picked for each depth. */
-function NumberingForm({ doc, list }: { doc: Y.Doc; list: string | null }) {
-  const level = getLevel(doc, list)
-  const levels = level.numbering
-  const save = (numbering: Numbering | undefined) => {
-    const { numbering: _was, ...rest } = level
-    setLevel(doc, list, numbering ? { ...rest, numbering } : rest)
-  }
-  const preset = levels ? (NUMBER_PRESETS.find((each) => JSON.stringify(each.levels) === JSON.stringify(levels))?.key ?? 'own') : ''
-  const replace = (at: number, patch: Partial<LevelNumber>) => {
-    const next = { ...levels![at]!, ...patch }
-    save(levels!.map((each, index) => (index === at ? { style: next.style, ...(next.joined ? { joined: true as const } : {}) } : each)))
-  }
-  return (
-    <div className="level numbering">
-      <label>
-        Number the records
-        <select
-          value={preset}
-          onChange={(event) => {
-            const picked = NUMBER_PRESETS.find((each) => each.key === event.target.value)
-            if (picked) save(picked.levels)
-            else if (event.target.value === '') save(undefined)
-          }}
-        >
-          <option value="">No numbers</option>
-          {NUMBER_PRESETS.map((each) => (
-            <option key={each.key} value={each.key}>
-              {each.label}
-            </option>
-          ))}
-          {preset === 'own' && <option value="own">Your own</option>}
-        </select>
-      </label>
-      {levels && (
-        <>
-          {levels.map((each, at) => (
-            <div key={at} className="numbering__level">
-              <span>{at === levels.length - 1 && at > 0 ? `Level ${at + 1} and deeper` : levels.length === 1 ? 'Every level' : `Level ${at + 1}`}</span>
-              <select aria-label={`Style of level ${at + 1}`} value={each.style} onChange={(event) => replace(at, { style: NUMBER_STYLES.find((style) => style === event.target.value) ?? '1' })}>
-                {NUMBER_STYLES.map((style) => (
-                  <option key={style} value={style}>
-                    {STYLE_NAMES[style]}
-                  </option>
-                ))}
-              </select>
-              <label title="Put the number of the record above before it, as in 1.2.3">
-                <input type="checkbox" checked={each.joined === true} onChange={(event) => replace(at, { joined: event.target.checked })} /> After the one above
-              </label>
-              {at === levels.length - 1 && at > 0 && (
-                <button type="button" className="shape__tool" onClick={() => save(levels.slice(0, -1))}>
-                  Remove
-                </button>
-              )}
-            </div>
-          ))}
-          <button type="button" className="shape__tool numbering__add" onClick={() => save([...levels, levels[levels.length - 1]!])}>
-            + Style the next level
-          </button>
-        </>
-      )}
-    </div>
-  )
-}
-
 function NamedBy({ doc, list }: { doc: Y.Doc; list: string | null }) {
   const level = getLevel(doc, list)
   const fields = listFields(doc, list, { includeHidden: true })
@@ -231,6 +167,9 @@ export function ShapePanel({ doc }: { doc: Y.Doc }) {
 
 function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | null; name: string; table?: Table }) {
   const fields = listFields(doc, list, { includeHidden: true })
+  const level = getLevel(doc, list)
+  // A list field's items have no view of their own, so how they are shown and numbered is set here.
+  const ownViews = table !== undefined || list === null
   return (
     <section className="shape__level">
       {table ? (
@@ -252,13 +191,33 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
       )}
       <div className="shape__columns">
         <div>
-          <div className="shape__label">Fields</div>
-          <ul className="shape__fields">
-            {fields.map((field, index) => (
-              <ShapeField key={field.id} doc={doc} field={field} index={index} last={index === fields.length - 1} />
-            ))}
-          </ul>
-          {fields.length === 0 && <p className="shape__hint">No fields yet.</p>}
+          {fields.length === 0 ? (
+            <p className="shape__hint">No fields yet.</p>
+          ) : (
+            <DragDropProvider
+              sensors={DRAG_SENSORS}
+              onDragEnd={(event) => {
+                const source = event.operation.source
+                if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
+                moveField(doc, String(source.id), source.sortable.index)
+              }}
+            >
+              <table className="shape__table">
+                <thead>
+                  <tr>
+                    <th aria-label="Reorder" />
+                    <th>Field</th>
+                    <th>Type</th>
+                    <th title="Flag a record whose value another record already holds">Unique</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                {fields.map((field, index) => (
+                  <ShapeField key={field.id} doc={doc} field={field} index={index} />
+                ))}
+              </table>
+            </DragDropProvider>
+          )}
           <Menu label="+ Field" title="Add a field" align="left" className="records__add">
             {(close) => (
               <>
@@ -279,42 +238,59 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
           </Menu>
         </div>
         <div>
-          <div className="shape__label">{table || list === null ? 'Records' : 'Shown as'}</div>
-          {table || list === null ? <NamedBy doc={doc} list={list} /> : <LevelForm doc={doc} list={list} />}
-          <NumberingForm doc={doc} list={list} />
+          <div className="shape__label">{ownViews ? 'Records' : 'Shown as'}</div>
+          {ownViews ? (
+            <NamedBy doc={doc} list={list} />
+          ) : (
+            <>
+              <LevelForm doc={doc} list={list} />
+              <NumberingForm
+                value={level.numbering}
+                onChange={(numbering) => {
+                  const { numbering: _, ...rest } = level
+                  setLevel(doc, list, numbering ? { ...rest, numbering } : rest)
+                }}
+              />
+            </>
+          )}
         </div>
       </div>
     </section>
   )
 }
 
-function ShapeField({ doc, field, index, last }: { doc: Y.Doc; field: Field; index: number; last: boolean }) {
+/** One field as a row of the fields table, dragged to a new place by its grip, with whatever more its kind needs set on a row beneath. */
+function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: number }) {
   const name = field.name || 'Untitled'
+  const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
+  const detailed = field.kind === 'choice' || field.kind === 'reference' || field.kind === 'calculated' || field.kind === 'list'
   return (
-    <li className={field.hidden ? 'shape__item is-hidden' : 'shape__item'}>
-      <div className="shape__field">
-        <InlineText value={field.name} onChange={(next) => renameField(doc, field.id, next)} placeholder="Untitled" ariaLabel="Field name" />
-        <span className="shape__kind">{KIND_LABELS[field.kind]}</span>
-        <span className="shape__tools">
-          <button type="button" className="shape__tool" title={`Move ${name} up`} disabled={index === 0} onClick={() => moveField(doc, field.id, index - 1)}>
-            ↑
+    <tbody ref={ref} className={`shape__item${field.hidden ? ' is-hidden' : ''}${isDragSource ? ' is-dragging' : ''}`}>
+      <tr className="shape__row">
+        <td className="shape__grip">
+          <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label={`Drag ${name} to reorder`}>
+            ⠿
           </button>
-          <button type="button" className="shape__tool" title={`Move ${name} down`} disabled={last} onClick={() => moveField(doc, field.id, index + 1)}>
-            ↓
-          </button>
-          {canBeUnique(field) && (
-            <button type="button" className="shape__tool" aria-pressed={field.unique} onClick={() => setFieldUnique(doc, field.id, !field.unique)}>
-              {field.unique ? 'Stop flagging duplicates' : 'Flag duplicates'}
-            </button>
-          )}
+        </td>
+        <td className="shape__name">
+          <InlineText value={field.name} onChange={(next) => renameField(doc, field.id, next)} placeholder="Untitled" ariaLabel="Field name" />
+        </td>
+        <td className="shape__kind">{KIND_LABELS[field.kind]}</td>
+        <td className="shape__unique">
+          {canBeUnique(field) && <input type="checkbox" aria-label={`${name} is unique`} checked={field.unique === true} onChange={(event) => setFieldUnique(doc, field.id, event.target.checked)} />}
+        </td>
+        <td className="shape__tools">
           {field.kind === 'relation' && (
             <button type="button" className="shape__tool" aria-pressed={field.noLoops} onClick={() => setFieldNoLoops(doc, field.id, !field.noLoops)}>
               {field.noLoops ? 'Allow loops' : 'Forbid loops'}
             </button>
           )}
-          <button type="button" className="shape__tool" onClick={() => setFieldHidden(doc, field.id, !field.hidden)}>
-            {field.hidden ? 'Show' : 'Hide'}
-          </button>
+          {/* Which fields a view shows is the view's to say. This only brings back a field hidden before that was so. */}
+          {field.hidden && (
+            <button type="button" className="shape__tool" onClick={() => setFieldHidden(doc, field.id, false)}>
+              Show
+            </button>
+          )}
           <button
             type="button"
             className="shape__tool is-danger"
@@ -324,43 +300,36 @@ function ShapeField({ doc, field, index, last }: { doc: Y.Doc; field: Field; ind
           >
             Delete
           </button>
-        </span>
-      </div>
-      {field.kind === 'choice' && (
-        <div className="shape__detail">
-          <ChoiceEditor doc={doc} field={field} />
-        </div>
+        </td>
+      </tr>
+      {detailed && (
+        <tr>
+          <td />
+          <td colSpan={4} className={field.kind === 'list' ? 'shape__nested' : 'shape__detail'}>
+            {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
+            {field.kind === 'reference' && (
+              <label>
+                Points at one of{' '}
+                <select
+                  value={field.target ? (field.target.level ?? OWN) : ''}
+                  onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}
+                >
+                  {!field.target && <option value="">Choose a table</option>}
+                  {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
+                  {listTables(doc).map((table) => (
+                    <option key={table.id} value={table.id}>
+                      {table.name || 'Untitled'}
+                    </option>
+                  ))}
+                  {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
+                </select>
+              </label>
+            )}
+            {field.kind === 'calculated' && <CalculationEditor doc={doc} field={field} />}
+            {field.kind === 'list' && <ShapeLevel doc={doc} list={field.id} name={`Each of ${name}`} />}
+          </td>
+        </tr>
       )}
-      {field.kind === 'reference' && (
-        <div className="shape__detail">
-          <label>
-            Points at one of{' '}
-            <select
-              value={field.target ? (field.target.level ?? OWN) : ''}
-              onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}
-            >
-              {!field.target && <option value="">Choose a table</option>}
-              {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
-              {listTables(doc).map((table) => (
-                <option key={table.id} value={table.id}>
-                  {table.name || 'Untitled'}
-                </option>
-              ))}
-              {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
-            </select>
-          </label>
-        </div>
-      )}
-      {field.kind === 'calculated' && (
-        <div className="shape__detail">
-          <CalculationEditor doc={doc} field={field} />
-        </div>
-      )}
-      {field.kind === 'list' && (
-        <div className="shape__nested">
-          <ShapeLevel doc={doc} list={field.id} name={`Each of ${name}`} />
-        </div>
-      )}
-    </li>
+    </tbody>
   )
 }

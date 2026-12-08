@@ -61,4 +61,11 @@ describe('searching a list', () => {
     expect(screen).toMatchObject({ sort: [{ field: 'b', descending: false }] })
     expect(fieldsUsedBy(screen)).toContain('b')
   })
+
+  it('keeps how a table numbers its rows, and no other kind does', () => {
+    const numbering = [{ style: '1', joined: true }]
+    expect(parseScreen({ kind: 'table', of: null, columns: [], numbering })).toMatchObject({ numbering })
+    expect(parseScreen({ kind: 'table', of: null, columns: [], numbering: 'yes' })).not.toHaveProperty('numbering')
+    expect(parseScreen({ kind: 'checklist', of: null, row: [], numbering })).not.toHaveProperty('numbering')
+  })
 })
