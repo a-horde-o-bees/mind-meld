@@ -1306,7 +1306,7 @@ export function deleteView(doc: Y.Doc, id: string): void {
   viewsMap(doc).delete(id)
 }
 
-// How each list field's items are presented, keyed by the field.
+// Where a document made before pages showed a list's items said how they were shown, keyed by the field.
 const TOP_LEVEL = '$top'
 const levelsMap = (doc: Y.Doc) => doc.getMap<unknown>('levels')
 // What is said of the document's own records, which have no entry of their own to say it on.
@@ -1314,25 +1314,14 @@ const ownMap = (doc: Y.Doc) => doc.getMap<unknown>('own')
 
 const isList = (doc: Y.Doc, id: string | null): id is string => id !== null && getField(doc, id)?.kind === 'list'
 
-/** How the items of a list field are presented. Anything else is presented by the document's views, and reads as the default. */
-export function getLevel(doc: Y.Doc, list: string | null = null): LevelSettings {
+/**
+ * How a document made before pages showed a list's items said they were
+ * shown. Nothing writes it: it is read so the page such a list is given,
+ * until one is stored for it, shows its items as they were.
+ */
+export function legacyLevel(doc: Y.Doc, list: string | null): LevelSettings {
   const stored = isList(doc, list) ? levelsMap(doc).get(list) : undefined
   return stored === undefined ? DEFAULT_LEVEL : parseLevel(stored)
-}
-
-/** Every list field that has settings of its own. */
-export function listLevels(doc: Y.Doc): { list: string; settings: LevelSettings }[] {
-  const levels: { list: string; settings: LevelSettings }[] = []
-  for (const [key, stored] of levelsMap(doc)) if (isList(doc, key)) levels.push({ list: key, settings: parseLevel(stored) })
-  return levels
-}
-
-// One value, as a view's settings are: two people changing a level at once
-// keep one person's settings whole.
-export function setLevel(doc: Y.Doc, list: string, settings: LevelSettings): void {
-  if (!isList(doc, list)) throw new SchemaError(`${list} is not a list field`)
-  if (settings.group !== null && !listFields(doc, list, { includeHidden: true }).some((field) => field.id === settings.group)) throw new SchemaError(`field ${settings.group} is not a field of this list`)
-  levelsMap(doc).set(list, JSON.stringify(settings))
 }
 
 // The entry of what holds a level's records: a table, a list field, or for the document's own records the document.

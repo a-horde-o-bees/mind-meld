@@ -3,8 +3,6 @@ import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { flagCollision } from './collisions'
 import { NESTED } from './nested-shape'
-import { getLevel as getLevelOf } from './records'
-import { DEFAULT_LEVEL } from '../lib/level'
 import { applyTemplate, TEMPLATES } from './templates'
 
 const tasks = () => {
@@ -209,31 +207,13 @@ describe('changing a document through named operations', () => {
     expect(readRecords(doc)[0]!.values['t-status']).toBe(choice!.id)
   })
 
-  it('reads how each list is presented and changes one setting without losing the others', () => {
+  it('says how a list field is shown by setting a page of its items, as for any table', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, NESTED)
-    expect(readSchema(doc).levels).toContainEqual({ list: 'o-items', settings: { layout: 'checklist', group: null } })
-
-    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { group: 'o-who' } }])
-    expect(readSchema(doc).levels).toContainEqual({ list: 'r-orders', settings: { layout: 'pages', group: 'o-who' } })
-  })
-
-  it('refuses a level setting for anything but a list field, one that names a field of another level, or a layout it does not know', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, NESTED)
-    expect(() => applyChanges(doc, [{ op: 'set_level', settings: { layout: 'pages' } }])).toThrow(OperationError)
-    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { group: 'r-name' } }])).toThrow(OperationError)
-    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { layout: 'cards' } }])).toThrow('table, pages, checklist')
-    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-name', settings: {} }])).toThrow('not a list field')
-  })
-
-  it('lets an agent number a list and take the numbers off again, leaving the rest of the level alone', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, NESTED)
-    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { numbering: [{ style: '1', joined: true }] } }])
-    expect(getLevelOf(doc, 'r-orders')).toMatchObject({ layout: 'pages', numbering: [{ style: '1', joined: true }] })
-    applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { numbering: null } }])
-    expect(getLevelOf(doc, 'r-orders')).toEqual({ ...DEFAULT_LEVEL, layout: 'pages' })
+    expect(readSchema(doc)).not.toHaveProperty('levels')
+    applyChanges(doc, [{ op: 'set_screen', id: 'orders', screen: { kind: 'table', name: 'Orders', of: 'r-orders', columns: ['o-who'], groupBy: ['o-who'], numbering: [{ style: '1', joined: true }] } }])
+    expect(readSchema(doc).screens.byId.orders).toMatchObject({ of: 'r-orders', groupBy: ['o-who'], numbering: [{ style: '1', joined: true }] })
+    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { layout: 'pages' } }])).toThrow(OperationError)
   })
 
   it('says which text field records are named by, on a table, a list and the document itself', () => {

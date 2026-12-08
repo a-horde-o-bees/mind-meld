@@ -1,10 +1,10 @@
 import * as Y from 'yjs'
 import { BASES, type Base } from '../lib/types'
-import { DEFAULT_LEVEL, type LevelSettings } from '../lib/level'
+import type { LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 import { THIS_RECORD, type Screen } from '../lib/screen'
 import { keepLenses, putScreens, readScreens } from './screens'
-import { addChoice, addField, addRecord, addTable, getRecord, listRecords, setFieldListed, setFieldTarget, setLevel, setNameField, setTableShown, type FieldKind } from './records'
+import { addChoice, addField, addRecord, addTable, getRecord, listRecords, setFieldListed, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
 
 /**
  * Starting shapes for a document. A template adds fields and the pages that
@@ -90,7 +90,6 @@ export const BASIC: Template[] = [
       start: 'v-own',
       views: {
         'v-own': { kind: 'checklist', name: 'Records', of: null, tick: 'l-done', row: [{ field: 'l-item' }] },
-        'v-own-record': { kind: 'record', name: 'One of Records', of: null, show: [{ field: 'l-item' }, { field: 'l-done' }] },
       },
     },
   },
@@ -102,6 +101,8 @@ export const BASIC: Template[] = [
     label: 'Outline',
     hint: 'Items that nest under each other.',
     fields: [{ id: 'e-item', name: 'Item', kind: 'text' }],
+    // An item is its line: there is nothing more of it to open.
+    screens: { start: 'v-own', views: { 'v-own': { kind: 'table', name: 'Records', of: null, columns: ['e-item'] } } },
   },
   {
     key: 'table',
@@ -196,7 +197,8 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
       if (field.names) setNameField(doc, field.parent ?? null, field.id)
     }
-    for (const [list, settings] of Object.entries(template.lists ?? {})) setLevel(doc, list, { ...DEFAULT_LEVEL, ...settings })
+    // Written as a document made before pages showed a list's items stored it, for the one shape that stands for such a document.
+    for (const [list, settings] of Object.entries(template.lists ?? {})) doc.getMap('levels').set(list, JSON.stringify(settings))
     if (template.screens) putScreens(doc, template.screens.start, template.screens.views)
     if (template.body) {
       addRecord(doc, { id: BODY_RECORD })

@@ -27,6 +27,8 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **A page works on what the page around it hands it.** Filtering, sorting and grouping are said once, on a page, and reach every page placed inside it; each of those may narrow, order and group further within that, as a query run on another's results. Nothing on a row filters for itself. A page a row opens stands on its own.
 - **A document has a view from the moment it has a shape.** Its first is called Main view, and it is stored like any other.
 - **Reading is whole or through a view.** A record is given in full, or as a page of a view shows it. Nothing hands back a summary that could be mistaken for the record.
+- **A list field holds items, and a page says how they look.** Its items are records like any table's, each belonging to the record that holds the list, nesting by pointing at the item above and ordered by a key that changes when one is moved. Layout, grouping and numbering are a page's, so one list can be shown several ways.
+- **A row opens a page only where its page says so.** A checklist or an outline is edited where it is.
 - **An edit made through a view changes the underlying record.** A view never holds a copy of data.
 - **Views are shared with the document.** Everyone who opens it sees the same views, and anyone who can edit it can change them.
 
@@ -70,4 +72,3 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 
 - Whether a view can be kept per person, not only shared by the document.
 - Whether a view shows a newly added field without being told to.
-- Whether nested lists stay as a field kind now that tables and references replace them.

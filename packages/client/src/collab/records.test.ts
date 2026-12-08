@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { DEFAULT_LEVEL } from '../lib/level'
 import {
   addTable,
   deleteTable,
@@ -33,10 +32,8 @@ import {
   deleteField,
   deleteRecord,
   deleteView,
-  getLevel,
+  legacyLevel,
   getRecord,
-  listLevels,
-  setLevel,
   nameField,
   setNameField,
   valuesOf,
@@ -1011,40 +1008,21 @@ describe('how a level is presented', () => {
     return { doc, name, orders, who }
   }
 
-  it('is a plain table until someone says otherwise', () => {
+  // How a list's items are shown is said by a page. What a document made before that said on the list is only read.
+  const storedLevel = (doc: Y.Doc, list: string, settings: unknown) => doc.getMap('levels').set(list, JSON.stringify(settings))
+
+  it('reads as a plain table where an older document said nothing of the list', () => {
     const { doc, orders } = restaurants()
-    expect(getLevel(doc, orders)).toEqual({ layout: 'table', group: null })
-    expect(listLevels(doc)).toEqual([])
+    expect(legacyLevel(doc, orders)).toEqual({ layout: 'table', group: null })
   })
 
-  it('belongs to a list field alone, and names only fields of that list', () => {
+  it('reads what an older document said of a list field, and of nothing else', () => {
     const { doc, name, orders, who } = restaurants()
-    setLevel(doc, orders, { layout: 'pages', group: who })
-    expect(getLevel(doc, orders)).toEqual({ layout: 'pages', group: who })
-    expect(listLevels(doc).map((level) => level.list)).toEqual([orders])
-    expect(() => setLevel(doc, orders, { layout: 'table', group: name })).toThrow(SchemaError)
-    expect(() => setLevel(doc, name, { layout: 'table', group: null })).toThrow(SchemaError)
-    // The document's own records are shown by its views, so they read as the default whatever is asked.
-    expect(getLevel(doc)).toEqual({ layout: 'table', group: null })
-  })
-
-  it('goes with its list when the list is deleted', () => {
-    const { doc, orders, who } = restaurants()
-    setLevel(doc, orders, { layout: 'pages', group: who })
-    deleteField(doc, orders)
-    expect(listLevels(doc)).toEqual([])
-  })
-
-  it('keeps one person\'s settings whole when two change the same level at once', () => {
-    const { doc: a, orders, who } = restaurants()
-    const b = new Y.Doc()
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
-    setLevel(a, orders, { layout: 'pages', group: null })
-    setLevel(b, orders, { layout: 'table', group: who })
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
-    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
-    expect(getLevel(a, orders)).toEqual(getLevel(b, orders))
-    expect([{ layout: 'pages', group: null }, { layout: 'table', group: who }]).toContainEqual(getLevel(a, orders))
+    storedLevel(doc, orders, { layout: 'pages', group: who })
+    storedLevel(doc, name, { layout: 'pages', group: null })
+    expect(legacyLevel(doc, orders)).toEqual({ layout: 'pages', group: who })
+    expect(legacyLevel(doc, name)).toEqual({ layout: 'table', group: null })
+    expect(legacyLevel(doc, null)).toEqual({ layout: 'table', group: null })
   })
 
   it('names records by the first text field until one is chosen, on the table, the list or the document itself', () => {
@@ -1195,15 +1173,7 @@ describe('tables and references', () => {
     expect(listTables(doc).map((table) => table.name)).toEqual(['Orders'])
     expect(getRecord(doc, diner.id)).toBeNull()
     expect(listFields(doc, restaurants.id, { includeHidden: true })).toEqual([])
-    expect(listLevels(doc)).toEqual([])
     expect(getRecord(doc, order.id)!.values).toEqual({})
-  })
-
-  it('leaves how a table is shown to the views, and refuses a level setting for one', () => {
-    const doc = new Y.Doc()
-    const { restaurants } = places(doc)
-    expect(() => setLevel(doc, restaurants.id, { ...DEFAULT_LEVEL, layout: 'pages' })).toThrow(SchemaError)
-    expect(getLevel(doc, restaurants.id)).toEqual(DEFAULT_LEVEL)
   })
 
   it('keeps both tables when two people add one at the same time, and a rename made beside an added field', () => {

@@ -1,7 +1,7 @@
 /**
- * How the items of one list field are presented on the record that holds
- * them. A table's records, and the document's own, are presented by the
- * document's views.
+ * How a document made before pages showed a list field's items said they
+ * were presented, kept on the list. It is read to work out the plain page
+ * such a list is shown through until a page is stored for it.
  */
 
 import { parseNumbering, type Numbering } from './numbering'

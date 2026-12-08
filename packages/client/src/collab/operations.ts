@@ -1,6 +1,5 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { DEFAULT_LEVEL, LEVEL_LAYOUTS, parseLevel, type LevelSettings } from '../lib/level'
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
@@ -48,7 +47,6 @@ export interface DocumentShape {
   /** The text field the document's own records are named by, where they have one. */
   nameBy?: string
   /** How the items of each list field are shown on the record that holds them, where not as a plain table. */
-  levels: { list: string; settings: LevelSettings }[]
   /** The tables the document keeps beside its own records, each with the text field its records are named by. */
   tables: { id: string; name: string; shown: boolean; nameBy?: string; fields: FieldShape[] }[]
   /** What the document shows: the screen it opens on and every screen by id. `stored` false means they are worked out from the levels, until one is set. */
@@ -99,7 +97,6 @@ export function readSchema(doc: Y.Doc): DocumentShape {
     fields: shapesUnder(doc, null),
     ...namedBy(doc, null),
     views: records.listViews(doc).map(({ id, name, settings }) => ({ id, name, settings })),
-    levels: records.listLevels(doc),
     tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
     screens: { start: shown.start, stored: shown.stored, byId: Object.fromEntries(shown.byId) },
     lenses: screens.listLenses(doc).map(({ id, name, start }) => ({ id, name, start })),
@@ -572,13 +569,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'set_start':
       screens.setStart(doc, text(args, 'screen'))
       return null
-    case 'set_level': {
-      const list = text(args, 'list')
-      const given = object(args.settings, '"settings"')
-      if (given.layout !== undefined && !LEVEL_LAYOUTS.includes(given.layout as LevelSettings['layout'])) throw new OperationError(`"layout" is one of ${LEVEL_LAYOUTS.join(', ')}`)
-      records.setLevel(doc, list, parseLevel(JSON.stringify({ ...DEFAULT_LEVEL, ...records.getLevel(doc, list), ...given })))
-      return null
-    }
     case 'add_record': {
       const record = records.addRecord(doc, { parent: parentOf(args), under: nullableText(args, 'under') ?? null })
       if (args.values !== undefined) putAll(doc, record.id, args.values, context)

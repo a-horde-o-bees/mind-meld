@@ -3,7 +3,7 @@ import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional
 import { makeId } from '../lib/id'
 import { summaryFields } from '../lib/level'
 import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD, type Screen, type ShowItem } from '../lib/screen'
-import { deleteView, getField, getLevel, listFields, listRecords, listTables, listViews, nameField, referringFields, SchemaError } from './records'
+import { deleteView, getField, legacyLevel, listFields, listRecords, listTables, listViews, nameField, referringFields, SchemaError } from './records'
 import { tickField } from './rows'
 
 /**
@@ -47,7 +47,7 @@ function levelName(doc: Y.Doc, level: string | null): string {
 }
 
 function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>): void {
-  const settings = getLevel(doc, level)
+  const settings = legacyLevel(doc, level)
   const every = listFields(doc, level, { includeHidden: true })
   const fields = every.filter((field) => !field.hidden)
   const title = nameField(doc, level)
@@ -72,7 +72,7 @@ function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>
     into.set(ids.group, checklist(`${name} of one ${(group.name || 'group').toLowerCase()}`))
   } else {
     const { numbering } = settings
-    into.set(ids.many, { kind: 'table', name, of: level, columns: fields.map((field) => field.id), ...(group ? { groupBy: [group.id] } : {}), ...(numbering ? { numbering } : {}) })
+    into.set(ids.many, { kind: 'table', name, of: level, columns: fields.map((field) => field.id), ...(group ? { groupBy: [group.id] } : {}), open: ids.record, ...(numbering ? { numbering } : {}) })
   }
 }
 
@@ -90,8 +90,7 @@ export function deriveScreens(doc: Y.Doc): Screens {
   return { start: tabs.length > 1 ? 'v-tabs' : (tabs[0] ?? null), byId, stored: false }
 }
 
-// A list field's items have no entry among the document's screens: the list is placed on a record's
-// screen like any other field, and how its items are shown is a setting of the list.
+// Until a page is stored for a list field's items, they are shown by a plain one worked out for the list.
 function listScreen(doc: Y.Doc, id: string): Screen | null {
   const level = id.replace(/^v-/, '').replace(/-(record|group)$/, '')
   if (getField(doc, level)?.kind !== 'list') return null
@@ -127,6 +126,17 @@ function ownStart(doc: Y.Doc, byId: Map<string, Screen>): string | null {
 /** One screen by id: one of the document's, or one that shows a list field's items. */
 export function getScreen(doc: Y.Doc, id: string): Screen | null {
   return readScreens(doc).byId.get(id) ?? listScreen(doc, id)
+}
+
+/**
+ * The page that shows a list field's items where the list is placed on a
+ * record's page: the first stored one of that list, of the lens on show if it
+ * has one, and until there is one a plain table worked out for it. How a
+ * list is laid out, gathered and numbered is that page's to say.
+ */
+export function listPageOf(doc: Y.Doc, list: string, lens?: string): string {
+  const fitting = [...readScreens(doc).byId].filter(([, screen]) => (screen.kind === 'table' || screen.kind === 'list' || screen.kind === 'checklist') && screen.of === list).map(([id]) => id)
+  return fitting.find((id) => lens !== undefined && lensOf(doc, id) === lens) ?? fitting[0] ?? derivedId(list).many
 }
 
 /** The screen a record opens on where nothing names one: the first record screen of its level, of the lens on show if it has one. */

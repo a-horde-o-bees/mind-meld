@@ -111,7 +111,8 @@ describe('the tools an agent has', () => {
     expect(records.operations).toContain('add_record')
     expect(records.operations).not.toContain('add_field')
     const shape = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
-    expect(shape.operations).toContain('set_level')
+    expect(shape.operations).toContain('set_screen')
+    expect(shape.operations).not.toContain('set_level')
     const history = (await call('ana', 'describe_changes', { group: 'history' })).result as unknown as { operations: string }
     expect(history.operations).toContain('"conflict"')
   })
