@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { authorOf, authorsOf, barHeight, glowsOf, openWalk, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
+import { authorOf, authorsOf, barHeight, glowsOf, openWalk, changedValues, wholeFields, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
 import { createColours } from './colours'
 import { restoreInto } from './restore'
 import { standingHandle } from './standing'
@@ -158,6 +158,67 @@ describe('naming who made a change', () => {
 })
 
 describe('drawing a changeset', () => {
+  it('leaves out a value it wrote back as it was, and keeps one it changed, a new record, and a value held elsewhere', () => {
+    const copy = (values: Record<string, Record<string, unknown>>) => {
+      const doc = new Y.Doc()
+      doc.getMap('fields').set('name', new Y.Map([['kind', 'text']]))
+      doc.getMap('fields').set('when', new Y.Map([['kind', 'schedule']]))
+      for (const [id, held] of Object.entries(values)) doc.getMap('records').set(id, new Y.Map(Object.entries(held)))
+      return doc
+    }
+    const before = copy({ same: { name: 'Ada', when: 'weekly' }, changed: { name: 'Ben' } })
+    const after = copy({ same: { name: 'Ada', when: 'weekly' }, changed: { name: 'Benjamin' }, fresh: { name: 'Cy' } })
+    const spots = changedValues(
+      [
+        ['same', 'name'],
+        ['changed', 'name'],
+        ['fresh', 'name'],
+        ['same', 'when'],
+        [null, 'name'],
+        ['same', null],
+      ],
+      before,
+      after,
+    )
+    expect(spots).toEqual([
+      ['changed', 'name'],
+      ['fresh', 'name'],
+      ['same', 'when'],
+      [null, 'name'],
+      ['same', null],
+    ])
+  })
+
+  it('counts a field it added or changed the kind of once, as the field, whatever values it rewrote', () => {
+    const shape = (fields: Record<string, string>) => {
+      const doc = new Y.Doc()
+      for (const [id, kind] of Object.entries(fields)) doc.getMap('fields').set(id, new Y.Map([['kind', kind]]))
+      return doc
+    }
+    const before = shape({ status: 'text', name: 'text', old: 'text' })
+    const after = shape({ status: 'choice', name: 'text', fresh: 'number' })
+    const spots = wholeFields(
+      [
+        [null, 'status'],
+        ['a', 'status'],
+        ['b', 'status'],
+        ['a', 'name'],
+        ['a', 'fresh'],
+        ['a', 'old'],
+        ['c', null],
+      ],
+      before,
+      after,
+    )
+    expect(spots).toEqual([
+      [null, 'status'],
+      ['a', 'name'],
+      ['a', 'old'],
+      ['c', null],
+      [null, 'fresh'],
+    ])
+  })
+
   it('counts a record it added or deleted once, as the record, and a changed field of a record that stays as the field', () => {
     const before = new Y.Doc()
     before.getMap('records').set('stays', new Y.Map())

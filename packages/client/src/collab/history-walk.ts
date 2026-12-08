@@ -162,7 +162,7 @@ export function openWalk(download: Download): Walk {
       }
       const doc = after.stand(index).doc
       const was = before.stand(index - 1).doc
-      return { doc, before: was, spots: wholeRecords(shown.spots, was, doc) }
+      return { doc, before: was, spots: wholeFields(wholeRecords(changedValues(shown.spots, was, doc), was, doc), was, doc) }
     },
     destroy() {
       after.destroy()
@@ -212,6 +212,49 @@ export function wholeRecords(spots: Spot[], before: Y.Doc, after: Y.Doc): Spot[]
   }
   const kept: Spot[] = spots.filter(([record, field]) => record === null || field === null || !whole.has(record))
   for (const record of whole) if (!kept.some(([each, field]) => each === record && field === null)) kept.push([record, null])
+  return kept
+}
+
+/** The kinds of field whose whole value is held on the record, so two copies of it can be compared there. */
+const HELD_ON_RECORD = new Set(['text', 'number', 'checkbox', 'date', 'choice', 'link', 'document', 'person', 'reference'])
+
+/**
+ * A changeset's spots without the values it wrote back as they were: changing a
+ * field's kind and back within one changeset rewrites every record and changes
+ * none.
+ */
+export function changedValues(spots: Spot[], before: Y.Doc, after: Y.Doc): Spot[] {
+  const held = (doc: Y.Doc, record: string, field: string): string | undefined => {
+    const entry = doc.getMap('records').get(record)
+    if (!(entry instanceof Y.Map)) return undefined
+    const value: unknown = entry.get(field)
+    return JSON.stringify((value instanceof Y.AbstractType ? value.toJSON() : value) ?? null)
+  }
+  return spots.filter(([record, field]) => {
+    if (record === null || field === null) return true
+    const shape = after.getMap('fields').get(field)
+    if (!(shape instanceof Y.Map) || !HELD_ON_RECORD.has(shape.get('kind') as string)) return true
+    const was = held(before, record, field)
+    return was === undefined || was !== held(after, record, field)
+  })
+}
+
+/**
+ * A changeset's spots with a field it added, or changed the kind of, counted
+ * once, as the field: every record's value is rewritten for the new kind, and
+ * that is the one change to the shape, not a change to each record.
+ */
+export function wholeFields(spots: Spot[], before: Y.Doc, after: Y.Doc): Spot[] {
+  const kind = (doc: Y.Doc, field: string): unknown => {
+    const entry = doc.getMap('fields').get(field)
+    return entry instanceof Y.Map ? entry.get('kind') : undefined
+  }
+  const whole = new Set<string>()
+  for (const [, field] of spots) {
+    if (field !== null && kind(after, field) !== undefined && kind(before, field) !== kind(after, field)) whole.add(field)
+  }
+  const kept: Spot[] = spots.filter(([record, field]) => record === null || field === null || !whole.has(field))
+  for (const field of whole) if (!kept.some(([record, each]) => record === null && each === field)) kept.push([null, field])
   return kept
 }
 
