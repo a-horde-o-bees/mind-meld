@@ -80,7 +80,9 @@ describe('a row item that once chose which of its group it showed', () => {
   })
 
   it('adds nothing the page already says, and nothing when it chose from all of them', () => {
-    expect(parseScreen({ kind: 'list', of: 'o', filters: [{ field: 'active', test: 'filled' }], row: [{ collect: 'what', where: { active: true } }, { collect: 'note', where: { active: true } }] })!.filters).toEqual([{ field: 'active', test: 'filled' }])
+    const once = parseScreen({ kind: 'list', of: 'o', filters: [{ field: 'active', test: 'filled' }], row: [{ collect: 'what', where: { active: true } }, { collect: 'note', where: { active: true } }] })
+    expect(once).toMatchObject({ filters: [{ field: 'active', test: 'filled' }] })
+    expect(fieldsUsedBy(once!).filter((field) => field === 'active')).toHaveLength(1)
     expect(parseScreen({ kind: 'list', of: 'o', row: [{ collect: 'what' }] })).not.toHaveProperty('filters')
   })
 })
