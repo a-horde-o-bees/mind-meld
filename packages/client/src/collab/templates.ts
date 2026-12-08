@@ -89,7 +89,7 @@ export const BASIC: Template[] = [
     screens: {
       start: 'v-own',
       views: {
-        'v-own': { kind: 'checklist', name: 'Records', of: null, add: true, tick: 'l-done', row: [{ field: 'l-item' }] },
+        'v-own': { kind: 'checklist', name: 'Records', of: null, tick: 'l-done', row: [{ field: 'l-item' }] },
         'v-own-record': { kind: 'record', name: 'One of Records', of: null, show: [{ field: 'l-item' }, { field: 'l-done' }] },
       },
     },
@@ -154,7 +154,7 @@ export const SPECIAL: Template[] = [
     screens: {
       start: 'restaurants',
       views: {
-        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', add: true, search: true, sort: [{ field: 'r-name', descending: false }], row: [{ field: 'r-name' }], open: 'restaurant' },
+        restaurants: { kind: 'list', name: 'Restaurants', of: 'f-restaurants', search: true, sort: [{ field: 'r-name', descending: false }], row: [{ field: 'r-name' }], open: 'restaurant' },
         restaurant: {
           kind: 'record',
           name: 'Restaurant',
@@ -165,12 +165,11 @@ export const SPECIAL: Template[] = [
           kind: 'list',
           name: 'Active orders by person',
           of: 'f-orders',
-          add: true,
-          groupBy: 'o-who',
+          groupBy: ['o-who'],
           row: [{ field: 'o-who' }, { collect: 'o-what', where: { 'o-active': true } }],
           open: 'orders-for-person',
         },
-        'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', add: true, sort: [{ field: 'o-what', descending: false }], tick: 'o-active', row: [{ field: 'o-what' }] },
+        'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', sort: [{ field: 'o-what', descending: false }], tick: 'o-active', row: [{ field: 'o-what' }] },
       },
     },
   },

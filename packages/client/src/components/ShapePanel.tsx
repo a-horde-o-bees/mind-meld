@@ -47,7 +47,7 @@ import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
-import { InlineText, Listed, Menu, RenameInput } from './ui'
+import { Expandable, InlineText, Menu, RenameInput } from './ui'
 import { GROUPABLE } from './Filters'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
@@ -389,7 +389,6 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
                   <tr>
                     <th aria-label="Reorder" />
                     <th>Field</th>
-                    <th>Type</th>
                     <th>Properties</th>
                     <th aria-label="Actions" />
                   </tr>
@@ -410,9 +409,6 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
                       <td className="shape__kind is-lit">
                         <ShapeMark at={field.id} gone part="middle" />
                         {KIND_LABELS[field.kind]}
-                      </td>
-                      <td className="is-lit">
-                        <ShapeMark at={field.id} gone part="middle" />
                       </td>
                       <td className="shape__tools is-lit">
                         <ShapeMark at={field.id} gone note="removed" part="end" />
@@ -488,8 +484,26 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
   const preset = (value: Value) => attempt(() => setFieldRules(doc, field.id, { defaultValue: value }))
   const held = field.defaultValue
   const validated = REQUIRABLE.includes(field.kind) || canBeUnique(field) || field.kind === 'number' || field.kind === 'text'
+  const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
   return (
     <div className="level shape__props-panel">
+      <label>
+        Type
+        {canChangeKind(field) ? (
+          <select value={field.kind} onChange={(event) => setFieldKind(doc, field.id, CHANGEABLE_KINDS.find((kind) => kind === event.target.value) ?? field.kind)}>
+            {CHANGEABLE_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {KIND_LABELS[kind]}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="shape__fixed" title="This type holds more than a single value, so it cannot be changed to another.">
+            {KIND_LABELS[field.kind]}
+          </span>
+        )}
+        {unfit > 0 && <small className="shape__unfit">These kept what they held before the type changed. They are flagged in the table until someone enters a value that fits or discards them.</small>}
+      </label>
       {DEFAULTABLE.includes(field.kind) &&
         (field.kind === 'checkbox' ? (
           <label className="shape__check">
@@ -612,7 +626,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
   )
 }
 
-/** One field as a row of the fields table, dragged to a new place by its grip, with whatever more its kind needs set on a row beneath. */
+/** One field as a row of the fields table, dragged to a new place by its grip: its name, then everything set on it, type first, summed up and opened in place to change. Whatever more its kind holds sits on a row beneath. */
 function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: number }) {
   const name = field.name || 'Untitled'
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
@@ -636,30 +650,19 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
           <InlineText value={field.name} onChange={(next) => renameField(doc, field.id, next)} placeholder="Untitled" ariaLabel="Field name" />
           {field.description !== '' && <div className="shape__described">{field.description}</div>}
         </td>
-        <td className="shape__kind is-lit">
-          <ShapeMark at={field.id} part="middle" />
-          {canChangeKind(field) ? (
-            <select aria-label={`Type of ${name}`} value={field.kind} onChange={(event) => setFieldKind(doc, field.id, CHANGEABLE_KINDS.find((kind) => kind === event.target.value) ?? field.kind)}>
-              {CHANGEABLE_KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {KIND_LABELS[kind]}
-                </option>
-              ))}
-            </select>
-          ) : (
-            KIND_LABELS[field.kind]
-          )}
-          {unfit > 0 && (
-            <div className="shape__unfit" title="These kept what they held before the type changed. They are flagged in the table until someone enters a value that fits or discards them.">
-              ⚠ {unfit === 1 ? '1 value does not fit' : `${unfit} values do not fit`}
-            </div>
-          )}
-        </td>
         <td className="shape__props is-lit">
           <ShapeMark at={field.id} part="middle" />
-          <Menu label={<Listed items={[...setup(doc, field), ...summarise({ ...field, unique: field.unique && canBeUnique(field), noLoops: field.noLoops && field.kind === 'relation' })]} after=" ▾" />} title={`Properties of ${name}`} align="right" className="shape__props-menu" floating>
+          <Expandable
+            of={name}
+            summary={[
+              KIND_LABELS[field.kind],
+              ...(unfit > 0 ? [unfit === 1 ? '⚠ 1 value does not fit' : `⚠ ${unfit} values do not fit`] : []),
+              ...setup(doc, field),
+              ...summarise({ ...field, unique: field.unique && canBeUnique(field), noLoops: field.noLoops && field.kind === 'relation' }),
+            ]}
+          >
             {() => <FieldProperties doc={doc} field={field} />}
-          </Menu>
+          </Expandable>
         </td>
         <td className="shape__tools is-lit">
           <ShapeMark at={field.id} note={note} part="end" />
@@ -683,7 +686,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
       {detailed && (
         <tr>
           <td />
-          <td colSpan={4} className={field.kind === 'list' ? 'shape__nested' : 'shape__detail'}>
+          <td colSpan={3} className={field.kind === 'list' ? 'shape__nested' : 'shape__detail'}>
             {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
             {field.kind === 'list' && <ShapeLevel doc={doc} list={field.id} name={`Each of ${name}`} />}
           </td>

@@ -26,7 +26,7 @@ export const NESTED: Template = {
   screens: {
     start: 'v-own',
     views: {
-      'v-own': { kind: 'list', name: 'Records', of: null, add: true, row: [{ field: 'r-name' }], open: 'v-own-record' },
+      'v-own': { kind: 'list', name: 'Records', of: null, row: [{ field: 'r-name' }], open: 'v-own-record' },
       'v-own-record': { kind: 'record', name: 'One of Records', of: null, show: [{ field: 'r-name' }, { field: 'r-contact' }, { field: 'r-notes' }, { field: 'r-orders' }] },
     },
   },

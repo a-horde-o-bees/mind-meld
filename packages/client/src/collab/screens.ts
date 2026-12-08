@@ -61,18 +61,18 @@ function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>
   for (const field of referringFields(doc, level)) show.push({ view: derivedId(field.parent).many, where: { [field.id]: THIS_RECORD } })
   into.set(ids.record, { kind: 'record', name: `One of ${name}`, of: level, show })
 
-  const checklist = (screenName: string): Screen => ({ kind: 'checklist', name: screenName, of: level, add: true, ...(tick ? { tick: tick.id } : {}), row: named })
+  const checklist = (screenName: string): Screen => ({ kind: 'checklist', name: screenName, of: level, ...(tick ? { tick: tick.id } : {}), row: named })
   if (settings.layout === 'pages') {
-    into.set(ids.many, { kind: 'list', name, of: level, add: true, row: [...named, ...summaryFields(title, every).map((field) => ({ field: field.id }))], open: ids.record })
+    into.set(ids.many, { kind: 'list', name, of: level, row: [...named, ...summaryFields(title, every).map((field) => ({ field: field.id }))], open: ids.record })
   } else if (settings.layout === 'checklist' || (settings.layout === 'groups' && !group)) {
     into.set(ids.many, checklist(name))
   } else if (settings.layout === 'groups' && group) {
     const collected = title && tick ? [{ collect: title.id, where: { [tick.id]: true } }] : []
-    into.set(ids.many, { kind: 'list', name, of: level, add: true, groupBy: group.id, row: [{ field: group.id }, ...collected], open: ids.group })
+    into.set(ids.many, { kind: 'list', name, of: level, groupBy: [group.id], row: [{ field: group.id }, ...collected], open: ids.group })
     into.set(ids.group, checklist(`${name} of one ${(group.name || 'group').toLowerCase()}`))
   } else {
     const { numbering } = settings
-    into.set(ids.many, { kind: 'table', name, of: level, add: true, columns: fields.map((field) => field.id), ...(group ? { groupBy: group.id } : {}), ...(numbering ? { numbering } : {}) })
+    into.set(ids.many, { kind: 'table', name, of: level, columns: fields.map((field) => field.id), ...(group ? { groupBy: [group.id] } : {}), ...(numbering ? { numbering } : {}) })
   }
 }
 
@@ -443,7 +443,7 @@ export function foldSavedViews(doc: Y.Doc): void {
         const screen = storedScreens(doc).get(copy)
         if (!screen || (screen.kind !== 'table' && screen.kind !== 'list' && screen.kind !== 'checklist') || screen.of !== null) continue
         const arranged = { ...screen, ...(filters.length > 0 ? { filters } : {}), ...(sorts.length > 0 ? { sort: sorts } : {}) }
-        const next: Screen = arranged.kind === 'table' ? { ...arranged, columns: arranged.columns.filter((field) => !hide.includes(field)), ...(group ? { groupBy: group } : {}), ...(totals.length > 0 ? { aggregates: totals.map((field) => ({ field, kind: 'sum' as const })) } : {}) } : arranged
+        const next: Screen = arranged.kind === 'table' ? { ...arranged, columns: arranged.columns.filter((field) => !hide.includes(field)), ...(group ? { groupBy: [group] } : {}), ...(totals.length > 0 ? { aggregates: totals.map((field) => ({ field, kind: 'sum' as const })) } : {}) } : arranged
         screensMap(doc).set(copy, JSON.stringify(next))
       }
       deleteView(doc, view.id)

@@ -17,7 +17,7 @@ describe('a document without screens of its own', () => {
     expect(stored).toBe(false)
     expect(start).toBe('v-own')
     const fields = ['t-title', 't-status', 't-assignee', 't-when', 't-notes']
-    expect(byId.get('v-own')).toEqual({ kind: 'table', name: 'Records', of: null, add: true, columns: fields })
+    expect(byId.get('v-own')).toEqual({ kind: 'table', name: 'Records', of: null, columns: fields })
     expect(byId.get('v-own-record')).toEqual({ kind: 'record', name: 'One of Records', of: null, show: fields.map((field) => ({ field })) })
   })
 
@@ -44,18 +44,18 @@ describe('a document without screens of its own', () => {
 
     const { start, byId } = deriveScreens(doc)
     expect(start).toBe('v-places')
-    expect(byId.get('v-places')).toEqual({ kind: 'table', name: 'Places', of: 'places', add: true, columns: ['p-name', 'p-phone'] })
+    expect(byId.get('v-places')).toEqual({ kind: 'table', name: 'Places', of: 'places', columns: ['p-name', 'p-phone'] })
     expect(byId.get('v-places-record')).toMatchObject({ show: [{ field: 'p-name' }, { field: 'p-phone' }, { view: 'v-orders', where: { 'o-place': THIS_RECORD } }] })
-    expect(byId.get('v-orders')).toEqual({ kind: 'table', name: 'Orders', of: 'orders', add: true, columns: ['o-place', 'o-who', 'o-what', 'o-active'] })
+    expect(byId.get('v-orders')).toEqual({ kind: 'table', name: 'Orders', of: 'orders', columns: ['o-place', 'o-who', 'o-what', 'o-active'] })
   })
 
   it("turns each layout of a list field into the screens that show its items the same way", () => {
     const doc = new Y.Doc()
     applyTemplate(doc, NESTED)
-    expect(getScreen(doc, 'v-r-orders')).toEqual({ kind: 'list', name: 'Orders', of: 'r-orders', add: true, row: [{ field: 'o-who' }, { field: 'o-items' }], open: 'v-r-orders-record' })
-    expect(getScreen(doc, 'v-o-items')).toEqual({ kind: 'checklist', name: 'Orders', of: 'o-items', add: true, tick: 'i-active', row: [{ field: 'i-what' }] })
+    expect(getScreen(doc, 'v-r-orders')).toEqual({ kind: 'list', name: 'Orders', of: 'r-orders', row: [{ field: 'o-who' }, { field: 'o-items' }], open: 'v-r-orders-record' })
+    expect(getScreen(doc, 'v-o-items')).toEqual({ kind: 'checklist', name: 'Orders', of: 'o-items', tick: 'i-active', row: [{ field: 'i-what' }] })
     setLevel(doc, 'o-items', { layout: 'groups', group: 'i-what' })
-    expect(getScreen(doc, 'v-o-items')).toMatchObject({ kind: 'list', groupBy: 'i-what', open: 'v-o-items-group' })
+    expect(getScreen(doc, 'v-o-items')).toMatchObject({ kind: 'list', groupBy: ['i-what'], open: 'v-o-items-group' })
   })
 
   it('opens on tabs when more than one table is given a tab', () => {
@@ -144,7 +144,7 @@ describe('the food orders shape', () => {
     expect(start).toBe('restaurants')
     expect(byId.get('restaurants')).toMatchObject({ kind: 'list', row: [{ field: 'r-name' }], open: 'restaurant' })
     expect(byId.get('restaurant')).toMatchObject({ show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }] })
-    expect(byId.get('active-orders-by-person')).toMatchObject({ groupBy: 'o-who', row: [{ field: 'o-who' }, { collect: 'o-what', where: { 'o-active': true } }], open: 'orders-for-person' })
+    expect(byId.get('active-orders-by-person')).toMatchObject({ groupBy: ['o-who'], row: [{ field: 'o-who' }, { collect: 'o-what', where: { 'o-active': true } }], open: 'orders-for-person' })
     expect(byId.get('orders-for-person')).toMatchObject({ kind: 'checklist', tick: 'o-active', row: [{ field: 'o-what' }] })
   })
 })
@@ -315,11 +315,11 @@ describe('saved filters from before lenses', () => {
       kind: 'table',
       filters: [{ field: 't-status', test: 'filled' }],
       sort: [{ field: 't-title', descending: true }],
-      groupBy: 't-status',
+      groupBy: ['t-status'],
       columns: ['t-title', 't-status', 't-assignee', 't-when'],
     })
     expect(lens.start).toBe(`v-own-${view.id}`)
-    expect(getScreen(doc, 'v-own')).toEqual({ kind: 'table', name: 'Records', of: null, add: true, columns: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'] })
+    expect(getScreen(doc, 'v-own')).toEqual({ kind: 'table', name: 'Records', of: null, columns: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'] })
   })
 
   it('done on two devices at once leave one lens for each, not two', () => {

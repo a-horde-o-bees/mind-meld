@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NO_SETTINGS, aggregate, filtered, grouped, matches, parseSettings, sorter, total, type ViewField, type ViewRecord } from './view'
+import { NO_SETTINGS, aggregate, filtered, grouped, matches, nested, parseSettings, sorter, total, type ViewField, type ViewRecord } from './view'
 
 const fields: ViewField[] = [
   { id: 'title', kind: 'text' },
@@ -106,6 +106,21 @@ describe('grouping', () => {
       ['done', [done.id]],
       [null, [none.id]],
     ])
+  })
+
+  it('gathers within each group by the next field, one entry for each innermost group in the order the groups stand', () => {
+    const a = record({ status: 'open', title: 'Sam' })
+    const b = record({ status: 'done', title: 'Sam' })
+    const c = record({ status: 'open', title: 'Alex' })
+    const d = record({ status: 'open', title: 'Sam' })
+    const e = record({ status: 'open' })
+    expect(nested([a, b, c, d, e], ['status', 'title'], { status: ['open', 'done'] }).map((group) => [group.values, ids(group.records)])).toEqual([
+      [['open', 'Alex'], [c.id]],
+      [['open', 'Sam'], [a.id, d.id]],
+      [['open', null], [e.id]],
+      [['done', 'Sam'], [b.id]],
+    ])
+    expect(nested([a, b], [])).toEqual([{ values: [], records: [a, b] }])
   })
 })
 
