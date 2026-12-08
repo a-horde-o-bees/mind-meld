@@ -42,11 +42,8 @@ export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
     if (!was || was.name !== view.name || differs(was.settings, view.settings)) keys.push(viewKey(view.id))
   }
 
-  // What records are named by is said of the document's own records, a table, or a list field.
-  const levels: (string | null)[] = [null, ...listTables(after).map((table) => table.id)]
-  for (let at = 0; at < levels.length; at += 1) {
-    const level = levels[at]!
-    for (const field of listFields(after, level, { includeHidden: true })) if (field.kind === 'list') levels.push(field.id)
+  // What records are named by is said of the document's own records or of a table.
+  for (const level of [null, ...listTables(after).map((table) => table.id)]) {
     // A name that moved because its field came or went is that field's change. One chosen between fields that are both still there is this one.
     const named = nameField(before, level)
     const renamed = named !== undefined && nameField(after, level) !== undefined && named.id !== nameField(after, level)!.id && listFields(after, level, { includeHidden: true }).some((field) => field.id === named.id && field.kind === 'text')
@@ -59,4 +56,4 @@ export const tableKey = (id: string) => `table/${id}`
 export const screenKey = (id: string) => `screen/${id}`
 export const lensKey = (id: string) => `lens/${id}`
 export const viewKey = (id: string) => `view/${id}`
-export const levelKey = (list: string | null) => `level/${list ?? ''}`
+export const levelKey = (table: string | null) => `level/${table ?? ''}`

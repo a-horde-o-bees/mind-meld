@@ -1,6 +1,5 @@
 import * as Y from 'yjs'
 import { BASES, type Base } from '../lib/types'
-import type { LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 import { THIS_RECORD, type Screen } from '../lib/screen'
 import { keepLenses, putScreens, readScreens } from './screens'
@@ -20,7 +19,7 @@ interface TemplateField {
   name: string
   kind: FieldKind
   choices?: string[]
-  /** The list field of this template whose items, or the table whose records, the field describes. */
+  /** The table of this template whose records the field describes. */
   parent?: string
   /** On a reference field: the table of this template it points into. */
   target?: string
@@ -44,8 +43,6 @@ export interface Template {
   /** The tables the document keeps, for a shape with more than one kind of thing. */
   tables?: { id: string; name: string; shown?: false }[]
   fields: TemplateField[]
-  /** How the items of its list fields are shown on the record that holds them, where not as a plain table. */
-  lists?: Record<string, Partial<LevelSettings>>
   /** What the document shows, for a shape whose pages are not simply a table for each table. */
   screens?: { start: string; views: Record<string, Screen> }
   /** For a document that is one text: the formatted text field that is its whole body. */
@@ -204,8 +201,6 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
       if (field.names) setNameField(doc, field.parent ?? null, field.id)
     }
-    // Written as a document made before pages showed a list's items stored it, for the one shape that stands for such a document.
-    for (const [list, settings] of Object.entries(template.lists ?? {})) doc.getMap('levels').set(list, JSON.stringify(settings))
     if (template.screens) putScreens(doc, template.screens.start, template.screens.views)
     if (template.body) {
       addRecord(doc, { id: BODY_RECORD })
@@ -217,7 +212,7 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
 
 // Everything that says what a document is made of and how it is shown, and nothing anyone has put in it.
 const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'views', 'lenses'] as const
-const SHAPE_VALUES = ['levels', 'screens', 'own'] as const
+const SHAPE_VALUES = ['screens', 'own'] as const
 
 /** Every customized starting shape, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
 export function groupTemplates(saved: SavedTemplate[]): { base: Base; label: string; built: Template[]; saved: SavedTemplate[] }[] {

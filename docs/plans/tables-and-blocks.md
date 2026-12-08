@@ -10,7 +10,7 @@ A table is the only thing that holds records, and a reference is the only tie be
 
 | Question | Decision | Why |
 |---|---|---|
-| What a record belongs to | Exactly one table. Records that belong to the document itself and the list field kind are removed: what a list held is a table with a reference to its owner. Shipped shapes already make neither | Decided by the user, for orphan control and so nothing is implicit |
+| What a record belongs to | Exactly one table. Records that belong to the document itself are removed once a Text block holds its own text: until then a text document keeps its text in one such record, and no other shipped shape makes any | Decided by the user, for orphan control and so nothing is implicit |
 | Nesting | Any reference field that points at its own table, named by the person. Nothing on the table switches nesting on, and a list or a table block names the field it nests by | Decided by the user |
 | Loops in a nesting field | Allowed in the data and handled where drawn: a list shows a pointer back to the record already above, a table steps back up its trail, and a loop with no top is drawn once from its first record in stored order | Decided by the user |
 | How many records a reference holds | One or several, chosen on the field. Several are stored as one entry per link, which replaces the relation field kind. A bridge table is for a link that needs fields of its own | Decided by the user. An array on the record would lose one of two links added at once |
@@ -31,8 +31,8 @@ A table is the only thing that holds records, and a reference is the only tie be
 
 ## Order of work
 
-1. Tables own all records: one or several records in a reference, records outside a table and list fields removed, nesting through a self-reference.
-2. Blocks stored one by one, rebuilding today's screens.
+1. Tables own all records: one or several records in a reference, and nesting through a self-reference.
+2. Blocks stored one by one, rebuilding today's screens. Records outside a table are removed with the Text block.
 3. Editing in place, and the Columns block.
 4. Built-in blocks on the typed layer.
 5. History opens the block a change was made in.

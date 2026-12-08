@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { fragmentText } from './rich-text'
-import { addChoice, addField, addLink, addRecord, deleteChoice, deleteField, deleteRecord, getRecord, listChoices, listFields, listLinks, listRecords, renameField, richText, setValue } from './records'
+import { addChoice, addField, addLink, addRecord, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldTarget, listChoices, listFields, listLinks, listRecords, renameField, richText, setValue } from './records'
 import { fieldBlocked, recordBlocked, removedFieldBlocked, RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
 
 const copy = (doc: Y.Doc) => {
@@ -152,10 +152,13 @@ describe('restoring one change', () => {
 })
 
 describe('restoring a deleted record', () => {
-  it('brings the record back where it was, with its text and the records held in it', () => {
+  it('brings the record back where it was, with its text and the records that belonged to it', () => {
     const { doc, title, notes, first } = document()
-    const items = addField(doc, { name: 'Items', kind: 'list' }).id
-    const item = addRecord(doc, { parent: { record: first, field: items } }).id
+    const items = addTable(doc, 'Items').id
+    const of = addField(doc, { name: 'Of', kind: 'reference', parent: items }).id
+    setFieldTarget(doc, of, null)
+    setFieldOwned(doc, of, true)
+    const item = addRecord(doc, { parent: inTable(items), values: { [of]: first } }).id
     const version = copy(doc)
     deleteRecord(doc, first)
     expect(getRecord(doc, item)).toBeNull()
@@ -165,17 +168,17 @@ describe('restoring a deleted record', () => {
     expect(listRecords(doc)).toEqual(listRecords(version))
     expect(getRecord(doc, first)?.values[title]).toBe('one')
     expect(fragmentText(richText(doc, first, notes))).toBe('as it was')
-    expect(getRecord(doc, item)?.parent).toEqual({ record: first, field: items })
+    expect(getRecord(doc, item)?.values[of]).toBe(first)
   })
 
-  it('is refused for a record that is still there, or whose holder is gone', () => {
-    const { doc, first } = document()
-    const items = addField(doc, { name: 'Items', kind: 'list' }).id
-    const item = addRecord(doc, { parent: { record: first, field: items } }).id
+  it('is refused for a record that is still there, or whose table is gone', () => {
+    const { doc } = document()
+    const items = addTable(doc, 'Items').id
+    const item = addRecord(doc, { parent: inTable(items) }).id
     const version = copy(doc)
     expect(recordBlocked(doc, version, item)).toBe('This record is in the document already.')
-    deleteRecord(doc, first)
-    expect(recordBlocked(doc, version, item)).toBe('The record it belonged to has since been deleted.')
+    deleteTable(doc, items)
+    expect(recordBlocked(doc, version, item)).toBe('The table it belonged to has since been removed.')
     expect(restoreRecord(doc, version, item)).toBe(false)
   })
 })
@@ -203,28 +206,28 @@ describe('restoring a removed field', () => {
     expect(getRecord(doc, second)).toBeNull()
   })
 
-  it('brings a list back with the fields of its items and the items themselves', () => {
-    const { doc, first } = document()
-    const items = addField(doc, { name: 'Items', kind: 'list' }).id
+  it("brings a table's field back with what its records held in it", () => {
+    const { doc } = document()
+    const items = addTable(doc, 'Items').id
     const name = addField(doc, { name: 'Item', kind: 'text', parent: items }).id
-    const item = addRecord(doc, { parent: { record: first, field: items }, values: { [name]: 'bolt' } }).id
+    const item = addRecord(doc, { parent: inTable(items), values: { [name]: 'bolt' } }).id
     const version = copy(doc)
-    deleteField(doc, items)
-    expect(getRecord(doc, item)).toBeNull()
+    deleteField(doc, name)
 
-    restoreRemovedField(doc, version, items)
+    expect(removedFieldBlocked(doc, version, name)).toBeNull()
+    expect(restoreRemovedField(doc, version, name)).toBe(true)
     expect(listFields(doc, items).map((field) => field.id)).toEqual([name])
-    expect(listRecords(doc, { record: first, field: items }).map((record) => record.values[name])).toEqual(['bolt'])
+    expect(getRecord(doc, item)?.values[name]).toBe('bolt')
   })
 
-  it('is refused for a field that is still there, or whose list is gone', () => {
+  it('is refused for a field that is still there, or whose table is gone', () => {
     const { doc, title } = document()
-    const items = addField(doc, { name: 'Items', kind: 'list' }).id
+    const items = addTable(doc, 'Items').id
     const name = addField(doc, { name: 'Item', kind: 'text', parent: items }).id
     const version = copy(doc)
     expect(removedFieldBlocked(doc, version, title)).toBe('This field is in the document already.')
-    deleteField(doc, items)
-    expect(removedFieldBlocked(doc, version, name)).toBe('The list it belonged to has since been removed.')
+    deleteTable(doc, items)
+    expect(removedFieldBlocked(doc, version, name)).toBe('The table it belonged to has since been removed.')
     expect(restoreRemovedField(doc, version, name)).toBe(false)
   })
 })

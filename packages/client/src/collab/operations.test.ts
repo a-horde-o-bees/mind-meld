@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { flagCollision } from './collisions'
-import { LOOSE_TASKS, NESTED } from './nested-shape'
+import { LOOSE_TASKS } from './loose-shape'
+import { addField } from './records'
+import { putScreens } from './screens'
 import { applyTemplate } from './templates'
 
 const tasks = () => {
@@ -45,18 +47,28 @@ describe('conflicts over names, settings and places', () => {
   })
 })
 
+/** A document that keeps restaurants as its own records, with a list of them that opens each as a page. */
+function places() {
+  const doc = new Y.Doc()
+  addField(doc, { id: 'r-name', name: 'Restaurant', kind: 'text' })
+  addField(doc, { id: 'r-contact', name: 'Phone or rewards number', kind: 'text' })
+  addField(doc, { id: 'r-notes', name: 'Notes', kind: 'text' })
+  putScreens(doc, 'v-own', {
+    'v-own': { kind: 'list', name: 'Records', of: null, row: [{ field: 'r-name' }], open: 'v-own-record' },
+    'v-own-record': { kind: 'record', name: 'One of Records', of: null, show: [{ field: 'r-name' }, { field: 'r-contact' }, { field: 'r-notes' }] },
+  })
+  return doc
+}
+
 describe('reading a document as data', () => {
-  it('describes the fields, their choices and nested fields, and the views', () => {
+  it('describes the fields, their choices and the views', () => {
     const doc = tasks()
     applyChanges(doc, [
-      { op: 'add_field', name: 'Steps', kind: 'list', as: 'steps' },
-      { op: 'add_field', name: 'Step', kind: 'text', parent: '@steps' },
       { op: 'add_view', name: 'Open', settings: { filters: [{ field: 't-status', test: 'isNot', value: 't-status-3' }] } },
     ])
     const schema = readSchema(doc)
-    expect(schema.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes', 'Steps'])
+    expect(schema.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes'])
     expect(schema.fields[1]!.choices!.map((choice) => choice.name)).toEqual(['To do', 'Doing', 'Blocked', 'Done'])
-    expect(schema.fields[5]!.fields!.map((field) => field.name)).toEqual(['Step'])
     expect(schema.views).toMatchObject([{ name: 'Open', settings: { filters: [{ field: 't-status', test: 'isNot', value: 't-status-3' }] } }])
   })
 
@@ -95,18 +107,20 @@ describe('reading a document as data', () => {
     expect(readRecords(doc, { view: created[3]!.id }).map((record) => record.values)).toEqual([{ 't-title': 'a' }, { 't-title': 'b' }])
   })
 
-  it('reads the items of a list field, and one record on its own', () => {
+  it('reads one record on its own', () => {
     const doc = tasks()
-    const created = applyChanges(doc, [
-      { op: 'add_field', name: 'Steps', kind: 'list', as: 'steps' },
-      { op: 'add_field', name: 'Step', kind: 'text', parent: '@steps', as: 'step' },
-      { op: 'add_record', as: 'task', values: { 't-title': 'Move house' } },
-      { op: 'add_record', parent: { record: '@task', field: '@steps' }, values: { '@step': 'Pack' } },
+    const [, pack] = applyChanges(doc, [
+      { op: 'add_record', values: { 't-title': 'Move house' } },
+      { op: 'add_record', values: { 't-title': 'Pack' } },
     ])
-    const [steps, step, task, item] = created.map((each) => each.id)
-    expect(readRecords(doc, { parent: { record: task!, field: steps! } })).toEqual([{ id: item, values: { [step!]: 'Pack' } }])
-    expect(readRecords(doc, { record: item! })).toEqual([{ id: item, values: { [step!]: 'Pack' } }])
+    expect(readRecords(doc, { record: pack!.id })).toEqual([{ id: pack!.id, values: { 't-title': 'Pack' } }])
     expect(() => readRecords(doc, { record: 'nope' })).toThrow(OperationError)
+  })
+
+  it('knows no list field: none can be added, and a record is added to a table or to the document itself', () => {
+    const doc = tasks()
+    expect(() => applyChanges(doc, [{ op: 'add_field', name: 'Steps', kind: 'list' }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'add_field', name: 'Step', kind: 'text', table: 't-title' }])).toThrow(OperationError)
   })
 })
 
@@ -207,23 +221,13 @@ describe('changing a document through named operations', () => {
     expect(readRecords(doc)[0]!.values['t-status']).toBe(choice!.id)
   })
 
-  it('says how a list field is shown by setting a page of its items, as for any table', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, NESTED)
-    expect(readSchema(doc)).not.toHaveProperty('levels')
-    applyChanges(doc, [{ op: 'set_screen', id: 'orders', screen: { kind: 'table', name: 'Orders', of: 'r-orders', columns: ['o-who'], groupBy: ['o-who'], numbering: [{ style: '1', joined: true }] } }])
-    expect(readSchema(doc).screens.byId.orders).toMatchObject({ of: 'r-orders', groupBy: ['o-who'], numbering: [{ style: '1', joined: true }] })
-    expect(() => applyChanges(doc, [{ op: 'set_level', list: 'r-orders', settings: { layout: 'pages' } }])).toThrow(OperationError)
-  })
-
-  it('says which text field records are named by, on a table, a list and the document itself', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, NESTED)
+  it('says which text field records are named by, on a table and the document itself', () => {
+    const doc = places()
     expect(readSchema(doc).nameBy).toBe('r-name')
     applyChanges(doc, [{ op: 'name_records_by', field: 'r-contact' }])
     expect(readSchema(doc).nameBy).toBe('r-contact')
     expect(readOutline(doc).nameBy).toBe('r-contact')
-    expect(() => applyChanges(doc, [{ op: 'name_records_by', of: 'r-orders', field: 'r-name' }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'name_records_by', of: 'r-notes', field: 'r-name' }])).toThrow(OperationError)
 
     const [table, , second] = applyChanges(doc, [
       { op: 'add_table', name: 'People', as: 'people' },
@@ -238,61 +242,24 @@ describe('changing a document through named operations', () => {
 
 describe('reading a document the way a person moves through it', () => {
   const restaurants = () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, NESTED)
+    const doc = places()
     const created = applyChanges(doc, [
-      {
-        op: 'add_record',
-        values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' },
-        items: {
-          'r-orders': [
-            {
-              values: { 'o-who': 'Zach' },
-              items: {
-                'o-items': [
-                  { values: { 'i-what': 'House special pizza\n+ Hot peppers', 'i-active': true } },
-                  { values: { 'i-what': 'Hummus' } },
-                  { values: { 'i-what': 'Brownie', 'i-active': true } },
-                ],
-              },
-            },
-            { values: { 'o-who': 'Deborah' }, items: { 'o-items': [{ values: { 'i-what': 'Steak fries' } }] } },
-          ],
-        },
-      },
+      { op: 'add_record', values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } },
       { op: 'add_record', values: { 'r-name': 'Biscuitville' } },
       { op: 'add_record', values: { 'r-name': 'Cava' } },
     ])
     return { doc, athens: created[0]!.id }
   }
 
-  it('adds a record together with the items of its lists, and reports the record alone', () => {
-    const { doc, athens } = restaurants()
-    const people = readRecords(doc, { parent: { record: athens, field: 'r-orders' } })
-    expect(people.map((person) => person.values['o-who'])).toEqual(['Zach', 'Deborah'])
-    expect(readRecords(doc, { parent: { record: people[0]!.id, field: 'o-items' } }).map((order) => order.values['i-what'])).toEqual([
-      'House special pizza\n+ Hot peppers',
-      'Hummus',
-      'Brownie',
-    ])
-  })
-
-  it('adds none of a record when one of its items cannot be made', () => {
-    const { doc } = restaurants()
-    const bad = { op: 'add_record', values: { 'r-name': 'Denny\'s' }, items: { 'r-orders': [{ values: { 'o-who': 7 } }] } }
-    expect(() => applyChanges(doc, [bad])).toThrow(OperationError)
-    expect(() => applyChanges(doc, [{ op: 'add_record', items: { 'r-name': [{}] } }])).toThrow(OperationError)
-    expect(readRecords(doc)).toHaveLength(3)
-  })
-
   it('outlines the levels with their fields, leaving the detail to the full schema', () => {
     const { doc } = restaurants()
     const outline = readOutline(doc)
     expect(outline).toMatchObject({ nameBy: 'r-name', views: [] })
-    expect(outline.fields.map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes', 'Orders'])
-    expect(outline.fields[3]!.level).toMatchObject({ nameBy: 'o-who' })
-    expect(outline.fields[3]!.level!.fields[1]!.level).toMatchObject({ nameBy: 'i-what' })
-    expect(outline.fields[3]!.level!.fields[1]!.level!.fields.map((field) => field.kind)).toEqual(['text', 'checkbox'])
+    expect(outline.fields).toEqual([
+      { id: 'r-name', name: 'Restaurant', kind: 'text' },
+      { id: 'r-contact', name: 'Phone or rewards number', kind: 'text' },
+      { id: 'r-notes', name: 'Notes', kind: 'text' },
+    ])
     expect(JSON.stringify(outline).length).toBeLessThan(JSON.stringify(readSchema(doc)).length)
   })
 
@@ -348,17 +315,9 @@ describe('reading a document the way a person moves through it', () => {
     expect(() => readPaged(doc, { page: 'backwards', view: 'x' })).toThrow('on its own')
   })
 
-  it('opens one record with its values and, for each of its lists, the names and ids of the first items', () => {
+  it('opens one record with its values and what it is called', () => {
     const { doc, athens } = restaurants()
-    const page = readPaged(doc, { record: athens }) as ReadPage
-    expect(page).toMatchObject({ id: athens, name: 'Athens Pizza', values: { 'r-name': 'Athens Pizza' } })
-    expect(page.lists['r-orders']).toEqual({
-      total: 2,
-      records: [
-        { id: expect.any(String), name: 'Zach' },
-        { id: expect.any(String), name: 'Deborah' },
-      ],
-    })
+    expect(readPaged(doc, { record: athens })).toEqual({ id: athens, name: 'Athens Pizza', values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } })
   })
 
 })
@@ -397,12 +356,11 @@ describe('tables and references as data', () => {
     expect(readOutline(tasks()).tables).toBeUndefined()
   })
 
-  it('refuses a reference to a record of another table, a table that is not there, and both a table and a parent', () => {
+  it('refuses a reference to a record of another table, and a table that is not there', () => {
     const { doc, ids } = orders()
     expect(() => applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [ids.at!]: ids.pancakes } }])).toThrow(OperationError)
     expect(() => applyChanges(doc, [{ op: 'add_record', table: 'nowhere' }])).toThrow(OperationError)
     expect(() => readPaged(doc, { table: 'nowhere' })).toThrow(OperationError)
-    expect(() => applyChanges(doc, [{ op: 'add_record', table: ids.orders, parent: { record: ids.diner, field: ids.name } }])).toThrow(OperationError)
   })
 
   it('renames a table, and deletes one with its records', () => {

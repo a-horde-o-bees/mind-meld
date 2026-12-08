@@ -53,8 +53,7 @@ const nameOf = (field: Field | undefined | null) => field?.name || 'Untitled'
 
 function levelName(doc: Y.Doc, level: string | null): string {
   if (level === null) return 'Records'
-  const table = listTables(doc).find((each) => each.id === level)
-  return table ? table.name || 'Untitled' : `Each of ${nameOf(getField(doc, level))}`
+  return listTables(doc).find((each) => each.id === level)?.name || 'Untitled'
 }
 
 /** A view of this kind showing a level the plainest way, to be changed from there. */
@@ -476,9 +475,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
   const fields = screen.kind === 'tabs' ? [] : listFields(doc, screen.of, { includeHidden: true })
   const fieldName = (fieldId: string) => nameOf(fields.find((field) => field.id === fieldId) ?? getField(doc, fieldId))
   const fieldOptions = (taken: string[]) => fields.filter((field) => !field.hidden && !taken.includes(field.id)).map((field) => ({ label: nameOf(field), item: { field: field.id } }))
-  // A page can show a table's records, the document's own, or the items of a list field, however deep the list sits.
   const levels: (string | null)[] = [...(hasOwnRecords(doc) ? [null] : []), ...listTables(doc).map((table) => table.id)]
-  for (let at = 0; at < levels.length; at += 1) for (const field of listFields(doc, levels[at]!, { includeHidden: true })) if (field.kind === 'list') levels.push(field.id)
   return (
     <section className="shape__level views__card is-lit">
       <ShapeMark at={screenKey(id)} />

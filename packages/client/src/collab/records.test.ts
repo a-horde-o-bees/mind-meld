@@ -36,7 +36,6 @@ import {
   deleteField,
   deleteRecord,
   deleteView,
-  legacyLevel,
   getRecord,
   nameField,
   setNameField,
@@ -127,26 +126,35 @@ describe('fields', () => {
     expect(getRecord(doc, record.id)!.values[field.id]).toBe(4)
   })
 
-  it('deletes a field with its values, its choices and what is nested under it', () => {
+  it('deletes a field with its values and its choices', () => {
     const doc = new Y.Doc()
     const status = addField(doc, { name: 'Status', kind: 'choice' })
     const open = addChoice(doc, status.id, 'Open')
-    const steps = addField(doc, { name: 'Steps', kind: 'list' })
-    addField(doc, { name: 'Step', kind: 'text', parent: steps.id })
     const record = addRecord(doc, { values: { [status.id]: open.id } })
-    addRecord(doc, { parent: { record: record.id, field: steps.id } })
 
     deleteField(doc, status.id)
-    deleteField(doc, steps.id)
 
     expect(listFields(doc, null, { includeHidden: true })).toEqual([])
-    expect(listFields(doc, steps.id)).toEqual([])
     expect(listChoices(doc, status.id)).toEqual([])
-    expect(doc.getMap('records').size).toBe(1)
     expect(getRecord(doc, record.id)!.values).toEqual({})
   })
 
-  it('refuses fields under anything but a list', () => {
+  it('reads a list field an older document still stores as no field, and lists none of its items', () => {
+    const doc = new Y.Doc()
+    const title = addField(doc, { name: 'Title', kind: 'text' })
+    const record = addRecord(doc, { values: { [title.id]: 'kept' } })
+    const list = new Y.Map<unknown>([['name', 'Steps'], ['kind', 'list'], ['order', 'a1']])
+    const item = new Y.Map<unknown>([['$order', 'a0'], ['$parent', record.id], ['$field', 'steps']])
+    doc.getMap('fields').set('steps', list)
+    doc.getMap('records').set('item', item)
+
+    expect(names(doc)).toEqual(['Title'])
+    expect(listRecords(doc).map((each) => each.values)).toEqual([{ [title.id]: 'kept' }])
+    expect(() => addField(doc, { name: 'Step', kind: 'text', parent: 'steps' })).toThrow(SchemaError)
+    expect(() => addRecord(doc, { parent: { record: record.id, field: 'steps' } })).toThrow(SchemaError)
+  })
+
+  it('refuses fields under anything but a table', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' })
     expect(() => addField(doc, { name: 'Inner', kind: 'text', parent: title.id })).toThrow(SchemaError)
@@ -248,61 +256,30 @@ describe('records', () => {
     expect(merged).toEqual([ids[3], ids[1], ids[2], ids[0]])
   })
 
-  it('keeps both first items of a nested list added offline', () => {
+  it('keeps both first records of a table added offline', () => {
     let steps = ''
     let step = ''
-    let task = ''
     const [a, b] = pair((doc) => {
-      steps = addField(doc, { name: 'Steps', kind: 'list' }).id
+      steps = addTable(doc, 'Steps').id
       step = addField(doc, { name: 'Step', kind: 'text', parent: steps }).id
-      task = addRecord(doc).id
     })
-    const parent = { record: task, field: steps }
-    addRecord(a, { parent, values: { [step]: 'from a' } })
-    addRecord(b, { parent, values: { [step]: 'from b' } })
+    addRecord(a, { parent: inTable(steps), values: { [step]: 'from a' } })
+    addRecord(b, { parent: inTable(steps), values: { [step]: 'from b' } })
     sync(a, b)
-    const merged = listRecords(a, parent).map((record) => record.values[step])
+    const merged = listRecords(a, inTable(steps)).map((record) => record.values[step])
     expect(new Set(merged)).toEqual(new Set(['from a', 'from b']))
-    expect(listRecords(a)).toHaveLength(1)
+    expect(listRecords(a)).toEqual([])
   })
 
-  it('refuses a top-level field on a nested record and the reverse', () => {
+  it("refuses a field of the document's own records on a table's record and the reverse", () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' })
-    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const steps = addTable(doc, 'Steps')
     const step = addField(doc, { name: 'Step', kind: 'text', parent: steps.id })
     const task = addRecord(doc)
-    const item = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    const item = addRecord(doc, { parent: inTable(steps.id) })
     expect(() => setValue(doc, item.id, title.id, 'x')).toThrow(SchemaError)
     expect(() => setValue(doc, task.id, step.id, 'x')).toThrow(SchemaError)
-    expect(() => addRecord(doc, { parent: { record: task.id, field: title.id } })).toThrow(SchemaError)
-  })
-
-  it('deletes a record with everything nested under it', () => {
-    const doc = new Y.Doc()
-    const steps = addField(doc, { name: 'Steps', kind: 'list' })
-    const parts = addField(doc, { name: 'Parts', kind: 'list', parent: steps.id })
-    const task = addRecord(doc)
-    const item = addRecord(doc, { parent: { record: task.id, field: steps.id } })
-    addRecord(doc, { parent: { record: item.id, field: parts.id } })
-    const other = addRecord(doc)
-    deleteRecord(doc, task.id)
-    expect(doc.getMap('records').size).toBe(1)
-    expect(listRecords(doc).map((record) => record.id)).toEqual([other.id])
-  })
-
-  it('does not list an item added offline under a record deleted meanwhile', () => {
-    let steps = ''
-    let task = ''
-    const [a, b] = pair((doc) => {
-      steps = addField(doc, { name: 'Steps', kind: 'list' }).id
-      task = addRecord(doc).id
-    })
-    deleteRecord(a, task)
-    addRecord(b, { parent: { record: task, field: steps } })
-    sync(a, b)
-    expect(listRecords(a)).toEqual([])
-    expect(listRecords(a, { record: task, field: steps })).toEqual([])
   })
 })
 
@@ -334,11 +311,10 @@ describe('trees', () => {
     expect(() => moveUnder(doc, a.id, c.id)).toThrow(SchemaError)
   })
 
-  it('refuses to put a record under one from another list', () => {
+  it('refuses to put a record under one from another table', () => {
     const doc = new Y.Doc()
-    const steps = addField(doc, { name: 'Steps', kind: 'list' })
     const task = addRecord(doc)
-    const step = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    const step = addRecord(doc, { parent: inTable(addTable(doc, 'Steps').id) })
     expect(() => moveUnder(doc, step.id, task.id)).toThrow(SchemaError)
   })
 
@@ -491,14 +467,14 @@ describe('relations', () => {
 
   it.todo('orders the links arriving at one record, with a second key owned by the target')
 
-  it('links only records of the list the field belongs to', () => {
+  it('links only records of the table the field belongs to', () => {
     const doc = new Y.Doc()
     const relation = addField(doc, { name: 'Related', kind: 'relation' })
-    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const title = addField(doc, { name: 'Title', kind: 'text' })
     const task = addRecord(doc)
-    const step = addRecord(doc, { parent: { record: task.id, field: steps.id } })
+    const step = addRecord(doc, { parent: inTable(addTable(doc, 'Steps').id) })
     expect(() => addLink(doc, relation.id, task.id, step.id)).toThrow(SchemaError)
-    expect(() => addLink(doc, steps.id, task.id, task.id)).toThrow(SchemaError)
+    expect(() => addLink(doc, title.id, task.id, task.id)).toThrow(SchemaError)
   })
 })
 
@@ -778,7 +754,7 @@ describe("changing a field's kind", () => {
 
   it('flags nothing on a field that holds no value of its own, or that is gone', () => {
     const doc = new Y.Doc()
-    const list = addField(doc, { name: 'Steps', kind: 'list' })
+    const list = addField(doc, { name: 'Body', kind: 'richtext' })
     const gone = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, {})
     flagConflict(doc, record.id, gone.id, [{ value: 'a', by: null }, { value: 'b', by: null }])
@@ -825,7 +801,7 @@ describe("changing a field's kind", () => {
     const field = addField(doc, { name: 'Body', kind: 'richtext' })
     const plain = addField(doc, { name: 'Name', kind: 'text' })
     expect(() => setFieldKind(doc, field.id, 'text')).toThrow(SchemaError)
-    expect(() => setFieldKind(doc, plain.id, 'list')).toThrow(SchemaError)
+    expect(() => setFieldKind(doc, plain.id, 'richtext')).toThrow(SchemaError)
   })
 })
 
@@ -900,59 +876,6 @@ describe('unique fields', () => {
 })
 
 describe('calculated fields', () => {
-  function seed(doc: Y.Doc) {
-    const lines = addField(doc, { name: 'Lines', kind: 'list' })
-    const amount = addField(doc, { name: 'Amount', kind: 'number', parent: lines.id })
-    const votes = addField(doc, { name: 'Votes', kind: 'counter', parent: lines.id })
-    const count = addField(doc, { name: 'Line count', kind: 'calculated' })
-    const total = addField(doc, { name: 'Total', kind: 'calculated' })
-    setCalculation(doc, count.id, { over: lines.id, sum: null })
-    setCalculation(doc, total.id, { over: lines.id, sum: amount.id })
-    const order = addRecord(doc)
-    return { lines, amount, votes, count, total, order }
-  }
-
-  it('counts and adds up a nested list when read, storing nothing', () => {
-    const doc = new Y.Doc()
-    const { lines, amount, count, total, order } = seed(doc)
-    const empty = addRecord(doc)
-    const parent = { record: order.id, field: lines.id }
-    addRecord(doc, { parent, values: { [amount.id]: 2.5 } })
-    addRecord(doc, { parent, values: { [amount.id]: 4 } })
-    addRecord(doc, { parent })
-    const [first, second] = listRecords(doc)
-    expect(first!.values).toMatchObject({ [count.id]: 3, [total.id]: 6.5 })
-    expect(second!.id).toBe(empty.id)
-    expect(second!.values).toMatchObject({ [count.id]: 0, [total.id]: 0 })
-    expect(doc.getMap<Y.Map<unknown>>('records').get(order.id)!.has(total.id)).toBe(false)
-    expect(() => setValue(doc, order.id, total.id, 9)).toThrow(SchemaError)
-  })
-
-  it('adds up a counter, and includes items added on another device', () => {
-    let ids!: ReturnType<typeof seed>
-    const [a, b] = pair((doc) => {
-      ids = seed(doc)
-    })
-    const sumVotes = addField(a, { name: 'All votes', kind: 'calculated' })
-    setCalculation(a, sumVotes.id, { over: ids.lines.id, sum: ids.votes.id })
-    const parent = { record: ids.order.id, field: ids.lines.id }
-    const line = addRecord(a, { parent, values: { [ids.amount.id]: 1 } })
-    countBy(a, line.id, ids.votes.id, 2)
-    addRecord(b, { parent, values: { [ids.amount.id]: 10 } })
-    sync(a, b)
-    expect(listRecords(b)[0]!.values).toMatchObject({ [ids.count.id]: 2, [ids.total.id]: 11, [sumVotes.id]: 2 })
-  })
-
-  it('accepts only a list beside it and a number inside that list', () => {
-    const doc = new Y.Doc()
-    const { lines, count } = seed(doc)
-    const name = addField(doc, { name: 'Name', kind: 'text' })
-    const label = addField(doc, { name: 'Label', kind: 'text', parent: lines.id })
-    expect(() => setCalculation(doc, count.id, { over: name.id, sum: null })).toThrow(SchemaError)
-    expect(() => setCalculation(doc, count.id, { over: lines.id, sum: label.id })).toThrow(SchemaError)
-    expect(() => setCalculation(doc, name.id, { over: lines.id, sum: null })).toThrow(SchemaError)
-  })
-
   const billed = (doc: Y.Doc) => {
     const customers = addTable(doc, 'Customers')
     const invoices = addTable(doc, 'Invoices')
@@ -983,6 +906,31 @@ describe('calculated fields', () => {
     expect(read()).toEqual({ [ada.id]: [1, 20], [bo.id]: [1, 5.5] })
   })
 
+  it('is worked out when read: nothing is stored, and it cannot be set', () => {
+    const doc = new Y.Doc()
+    const { customers, total } = billed(doc)
+    const ada = addRecord(doc, { parent: inTable(customers.id) })
+    expect(doc.getMap<Y.Map<unknown>>('records').get(ada.id)!.has(total.id)).toBe(false)
+    expect(() => setValue(doc, ada.id, total.id, 9)).toThrow(SchemaError)
+  })
+
+  it('adds up a counter, and includes records added on another device', () => {
+    let ids!: ReturnType<typeof billed>
+    let ada = ''
+    const [a, b] = pair((doc) => {
+      ids = billed(doc)
+      ada = addRecord(doc, { parent: inTable(ids.customers.id) }).id
+    })
+    const votes = addField(a, { name: 'Votes', kind: 'counter', parent: ids.invoices.id })
+    const allVotes = addField(a, { name: 'All votes', kind: 'calculated', parent: ids.customers.id })
+    setCalculation(a, allVotes.id, { over: ids.to.id, sum: votes.id })
+    const invoice = addRecord(a, { parent: inTable(ids.invoices.id), values: { [ids.to.id]: ada, [ids.amount.id]: 1 } })
+    countBy(a, invoice.id, votes.id, 2)
+    addRecord(b, { parent: inTable(ids.invoices.id), values: { [ids.to.id]: ada, [ids.amount.id]: 10 } })
+    sync(a, b)
+    expect(getRecord(b, ada)!.values).toMatchObject({ [ids.count.id]: 2, [ids.total.id]: 11, [allVotes.id]: 2 })
+  })
+
   it('counts what sits under a record when the reference points at its own table', () => {
     const doc = new Y.Doc()
     const tasks = addTable(doc, 'Tasks')
@@ -1002,8 +950,12 @@ describe('calculated fields', () => {
     const elsewhere = addField(doc, { name: 'Invoice', kind: 'reference', parent: customers.id })
     setFieldTarget(doc, elsewhere.id, invoices.id)
     const name = addField(doc, { name: 'Name', kind: 'number', parent: customers.id })
+    const label = addField(doc, { name: 'Label', kind: 'text', parent: invoices.id })
     expect(() => setCalculation(doc, count.id, { over: elsewhere.id, sum: null })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, count.id, { over: label.id, sum: null })).toThrow(SchemaError)
     expect(() => setCalculation(doc, count.id, { over: to.id, sum: name.id })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, count.id, { over: to.id, sum: label.id })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, name.id, { over: to.id, sum: null })).toThrow(SchemaError)
   })
 
   it('has no value once the reference it reads is pointed elsewhere', () => {
@@ -1014,11 +966,12 @@ describe('calculated fields', () => {
     expect(count.id in getRecord(doc, ada.id)!.values).toBe(false)
   })
 
-  it('has no value once the list it reads is deleted', () => {
+  it('has no value once the reference it reads is deleted', () => {
     const doc = new Y.Doc()
-    const { lines, count } = seed(doc)
-    deleteField(doc, lines.id)
-    expect(count.id in listRecords(doc)[0]!.values).toBe(false)
+    const { customers, to, count } = billed(doc)
+    const ada = addRecord(doc, { parent: inTable(customers.id) })
+    deleteField(doc, to.id)
+    expect(count.id in getRecord(doc, ada.id)!.values).toBe(false)
   })
 })
 
@@ -1064,33 +1017,16 @@ describe('person fields', () => {
   })
 })
 
-describe('how a level is presented', () => {
+describe('what records are named by', () => {
   const restaurants = () => {
     const doc = new Y.Doc()
     const name = addField(doc, { name: 'Restaurant', kind: 'text' }).id
-    const orders = addField(doc, { name: 'Orders', kind: 'list' }).id
+    const orders = addTable(doc, 'Orders').id
     const who = addField(doc, { name: 'Who', kind: 'text', parent: orders }).id
     return { doc, name, orders, who }
   }
 
-  // How a list's items are shown is said by a page. What a document made before that said on the list is only read.
-  const storedLevel = (doc: Y.Doc, list: string, settings: unknown) => doc.getMap('levels').set(list, JSON.stringify(settings))
-
-  it('reads as a plain table where an older document said nothing of the list', () => {
-    const { doc, orders } = restaurants()
-    expect(legacyLevel(doc, orders)).toEqual({ layout: 'table', group: null })
-  })
-
-  it('reads what an older document said of a list field, and of nothing else', () => {
-    const { doc, name, orders, who } = restaurants()
-    storedLevel(doc, orders, { layout: 'pages', group: who })
-    storedLevel(doc, name, { layout: 'pages', group: null })
-    expect(legacyLevel(doc, orders)).toEqual({ layout: 'pages', group: who })
-    expect(legacyLevel(doc, name)).toEqual({ layout: 'table', group: null })
-    expect(legacyLevel(doc, null)).toEqual({ layout: 'table', group: null })
-  })
-
-  it('names records by the first text field until one is chosen, on the table, the list or the document itself', () => {
+  it('is the first text field until one is chosen, on a table or the document itself', () => {
     const { doc, name, orders, who } = restaurants()
     const phone = addField(doc, { name: 'Phone', kind: 'text' })
     expect(nameField(doc, null)?.id).toBe(name)
@@ -1099,32 +1035,20 @@ describe('how a level is presented', () => {
     expect(nameField(doc, orders)?.id).toBe(who)
     expect(() => setNameField(doc, null, who)).toThrow(SchemaError)
     expect(() => setNameField(doc, orders, phone.id)).toThrow(SchemaError)
+    expect(() => setNameField(doc, name, name)).toThrow(SchemaError)
 
-    const table = addTable(doc, 'People')
-    addField(doc, { name: 'Nickname', kind: 'text', parent: table.id })
-    const full = addField(doc, { name: 'Full name', kind: 'text', parent: table.id })
-    const age = addField(doc, { name: 'Age', kind: 'number', parent: table.id })
-    setNameField(doc, table.id, full.id)
-    expect(nameField(doc, table.id)?.id).toBe(full.id)
-    expect(() => setNameField(doc, table.id, age.id)).toThrow(SchemaError)
-    deleteField(doc, full.id)
-    expect(nameField(doc, table.id)?.name).toBe('Nickname')
+    addField(doc, { name: 'Nickname', kind: 'text', parent: orders })
+    const age = addField(doc, { name: 'Age', kind: 'number', parent: orders })
+    expect(() => setNameField(doc, orders, age.id)).toThrow(SchemaError)
+    deleteField(doc, who)
+    expect(nameField(doc, orders)?.name).toBe('Nickname')
   })
 
-  it('still names records by the field a document chose when the choice was kept among its level settings', () => {
-    const { doc } = restaurants()
-    const phone = addField(doc, { name: 'Phone', kind: 'text' })
-    doc.getMap('levels').set('$top', JSON.stringify({ layout: 'pages', title: phone.id, summary: [], group: null }))
-    expect(nameField(doc, null)?.id).toBe(phone.id)
-  })
-
-  it('lists the names already typed in a text field across every record of its level', () => {
+  it('lists the names already typed in a text field across every record of its table', () => {
     const { doc, orders, who } = restaurants()
-    const first = addRecord(doc).id
-    const second = addRecord(doc).id
-    addRecord(doc, { parent: { record: first, field: orders }, values: { [who]: 'Zach' } })
-    addRecord(doc, { parent: { record: second, field: orders }, values: { [who]: 'Andrell' } })
-    addRecord(doc, { parent: { record: second, field: orders }, values: { [who]: 'Zach ' } })
+    addRecord(doc, { parent: inTable(orders), values: { [who]: 'Zach' } })
+    addRecord(doc, { parent: inTable(orders), values: { [who]: 'Andrell' } })
+    addRecord(doc, { parent: inTable(orders), values: { [who]: 'Zach ' } })
     expect(valuesOf(doc, who)).toEqual(['Andrell', 'Zach'])
     expect(valuesOf(doc, orders)).toEqual([])
   })
@@ -1248,7 +1172,7 @@ describe('tables and references', () => {
 
   it.todo('flags a record whose owner was deleted on one device while it was pointed there on another')
 
-  it('refuses a record for a table that does not exist, and a field for something that is neither a list nor a table', () => {
+  it('refuses a record for a table that does not exist, and a field for a table that does not exist', () => {
     const doc = new Y.Doc()
     expect(() => addRecord(doc, { parent: inTable('nowhere') })).toThrow(SchemaError)
     expect(() => addField(doc, { name: 'Lost', kind: 'text', parent: 'nowhere' })).toThrow(SchemaError)
@@ -1305,14 +1229,15 @@ describe('tables and references', () => {
     expect(referrers(doc, at.id, 'nobody')).toEqual([])
   })
 
-  it('lists every item of a list, whichever record owns it, for a reference to pick from', () => {
+  it("lists every record of a table, or the document's own, for a reference to pick from", () => {
     const doc = new Y.Doc()
-    const steps = addField(doc, { name: 'Steps', kind: 'list' })
+    const steps = addTable(doc, 'Steps')
     const [one, two] = [addRecord(doc), addRecord(doc)]
-    const mine = addRecord(doc, { parent: { record: one.id, field: steps.id } })
-    const theirs = addRecord(doc, { parent: { record: two.id, field: steps.id } })
-    expect(levelRecords(doc, steps.id).map((record) => record.id).sort()).toEqual([mine.id, theirs.id].sort())
+    const mine = addRecord(doc, { parent: inTable(steps.id) })
+    const theirs = addRecord(doc, { parent: inTable(steps.id) })
+    expect(levelRecords(doc, steps.id).map((record) => record.id)).toEqual([mine.id, theirs.id])
     expect(levelRecords(doc, null).map((record) => record.id)).toEqual([one.id, two.id])
+    expect(levelRecords(doc, 'nowhere')).toEqual([])
   })
 
   it('removes a table with its fields, its records and how it was shown', () => {
@@ -1350,13 +1275,9 @@ describe('tables and references', () => {
     const { restaurants, orders, at } = places(doc)
     const again = addField(doc, { name: 'Second choice', kind: 'reference', parent: orders.id })
     setFieldTarget(doc, again.id, restaurants.id)
-    const steps = addField(doc, { name: 'Steps', kind: 'list' })
-    const inList = addField(doc, { name: 'Where', kind: 'reference', parent: steps.id })
-    setFieldTarget(doc, inList.id, restaurants.id)
+    const name = addField(doc, { name: 'Name', kind: 'text' })
 
     // A reference lists nothing anywhere until someone asks it to.
-    expect(referringFields(doc, restaurants.id)).toEqual([])
-    setFieldListed(doc, inList.id, true)
     expect(referringFields(doc, restaurants.id)).toEqual([])
 
     setFieldListed(doc, at.id, true)
@@ -1366,7 +1287,7 @@ describe('tables and references', () => {
 
     setFieldListed(doc, again.id, false)
     expect(referringFields(doc, restaurants.id).map((field) => field.id)).toEqual([at.id])
-    expect(() => setFieldListed(doc, steps.id, false)).toThrow(SchemaError)
+    expect(() => setFieldListed(doc, name.id, false)).toThrow(SchemaError)
   })
 
   it('keeps a table off the document\'s tabs when asked, and puts it back', () => {

@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { withBelongings } from './records'
 
 /**
  * Putting a document back the way an earlier version had it.
@@ -56,11 +57,8 @@ export function restoreInto(live: Y.Doc, version: Y.Doc, mark: Restore & { id: s
   return changed
 }
 
-const PARENT_RECORD = '$parent'
-const PARENT_FIELD = '$field'
-const UNDER = '$under'
-/** Stands as the owner of a table's records, which no record holds. */
-const TABLE_OWNER = '$table'
+/** Where a table's record keeps the id of its table. */
+const TABLE = '$field'
 /** Maps whose entries belong to one record's field, keyed `field|record` and on. */
 const BESIDE = ['links', 'outcomes', 'counts', 'conflicts']
 
@@ -122,42 +120,24 @@ export function restoreField(live: Y.Doc, version: Y.Doc, record: string, field:
   return changed
 }
 
-/** A record and every record held in it or under it, in a version. */
-function withinRecord(version: Y.Doc, record: string): Set<string> {
-  const children = new Map<string, string[]>()
-  for (const [id, entry] of entries(version, 'records') as Y.Map<Y.Map<unknown>>) {
-    for (const owner of [entry.get(PARENT_RECORD), entry.get(UNDER)]) {
-      if (typeof owner === 'string') children.set(owner, [...(children.get(owner) ?? []), id])
-    }
-  }
-  const within = new Set<string>()
-  const collect = (id: string) => {
-    if (within.has(id)) return
-    within.add(id)
-    for (const child of children.get(id) ?? []) collect(child)
-  }
-  collect(record)
-  return within
-}
-
 /** Why a record a version held cannot be brought back, or null when it can. */
 export function recordBlocked(live: Y.Doc, version: Y.Doc, record: string): string | null {
   const then = recordOf(version, record)
   if (!then) return 'That version does not hold this record.'
   if (recordOf(live, record)) return 'This record is in the document already.'
-  const owner = then.get(PARENT_RECORD)
-  if (typeof owner === 'string' && owner !== TABLE_OWNER && !recordOf(live, owner)) return 'The record it belonged to has since been deleted.'
+  const table = then.get(TABLE)
+  if (typeof table === 'string' && !entries(live, 'tables').has(table)) return 'The table it belonged to has since been removed.'
   return null
 }
 
 /**
- * Bring back a record a version held, with everything in it and under it, as
- * one change. What it held in fields that are gone comes back with it and
- * shows again if the field does.
+ * Bring back a record a version held, with every record that belonged to it
+ * there, as one change. What it held in fields that are gone comes back with
+ * it and shows again if the field does.
  */
 export function restoreRecord(live: Y.Doc, version: Y.Doc, record: string): boolean {
   if (recordBlocked(live, version, record) !== null) return false
-  const back = withinRecord(version, record)
+  const back = withBelongings(version, record)
   live.transact(() => {
     for (const id of back) if (!recordOf(live, id)) entries(live, 'records').set(id, copyOf(recordOf(version, id)))
     const here = (id: string | undefined) => id !== undefined && (back.has(id) || recordOf(live, id) !== undefined)
@@ -173,69 +153,45 @@ export function restoreRecord(live: Y.Doc, version: Y.Doc, record: string): bool
   return true
 }
 
-/** A field and every field of the items held in it, in a version. */
-function withinField(version: Y.Doc, field: string): Set<string> {
-  const within = new Set<string>()
-  const collect = (id: string) => {
-    within.add(id)
-    for (const [each, entry] of entries(version, 'fields') as Y.Map<Y.Map<unknown>>) if (entry.get('parent') === id && !within.has(each)) collect(each)
-  }
-  collect(field)
-  return within
-}
-
 /** Why a field a version held cannot be brought back, or null when it can. */
 export function removedFieldBlocked(live: Y.Doc, version: Y.Doc, field: string): string | null {
   const then = entries(version, 'fields').get(field) as Y.Map<unknown> | undefined
   if (!then) return 'That version does not hold this field.'
   if (entries(live, 'fields').has(field)) return 'This field is in the document already.'
   const parent = then.get('parent')
-  if (typeof parent === 'string' && !entries(live, 'fields').has(parent)) return 'The list it belonged to has since been removed.'
+  if (typeof parent === 'string' && !entries(live, 'tables').has(parent)) return 'The table it belonged to has since been removed.'
   return null
 }
 
 /**
  * Bring back a field a version held, as one change: the field, its options,
- * the fields of the items it held, and what every record still in the document
- * held in it, along with the items themselves.
+ * and what every record still in the document held in it.
  */
 export function restoreRemovedField(live: Y.Doc, version: Y.Doc, field: string): boolean {
   if (removedFieldBlocked(live, version, field) !== null) return false
-  const back = withinField(version, field)
   live.transact(() => {
-    for (const name of ['fields', 'levels']) matchKeys(entries(live, name), entries(version, name), (key) => back.has(key))
+    matchKeys(entries(live, 'fields'), entries(version, 'fields'), (key) => key === field)
     for (const [id, choice] of entries(version, 'choices') as Y.Map<Y.Map<unknown>>) {
-      if (back.has(choice.get('field') as string) && !entries(live, 'choices').has(id)) entries(live, 'choices').set(id, copyOf(choice))
+      if (choice.get('field') === field && !entries(live, 'choices').has(id)) entries(live, 'choices').set(id, copyOf(choice))
     }
-    // The items the field held come back under any record that is still here, outermost first.
-    const records = entries(version, 'records') as Y.Map<Y.Map<unknown>>
-    for (let found = true; found; ) {
-      found = false
-      for (const [id, entry] of records) {
-        if (recordOf(live, id) || !back.has(entry.get(PARENT_FIELD) as string) || !recordOf(live, entry.get(PARENT_RECORD) as string)) continue
-        entries(live, 'records').set(id, copyOf(entry))
-        found = true
-      }
-    }
-    for (const [id, entry] of records) {
+    for (const [id, entry] of entries(version, 'records') as Y.Map<Y.Map<unknown>>) {
       const held = recordOf(live, id)
-      if (!held) continue
-      for (const each of back) if (entry.has(each) && !held.has(each)) held.set(each, copyOf(entry.get(each)))
+      if (held && entry.has(field) && !held.has(field)) held.set(field, copyOf(entry.get(field)))
     }
     const here = (id: string | undefined) => id !== undefined && recordOf(live, id) !== undefined
     matchKeys(entries(live, 'links'), entries(version, 'links'), (key) => {
       const [of, from, to] = key.split('|')
-      return back.has(of!) && here(from) && here(to)
+      return of === field && here(from) && here(to)
     })
     for (const name of ['outcomes', 'counts', 'conflicts']) {
       matchKeys(entries(live, name), entries(version, name), (key) => {
         const [of, record] = key.split('|')
-        return back.has(of!) && here(record)
+        return of === field && here(record)
       })
     }
     for (const name of version.share.keys()) {
       const [, of, record] = name.split('|')
-      if (name.startsWith(RICH_PREFIX) && back.has(of!) && here(record)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))
+      if (name.startsWith(RICH_PREFIX) && of === field && here(record)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))
     }
   })
   return true

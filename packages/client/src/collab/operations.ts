@@ -28,9 +28,6 @@ export interface FieldShape {
   noLoops?: true
   calc?: records.Calculation
   choices?: { id: string; name: string }[]
-  /** The fields of a list field's items, and the text field among them an item is named by. */
-  fields?: FieldShape[]
-  nameBy?: string
   /** On a reference field that has been pointed somewhere: the table whose records it holds one of, or null for the document's own. */
   target?: string | null
   /** On a reference field whose records are listed on the page of the record they point at. */
@@ -48,7 +45,6 @@ export interface DocumentShape {
   views: { id: string; name: string; settings: ViewSettings }[]
   /** The text field the document's own records are named by, where they have one. */
   nameBy?: string
-  /** How the items of each list field are shown on the record that holds them, where not as a plain table. */
   /** The tables the document keeps beside its own records, each with the text field its records are named by. */
   tables: { id: string; name: string; shown: boolean; nameBy?: string; fields: FieldShape[] }[]
   /** What the document shows: the screen it opens on and every screen by id. `stored` false means they are worked out from the levels, until one is set. */
@@ -74,7 +70,6 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.noLoops ? { noLoops: true as const } : {}),
     ...(field.calc ? { calc: field.calc } : {}),
     ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).map(({ id, name }) => ({ id, name })) } : {}),
-    ...(field.kind === 'list' ? { fields: shapesUnder(doc, field.id), ...namedBy(doc, field.id) } : {}),
     ...(field.target ? { target: field.target.level } : {}),
     ...(field.kind === 'reference' && field.listed ? { listed: true as const } : {}),
     ...(field.owned ? { owned: true as const } : {}),
@@ -114,8 +109,6 @@ export interface OutlineField {
   hidden?: true
   /** How many choices a choice field has. Their ids come with the full schema. */
   choices?: number
-  /** A list field's own level. */
-  level?: OutlineLevel
   target?: string | null
 }
 
@@ -131,17 +124,16 @@ export interface DocumentOutline extends OutlineLevel {
   conflicts?: Collision[]
 }
 
-function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
-  const fields = records.listFields(doc, list, { includeHidden: true })
+function outlineOf(doc: Y.Doc, level: string | null): OutlineLevel {
+  const fields = records.listFields(doc, level, { includeHidden: true })
   return {
-    ...namedBy(doc, list),
+    ...namedBy(doc, level),
     fields: fields.map((field) => ({
       id: field.id,
       name: field.name,
       kind: field.kind,
       ...(field.hidden ? { hidden: true as const } : {}),
       ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).length } : {}),
-      ...(field.kind === 'list' ? { level: outlineOf(doc, field.id) } : {}),
       ...(field.target ? { target: field.target.level } : {}),
     })),
   }
@@ -161,7 +153,7 @@ export type ReadValue = Value | string[] | Schedule
 
 export interface ReadRecord {
   id: string
-  /** The record in the same list this one sits under. */
+  /** The record of the same table this one sits under. */
   under?: string
   flag?: 'loop' | 'orphan'
   /** By field id: what is stored under a field whose kind it does not fit, left by a change of kind until someone writes or clears the field. */
@@ -177,11 +169,9 @@ export interface ReadRecord {
 }
 
 export interface RecordQuery {
-  /** A list field of one record, to read its items. The document's own records when left out. */
-  parent?: { record: string; field: string }
-  /** A table, to read its records. */
+  /** A table, to read its records. The document's own records when left out. */
   table?: string
-  /** A saved view whose filters, sorts and hidden fields to apply. Top-level records only. */
+  /** A saved view whose filters, sorts and hidden fields to apply. The document's own records only. */
   view?: string
   /** A page of many records, to read what it shows: its table's records that pass its filters, in its order, with the fields it names. */
   page?: string
@@ -227,7 +217,7 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[], linked: Map<s
 }
 
 export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
-  if (query.page !== undefined && (query.record !== undefined || query.table !== undefined || query.parent || query.view !== undefined)) throw new OperationError('give "page" on its own: it says whose records to read')
+  if (query.page !== undefined && (query.record !== undefined || query.table !== undefined || query.view !== undefined)) throw new OperationError('give "page" on its own: it says whose records to read')
   let parent: RecordItem['parent'] = null
   let listed: RecordItem[]
   if (query.record !== undefined) {
@@ -237,20 +227,15 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
     listed = [record]
   } else {
     if (query.table !== undefined) {
-      if (query.parent) throw new OperationError('give "table" or "parent", not both')
       if (!records.listTables(doc).some((table) => table.id === query.table)) throw new OperationError(`no table ${query.table}`)
       parent = records.inTable(query.table)
-    } else if (query.parent) {
-      if (!records.getRecord(doc, query.parent.record)) throw new OperationError(`no record ${query.parent.record}`)
-      if (records.getField(doc, query.parent.field)?.kind !== 'list') throw new OperationError(`field ${query.parent.field} is not a list`)
-      parent = query.parent
     }
     listed = records.listRecords(doc, parent)
   }
 
   let fields = records.listFields(doc, parent?.field ?? null, { includeHidden: true })
   if (query.view !== undefined) {
-    if (parent !== null) throw new OperationError('a view arranges the top-level records only')
+    if (parent !== null) throw new OperationError("a view arranges the document's own records only")
     const view = records.listViews(doc).find((each) => each.id === query.view)
     if (!view) throw new OperationError(`no view ${query.view}`)
     const choiceOrder = Object.fromEntries(
@@ -301,17 +286,16 @@ export interface ReadList<T> {
   next?: string
 }
 
-/** One record opened: all its values, and the start of each of its lists. */
+/** One record opened: all its values, and the start of what points at it. */
 export interface ReadPage extends ReadRecord {
   name: string
-  lists: Record<string, ReadList<ReadRow>>
   /** The start of the records that point at this one, by the reference field they do it through. */
   referring?: Record<string, ReadList<ReadRow>>
 }
 
 export const PAGE_DEFAULT = 50
 export const PAGE_MOST = 200
-/** How many items of each list a record's page starts with. */
+/** How many of the records pointing at it a record's page starts with. */
 const PAGE_LIST = 20
 
 function paged<T>(all: T[], query: { limit?: number; cursor?: string }, most = PAGE_MOST): ReadList<T> {
@@ -331,24 +315,19 @@ function rowOf(doc: Y.Doc, record: { id: string }): ReadRow {
 /**
  * Read a document a page at a time. A table reads as its records in full, and
  * a page of a view as the records and fields that page shows. One record
- * reads with all its values and, for each of its lists and each field that
- * points at it, the names and ids of the first records there.
+ * reads with all its values and, for each field that points at it, the names
+ * and ids of the first records there.
  */
 export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecord> | ReadPage {
   const { limit, cursor, ...which } = query
   if (which.record !== undefined) {
     const [record] = readRecords(doc, which)
     const item = records.getRecord(doc, which.record)!
-    const lists: ReadPage['lists'] = {}
-    for (const field of records.listFields(doc, item.parent?.field ?? null, { includeHidden: true })) {
-      if (field.kind !== 'list') continue
-      lists[field.id] = paged(records.listRecords(doc, { record: item.id, field: field.id }).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
-    }
     const referring: NonNullable<ReadPage['referring']> = {}
     for (const field of records.referringFields(doc, item.parent?.field ?? null)) {
       referring[field.id] = paged(records.referrers(doc, field.id, item.id).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
     }
-    return { ...record!, name: recordTitle(doc, item), lists, ...(Object.keys(referring).length > 0 ? { referring } : {}) }
+    return { ...record!, name: recordTitle(doc, item), ...(Object.keys(referring).length > 0 ? { referring } : {}) }
   }
   return paged(readRecords(doc, which), { limit, cursor })
 }
@@ -418,13 +397,7 @@ function settingsFrom(raw: unknown): ViewSettings {
 
 function parentOf(args: Args): RecordItem['parent'] {
   const table = optionalText(args, 'table')
-  if (table !== undefined) {
-    if (args.parent !== undefined && args.parent !== null) throw new OperationError('give "table" or "parent", not both')
-    return records.inTable(table)
-  }
-  if (args.parent === undefined || args.parent === null) return null
-  const parent = object(args.parent, '"parent"')
-  return { record: text(parent, 'record'), field: text(parent, 'field') }
+  return table === undefined ? null : records.inTable(table)
 }
 
 /** Store one value the way its field's kind is stored. */
@@ -453,8 +426,6 @@ function put(doc: Y.Doc, recordId: string, fieldId: string, value: unknown, cont
     }
     case 'relation':
       throw new OperationError(`field ${fieldId} is a relation: use add_link and remove_link`)
-    case 'list':
-      throw new OperationError(`field ${fieldId} is a list: use add_record with "parent"`)
     case 'counter':
       throw new OperationError(`field ${fieldId} is a counter: use count`)
     case 'calculated':
@@ -492,8 +463,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       records.setNameField(doc, nullableText(args, 'of') ?? null, text(args, 'field'))
       return null
     case 'add_field': {
-      if (args.table !== undefined && args.parent !== undefined) throw new OperationError('give "table" or "parent", not both')
-      const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: optionalText(args, 'table') ?? nullableText(args, 'parent') ?? null })
+      const field = records.addField(doc, { name: text(args, 'name'), kind: text(args, 'kind') as FieldKind, parent: optionalText(args, 'table') ?? null })
       if (args.choices !== undefined) {
         if (!Array.isArray(args.choices) || args.choices.some((name) => typeof name !== 'string')) throw new OperationError('"choices" must be a list of names')
         for (const name of args.choices as string[]) records.addChoice(doc, field.id, name)
@@ -575,7 +545,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'add_record': {
       const record = records.addRecord(doc, { parent: parentOf(args), under: nullableText(args, 'under') ?? null })
       if (args.values !== undefined) putAll(doc, record.id, args.values, context)
-      if (args.items !== undefined) addItems(doc, record.id, args.items, context)
       return record.id
     }
     case 'set_values':
@@ -649,19 +618,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
   }
 }
 
-/** Fill a new record's lists: `items` is { list field id: [{ values?, items? }] }, to any depth. */
-function addItems(doc: Y.Doc, recordId: string, items: unknown, context: Making): void {
-  for (const [field, list] of Object.entries(object(items, '"items"'))) {
-    if (!Array.isArray(list)) throw new OperationError(`"items" gives a list of records for field ${field}`)
-    for (const raw of list) {
-      const item = object(raw, 'an item')
-      const record = records.addRecord(doc, { parent: { record: recordId, field } })
-      if (item.values !== undefined) putAll(doc, record.id, item.values, context)
-      if (item.items !== undefined) addItems(doc, record.id, item.items, context)
-    }
-  }
-}
-
 function changeField(doc: Y.Doc, id: string, args: Args): void {
   const kind = optionalText(args, 'kind')
   if (kind !== undefined && kind !== records.getField(doc, id)?.kind) records.setFieldKind(doc, id, kind as FieldKind)
@@ -697,7 +653,7 @@ const WRITTEN = new Set(['name', 'markdown', 'base', 'find', 'replace', 'as', 'c
 
 /**
  * Swap each `@name` for the id an earlier change created under that name.
- * In `items` the list field ids are swapped too. Inside `values` only the field ids are swapped here: whether a value is an
+ * Inside `values` only the field ids are swapped here: whether a value is an
  * id or someone's words depends on its field, so `put` decides.
  */
 function resolve(value: unknown, named: Map<string, string>): unknown {
@@ -712,9 +668,6 @@ function resolve(value: unknown, named: Map<string, string>): unknown {
       // What a screen narrows by is keyed by field id too, and may hold a record's id.
       if (key === 'where' && typeof each === 'object' && each !== null && !Array.isArray(each)) {
         return [key, Object.fromEntries(Object.entries(each).map(([field, held]) => [resolve(field, named), resolve(held, named)]))]
-      }
-      if (key === 'items' && typeof each === 'object' && each !== null && !Array.isArray(each)) {
-        return [key, Object.fromEntries(Object.entries(each).map(([list, items]) => [resolve(list, named), resolve(items, named)]))]
       }
       return [key, WRITTEN.has(key) ? each : resolve(each, named)]
     }),

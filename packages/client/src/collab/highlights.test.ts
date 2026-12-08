@@ -133,11 +133,8 @@ describe('where a highlight shows in a table', () => {
     `${record}|${field}`,
     { record, field, author: ADA, hue: 0, at: 1 },
   ]
-  // `task` is a top-level record whose `steps` list holds `step`.
-  const parentOf = (record: string) => (record === 'step' ? { record: 'task', field: 'steps' } : null)
   const top = (over: Partial<Parameters<typeof showIn>[1]> = {}) => ({
-    parent: null,
-    parentOf,
+    holds: (record: string) => record === 'task',
     showsField: () => true,
     isOpen: () => false,
     ...over,
@@ -155,19 +152,13 @@ describe('where a highlight shows in a table', () => {
     expect([...shown.headings.keys()]).toEqual(['title'])
   })
 
-  it('lights the list’s cell for a change inside a list that is folded shut', () => {
-    expect([...showIn(new Map([glow('step', 'done')]), top()).cells.keys()]).toEqual(['task:steps'])
+  it('leaves a change to a text opened beneath the row to the text itself', () => {
+    const shown = showIn(new Map([glow('task', 'notes')]), top({ isOpen: () => true }))
+    expect([shown.cells.size, shown.rows.size]).toEqual([0, 0])
   })
 
-  it('leaves a change inside an open list to the list’s own table', () => {
-    const glows = new Map([glow('step', 'done')])
-    const outer = showIn(glows, top({ isOpen: () => true }))
-    expect([outer.cells.size, outer.rows.size]).toEqual([0, 0])
-    expect([...showIn(glows, top({ parent: { record: 'task', field: 'steps' } })).cells.keys()]).toEqual(['step:done'])
-  })
-
-  it('shows nothing in a list’s table for a change outside the list', () => {
-    const shown = showIn(new Map([glow('task', 'title')]), top({ parent: { record: 'task', field: 'steps' } }))
+  it('shows nothing for a change to a record of another table', () => {
+    const shown = showIn(new Map([glow('order', 'title'), glow('order', null)]), top())
     expect([shown.cells.size, shown.rows.size]).toEqual([0, 0])
   })
 })

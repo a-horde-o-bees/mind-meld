@@ -2990,14 +2990,6 @@ td.shape__tools {
   padding: 0 0 8px;
 }
 
-.shape__table td.shape__nested {
-  padding: 4px 0 8px;
-}
-
-.shape__nested > .shape__level {
-  background: var(--bg-raised);
-}
-
 /*
  * A frame gathers a collection's documents, in the tree and among the open
  * documents alike. Its name is set into the frame's top edge, so whatever sits

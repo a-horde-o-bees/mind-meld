@@ -387,12 +387,10 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
             )}
           </Menu>
         </div>
-      {(table !== undefined || list === null) && (
-        <details className="views__stored">
-          <summary>As stored</summary>
-          <pre>{JSON.stringify(stored(doc, table), null, 2)}</pre>
-        </details>
-      )}
+      <details className="views__stored">
+        <summary>As stored</summary>
+        <pre>{JSON.stringify(stored(doc, table), null, 2)}</pre>
+      </details>
     </section>
   )
 }
@@ -408,12 +406,11 @@ function setup(doc: Y.Doc, field: Field): string[] {
   if (field.kind === 'reference') {
     if (!field.target) return ['Points nowhere yet']
     const level = field.target.level
-    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || "a list's items"}`, ...(field.owned ? ['Deleted with what it points at'] : [])]
+    return [`Points at ${level === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.owned ? ['Deleted with what it points at'] : [])]
   }
   if (field.kind === 'calculated') {
     if (!field.calc) return ['Not set up yet']
-    const what = getField(doc, field.calc.over)?.kind === 'list' ? 'a list' : 'the records that point here'
-    return [field.calc.sum ? `Adds up ${what}` : `Counts ${what}`]
+    return [`${field.calc.sum ? 'Adds up' : 'Counts'} the records that point here`]
   }
   return []
 }
@@ -505,7 +502,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
                 {table.name || 'Untitled'}
               </option>
             ))}
-            {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
+            {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A deleted table</option>}
           </select>
         </label>
       )}
@@ -592,7 +589,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
   const name = field.name || 'Untitled'
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
   const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
-  const detailed = field.kind === 'choice' || field.kind === 'list'
+  const detailed = field.kind === 'choice'
   const version = useVersion()
   const was = version ? getField(version.before, field.id) : null
   const note = version ? shapeNote(was, field) : undefined
@@ -647,9 +644,8 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
       {detailed && (
         <tr>
           <td />
-          <td colSpan={3} className={field.kind === 'list' ? 'shape__nested' : 'shape__detail'}>
-            {field.kind === 'choice' && <ChoiceEditor doc={doc} field={field} />}
-            {field.kind === 'list' && <ShapeLevel doc={doc} list={field.id} name={`Each of ${name}`} />}
+          <td colSpan={3} className="shape__detail">
+            <ChoiceEditor doc={doc} field={field} />
           </td>
         </tr>
       )}

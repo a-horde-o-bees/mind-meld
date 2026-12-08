@@ -86,7 +86,7 @@ export function settleCollision(doc: Y.Doc, place: Place, value: unknown): void 
   doc.transact(() => {
     if (entry && !same(plain(entry.get(place.key)), value)) {
       // A field's kind decides how its values read, so it is changed the way the app changes it.
-      if (place.map === 'fields' && place.key === 'kind' && isKind(value) && CHANGEABLE_KINDS.includes(value) && CHANGEABLE_KINDS.includes(getField(doc, place.id)?.kind ?? 'list')) setFieldKind(doc, place.id, value)
+      if (place.map === 'fields' && place.key === 'kind' && isKind(value) && CHANGEABLE_KINDS.includes(value) && CHANGEABLE_KINDS.includes(getField(doc, place.id)?.kind ?? 'richtext')) setFieldKind(doc, place.id, value)
       else if (value === null) entry.delete(place.key)
       else entry.set(place.key, value)
     }

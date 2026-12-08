@@ -636,7 +636,6 @@ function RestoreChange({
       held?.kind === 'richtext'
         ? [...before.share.keys()].filter((name) => name.startsWith(`rt|${field}|`) && before.getXmlFragment(name).length > 0).length
         : [...before.getMap<Y.Map<unknown>>('records').values()].filter((entry) => entry.has(field)).length
-    const items = held?.kind === 'list' ? [...before.getMap<Y.Map<unknown>>('records').values()].filter((entry) => entry.get('$field') === field).length : 0
     return (
       <div className="history__restore" role="dialog" aria-label="Restore field" style={style}>
         <div className="history__restore-heading">
@@ -647,7 +646,7 @@ function RestoreChange({
         </div>
         <div className="history__bubble is-chosen">
           <span className="history__tick">✓</span>
-          {held?.kind === 'list' ? `A list holding ${items} ${items === 1 ? 'item' : 'items'} in all.` : `Filled in on ${holding} ${holding === 1 ? 'record' : 'records'}.`}
+          {`Filled in on ${holding} ${holding === 1 ? 'record' : 'records'}.`}
           {'\n'}Each record still in the document gets back what it held here.
         </div>
         {blocked && <p className="history__restore-blocked">{blocked}</p>}

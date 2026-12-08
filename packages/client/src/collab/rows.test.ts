@@ -3,39 +3,27 @@ import * as Y from 'yjs'
 import { applyChanges } from './operations'
 import { getField, getRecord } from './records'
 import { frameOf } from './rows'
-import { NESTED } from './nested-shape'
-import { applyTemplate } from './templates'
+import { applyTemplate, TEMPLATES } from './templates'
 
 function orders() {
   const doc = new Y.Doc()
-  applyTemplate(doc, NESTED)
+  applyTemplate(doc, TEMPLATES.find((each) => each.key === 'restaurants')!)
   const created = applyChanges(doc, [
-    { op: 'add_record', values: { 'r-name': 'Diner' }, as: 'diner' },
-    {
-      op: 'add_record',
-      parent: { record: '@diner', field: 'r-orders' },
-      values: { 'o-who': 'Sam' },
-      items: {
-        'o-items': [
-          { values: { 'i-what': 'Burger\n- pickles\n+ cheese', 'i-active': true } },
-          { values: { 'i-what': 'Soup' } },
-          { values: { 'i-what': 'Fries', 'i-active': true } },
-        ],
-      },
-    },
+    { op: 'add_record', table: 'f-restaurants', values: { 'r-name': 'Diner' }, as: 'diner' },
+    { op: 'add_record', table: 'f-orders', values: { 'o-who': 'Sam', 'o-restaurant': '@diner' } },
+    { op: 'add_record', table: 'f-orders', values: { 'o-who': 'Riley' } },
   ])
-  return { doc, sam: getRecord(doc, created[1]!.id)! }
+  return { doc, sam: getRecord(doc, created[1]!.id)!, riley: getRecord(doc, created[2]!.id)! }
 }
 
 describe('a field on a row', () => {
-  it('gives a part for each record gathered into it, line breaks kept', () => {
+  it('names the record a reference points at', () => {
     const { doc, sam } = orders()
-    expect(frameOf(doc, getField(doc, 'o-items')!, sam)).toEqual({ field: 'o-items', name: 'Orders', parts: ['Burger\n- pickles\n+ cheese', 'Fries'], gathered: true })
+    expect(frameOf(doc, getField(doc, 'o-restaurant')!, sam)).toEqual({ field: 'o-restaurant', name: 'Restaurant', parts: ['Diner'] })
   })
 
   it('is nothing when the field has nothing to say', () => {
-    const { doc, sam } = orders()
-    const [riley] = applyChanges(doc, [{ op: 'add_record', parent: { record: sam.parent!.record, field: 'r-orders' }, values: { 'o-who': 'Riley' } }])
-    expect(frameOf(doc, getField(doc, 'o-items')!, getRecord(doc, riley!.id)!)).toBeNull()
+    const { doc, riley } = orders()
+    expect(frameOf(doc, getField(doc, 'o-restaurant')!, riley)).toBeNull()
   })
 })

@@ -4,7 +4,7 @@ import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
 import { deletePrompt } from '../lib/delete-prompt'
-import { foldSavedViews, getScreen, hasShape, lensOn, listPageOf, recordScreenOf } from '../collab/screens'
+import { foldSavedViews, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
 import { handedOn, refined, rowMatches, type ListScreen, type Passed, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -98,7 +98,6 @@ export const KIND_LABELS: Record<FieldKind, string> = {
   document: 'Document link',
   schedule: 'Schedule',
   relation: 'Relation',
-  list: 'List',
   counter: 'Counter',
   calculated: 'Calculated',
   person: 'Collection member',
@@ -121,8 +120,6 @@ interface At {
 
 /** Open one of the document's screens as a page. */
 const OpenScreen = createContext<(screen: string, at: At) => void>(() => {})
-/** The view on show, which says whose page shows a list field's items. */
-const LensOn = createContext<string | undefined>(undefined)
 
 /** Delete a record, asking first when other records go with it. Says whether it went. */
 function removeRecord(doc: Y.Doc, record: RecordItem): boolean {
@@ -243,7 +240,6 @@ export function DocumentBody({
     <Members.Provider value={members}>
       <OpenRecord.Provider value={open}>
         <OpenScreen.Provider value={openScreen}>
-          <LensOn.Provider value={lens.id}>
           {page ? (
             <ScreenPage handle={handle} id={page.screen} record={here && route.record ? opened : undefined} where={page.where} documentTitle={item.title || 'Untitled'} />
           ) : start ? (
@@ -251,7 +247,6 @@ export function DocumentBody({
           ) : (
             <p className="records__empty">This view shows nothing yet. Add a page to it under Edit data model and views.</p>
           )}
-          </LensOn.Provider>
         </OpenScreen.Provider>
       </OpenRecord.Provider>
       {!page && <UpcomingList doc={doc} />}
@@ -577,7 +572,6 @@ function RecordsTable({
   const members = useContext(Members)
   const open = useContext(OpenRecord)
   const openScreen = useContext(OpenScreen)
-  const lensId = useContext(LensOn)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [typed, setTyped] = useState('')
 
@@ -625,8 +619,7 @@ function RecordsTable({
   const repeated = new Map(fields.filter((field) => field.unique).map((field) => [field.id, duplicates(records, field.id)]))
   const glows = useGlows(handle)
   const lit = showIn(glows, {
-    parent,
-    parentOf: (id) => getRecord(doc, id)?.parent ?? null,
+    holds: (id) => listed.records.some((record) => record.id === id),
     showsField: (id) => fields.some((field) => field.id === id),
     isOpen: (record, field) => expanded.has(`${record}:${field}`),
   })
@@ -772,12 +765,6 @@ function RecordsTable({
                         {preview(richText(source, record.id, field.id)) || 'Empty'}
                       </button>
                     </RichChange>
-                  ) : field.kind === 'list' ? (
-                    <ListCell
-                      count={listRecords(source, { record: record.id, field: field.id }).length}
-                      open={expanded.has(`${record.id}:${field.id}`)}
-                      onToggle={() => toggle(`${record.id}:${field.id}`)}
-                    />
                   ) : (
                     <FieldValue
                       handle={handle}
@@ -808,7 +795,7 @@ function RecordsTable({
                   const held = getRecord(version.before, record.id)
                   return (
                     <td key={field.id} className="is-gone">
-                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : field.kind === 'list' ? null : <ValueCell doc={version.before} field={field} record={held} records={records} readOnly />)}
+                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : <ValueCell doc={version.before} field={field} record={held} records={records} readOnly />)}
                     </td>
                   )
                 })}
@@ -866,23 +853,19 @@ function RecordsTable({
               </td>
             </SortableTr>
             {fields
-              .filter((field) => !gone && ['list', 'richtext'].includes(field.kind) && expanded.has(`${record.id}:${field.id}`))
+              .filter((field) => !gone && field.kind === 'richtext' && expanded.has(`${record.id}:${field.id}`))
               .map((field) => (
                 <tr key={field.id} className="records__nested-row">
                   <td colSpan={span}>
                     <div className="records__nested-label">{field.name || 'Untitled'}</div>
-                    {field.kind === 'richtext' ? (
-                      <div className="records__rich">
-                        <RichTextEditor
-                          fragment={richText(doc, record.id, field.id)}
-                          handle={handle}
-                          placeholder={field.name || 'Write here'}
-                          compact
-                        />
-                      </div>
-                    ) : (
-                      <ScreenBody handle={handle} id={listPageOf(doc, field.id, lensId)} holder={record} />
-                    )}
+                    <div className="records__rich">
+                      <RichTextEditor
+                        fragment={richText(doc, record.id, field.id)}
+                        handle={handle}
+                        placeholder={field.name || 'Write here'}
+                        compact
+                      />
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -1019,11 +1002,10 @@ function ValueCell({
   }
 }
 
-/** Whose records a screen of many shows: a table's, the document's own, or the items `holder` has in a list. Null when a list is asked for without the record that holds it. */
-function parentFor(doc: Y.Doc, of: string | null, holder: RecordItem | null | undefined): { parent: RecordItem['parent'] } | null {
+/** Whose records a screen of many shows: a table's or the document's own. Null when its table is gone. */
+function parentFor(doc: Y.Doc, of: string | null): { parent: RecordItem['parent'] } | null {
   if (of === null) return { parent: null }
-  if (listTables(doc).some((table) => table.id === of)) return { parent: inTable(of) }
-  return holder ? { parent: { record: holder.id, field: of } } : null
+  return listTables(doc).some((table) => table.id === of) ? { parent: inTable(of) } : null
 }
 
 // A screen can hold itself through its tabs. Past this many deep nothing more is drawn.
@@ -1034,17 +1016,15 @@ const lastTab = new Map<string, string>()
 
 /**
  * One screen drawn where it stands: as the document's start, as a tab, or on
- * a record's screen. `where` narrows it further than it narrows itself,
+ * a record's screen. `where` narrows it further than it narrows itself, and
  * `passed` is what the pages it stands inside say of filtering, order and
- * grouping, and `holder` is the record whose list it shows when it is a
- * screen of a list's items.
+ * grouping.
  */
 function ScreenBody({
   handle,
   id,
   where,
   passed,
-  holder,
   first,
   depth = 0,
 }: {
@@ -1052,7 +1032,6 @@ function ScreenBody({
   id: string
   where?: Through
   passed?: Passed
-  holder?: RecordItem | null
   /** On the document's start screen: what an empty document needs to offer its starting shapes. */
   first?: { synced: boolean; onTemplate: (template: Template) => void }
   depth?: number
@@ -1087,7 +1066,7 @@ function ScreenBody({
             </button>
           ))}
         </div>
-        {active ? <ScreenBody key={active.id} handle={handle} id={active.id} where={where} passed={handedOn(passed, screen)} holder={holder} first={first} depth={depth + 1} /> : <p className="records__empty">These tabs hold no views yet.</p>}
+        {active ? <ScreenBody key={active.id} handle={handle} id={active.id} where={where} passed={handedOn(passed, screen)} first={first} depth={depth + 1} /> : <p className="records__empty">These tabs hold no views yet.</p>}
       </>
     )
   }
@@ -1103,7 +1082,7 @@ function ScreenBody({
       </div>
     )
   }
-  const found = parentFor(doc, screen.of, holder)
+  const found = parentFor(doc, screen.of)
   if (!found) return null
   const through = screen.where || where ? { ...screen.where, ...where } : undefined
   const carried = new Set(listFields(doc, found.parent?.field ?? null, { includeHidden: true }).map((field) => field.id))
@@ -1114,7 +1093,7 @@ function ScreenBody({
     ) : screen.kind === 'checklist' ? (
       <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={sort} filters={filters} search={screen.search} />
     ) : (
-      <RecordList handle={handle} screen={{ ...screen, filters, sort, groupBy }} parent={found.parent} through={through} holder={holder ?? null} />
+      <RecordList handle={handle} screen={{ ...screen, filters, sort, groupBy }} parent={found.parent} through={through} />
     )
   // A page set to only show is drawn as a document the reader cannot change is: every control that would change something is off.
   return screen.readOnly ? <ReadOnlyProvider value>{body}</ReadOnlyProvider> : body
@@ -1134,9 +1113,9 @@ function SearchBox({ value, onChange }: { value: string; onChange: (next: string
 }
 
 /** What a row says in one field's room. */
-function RowPart({ frame, title }: { frame: RowFrame | null; title: boolean }) {
+function RowPart({ frame, title, gathered = false }: { frame: RowFrame | null; title: boolean; gathered?: boolean }) {
   if (title) return <span className="pages__title">{frame ? frame.parts.join(' ') : 'Untitled'}</span>
-  return frame ? <Frame name={frame.name} parts={frame.parts} gathered={frame.gathered} /> : null
+  return frame ? <Frame name={frame.name} parts={frame.parts} gathered={gathered} /> : null
 }
 
 /**
@@ -1146,7 +1125,7 @@ function RowPart({ frame, title }: { frame: RowFrame | null; title: boolean }) {
  * list names, and so does a new record, or a new name for a group, which
  * exists once it holds a record.
  */
-function RecordList({ handle, screen, parent, through, holder }: { handle: DocHandle; screen: ListScreen; parent: RecordItem['parent']; through?: Through; holder: RecordItem | null }) {
+function RecordList({ handle, screen, parent, through }: { handle: DocHandle; screen: ListScreen; parent: RecordItem['parent']; through?: Through }) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
@@ -1185,7 +1164,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
       .filter(
       (group) => !screen.search || rowMatches([...labels(group.values), ...group.records.flatMap(said)], typed),
     )
-    const openGroup = (values: Value[]) => target && open(target, { record: holder?.id, where: { ...through, ...Object.fromEntries(groupFields.map((field, at) => [field.id, values[at] ?? null])) } })
+    const openGroup = (values: Value[]) => target && open(target, { where: { ...through, ...Object.fromEntries(groupFields.map((field, at) => [field.id, values[at] ?? null])) } })
     // A group exists once it holds a record, so a new one is started by naming it, where one text field says what a group is.
     const groupField = groupFields[0]!
     const startable = canAdd && groupFields.length === 1 && groupField.kind === 'text'
@@ -1202,12 +1181,12 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
             const level = groupFields.findIndex((field) => field.id === item.field)
             if (level >= 0) {
               const by = groupFields[level]!
-              return <RowPart key={at} title={at === 0} frame={{ field: by.id, name: by.name || 'Untitled', parts: [labels(group.values)[level]!], gathered: false }} />
+              return <RowPart key={at} title={at === 0} frame={{ field: by.id, name: by.name || 'Untitled', parts: [labels(group.values)[level]!] }} />
             }
             // A row stands for every record in its group, so a field the group is not gathered by is shown for each of them.
             const field = fieldOf(item.field)
             const gathered = field ? group.records.flatMap((record) => frameOf(doc, field, record, name)?.parts.join('\n') ?? []) : []
-            return <RowPart key={at} title={at === 0} frame={field && gathered.length > 0 ? { field: field.id, name: field.name || 'Untitled', parts: gathered, gathered: true } : null} />
+            return <RowPart key={at} title={at === 0} gathered frame={field && gathered.length > 0 ? { field: field.id, name: field.name || 'Untitled', parts: gathered } : null} />
           })
           return target ? (
             <button key={JSON.stringify(group.values)} type="button" className="pages__row" onClick={() => openGroup(group.values)}>
@@ -1332,7 +1311,7 @@ function ScreenPage({
       {found && (
         <>
           <h2 className="page__heading">{label}</h2>
-          <ScreenBody handle={handle} id={id} where={where} holder={record} />
+          <ScreenBody handle={handle} id={id} where={where} />
         </>
       )}
     </article>
@@ -1345,7 +1324,6 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
   const readOnly = useReadOnly()
   const version = useVersion()
   const glows = useGlows(handle)
-  const lensId = useContext(LensOn)
   const open = useContext(OpenRecord)
   const list = record.parent?.field ?? null
   const fields = listFields(doc, list, { includeHidden: true })
@@ -1398,20 +1376,12 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
           return (
             <section key={at} className="page__section">
               <h3>{getScreen(doc, item.view)?.name || 'Untitled'}</h3>
-              <ScreenBody handle={handle} id={item.view} where={where} passed={screen} holder={record} />
+              <ScreenBody handle={handle} id={item.view} where={where} passed={screen} />
             </section>
           )
         }
         const field = fields.find((each) => each.id === item.field)
         if (!field) return null
-        if (field.kind === 'list') {
-          return (
-            <section key={at} className="page__section">
-              <h3>{field.name || 'Untitled'}</h3>
-              <ScreenBody handle={handle} id={listPageOf(doc, field.id, lensId)} passed={screen} holder={record} />
-            </section>
-          )
-        }
         return (
           <div key={at} className={`page__field${field.id === title?.id ? ' page__field--title' : ''}${glows.has(`${record.id}|${field.id}`) ? ' is-lit' : ''}`}>
             <Lit glow={glows.get(`${record.id}|${field.id}`)} named />
@@ -1737,17 +1707,12 @@ function RelationCell({
   )
 }
 
-/** Which list a calculated field reads, and whether it counts the items or adds up one of their numbers. */
+/** Which records a calculated field reads, and whether it counts them or adds up one of their numbers. */
 export function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
   const sources = calculationSources(doc, field.parent)
   const over = sources.find((source) => source.id === field.calc?.over)
-  // A list's items carry the list's own fields; records that point here carry their table's.
-  const read = over ? (over.kind === 'list' ? over.id : over.parent) : null
-  const numbers = over ? listFields(doc, read, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
-  const label = (source: Field) =>
-    source.kind === 'list'
-      ? source.name || 'Untitled'
-      : `${source.parent === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
+  const numbers = over ? listFields(doc, over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
+  const label = (source: Field) => `${source.parent === null ? OWN_RECORDS_NAME : listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
   if (sources.length === 0) return <p className="records__hint">Nothing points at these records yet. Add a reference field to another table that points here; this field counts or adds up the records that do.</p>
   return (
     <div className="records__calculation">
@@ -1874,14 +1839,6 @@ function CounterCell({ name, value, readOnly, onStep }: { name: string; value: n
         </button>
       )}
     </span>
-  )
-}
-
-function ListCell({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
-  return (
-    <button type="button" className="records__list-toggle" aria-expanded={open} onClick={onToggle}>
-      {open ? '▾' : '▸'} {count === 1 ? '1 item' : `${count} items`}
-    </button>
   )
 }
 
