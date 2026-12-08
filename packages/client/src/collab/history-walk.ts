@@ -176,6 +176,8 @@ const AGENT_PREFIX = 'agent:'
 /** Who a history names for an author id: the account, or the agent acting for it. */
 export function authorOf(people: Record<string, string>, id: string): Author {
   if (id === 'agent') return { id, name: 'An agent' }
+  // The room itself, flagging values that two people set without seeing each other's.
+  if (id === 'merge') return { id, name: 'Mind Meld' }
   const agent = id.startsWith(AGENT_PREFIX)
   const account = agent ? id.slice(AGENT_PREFIX.length) : id
   const known = people[account]

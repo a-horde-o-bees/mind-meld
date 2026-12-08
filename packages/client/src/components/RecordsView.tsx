@@ -46,6 +46,7 @@ import {
   setPerson,
   setValue,
   valuesOf,
+  type Candidate,
   type Choice,
   type Field,
   type Link,
@@ -316,6 +317,8 @@ function FieldValue({
   const version = useVersion()
   const glows = useGlows(handle)
   const doc = handle.doc
+  const rivals = gone ? undefined : record.conflicts?.[field.id]
+  if (rivals) return <ConflictCell doc={doc} field={field} record={record} records={records} rivals={rivals} readOnly={readOnly} />
   const was = version && !gone && glows.has(`${record.id}|${field.id}`) ? getRecord(version.before, record.id) : null
   const changed = version && was && !sameValue(field, record.id, { doc: version.before, record: was }, { doc, record })
   if (changed && field.kind === 'text') {
@@ -330,6 +333,33 @@ function FieldValue({
       )}
       <ValueCell doc={gone && version ? version.before : doc} field={field} record={record} records={records} readOnly={readOnly || gone} suggestions={suggestions} />
     </>
+  )
+}
+
+/**
+ * A field two or more people set without seeing each other's value. Every
+ * value is shown and none stands as the record's until someone keeps one.
+ */
+function ConflictCell({ doc, field, record, records, rivals, readOnly }: { doc: Y.Doc; field: Field; record: RecordItem; records: RecordItem[]; rivals: Candidate[]; readOnly: boolean }) {
+  return (
+    <div className="records__conflict" role="group" aria-label={`${field.name}: edits in conflict`}>
+      <span className="records__conflict-note" title="These were entered at the same time, each without seeing the other. Neither counts until one is kept.">
+        ⚠ Edited at the same time{readOnly ? '' : '. Keep one:'}
+      </span>
+      {rivals.map((each, at) => (
+        <div className="records__candidate" key={at}>
+          <div className="records__candidate-value">
+            {each.value === null ? <em>Empty</em> : <ValueCell doc={doc} field={field} record={{ ...record, values: { ...record.values, [field.id]: each.value } }} records={records} readOnly />}
+          </div>
+          {each.by !== null && <span className="records__candidate-by">{each.by}</span>}
+          {!readOnly && (
+            <button type="button" className="records__candidate-keep" aria-label={`Keep ${each.value === null ? 'it empty' : String(each.value)}`} onClick={() => setValue(doc, record.id, field.id, each.value)}>
+              Keep
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -644,7 +674,7 @@ function RecordsTable({
                   className={
                     [
                       column === 0 && record.flag ? 'is-flagged' : '',
-                      repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined ? 'is-duplicate' : '',
+                      repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined || (!gone && record.conflicts?.[field.id]) ? 'is-duplicate' : '',
                       rowGlow || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
                     ]
                       .join(' ')

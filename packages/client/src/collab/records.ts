@@ -104,6 +104,18 @@ export interface RecordItem {
    * and stays here until someone writes or clears the field.
    */
   unfit?: Record<string, Value>
+  /**
+   * By field id: the values two or more people set without seeing each
+   * other's. None of them is a value of the record until someone keeps one or
+   * writes another.
+   */
+  conflicts?: Record<string, Candidate[]>
+}
+
+/** One of the values a field in conflict could hold, with who set it when the room knew. */
+export interface Candidate {
+  value: Value
+  by: string | null
 }
 
 export class SchemaError extends Error {}
@@ -146,6 +158,13 @@ const countsMap = (doc: Y.Doc) => doc.getMap<unknown>('counts')
 // The name each picked person had when they were picked, so a record still
 // says who it names after that person can no longer open the collection.
 const peopleMap = (doc: Y.Doc) => doc.getMap<unknown>('people')
+
+// Yjs settles two values set at once by keeping one and forgetting the other.
+// The room copies both here as it merges them, one key per value, so the
+// field shows as in conflict on every device until someone settles it. Keyed
+// by field, then record, like the maps above.
+const conflictsMap = (doc: Y.Doc) => doc.getMap<unknown>('conflicts')
+const conflictPrefix = (field: string, record: string) => `${field}|${record}|`
 
 const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
 
@@ -375,6 +394,7 @@ export function deleteField(doc: Y.Doc, id: string): void {
     for (const key of linksMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) linksMap(doc).delete(key)
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) outcomesMap(doc).delete(key)
     for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) countsMap(doc).delete(key)
+    for (const key of conflictsMap(doc).keys()) if (doomed.has(key.split('|')[0]!)) conflictsMap(doc).delete(key)
     emptyRichText(doc, (field) => doomed.has(field))
     for (const [choiceId, entry] of choicesMap(doc)) {
       if (doomed.has(entry.get('field') as string)) choicesMap(doc).delete(choiceId)
@@ -525,12 +545,29 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>): Derive {
   }
 }
 
-function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, id: string, entry: Entry): RecordItem | null {
+/** The values flagged against each field of each record, by `field|record`. */
+function flaggedValues(doc: Y.Doc): Map<string, Candidate[]> {
+  const flagged = new Map<string, Candidate[]>()
+  for (const [key, held] of conflictsMap(doc)) {
+    const [field, record] = key.split('|')
+    if (!field || !record || typeof held !== 'object' || held === null) continue
+    const { value, by } = held as { value?: unknown; by?: unknown }
+    if (!isStored(value)) continue
+    const at = `${field}|${record}`
+    flagged.set(at, [...(flagged.get(at) ?? []), { value, by: typeof by === 'string' ? by : null }])
+  }
+  return flagged
+}
+
+const isStored = (value: unknown): value is Value => value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+
+function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flagged: Map<string, Candidate[]>, id: string, entry: Entry): RecordItem | null {
   const order = entry.get(ORDER)
   const parent = readParent(entry)
   if (typeof order !== 'string' || parent === undefined) return null
   const values: Record<string, Value> = {}
   const unfit: Record<string, Value> = {}
+  const conflicts: Record<string, Candidate[]> = {}
   for (const field of fields.values()) {
     if (field.parent !== (parent?.field ?? null) || ['list', 'relation', 'richtext'].includes(field.kind)) continue
     if (field.kind === 'counter' || field.kind === 'calculated') {
@@ -539,13 +576,27 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, id: 
       continue
     }
     const value = entry.get(field.id)
+    const rivals = flagged.get(`${field.id}|${id}`)
+    if (rivals) {
+      // What is stored is the one Yjs happened to keep, or what someone wrote
+      // since without having seen the flag: a candidate like the others.
+      const stored = value === undefined ? null : value
+      const candidates: Candidate[] = []
+      for (const each of [...rivals, { value: stored, by: null }]) {
+        if (fits(doc, field, each.value) && !candidates.some((other) => other.value === each.value)) candidates.push(each as Candidate)
+      }
+      if (candidates.length > 1) {
+        conflicts[field.id] = candidates
+        continue
+      }
+    }
     if (value === undefined || value === null) continue
     if (fits(doc, field, value)) values[field.id] = value
     // A choice that was deleted leaves its id behind, which is nothing anyone wrote.
     else if (CHANGEABLE_KINDS.includes(field.kind) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && field.kind !== 'choice'))) unfit[field.id] = value
   }
   const under = entry.get(UNDER)
-  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values, ...(Object.keys(unfit).length > 0 ? { unfit } : {}) }
+  return { id, order, parent, under: typeof under === 'string' ? under : null, flag: null, values, ...(Object.keys(unfit).length > 0 ? { unfit } : {}), ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}) }
 }
 
 /**
@@ -591,8 +642,9 @@ export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): Re
   if (parent && !(parent.record === TABLE_OWNER ? tablesMap(doc).has(parent.field) : recordsMap(doc).has(parent.record) && fields.get(parent.field)?.kind === 'list')) return []
   const records: RecordItem[] = []
   const derive = deriver(doc, fields)
+  const flagged = flaggedValues(doc)
   for (const [id, entry] of recordsMap(doc)) {
-    const record = readRecord(doc, fields, derive, id, entry)
+    const record = readRecord(doc, fields, derive, flagged, id, entry)
     if (!record) continue
     if (parent === null ? record.parent === null : sameParent(record.parent, parent)) records.push(record)
   }
@@ -606,7 +658,7 @@ function sameParent(a: RecordItem['parent'], b: { record: string; field: string 
 
 export function getRecord(doc: Y.Doc, id: string): RecordItem | null {
   const entry = recordsMap(doc).get(id)
-  const raw = entry ? readRecord(doc, allFields(doc), () => undefined, id, entry) : null
+  const raw = entry ? readRecord(doc, allFields(doc), () => undefined, new Map(), id, entry) : null
   if (!raw) return null
   return listRecords(doc, raw.parent).find((record) => record.id === id) ?? null
 }
@@ -676,15 +728,38 @@ export function countUnfit(doc: Y.Doc, fieldId: string): number {
   const field = fields.get(fieldId)
   if (!field) return 0
   let count = 0
-  for (const [id, entry] of recordsMap(doc)) if (entry.has(fieldId) && readRecord(doc, new Map([[fieldId, field]]), () => undefined, id, entry)?.unfit) count += 1
+  for (const [id, entry] of recordsMap(doc)) if (entry.has(fieldId) && readRecord(doc, new Map([[fieldId, field]]), () => undefined, new Map(), id, entry)?.unfit) count += 1
   return count
 }
 
 export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: Value): void {
   checkValue(doc, requireRecord(doc, recordId), fieldId, value)
   const entry = recordsMap(doc).get(recordId)!
-  if (value === null) entry.delete(fieldId)
-  else entry.set(fieldId, value)
+  doc.transact(() => {
+    if (value === null) entry.delete(fieldId)
+    else entry.set(fieldId, value)
+    // Writing a field settles its conflict: whoever writes has seen every candidate this copy holds.
+    for (const key of [...conflictsMap(doc).keys()]) if (key.startsWith(conflictPrefix(fieldId, recordId))) conflictsMap(doc).delete(key)
+  })
+}
+
+/**
+ * Flag a field of a record as holding values set without sight of each other.
+ * The room calls this as it merges them, the one moment both are known.
+ * Answers false when there is nothing here to flag them on.
+ */
+export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, candidates: { value: unknown; by: string | null }[]): boolean {
+  const field = allFields(doc).get(fieldId)
+  const entry = recordsMap(doc).get(recordId)
+  if (!field || !entry || ['list', 'relation', 'richtext', 'counter', 'calculated'].includes(field.kind)) return false
+  if (field.parent !== (readParent(entry)?.field ?? null)) return false
+  const held = candidates.filter((each): each is Candidate => isStored(each.value))
+  if (held.length === 0) return false
+  doc.transact(() => {
+    // A key of its own for each, so flags raised for two merges never replace one another.
+    for (const each of held) conflictsMap(doc).set(`${conflictPrefix(fieldId, recordId)}${makeId()}`, { value: each.value, by: each.by })
+  })
+  return true
 }
 
 /** Move a record to `index` among the records under the same one. */
@@ -805,10 +880,11 @@ export function levelRecords(doc: Y.Doc, level: string | null): RecordItem[] {
   const fields = allFields(doc)
   if (fields.get(level)?.kind !== 'list') return []
   const derive = deriver(doc, fields)
+  const flagged = flaggedValues(doc)
   const found: RecordItem[] = []
   for (const [id, entry] of recordsMap(doc)) {
     if (entry.get(PARENT_FIELD) !== level) continue
-    const record = readRecord(doc, fields, derive, id, entry)
+    const record = readRecord(doc, fields, derive, flagged, id, entry)
     if (record) found.push(record)
   }
   return found.sort(byOrder)
@@ -881,6 +957,7 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
     }
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) outcomesMap(doc).delete(key)
     for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) countsMap(doc).delete(key)
+    for (const key of conflictsMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) conflictsMap(doc).delete(key)
     emptyRichText(doc, (_field, record) => doomed.has(record))
   })
 }

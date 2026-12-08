@@ -223,7 +223,7 @@ export class History {
    * Record every change the document takes from here on. `authorOf` names who
    * sent a change from the origin its transaction carries.
    */
-  watch(doc: Y.Doc, authorOf: (origin: unknown) => string, clock: () => number = Date.now): void {
+  watch(doc: Y.Doc, authorOf: (origin: unknown) => string, clock: () => number = Date.now, lost?: (found: Found[]) => void): void {
     doc.on('afterTransaction', (tr: Y.Transaction) => {
       const author = authorOf(tr.origin)
       for (const [client, state] of tr.afterState) {
@@ -235,7 +235,11 @@ export class History {
       // while the document is finishing a change: a failure here must cost a
       // flag, never the change.
       try {
-        this.seen.set(tr, { shape: changesShape(tr), place: placeOf(tr), found: mergeLosses(tr) })
+        // In this order: looking for losses reads maps by name, which gives a
+        // top-level type not yet read a new identity the other two cannot find.
+        const examined = { shape: changesShape(tr), place: placeOf(tr), found: mergeLosses(tr) }
+        this.seen.set(tr, examined)
+        if (examined.found.length > 0) lost?.(examined.found)
       } catch (err) {
         console.error('[history] change not examined:', err)
       }
@@ -245,6 +249,11 @@ export class History {
       this.pending.push({ at: clock(), by: authorOf(origin), shape: seen?.shape ?? false, place: seen?.place ?? null, update, found: [...this.late, ...(seen?.found ?? [])] })
       this.late = []
     })
+  }
+
+  /** Who writes under a number: an author as `watch` named them. */
+  writerOf(client: number): string {
+    return this.authors[client] ?? UNKNOWN_AUTHOR
   }
 
   /** Read an arriving update before the document takes it, for what the document will discard. */

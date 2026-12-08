@@ -2,7 +2,10 @@ import type { Connection, ConnectionContext, WSMessage } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
 import { answerRoomCall, OperationError, writes, type RoomCall } from './agent'
-import { History, HistoryError } from './history'
+import { History, HistoryError, UNKNOWN_AUTHOR } from './history'
+import type { Found } from './history-flags'
+import { namesOf } from './history-names'
+import { flagCollisions } from './conflicts'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
@@ -35,6 +38,9 @@ const SYNC_STEP_2 = 1
 const SYNC_UPDATE = 2
 
 const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
+
+/** The author the history gives the flags a room raises itself. */
+export const MERGE_AUTHOR = 'merge'
 
 const REPORT_INTERVAL_MS = 60 * 1000
 const REPORT_BYTES = 64 * 1024
@@ -76,12 +82,16 @@ export class DocRoom extends YServer<Env> {
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
   /** The account whose agent is writing, while the room makes that agent's change. */
   private agentOf: string | null | undefined
+  /** What merges have chosen between since the room last flagged any. */
+  private collided: Found[] = []
+  /** Set while the room writes those flags, which are nobody's change. */
+  private flagging = false
 
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<void> {
     this.ledger = { ...NEW_LEDGER, ...(await this.ctx.storage.get<Ledger>(LEDGER_KEY)) }
     await this.saved.load(this.document)
-    this.history.watch(this.document, (origin) => this.authorOf(origin))
+    this.history.watch(this.document, (origin) => this.authorOf(origin), Date.now, (found) => this.collided.push(...found))
     this.document.on('update', () => {
       this.unsaved = true
     })
@@ -89,6 +99,7 @@ export class DocRoom extends YServer<Env> {
 
   /** Who sent a change: the person behind the socket it came over, or the agent the room is writing for. */
   private authorOf(origin: unknown): string {
+    if (this.flagging) return MERGE_AUTHOR
     const user = (origin as Connection<ConnState> | null)?.state?.user
     if (user) return user.id
     return this.agentOf ? `agent:${this.agentOf}` : 'agent'
@@ -167,6 +178,37 @@ export class DocRoom extends YServer<Env> {
       if (update) this.history.arriving(this.document, update)
     }
     super.onMessage(connection, message)
+    if (this.collided.length > 0) await this.flagCollided()
+  }
+
+  /**
+   * Flag, in the document, the values a merge just chose between. A merge
+   * forgets the one it dropped, so this is the only moment both are known. A
+   * failure costs the flag in the document; the history has its own.
+   */
+  private async flagCollided(): Promise<void> {
+    const found = this.collided
+    this.collided = []
+    try {
+      const writers = new Map<number, string>()
+      for (const each of found) {
+        if (each.kind !== 'conflict') continue
+        for (const written of [each.dropped, each.kept]) if (written) writers.set(written.client, this.history.writerOf(written.client))
+      }
+      const authors = [...new Set(writers.values())].filter((author) => author !== UNKNOWN_AUTHOR && author !== 'agent' && author !== MERGE_AUTHOR)
+      let names: Record<string, string> = {}
+      try {
+        names = await namesOf(this.env.DB, authors)
+      } catch (err) {
+        console.error(`[room ${this.name}] could not name who collided:`, err)
+      }
+      this.flagging = true
+      flagCollisions(this.document, found, (client) => writerName(writers.get(client), names))
+    } catch (err) {
+      console.error(`[room ${this.name}] conflict not flagged:`, err)
+    } finally {
+      this.flagging = false
+    }
   }
 
   override async onRequest(request: Request): Promise<Response> {
@@ -340,6 +382,17 @@ export class DocRoom extends YServer<Env> {
     )
     return closed
   }
+}
+
+const AGENT_PREFIX = 'agent:'
+
+/** What to call the author of a value in conflict, or null when nobody can say. */
+function writerName(author: string | undefined, names: Record<string, string>): string | null {
+  if (author === undefined || author === UNKNOWN_AUTHOR || author === MERGE_AUTHOR) return null
+  if (author === 'agent') return 'An agent'
+  const agent = author.startsWith(AGENT_PREFIX)
+  const name = names[agent ? author.slice(AGENT_PREFIX.length) : author]
+  return name === undefined ? null : agent ? `Agent of ${name}` : name
 }
 
 function firstByte(message: ArrayBuffer | ArrayBufferView): number | undefined {

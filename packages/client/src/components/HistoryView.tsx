@@ -358,7 +358,7 @@ export function HistoryView({
           )}
           {walk.sessions.some((each) => each.conflicts > 0) && (
             <span>
-              <ConflictMark /> Conflict: two edits collided, one was kept
+              <ConflictMark /> Conflict: two edits collided
             </span>
           )}
         </div>

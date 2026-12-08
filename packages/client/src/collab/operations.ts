@@ -150,6 +150,8 @@ export interface ReadRecord {
   flag?: 'loop' | 'orphan'
   /** By field id: what is stored under a field whose kind it does not fit, left by a change of kind until someone writes or clears the field. */
   unfit?: Record<string, Value>
+  /** By field id: the values people set without seeing each other's, none of them the record's until the field is written. */
+  conflicts?: Record<string, { value: Value; by?: string }[]>
   /** By field id. Text is Markdown, a relation is the ids it links to, a schedule is its pattern. */
   values: Record<string, ReadValue>
   /** For each schedule field with a pattern: the next date that is neither done nor skipped, or null when it has run out. */
@@ -197,6 +199,9 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[], linked: Map<s
     ...(record.under === null ? {} : { under: record.under }),
     ...(record.flag ? { flag: record.flag } : {}),
     ...(record.unfit ? { unfit: record.unfit } : {}),
+    ...(record.conflicts
+      ? { conflicts: Object.fromEntries(Object.entries(record.conflicts).map(([field, candidates]) => [field, candidates.map(({ value, by }) => ({ value, ...(by === null ? {} : { by }) }))])) }
+      : {}),
     values,
     ...(Object.keys(due).length > 0 ? { due } : {}),
     ...(Object.keys(outcomes).length > 0 ? { outcomes } : {}),
