@@ -4,6 +4,7 @@ import { clearDocument, IndexeddbPersistence } from 'y-indexeddb'
 import YProvider from 'y-partyserver/provider'
 import { writeUpdate } from 'y-protocols/sync'
 import * as Y from 'yjs'
+import { createTeller, type Seen } from '../lib/seen'
 import type { ItemType } from '../lib/types'
 import { createHighlights, type Highlights } from './highlights'
 import { hearRoomMessage } from './notices'
@@ -48,6 +49,8 @@ export interface DocHandle {
    * would treat an existing document as new.
    */
   whenSynced: Promise<void>
+  /** Say what of the document is on screen here, or with null that none of it is. The room is told before the next change made here, and keeps it with that change. */
+  showing(seen: Seen | null): void
 }
 
 interface Entry {
@@ -89,12 +92,14 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
   const highlights = createHighlights(doc, (origin) => origin === provider && provider.synced)
   provider.on('custom-message', highlights.hearAuthors)
 
+  const sending = paceSending(provider, doc)
   const handle: DocHandle = {
     room,
     doc,
     provider,
     persistence,
     highlights,
+    showing: sending.show,
     whenLocalReady: new Promise<void>((resolve) => {
       persistence.once('synced', () => resolve())
     }),
@@ -108,7 +113,7 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
   }
 
   provider.on('custom-message', hearRoomMessage)
-  entries.set(room, { handle, outbox: paceSending(provider, doc), refs: 1, reaper: null })
+  entries.set(room, { handle, outbox: sending.outbox, refs: 1, reaper: null })
   return handle
 }
 
@@ -127,17 +132,25 @@ function syncMessage(update: Uint8Array): Uint8Array {
  * Other tabs of this browser still hear each change at once: that costs
  * nothing.
  */
-function paceSending(provider: YProvider, doc: Y.Doc): Outbox {
+function paceSending(provider: YProvider, doc: Y.Doc): { outbox: Outbox; show(seen: Seen | null): void } {
   provider.awareness.setLocalState(null)
 
   const outbox = createOutbox((update) => {
     if (provider.ws?.readyState === WebSocket.OPEN) provider.ws.send(syncMessage(update))
   })
 
+  const teller = createTeller({
+    ready: () => provider.synced && provider.ws?.readyState === WebSocket.OPEN,
+    flush: () => outbox.flush(),
+    send: (message) => provider.sendMessage(message),
+  })
+
   doc.off('update', provider._updateHandler)
-  doc.on('update', (update: Uint8Array, origin: unknown) => {
+  doc.on('update', (update: Uint8Array, origin: unknown, _doc: Y.Doc, transaction: Y.Transaction) => {
     if (origin === provider) return
     if (provider.bcconnected) broadcastChannel.publish(provider.bcChannel, syncMessage(update), provider)
+    // Only what is changed here was changed on this screen: the cache being read back was not.
+    if (transaction.local) teller.beforeChange()
     outbox.push(update)
   })
 
@@ -149,8 +162,9 @@ function paceSending(provider: YProvider, doc: Y.Doc): Outbox {
     if (status !== 'disconnected') return
     outbox.drop()
     outbox.setShared(false)
+    teller.forget()
   })
-  return outbox
+  return { outbox, show: teller.show }
 }
 
 function sendWaitingChanges(): void {

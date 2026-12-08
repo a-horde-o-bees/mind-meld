@@ -29,6 +29,7 @@ export function standingHandle(room: string, doc: Y.Doc, colours: Colours): { ha
     },
     whenLocalReady: settled,
     whenSynced: settled,
+    showing() {},
     // A document's screens read neither its connection nor its cache: only the
     // status line and the last-edit time do, and a version shows neither.
   } as Omit<DocHandle, 'provider' | 'persistence'> as DocHandle

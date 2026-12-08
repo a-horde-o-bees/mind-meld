@@ -335,6 +335,18 @@ export function forecast<T>(scheduled: { of: T; schedule: Schedule; outcomes: Ou
   return lines.sort((a, b) => a.at - b.at)
 }
 
+/**
+ * What a version shows of a forecast: what is coming now and, where each
+ * stood, the lines the change took off it. A line that was only estimated is
+ * never one taken off, since every estimate moves when the one before it is
+ * done.
+ */
+export function withTaken<T>(now: Coming<T>[], before: Coming<T>[], key: (line: Coming<T>) => string): { line: Coming<T>; taken: boolean }[] {
+  const kept = new Set(now.map(key))
+  const taken = before.filter((line) => !line.projected && !kept.has(key(line)))
+  return [...taken.map((line) => ({ line, taken: true })), ...now.map((line) => ({ line, taken: false }))].sort((a, b) => a.line.at - b.line.at)
+}
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 /** The pattern in words, such as "Every 2 weeks on Mon, Thu". */

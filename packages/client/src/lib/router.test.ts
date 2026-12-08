@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { buildHash, parseHash } from './router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { address, buildHash, parseHash } from './router'
 
 describe('parseHash', () => {
   it('reads a document route', () => {
@@ -61,5 +61,32 @@ describe('buildHash', () => {
 
   it('reads a block whose values cannot be read as the block alone', () => {
     expect(parseHash('#/c1/doc/d1/~orders?w=nonsense')).toEqual({ collectionId: 'c1', type: 'doc', id: 'd1', block: 'orders' })
+  })
+})
+
+describe('the address a view follows', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads where it is now for a view that starts listening after it changed, and tells one that listens of each change', () => {
+    const window = new EventTarget()
+    const location = { hash: '#/c1/doc/d1/~task/r1' }
+    vi.stubGlobal('window', window)
+    vi.stubGlobal('location', location)
+    const move = (hash: string) => {
+      location.hash = hash
+      window.dispatchEvent(new Event('hashchange'))
+    }
+
+    const drawnAt = address.current()
+    move('#/c1/doc/d1')
+    const heard: string[] = []
+    const stop = address.listen(() => heard.push(address.current()))
+    expect(drawnAt).toBe('#/c1/doc/d1/~task/r1')
+    expect(address.current()).toBe('#/c1/doc/d1')
+
+    move('#/c1/doc/d1/r2')
+    stop()
+    move('#/')
+    expect(heard).toEqual(['#/c1/doc/d1/r2'])
   })
 })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { ItemType } from './types'
 
 /**
@@ -75,14 +75,22 @@ export function buildHash(route: Partial<Route>): string {
   return `${document}/${BLOCK}${encodeURIComponent(route.block)}${record}${where}`
 }
 
-export function useRoute(): [Route, (next: Partial<Route>) => void] {
-  const [route, setRoute] = useState<Route>(() => parseHash(location.hash))
+/**
+ * The address as something to read and to listen to. A view reads it as it is
+ * drawn and again once it listens, so one drawn just before the address
+ * changes still follows it.
+ */
+export const address = {
+  current: (): string => location.hash,
+  listen(changed: () => void): () => void {
+    window.addEventListener('hashchange', changed)
+    return () => window.removeEventListener('hashchange', changed)
+  },
+}
 
-  useEffect(() => {
-    const update = () => setRoute(parseHash(location.hash))
-    window.addEventListener('hashchange', update)
-    return () => window.removeEventListener('hashchange', update)
-  }, [])
+export function useRoute(): [Route, (next: Partial<Route>) => void] {
+  const hash = useSyncExternalStore(address.listen, address.current)
+  const route = useMemo(() => parseHash(hash), [hash])
 
   const navigate = useCallback((next: Partial<Route>) => {
     const hash = buildHash(next)
