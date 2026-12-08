@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addLink, addRecord, addTable, deleteRecord, getField, getRecord, inTable, listRecords, setFieldSeveral, setFieldTarget, setValue } from './records'
+import { addLink, addTable, deleteRecord, getField, getRecord, inTable, setFieldSeveral, setFieldTarget, setValue } from './records'
+import { addField, addRecord, listRecords, THINGS } from './things'
 import { sameValue, withGone } from './version'
 
 /** A document and a copy of it as it stood before `change`. */
@@ -65,7 +66,7 @@ describe('telling whether a field changed', () => {
     const { doc, before } = changed(
       (doc) => {
         field = addField(doc, { name: 'Related', kind: 'reference' }).id
-        setFieldTarget(doc, field, null)
+        setFieldTarget(doc, field, THINGS)
         setFieldSeveral(doc, field, true)
         from = addRecord(doc).id
         to = addRecord(doc).id

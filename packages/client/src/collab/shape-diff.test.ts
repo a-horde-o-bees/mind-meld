@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addTable, deleteField, renameTable, setNameField } from './records'
+import { addTable, deleteField, renameTable, setNameField } from './records'
+import { addField, THINGS } from './things'
 import { addBlock, blockText, changeBlock, moveBlock } from './blocks'
 import { blockKey, levelKey, shapeChanges, tableKey } from './shape-diff'
 
@@ -12,7 +13,7 @@ function copyOf(doc: Y.Doc): Y.Doc {
 
 function shaped(): Y.Doc {
   const doc = new Y.Doc()
-  addField(doc, { name: 'Name', kind: 'text', parent: null })
+  addField(doc, { name: 'Name', kind: 'text' })
   return doc
 }
 
@@ -63,20 +64,20 @@ describe('telling two versions of a shape apart', () => {
 
   it("names a level whose records are named by another field", () => {
     const doc = shaped()
-    const other = addField(doc, { name: 'Nickname', kind: 'text', parent: null })
+    const other = addField(doc, { name: 'Nickname', kind: 'text' })
     const before = copyOf(doc)
-    setNameField(doc, null, other.id)
-    expect(shapeChanges(before, doc)).toEqual(expect.arrayContaining([levelKey(null)]))
+    setNameField(doc, THINGS, other.id)
+    expect(shapeChanges(before, doc)).toEqual(expect.arrayContaining([levelKey(THINGS)]))
   })
 
   it('leaves a name that only followed its field to the field', () => {
     const doc = new Y.Doc()
     const before = copyOf(doc)
-    const first = addField(doc, { name: 'Name', kind: 'text', parent: null })
-    expect(shapeChanges(before, doc)).not.toContain(levelKey(null))
-    addField(doc, { name: 'Nickname', kind: 'text', parent: null })
+    const first = addField(doc, { name: 'Name', kind: 'text' })
+    expect(shapeChanges(before, doc)).not.toContain(levelKey(THINGS))
+    addField(doc, { name: 'Nickname', kind: 'text' })
     const both = copyOf(doc)
     deleteField(doc, first.id)
-    expect(shapeChanges(both, doc)).not.toContain(levelKey(null))
+    expect(shapeChanges(both, doc)).not.toContain(levelKey(THINGS))
   })
 })

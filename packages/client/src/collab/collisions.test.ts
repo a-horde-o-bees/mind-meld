@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { flagCollision, listCollisions, settleCollision } from './collisions'
-import { addField, addRecord, deleteField, listFields, listRecords, renameField } from './records'
+import { deleteField, renameField } from './records'
+import { addField, addRecord, listFields, listRecords } from './things'
 
 describe('names, settings and places set without sight of each other', () => {
   it('lists every value set with what stands among them, until one is said to hold', () => {

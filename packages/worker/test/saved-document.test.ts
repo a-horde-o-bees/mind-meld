@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
+import { setValue } from '@mind-meld/client/src/collab/records'
+import { addField, addRecord, listRecords } from '@mind-meld/client/src/collab/things'
 import { PENDING_BYTES, PENDING_ROWS, QUIET_MS } from '../src/compaction'
 import { History, SESSION_GAP_MS } from '../src/history'
 import { SavedDocument } from '../src/saved-document'
 import { SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, snapshotKey, splitSnapshot } from '../src/snapshot'
 import { memoryStorage } from './history-storage'
 
-const values = (doc: Y.Doc) => listRecords(doc, null).map((record) => record.values)
+const values = (doc: Y.Doc) => listRecords(doc).map((record) => record.values)
 
 /** One room's storage, and the room waking over it as often as asked. */
 function world() {
@@ -108,7 +109,8 @@ describe('saving a new snapshot as a room wakes', () => {
   async function worked() {
     const room = world()
     const first = await room.wake()
-    const name = addField(first.doc, { name: 'Name', kind: 'text' })
+    // The field and the table made for it are one change, so two changes are pending.
+    const name = first.doc.transact(() => addField(first.doc, { name: 'Name', kind: 'text' }))
     const record = addRecord(first.doc, { values: { [name.id]: 'a' } })
     await first.save()
     return { room, name, record }

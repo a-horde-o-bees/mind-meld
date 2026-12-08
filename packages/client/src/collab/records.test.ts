@@ -18,9 +18,7 @@ import {
   tableOf,
   SchemaError,
   addChoice,
-  addField,
   addLink,
-  addRecord,
   clearOutcome,
   countBy,
   duplicates,
@@ -38,10 +36,8 @@ import {
   setNameField,
   valuesOf,
   listChoices,
-  listFields,
   listLinks,
   listOutcomes,
-  listRecords,
   lossOf,
   moveField,
   moveLink,
@@ -60,6 +56,8 @@ import {
   setPerson,
   setValue,
 } from './records'
+import * as stored from './records'
+import { addField, addRecord, listFields, listRecords, THINGS } from './things'
 
 /** Two devices that start from the same state and then work offline. */
 function pair(seed: (doc: Y.Doc) => void = () => {}): [Y.Doc, Y.Doc] {
@@ -75,7 +73,7 @@ function sync(a: Y.Doc, b: Y.Doc): void {
   Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
 }
 
-const names = (doc: Y.Doc, parent: string | null = null) => listFields(doc, parent).map((field) => field.name)
+const names = (doc: Y.Doc, parent: string = THINGS) => listFields(doc, parent).map((field) => field.name)
 
 describe('fields', () => {
   it('lists fields in the order they were added', () => {
@@ -117,7 +115,7 @@ describe('fields', () => {
     const record = addRecord(doc, { values: { [field.id]: 4 } })
     setFieldHidden(doc, field.id, true)
     expect(listFields(doc)).toEqual([])
-    expect(listFields(doc, null, { includeHidden: true })).toHaveLength(1)
+    expect(listFields(doc, THINGS, { includeHidden: true })).toHaveLength(1)
     setFieldHidden(doc, field.id, false)
     expect(getRecord(doc, record.id)!.values[field.id]).toBe(4)
   })
@@ -130,7 +128,7 @@ describe('fields', () => {
 
     deleteField(doc, status.id)
 
-    expect(listFields(doc, null, { includeHidden: true })).toEqual([])
+    expect(listFields(doc, THINGS, { includeHidden: true })).toEqual([])
     expect(listChoices(doc, status.id)).toEqual([])
     expect(getRecord(doc, record.id)!.values).toEqual({})
   })
@@ -267,7 +265,7 @@ describe('records', () => {
     expect(listRecords(a)).toEqual([])
   })
 
-  it("refuses a field of the document's own records on a table's record and the reverse", () => {
+  it("refuses a field of one table on another table's record", () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' })
     const steps = addTable(doc, 'Steps')
@@ -401,9 +399,9 @@ describe('nesting by a reference to the same table', () => {
 describe('references that hold several', () => {
   const edges = (doc: Y.Doc, field: string) => listLinks(doc, field).map((link) => `${link.from}>${link.to}`).sort()
 
-  /** A reference field of the document's own records that points back at them and holds several. */
-  const severalField = (doc: Y.Doc, name: string, parent: string | null = null, target: string | null = null) => {
-    const field = addField(doc, { name, kind: 'reference', parent }).id
+  /** A reference field that holds several records: of a table's records pointing at another's, or of the test table's pointing back at themselves. */
+  const severalField = (doc: Y.Doc, name: string, parent?: string, target: string = THINGS) => {
+    const field = addField(doc, { name, kind: 'reference', ...(parent ? { parent } : {}) }).id
     setFieldTarget(doc, field, target)
     setFieldSeveral(doc, field, true)
     return field
@@ -556,7 +554,7 @@ describe('references that hold several', () => {
   it('turns the one record each held into its only link when the field starts holding several', () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Depends on', kind: 'reference' }).id
-    setFieldTarget(doc, field, null)
+    setFieldTarget(doc, field, THINGS)
     const a = addRecord(doc).id
     const b = addRecord(doc, { values: { [field]: a } }).id
     setFieldSeveral(doc, field, true)
@@ -1092,14 +1090,14 @@ describe('what records are named by', () => {
     return { doc, name, orders, who }
   }
 
-  it('is the first text field until one is chosen, on a table or the document itself', () => {
+  it('is the first text field of the table until one is chosen', () => {
     const { doc, name, orders, who } = restaurants()
     const phone = addField(doc, { name: 'Phone', kind: 'text' })
-    expect(nameField(doc, null)?.id).toBe(name)
-    setNameField(doc, null, phone.id)
-    expect(nameField(doc, null)?.id).toBe(phone.id)
+    expect(nameField(doc, THINGS)?.id).toBe(name)
+    setNameField(doc, THINGS, phone.id)
+    expect(nameField(doc, THINGS)?.id).toBe(phone.id)
     expect(nameField(doc, orders)?.id).toBe(who)
-    expect(() => setNameField(doc, null, who)).toThrow(SchemaError)
+    expect(() => setNameField(doc, THINGS, who)).toThrow(SchemaError)
     expect(() => setNameField(doc, orders, phone.id)).toThrow(SchemaError)
     expect(() => setNameField(doc, name, name)).toThrow(SchemaError)
 
@@ -1121,8 +1119,15 @@ describe('what records are named by', () => {
 })
 
 describe('tables and references', () => {
-  // The typed layer and the panel make neither; the functions here still take one, and these tests' own records with them.
-  it.todo('stores no field and no record without a table')
+  it('stores no field and no record without a table, and points no reference at none', () => {
+    const doc = new Y.Doc()
+    expect(() => stored.addField(doc, { name: 'Title', kind: 'text' } as never)).toThrow(SchemaError)
+    expect(() => stored.addRecord(doc, {} as never)).toThrow(SchemaError)
+    expect(doc.getMap('fields').size + doc.getMap('records').size).toBe(0)
+    const about = addField(doc, { name: 'About', kind: 'reference' })
+    expect(() => setFieldTarget(doc, about.id, null as never)).toThrow(SchemaError)
+    expect(() => setNameField(doc, null as never, about.id)).toThrow(SchemaError)
+  })
 
   const places = (doc: Y.Doc) => {
     const restaurants = addTable(doc, 'Restaurants')
@@ -1134,7 +1139,7 @@ describe('tables and references', () => {
     return { restaurants, orders, name, what, at }
   }
 
-  it('keeps each table\'s fields and records apart from the document\'s own and from each other\'s', () => {
+  it('keeps each table\'s fields and records apart from each other\'s', () => {
     const doc = new Y.Doc()
     const { restaurants, orders, name } = places(doc)
     addField(doc, { name: 'Title', kind: 'text' })
@@ -1142,14 +1147,14 @@ describe('tables and references', () => {
     const diner = addRecord(doc, { parent: inTable(restaurants.id) })
     setValue(doc, diner.id, name.id, 'Diner')
 
-    expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants', 'Orders'])
+    expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants', 'Orders', 'Things'])
     expect(names(doc)).toEqual(['Title'])
     expect(names(doc, restaurants.id)).toEqual(['Name'])
     expect(listRecords(doc).map((record) => record.id)).toEqual([own.id])
     expect(listRecords(doc, inTable(restaurants.id)).map((record) => record.values[name.id])).toEqual(['Diner'])
     expect(listRecords(doc, inTable(orders.id))).toEqual([])
     expect(tableOf(getRecord(doc, diner.id)!)).toBe(restaurants.id)
-    expect(tableOf(own)).toBeNull()
+    expect(tableOf(own)).toBe(THINGS)
   })
 
   it('deletes the records a record owns with it, and only empties the field of the ones related to it', () => {
@@ -1265,7 +1270,7 @@ describe('tables and references', () => {
     expect(() => setValue(doc, second.id, at.id, 'no such record')).toThrow(SchemaError)
   })
 
-  it('points a reference at the document\'s own records with null', () => {
+  it('points a reference at the records of the table it is given', () => {
     const doc = new Y.Doc()
     const { orders } = places(doc)
     const own = addRecord(doc)
@@ -1273,9 +1278,9 @@ describe('tables and references', () => {
     const order = addRecord(doc, { parent: inTable(orders.id) })
     expect(() => setValue(doc, order.id, about.id, own.id)).toThrow(SchemaError)
 
-    setFieldTarget(doc, about.id, null)
+    setFieldTarget(doc, about.id, THINGS)
     setValue(doc, order.id, about.id, own.id)
-    expect(listFields(doc, orders.id).find((field) => field.id === about.id)!.target).toEqual({ level: null })
+    expect(listFields(doc, orders.id).find((field) => field.id === about.id)!.target).toEqual({ level: THINGS })
     expect(getRecord(doc, order.id)!.values[about.id]).toBe(own.id)
   })
 
@@ -1303,14 +1308,14 @@ describe('tables and references', () => {
     expect(referrers(doc, at.id, 'nobody')).toEqual([])
   })
 
-  it("lists every record of a table, or the document's own, for a reference to pick from", () => {
+  it('lists every record of a table for a reference to pick from', () => {
     const doc = new Y.Doc()
     const steps = addTable(doc, 'Steps')
     const [one, two] = [addRecord(doc), addRecord(doc)]
     const mine = addRecord(doc, { parent: inTable(steps.id) })
     const theirs = addRecord(doc, { parent: inTable(steps.id) })
     expect(levelRecords(doc, steps.id).map((record) => record.id)).toEqual([mine.id, theirs.id])
-    expect(levelRecords(doc, null).map((record) => record.id)).toEqual([one.id, two.id])
+    expect(levelRecords(doc, THINGS).map((record) => record.id)).toEqual([one.id, two.id])
     expect(levelRecords(doc, 'nowhere')).toEqual([])
   })
 
@@ -1431,7 +1436,7 @@ describe('what a removal loses', () => {
     const amount = addField(doc, { name: 'Amount', kind: 'number' }).id
     const part = addField(doc, { name: 'Part of', kind: 'reference' }).id
     const parts = addField(doc, { name: 'Parts', kind: 'calculated' }).id
-    setFieldTarget(doc, part, null)
+    setFieldTarget(doc, part, THINGS)
     setFieldOwned(doc, part, true)
     setCalculation(doc, parts, { over: part, sum: null })
     const top = addRecord(doc).id
@@ -1468,7 +1473,7 @@ describe('what a removal loses', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' }).id
     const under = addField(doc, { name: 'Under', kind: 'reference' }).id
-    setFieldTarget(doc, under, null)
+    setFieldTarget(doc, under, THINGS)
     setFieldOwned(doc, under, true)
     const top = addRecord(doc, { values: { [title]: 'Top' } }).id
     const child = addRecord(doc, { values: { [title]: 'Child', [under]: top } }).id
@@ -1523,7 +1528,7 @@ describe('dragging a row of an outline', () => {
     const doc = new Y.Doc()
     addField(doc, { id: 'name', name: 'Name', kind: 'text' })
     addField(doc, { id: 'under', name: 'Under', kind: 'reference' })
-    setFieldTarget(doc, 'under', null)
+    setFieldTarget(doc, 'under', THINGS)
     const add = (name: string, under: string | null = null) => addRecord(doc, { values: { name, under } }).id
     const a = add('a')
     const b = add('b')
