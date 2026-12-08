@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { DEFAULT_LEVEL } from '../lib/level'
 import { THIS_RECORD } from '../lib/screen'
-import { addField, addTable, getLevel, setFieldListed, setFieldTarget, setLevel, setTableShown } from './records'
-import { MAIN_LENS, addLens, copyScreen, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
+import { addField, addTable, addView, getLevel, listViews, setFieldListed, setFieldTarget, setLevel, setTableShown, setViewSettings } from './records'
+import { MAIN_LENS, addLens, copyScreen, foldSavedViews, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
 import { NESTED } from './nested-shape'
 import { TEMPLATES, applyTemplate } from './templates'
 
@@ -274,5 +274,75 @@ describe("a document's lenses", () => {
     expect(listLenses(a).map((lens) => lens.id).sort()).toEqual([MAIN_LENS, one, two].sort())
     expect(listLenses(a)[0]!.id).toBe(MAIN_LENS)
     expect(listLenses(b)).toEqual(listLenses(a))
+  })
+})
+
+describe('a page copied to another lens', () => {
+  it('brings every page it opens along, and the copies open each other', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, template('restaurants'))
+    const second = addLens(doc, 'Mine')
+    const start = readScreens(doc).start!
+    const copy = copyScreen(doc, start, second)
+    const copies = listScreens(doc, second)
+    expect(copies[0]!.id).toBe(copy)
+    expect(copies.length).toBe(listScreens(doc, MAIN_LENS).length)
+    const ids = new Set(copies.map((each) => each.id))
+    for (const { screen } of copies) {
+      if (screen.kind === 'list' && screen.open) expect(ids.has(screen.open)).toBe(true)
+    }
+  })
+})
+
+describe('saved filters from before lenses', () => {
+  const saved = () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, template('tasks'))
+    const view = addView(doc, 'Open')
+    setViewSettings(doc, view.id, { filters: [{ field: 't-status', test: 'filled' }], sorts: [{ field: 't-title', descending: true }], group: 't-status', hide: ['t-notes'], totals: [] })
+    return { doc, view }
+  }
+
+  it('each become a lens whose table is narrowed, ordered and gathered as the filters said, and the first lens is as it was', () => {
+    const { doc, view } = saved()
+    foldSavedViews(doc)
+    expect(listViews(doc)).toEqual([])
+    expect(listLenses(doc).map((lens) => lens.name)).toEqual(['Main view', 'Open'])
+    const lens = listLenses(doc)[1]!
+    expect(getScreen(doc, lens.start!)).toMatchObject({
+      kind: 'table',
+      filters: [{ field: 't-status', test: 'filled' }],
+      sort: [{ field: 't-title', descending: true }],
+      groupBy: 't-status',
+      columns: ['t-title', 't-status', 't-assignee', 't-when'],
+    })
+    expect(lens.start).toBe(`v-own-${view.id}`)
+    expect(getScreen(doc, 'v-own')).toEqual({ kind: 'table', name: 'Records', of: null, add: true, columns: ['t-title', 't-status', 't-assignee', 't-when', 't-notes'] })
+  })
+
+  it('done on two devices at once leave one lens for each, not two', () => {
+    const { doc: a } = saved()
+    const b = new Y.Doc()
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    foldSavedViews(a)
+    foldSavedViews(b)
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    expect(listLenses(a).map((lens) => lens.name)).toEqual(['Main view', 'Open'])
+    expect(listLenses(b)).toEqual(listLenses(a))
+    expect(listScreens(a, listLenses(a)[1]!.id).length).toBe(2)
+    foldSavedViews(a)
+    expect(listLenses(a).length).toBe(2)
+  })
+})
+
+describe('a page with filters', () => {
+  it('keeps the tests it can read and refuses one on a field of another table', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, template('tasks'))
+    setScreen(doc, 'open', { kind: 'checklist', name: 'Open', of: null, row: [{ field: 't-title' }], filters: [{ field: 't-status', test: 'filled' }] })
+    expect(getScreen(doc, 'open')).toMatchObject({ filters: [{ field: 't-status', test: 'filled' }] })
+    expect(() => setScreen(doc, 'bad', { kind: 'table', name: 'Bad', of: null, columns: [], filters: [{ field: 'nowhere', test: 'empty' }] })).toThrow(/not a field/)
+    expect(() => setScreen(doc, 'bad', { kind: 'table', name: 'Bad', of: null, columns: [], totals: ['nowhere'] })).toThrow(/not a field/)
   })
 })

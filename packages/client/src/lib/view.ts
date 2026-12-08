@@ -174,6 +174,11 @@ function isFilter(raw: unknown): raw is Filter {
   return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))
 }
 
+/** Filters read from storage or from someone's JSON, the unreadable ones dropped. */
+export function parseFilters(raw: unknown): Filter[] {
+  return Array.isArray(raw) ? raw.filter(isFilter) : []
+}
+
 /** Settings read from storage. Anything unreadable is dropped, piece by piece. */
 export function parseSettings(text: unknown): ViewSettings {
   let raw: unknown
@@ -186,7 +191,7 @@ export function parseSettings(text: unknown): ViewSettings {
   const { filters, sorts, group, hide, totals } = raw as { filters?: unknown; sorts?: unknown; group?: unknown; hide?: unknown; totals?: unknown }
   const ids = (list: unknown) => (Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === 'string'))] : [])
   return {
-    filters: Array.isArray(filters) ? filters.filter(isFilter) : [],
+    filters: parseFilters(filters),
     sorts: Array.isArray(sorts)
       ? sorts
           .filter((sort): sort is Sort => typeof sort?.field === 'string' && typeof sort?.descending === 'boolean')

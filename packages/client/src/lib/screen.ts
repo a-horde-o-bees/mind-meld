@@ -11,7 +11,7 @@
  */
 
 import { parseNumbering, type Numbering } from './numbering'
-import type { Sort } from './view'
+import { parseFilters, type Filter, type Sort } from './view'
 
 export const SCREEN_KINDS = ['list', 'table', 'checklist', 'record', 'tabs', 'text'] as const
 export type ScreenKind = (typeof SCREEN_KINDS)[number]
@@ -41,6 +41,8 @@ interface Named {
 interface Many extends Named {
   of: string | null
   where?: Narrow
+  /** Tests the records shown must pass, each on one field. */
+  filters?: Filter[]
   /** Whether records can be added here. */
   add?: boolean
   /** The order the records are always drawn in, first key first, in place of the order set by hand. */
@@ -64,6 +66,8 @@ export interface TableScreen extends Many {
   groupBy?: string
   /** How the rows are numbered, a style for each depth. Without it they carry no number. */
   numbering?: Numbering
+  /** Number fields added up under each group and under everything shown. */
+  totals?: string[]
 }
 
 export interface ChecklistScreen extends Many {
@@ -161,10 +165,12 @@ function parseKind(input: unknown): Screen | null {
   const where = narrow(raw.where)
   const groupBy = text(raw.groupBy)
   const sort = items(raw.sort, (each): Sort | null => (isObject(each) && typeof each.field === 'string' && each.field !== '' ? { field: each.field, descending: each.descending === true } : null))
-  const many = { name, of, ...(where ? { where } : {}), ...(raw.add === true ? { add: true as const } : {}), ...(sort.length > 0 ? { sort } : {}) }
+  const filters = parseFilters(raw.filters)
+  const many = { name, of, ...(where ? { where } : {}), ...(filters.length > 0 ? { filters } : {}), ...(raw.add === true ? { add: true as const } : {}), ...(sort.length > 0 ? { sort } : {}) }
   if (raw.kind === 'table') {
     const numbering = parseNumbering(raw.numbering)
-    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}), ...(numbering ? { numbering } : {}) }
+    const totals = items(raw.totals, (each) => text(each) ?? null)
+    return { kind: 'table', ...many, columns: items(raw.columns, (each) => text(each) ?? null), ...(groupBy ? { groupBy } : {}), ...(numbering ? { numbering } : {}), ...(totals.length > 0 ? { totals } : {}) }
   }
   if (raw.kind === 'checklist') {
     const tick = text(raw.tick)
@@ -187,8 +193,8 @@ export function fieldsUsedBy(screen: Screen): string[] {
   if (screen.kind === 'tabs') return []
   if (screen.kind === 'text') return [screen.field]
   if (screen.kind === 'record') return screen.show.flatMap((item) => ('field' in item ? [item.field] : Object.keys(item.where ?? {})))
-  const narrowed = [...Object.keys(screen.where ?? {}), ...(screen.sort ?? []).map((sort) => sort.field)]
-  if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]
+  const narrowed = [...Object.keys(screen.where ?? {}), ...(screen.sort ?? []).map((sort) => sort.field), ...(screen.filters ?? []).map((filter) => filter.field)]
+  if (screen.kind === 'table') return [...screen.columns, ...(screen.groupBy ? [screen.groupBy] : []), ...(screen.totals ?? []), ...narrowed]
   if (screen.kind === 'checklist') return [...screen.row.map((item) => item.field), ...(screen.tick ? [screen.tick] : []), ...narrowed]
   return [...screen.row.flatMap((item) => ('field' in item ? [item.field] : [item.collect, ...Object.keys(item.where ?? {})])), ...(screen.groupBy ? [screen.groupBy] : []), ...narrowed]
 }

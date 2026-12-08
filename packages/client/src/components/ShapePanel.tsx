@@ -46,7 +46,7 @@ import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { InlineText, Menu, RenameInput } from './ui'
-import { GROUPABLE } from './ViewBar'
+import { GROUPABLE } from './Filters'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
 const OWN = '$own'

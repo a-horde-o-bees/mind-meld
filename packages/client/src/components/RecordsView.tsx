@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
-import { derivedId, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
+import { derivedId, foldSavedViews, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
 import { rowMatches, type ListScreen, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -32,7 +32,6 @@ import {
   listOutcomes,
   listRecords,
   listTables,
-  listViews,
   moveRecord,
   moveInOutline,
   moveShown,
@@ -67,7 +66,7 @@ import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
-import { NO_SETTINGS, filtered, grouped, sorter, total, type Sort, type ViewSettings } from '../lib/view'
+import { NO_SETTINGS, filtered, grouped, sorter, total, type Filter, type Sort, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { ConflictsBadge } from './ConflictsPanel'
 import { DocMeta } from './DocMeta'
@@ -76,7 +75,6 @@ import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
 import { ShapePanel } from './ShapePanel'
-import { ViewBar } from './ViewBar'
 import { ViewMenu } from './ViewMenu'
 
 interface Props {
@@ -143,6 +141,11 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   const readOnly = useReadOnly()
   const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
   const canShape = hasShape(doc) && !readOnly
+  // Saved filters from before views held them become views of their own, once this device knows it has the whole document.
+  const version = useDocVersion(doc)
+  useEffect(() => {
+    if (synced && !readOnly) foldSavedViews(doc)
+  }, [synced, readOnly, doc, version])
   const [, navigate] = useRoute()
   const shaping = useShaping(item.id) && canShape
 
@@ -520,6 +523,8 @@ function RecordsTable({
   columns,
   groupBy,
   sort,
+  filters,
+  totals: totalOf,
   numbering,
   canAdd = true,
   synced = true,
@@ -530,10 +535,14 @@ function RecordsTable({
   through?: Through
   /** The fields shown, in this order. Left out, every field that is not hidden. */
   columns?: string[]
-  /** The field whose values gather the records where no saved view arranges them. */
+  /** The field whose values gather the records. */
   groupBy: string | null
-  /** The order the view always draws its records in, where no saved view arranges them. */
+  /** The order the records are always drawn in. */
   sort?: Sort[]
+  /** Tests the records shown must pass. */
+  filters?: Filter[]
+  /** Number fields added up under each group and under everything shown. */
+  totals?: string[]
   numbering?: Numbering
   canAdd?: boolean
   synced?: boolean
@@ -551,12 +560,9 @@ function RecordsTable({
   const records = pointing(listRecords(doc, parent), through)
   const version = useVersion()
   const listed = version ? withGone(records, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records, gone: NO_RECORDS }
-  const views = parent === null && !through ? listViews(doc) : []
-  const [viewId, setViewId] = useState<string | null>(null)
-  const view = views.find((each) => each.id === viewId) ?? null
   // Under the record they all point at, gathering by that reference or showing it would say the same thing on every row.
-  const own = { group: groupBy && !fixed(through, groupBy) ? groupBy : null, sorts: sort ?? [] }
-  const settings: ViewSettings | null = view?.settings ?? (own.group || own.sorts.length > 0 ? { ...NO_SETTINGS, ...own } : null)
+  const own = { group: groupBy && !fixed(through, groupBy) ? groupBy : null, sorts: sort ?? [], filters: filters ?? [], totals: totalOf ?? [] }
+  const settings: ViewSettings | null = own.group || own.sorts.length + own.filters.length + own.totals.length > 0 ? { ...NO_SETTINGS, ...own } : null
   const visible = every.filter((field) => !field.hidden && !settings?.hide.includes(field.id) && !fixed(through, field.id))
   const fields = columns ? columns.flatMap((id) => visible.filter((field) => field.id === id)) : visible
   // Fields the version's changeset removed stand after those still here, drawn from the copy that holds them.
@@ -626,9 +632,6 @@ function RecordsTable({
 
   return (
     <>
-    {parent === null && !through && (
-      <ViewBar doc={doc} fields={every} views={views} active={view} readOnly={readOnly} onSelect={setViewId} />
-    )}
     <DragDropProvider
       sensors={DRAG_SENSORS}
       onDragEnd={(event) => {
@@ -1061,9 +1064,9 @@ function ScreenBody({
   const through = screen.where || where ? { ...screen.where, ...where } : undefined
   const add = screen.add === true
   if (screen.kind === 'table') {
-    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} numbering={screen.numbering} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
+    return <RecordsTable handle={handle} parent={found.parent} through={through} columns={screen.columns} groupBy={screen.groupBy ?? null} sort={screen.sort} filters={screen.filters} totals={screen.totals} numbering={screen.numbering} canAdd={add} synced={first?.synced} onTemplate={first?.onTemplate} />
   }
-  if (screen.kind === 'checklist') return <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} canAdd={add} />
+  if (screen.kind === 'checklist') return <RecordChecklist handle={handle} parent={found.parent} through={through} tick={screen.tick} row={screen.row.map((item) => item.field)} sort={screen.sort} filters={screen.filters} canAdd={add} />
   return <RecordList handle={handle} screen={screen} parent={found.parent} through={through} holder={holder ?? null} />
 }
 
@@ -1090,7 +1093,7 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
   const version = useVersion()
   const glows = useGlows(handle)
-  const live = pointing(listRecords(doc, parent), through)
+  const live = filtered(pointing(listRecords(doc, parent), through), screen.filters ?? [], fields)
   const { records, gone } = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
   const name = (id: string) => personName(doc, members, id)
   // Under what every record here already holds, a row for each of its values would be one row.
@@ -1424,7 +1427,7 @@ function SortableRow({ id, index, fixed, className, children }: { id: string; in
   )
 }
 
-function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, canAdd }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; tick?: string; row: string[]; sort?: Sort[]; canAdd: boolean }) {
+function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, filters, canAdd }: { handle: DocHandle; parent: RecordItem['parent']; through?: Through; tick?: string; row: string[]; sort?: Sort[]; filters?: Filter[]; canAdd: boolean }) {
   const doc = handle.doc
   useDocVersion(doc)
   const readOnly = useReadOnly()
@@ -1434,7 +1437,7 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, can
   const version = useVersion()
   const glows = useGlows(handle)
   const sorted = sortOf(doc, fields, sort)
-  const live = pointing(listRecords(doc, parent), through)
+  const live = filtered(pointing(listRecords(doc, parent), through), filters ?? [], fields)
   const listed = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
   const gone = listed.gone
   const records = sorted ? [...listed.records].sort(sorted) : listed.records

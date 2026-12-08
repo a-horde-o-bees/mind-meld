@@ -3,7 +3,7 @@ import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional
 import { makeId } from '../lib/id'
 import { summaryFields, titleField } from '../lib/level'
 import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD, type Screen, type ShowItem } from '../lib/screen'
-import { getField, getLevel, listFields, listRecords, listTables, referringFields, SchemaError } from './records'
+import { deleteView, getField, getLevel, listFields, listRecords, listTables, listViews, referringFields, SchemaError } from './records'
 import { tickField } from './rows'
 
 /**
@@ -309,9 +309,9 @@ function requireLens(doc: Y.Doc, id: string): Y.Map<unknown> {
 const screenId = () => `view-${makeId().slice(0, 6).toLowerCase()}`
 
 // Writes copies of screens into a lens. What a copy opens or holds is the copy of it where that came along, and the original where it did not.
-function copyInto(doc: Y.Doc, ids: string[], lens: string): Map<string, string> {
+function copyInto(doc: Y.Doc, ids: string[], lens: string, idFor: (from: string) => string = screenId): Map<string, string> {
   const { byId } = readScreens(doc)
-  const fresh = new Map(ids.filter((id) => byId.has(id)).map((id) => [id, screenId()]))
+  const fresh = new Map(ids.filter((id) => byId.has(id)).map((id) => [id, idFor(id)]))
   const to = (id: string) => fresh.get(id) ?? id
   for (const [from, id] of fresh) {
     const screen = byId.get(from)!
@@ -387,14 +387,66 @@ export function moveScreen(doc: Y.Doc, id: string, lens: string): void {
   })
 }
 
-/** Copy a screen into a lens, its own or another, and return the copy's id. */
+/**
+ * Copy a screen into a lens, its own or another, and return the copy's id.
+ * Every screen it opens or holds, and those in turn, is copied with it, so the
+ * copy leads nowhere outside the lens it lands in.
+ */
 export function copyScreen(doc: Y.Doc, id: string, lens: string): string {
   let copy = ''
   doc.transact(() => {
     keepLenses(doc)
     requireLens(doc, lens)
-    if (!storedScreens(doc).has(id)) throw new SchemaError(`no screen ${id}`)
-    copy = copyInto(doc, [id], lens).get(id)!
+    const byId = storedScreens(doc)
+    if (!byId.has(id)) throw new SchemaError(`no screen ${id}`)
+    const reached = new Set<string>()
+    const visit = (each: string) => {
+      const screen = byId.get(each)
+      if (!screen || reached.has(each)) return
+      reached.add(each)
+      screensUsedBy(screen).forEach(visit)
+    }
+    visit(id)
+    copy = copyInto(doc, [...reached], lens).get(id)!
   })
   return copy
+}
+
+/**
+ * Turn each saved set of filters over the document's own records into a lens
+ * of its own: a copy of the lens the document started with, whose screens of
+ * those records are narrowed, ordered, gathered and totalled as the filters
+ * said. The saved set is then removed.
+ *
+ * Every id written comes from the saved set's own, so two devices that do
+ * this before hearing of each other write the same thing.
+ */
+export function foldSavedViews(doc: Y.Doc): void {
+  const saved = listViews(doc)
+  if (saved.length === 0) return
+  doc.transact(() => {
+    keepLenses(doc)
+    const home = homeLens(doc)
+    const from = listLenses(doc).find((lens) => lens.id === home)!
+    const pages = listScreens(doc, home).map((each) => each.id)
+    for (const view of saved) {
+      const id = `saved-${view.id}`
+      const entry = new Y.Map<unknown>()
+      entry.set('name', view.name)
+      entry.set('order', keyBetween(storedLenses(doc).at(-1)?.order ?? null, null))
+      lensesMap(doc).set(id, entry)
+      const fresh = copyInto(doc, pages, id, (page) => `${page}-${view.id}`)
+      const start = from.start ? fresh.get(from.start) : undefined
+      if (start) entry.set('start', start)
+      const { filters, sorts, group, hide, totals } = view.settings
+      for (const copy of fresh.values()) {
+        const screen = storedScreens(doc).get(copy)
+        if (!screen || (screen.kind !== 'table' && screen.kind !== 'list' && screen.kind !== 'checklist') || screen.of !== null) continue
+        const arranged = { ...screen, ...(filters.length > 0 ? { filters } : {}), ...(sorts.length > 0 ? { sort: sorts } : {}) }
+        const next: Screen = arranged.kind === 'table' ? { ...arranged, columns: arranged.columns.filter((field) => !hide.includes(field)), ...(group ? { groupBy: group } : {}), ...(totals.length > 0 ? { totals } : {}) } : arranged
+        screensMap(doc).set(copy, JSON.stringify(next))
+      }
+      deleteView(doc, view.id)
+    }
+  })
 }
