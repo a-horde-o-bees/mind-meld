@@ -1,11 +1,11 @@
 import * as Y from 'yjs'
-import { renamed, type BlockProps } from '../lib/block'
-import { byOrder } from '../lib/fractional'
+import { parseBlock, renamed, type BlockProps } from '../lib/block'
+import { byOrder, keyBetween } from '../lib/fractional'
 import { makeId } from '../lib/id'
 import type { Filter } from '../lib/view'
-import { addBlock, blockText, fitsIn, listBlocks, many, type Block } from './blocks'
+import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, listBlocks, many, type Block } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
-import { getField, listChoices, listFields, listTables, SchemaError, type Field, type FieldKind } from './records'
+import { FIELD_KINDS, getField, listChoices, listFields, listTables, SchemaError, type Field, type FieldKind } from './records'
 
 /**
  * A block kept to be placed again: it, every block inside it and every block
@@ -65,9 +65,12 @@ function properties(block: Block): BlockProps {
 /**
  * A block as it is kept outside its document, and what filled its slots
  * there. A filter that names a record, a person or a document is left
- * behind, since it names data.
+ * behind, since it names data. `reuse` is what filled the slots of the saved
+ * block this one is saved over: a table or a field that filled one keeps
+ * that slot, so a copy placed from the older one is still wired when it takes
+ * the newer.
  */
-export function liftBlock(doc: Y.Doc, id: string): { saved: SavedBlock; wired: Filling } {
+export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved: SavedBlock; wired: Filling } {
   const all = listBlocks(doc).sort(byOrder)
   const root = all.find((each) => each.id === id)
   if (!root) throw new SchemaError(`no block ${id}`)
@@ -89,12 +92,23 @@ export function liftBlock(doc: Y.Doc, id: string): { saved: SavedBlock; wired: F
   const slots: TableSlot[] = []
   const wired: Filling = {}
   const targets = new Map<FieldSlot, string>()
+  const was = new Map(Object.entries(reuse).map(([slot, held]) => [held, slot]))
+  const used = new Set(Object.keys(reuse))
+  // The slot something filled before, or the first of its kind that nothing has had.
+  const slotId = (held: string, fits: (slot: string) => boolean, numbered: (at: number) => string): string => {
+    const before = was.get(held)
+    if (before !== undefined && fits(before)) return before
+    let at = 1
+    while (used.has(numbered(at))) at += 1
+    used.add(numbered(at))
+    return numbered(at)
+  }
   const tableSlot = (table: string): TableSlot | null => {
     const found = slots.find((slot) => wired[slot.id] === table)
     if (found) return found
     const held = listTables(doc).find((each) => each.id === table)
     if (!held) return null
-    const slot: TableSlot = { id: `t${slots.length + 1}`, name: held.name, fields: [] }
+    const slot: TableSlot = { id: slotId(table, (before) => !before.includes('.'), (at) => `t${at}`), name: held.name, fields: [] }
     slots.push(slot)
     wired[slot.id] = table
     return slot
@@ -105,7 +119,7 @@ export function liftBlock(doc: Y.Doc, id: string): { saved: SavedBlock; wired: F
     if (!field || !table) return null
     const found = table.fields.find((slot) => wired[slot.id] === id)
     if (found) return { slot: found, field }
-    const slot: FieldSlot = { id: `${table.id}.f${table.fields.length + 1}`, name: field.name, kind: field.kind, ...(field.several ? { several: true as const } : {}) }
+    const slot: FieldSlot = { id: slotId(id, (before) => before.startsWith(`${table.id}.`), (at) => `${table.id}.f${at}`), name: field.name, kind: field.kind, ...(field.several ? { several: true as const } : {}) }
     table.fields.push(slot)
     wired[slot.id] = id
     if (field.kind === 'reference' && field.target?.level) targets.set(slot, field.target.level)
@@ -195,16 +209,45 @@ export function unfilled(doc: Y.Doc, saved: SavedBlock, filling: Filling): strin
   return problems
 }
 
-/**
- * Place a copy of a saved block in a document, wired to what fills its slots,
- * and say what its blocks are now called, the saved block's own first. A
- * filter on a choice keeps the choice of the same name, and goes where the
- * field has none. Nothing is placed unless all of it can be.
- */
-export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: { in?: string | null; index?: number } = {}): string[] {
+/** Where a placed copy came from: the saved block and its version, what filled its slots, and the blocks that were placed. */
+export interface Origin {
+  /** The collection it was saved to. */
+  collection: string
+  block: string
+  version: string
+  filling: Filling
+  /** Every block of the copy, the saved block's own first. */
+  pieces: string[]
+}
+
+// By the id of the copy's own block. Kept beside the blocks and not in them, so a block's properties stay what its kind defines.
+const origins = (doc: Y.Doc) => doc.getMap<string>('placed')
+
+/** Where a block was placed from, or null for one that was not placed from a saved block, or whose block is gone. */
+export function originOf(doc: Y.Doc, id: string): Origin | null {
+  const raw = origins(doc).get(id)
+  if (typeof raw !== 'string' || !getBlock(doc, id)) return null
+  try {
+    const read = JSON.parse(raw) as Partial<Origin>
+    const texts = [read.collection, read.block, read.version]
+    if (!texts.every((each) => typeof each === 'string') || typeof read.filling !== 'object' || read.filling === null || !Array.isArray(read.pieces)) return null
+    return read as Origin
+  } catch {
+    return null
+  }
+}
+
+interface Wired {
+  id: string
+  block: BlockProps
+  holder: string | null
+  text?: string
+}
+
+/** A saved block's pieces as they go into a document under the ids given, or the reason they cannot. */
+function wire(doc: Y.Doc, saved: SavedBlock, filling: Filling, holder: string | null, ids: Map<string, string>): Wired[] {
   const problems = unfilled(doc, saved, filling)
   if (problems.length > 0) throw new SchemaError(problems.join('; '))
-  const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
   const slotOf = new Map(saved.slots.flatMap((table) => table.fields.map((field) => [field.id, field] as const)))
   const filter = (each: Filter): Filter | null => {
     const slot = slotOf.get(each.field)
@@ -213,23 +256,28 @@ export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: 
     const choice = name === undefined ? undefined : listChoices(doc, filling[slot.id]!).find((one) => same(one.name, name))
     return choice ? { ...each, value: choice.id } : null
   }
-  const wired = saved.blocks.map((piece, index) => {
+  const wired = saved.blocks.map((piece, index): Wired => {
     const block = renamed(piece.block, { table: (slot) => filling[slot] ?? null, field: (slot) => filling[slot] ?? null, block: (other) => ids.get(other) ?? null, filter })
     if (!block) throw new SchemaError('the saved block names a slot it does not have')
-    const holder = index === 0 ? (at.in ?? null) : piece.in === null ? null : ids.get(piece.in)
-    if (holder === undefined) throw new SchemaError('the saved block names a block it does not have')
-    return { id: ids.get(piece.id)!, block, holder, text: piece.text }
+    const within = index === 0 ? holder : piece.in === null ? null : ids.get(piece.in)
+    if (within === undefined) throw new SchemaError('the saved block names a block it does not have')
+    return { id: ids.get(piece.id)!, block, holder: within, ...(piece.text === undefined ? {} : { text: piece.text }) }
   })
   if (wired.length === 0) throw new SchemaError('the saved block holds no block')
-  if (!fitsIn(doc, wired[0]!.block, wired[0]!.holder)) throw new SchemaError('the saved block does not fit there')
+  if (!fitsIn(doc, wired[0]!.block, holder)) throw new SchemaError('the saved block does not fit there')
+  return wired
+}
 
-  const run = (into: Y.Doc): void => {
-    wired.forEach(({ id, block, holder, text }, index) => {
-      addBlock(into, block, { id, in: holder, ...(index === 0 && at.index !== undefined ? { index: at.index } : {}) })
-      if (text !== undefined) writeMarkdown(blockText(into, id), text)
-    })
-  }
-  // Rehearsed on a copy, so a piece that cannot be added leaves none of the others behind.
+function put(doc: Y.Doc, wired: Wired[], index: number | undefined, origin: Origin | undefined): void {
+  wired.forEach(({ id, block, holder, text }, at) => {
+    addBlock(doc, block, { id, in: holder, ...(at === 0 && index !== undefined ? { index } : {}) })
+    if (text !== undefined) writeMarkdown(blockText(doc, id), text)
+  })
+  if (origin) origins(doc).set(wired[0]!.id, JSON.stringify(origin))
+}
+
+/** Make a change of several steps on a copy first, so a step that cannot be made leaves none of the others behind, then in the document as one change. */
+function rehearsed(doc: Y.Doc, run: (into: Y.Doc) => void): void {
   const draft = new Y.Doc()
   Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
   try {
@@ -238,5 +286,142 @@ export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: 
     draft.destroy()
   }
   doc.transact(() => run(doc))
-  return wired.map((each) => each.id)
+}
+
+/** Where a copy is placed, and the saved block it is a copy of where that is kept somewhere. */
+export interface Placing {
+  in?: string | null
+  index?: number
+  from?: Pick<Origin, 'collection' | 'block' | 'version'>
+}
+
+/**
+ * Place a copy of a saved block in a document, wired to what fills its slots,
+ * and say what its blocks are now called, the saved block's own first. A
+ * filter on a choice keeps the choice of the same name, and goes where the
+ * field has none. Nothing is placed unless all of it can be.
+ */
+export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: Placing = {}): string[] {
+  const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
+  const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
+  const kept = Object.fromEntries(Object.entries(filling).filter(([slot]) => saved.slots.some((table) => table.id === slot || table.fields.some((field) => field.id === slot))))
+  rehearsed(doc, (into) => put(into, wire(into, saved, filling, at.in ?? null, ids), at.index, at.from ? { ...at.from, filling: kept, pieces } : undefined))
+  return pieces
+}
+
+/**
+ * Put a newer version of a saved block where a copy of an older one stands:
+ * the copy's blocks go, with what they held, and the newer one takes its
+ * place. A block the copy's rows opened stays where a row outside the copy
+ * opens it too.
+ */
+export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: Pick<Origin, 'collection' | 'block' | 'version'>): string[] {
+  const origin = originOf(doc, id)
+  const root = getBlock(doc, id)
+  if (!origin || !root) throw new SchemaError(`block ${id} was not placed from a saved block`)
+  const index = blocksIn(doc, root.in).findIndex((each) => each.id === id)
+  const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
+  const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
+  rehearsed(doc, (into) => {
+    const outside = listBlocks(into).filter((block) => !origin.pieces.includes(block.id))
+    for (const piece of origin.pieces) {
+      if (!getBlock(into, piece) || outside.some((block) => many(block) && block.opens === piece)) continue
+      deleteBlock(into, piece)
+    }
+    origins(into).delete(id)
+    put(into, wire(into, saved, filling, root.in, ids), index, { ...from, filling, pieces })
+  })
+  return pieces
+}
+
+/** A saved block as a collection keeps it for everyone in it, or an account's own collection for that person alone. */
+export interface Kept {
+  id: string
+  /** Changes each time it is saved over, which is how a copy placed earlier knows of a newer one. */
+  version: string
+  order: string
+  saved: SavedBlock
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A saved block read from what was stored, or null when it is not one that could be placed. */
+export function readSaved(raw: unknown): SavedBlock | null {
+  if (!isObject(raw) || typeof raw.name !== 'string' || !Array.isArray(raw.blocks) || !Array.isArray(raw.slots) || raw.blocks.length === 0) return null
+  const blocks: SavedPiece[] = []
+  for (const piece of raw.blocks) {
+    const block = isObject(piece) ? parseBlock(piece.block) : null
+    if (!isObject(piece) || !block || typeof piece.id !== 'string') return null
+    // Every piece stands in one that came before it, so they can be placed in the order given.
+    const within = blocks.length === 0 || piece.in === null ? null : blocks.some((each) => each.id === piece.in) ? (piece.in as string) : undefined
+    if (within === undefined) return null
+    blocks.push({ id: piece.id, in: within, block, ...(typeof piece.text === 'string' ? { text: piece.text } : {}) })
+  }
+  const slots: TableSlot[] = []
+  for (const slot of raw.slots) {
+    if (!isObject(slot) || typeof slot.id !== 'string' || typeof slot.name !== 'string' || !Array.isArray(slot.fields)) return null
+    const fields: FieldSlot[] = []
+    for (const field of slot.fields) {
+      const kind = isObject(field) ? FIELD_KINDS.find((each) => each === field.kind) : undefined
+      if (!isObject(field) || !kind || typeof field.id !== 'string' || typeof field.name !== 'string') return null
+      const choices = isObject(field.choices) ? Object.fromEntries(Object.entries(field.choices).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : undefined
+      fields.push({ id: field.id, name: field.name, kind, ...(field.several === true ? { several: true as const } : {}), ...(typeof field.target === 'string' ? { target: field.target } : {}), ...(choices ? { choices } : {}) })
+    }
+    slots.push({ id: slot.id, name: slot.name, fields })
+  }
+  return { name: raw.name, blocks, slots }
+}
+
+// In a collection's index, beside its documents and its templates.
+const keptMap = (index: Y.Doc) => index.getMap<Y.Map<unknown>>('blocks')
+
+/** The blocks saved to a collection, in the order they were saved. One that cannot be read is left out. */
+export function listKept(index: Y.Doc): Kept[] {
+  const kept: Kept[] = []
+  for (const [id, entry] of keptMap(index)) {
+    const [version, order, stored] = [entry.get('version'), entry.get('order'), entry.get('saved')]
+    if (typeof version !== 'string' || typeof order !== 'string' || typeof stored !== 'string') continue
+    try {
+      const saved = readSaved(JSON.parse(stored))
+      if (saved) kept.push({ id, version, order, saved })
+    } catch {
+      // Not JSON: left out like any other that cannot be read.
+    }
+  }
+  return kept.sort(byOrder)
+}
+
+/** Save a block to a collection. */
+export function keepBlock(index: Y.Doc, saved: SavedBlock): Kept {
+  const kept: Kept = { id: makeId(), version: makeId(), order: keyBetween(listKept(index).at(-1)?.order ?? null, null), saved }
+  index.transact(() => {
+    const entry = keptMap(index).set(kept.id, new Y.Map<unknown>())
+    entry.set('version', kept.version)
+    entry.set('order', kept.order)
+    entry.set('saved', JSON.stringify(saved))
+  })
+  return kept
+}
+
+/** Save a block over one a collection keeps, which every copy placed from it then shows as a newer version. */
+export function keepOver(index: Y.Doc, id: string, saved: SavedBlock): Kept {
+  const entry = keptMap(index).get(id)
+  const order = entry?.get('order')
+  if (!entry || typeof order !== 'string') throw new SchemaError('that saved block is gone')
+  const version = makeId()
+  index.transact(() => {
+    entry.set('version', version)
+    entry.set('saved', JSON.stringify(saved))
+  })
+  return { id, version, order, saved }
+}
+
+export function deleteKept(index: Y.Doc, id: string): void {
+  keptMap(index).delete(id)
+}
+
+/** The saved block a placed copy can be brought up to: the one it was placed from, where that has been saved over since. */
+export function newerFor(origin: Origin | null, collection: string, kept: Kept[]): Kept | null {
+  if (!origin || origin.collection !== collection) return null
+  return kept.find((each) => each.id === origin.block && each.version !== origin.version) ?? null
 }

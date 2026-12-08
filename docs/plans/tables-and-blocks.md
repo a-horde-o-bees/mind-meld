@@ -12,7 +12,7 @@ A table is the only thing that holds records, and a reference is the only tie be
 |---|---|---|
 | Older documents | Not converted. Food orders is the one document carried over, and it already has the shape | Decided by the user |
 | What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Upcoming, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
-| Saving a block | To the document, to a collection or to an account. Placing copies it in, and the copy shows "Newer version available" when its original changes. Turning a block into slots and placing a copy wired to a document are built; nothing keeps or offers a saved block yet | Decided by the user |
+| Saving a block | To the document, to a collection or to an account. Placing copies it in, and the copy shows "Newer version available" when its original changes. A collection keeps its saved blocks in its index, and an account's own collection keeps that person's. Built so far: turning a block into slots, placing a copy wired to a document, keeping one in a collection, and replacing a copy with a newer version. Nothing in the app or the connector saves or offers one yet | Decided by the user |
 | Custom blocks | Composed from shipped blocks, or coded and run in a sandbox with only the typed layer. No chart block ships: a chart is something an agent codes when a document needs one | Decided by the user |
 | Built-in blocks and the typed layer | They move onto it before coded blocks are built. Their changes to records are on it, and Upcoming reads through it. Table, List, Record and Field still read storage | Decided by the user |
 
