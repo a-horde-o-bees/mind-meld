@@ -135,6 +135,8 @@ describe('walking a history', () => {
     expect(listRecords(walk.at(2).doc).map((each) => each.id)).toEqual([record])
   })
 
+  it.todo('says a change to the words of a text block touched that block, so history can mark it')
+
   it('refuses a version the history does not hold', () => {
     expect(() => openWalk({ base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
   })
