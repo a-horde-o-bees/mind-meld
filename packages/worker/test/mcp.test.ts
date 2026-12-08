@@ -140,7 +140,7 @@ describe('the tools an agent has', () => {
     expect(made.icon).toBe('🍽️')
   })
 
-  it('reads a level as rows with summaries, a page at a time, and one record as its page', async () => {
+  it('reads a table as whole records, a page at a time, through a page of a view, and one record with what points at it', async () => {
     const { result } = await call('ana', 'create_document', { collection: shared, title: 'Places', template: 'restaurants' })
     const id = (result as unknown as { id: string }).id
     const made = await call('ana', 'change_document', {
@@ -154,13 +154,14 @@ describe('the tools an agent has', () => {
     })
     const athens = (made.result as unknown as { id: string }[])[0]!.id
     expect((await call('ana', 'read_records', { document: id, table: 'f-restaurants', limit: 1 })).result).toEqual({
-      records: [{ id: athens, name: 'Athens Pizza' }],
+      records: [{ id: athens, values: { 'r-name': 'Athens Pizza' } }],
       total: 2,
       next: '1',
     })
+    expect((await call('ana', 'read_records', { document: id, page: 'restaurants' })).result).toMatchObject({ total: 2, records: [{ values: { 'r-name': 'Athens Pizza' } }, { values: { 'r-name': 'Cava' } }] })
     expect((await call('ana', 'read_records', { document: id, record: athens })).result).toMatchObject({
       name: 'Athens Pizza',
-      referring: { 'o-restaurant': { total: 2, records: [{ name: 'Pizza', summary: 'Zach · Active' }, { name: 'Hummus', summary: 'Zach' }] } },
+      referring: { 'o-restaurant': { total: 2, records: [{ id: expect.any(String), name: 'Pizza' }, { id: expect.any(String), name: 'Hummus' }] } },
     })
   })
 
@@ -176,11 +177,10 @@ describe('the tools an agent has', () => {
       changes: [{ op: 'add_record', values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } }],
     })
     expect(changed.result).toMatchObject([{ change: 0 }])
-    expect((await call('ana', 'read_records', { document: id, values: true })).result).toMatchObject({
+    expect((await call('ana', 'read_records', { document: id })).result).toMatchObject({
       total: 1,
       records: [{ values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } }],
     })
-    expect((await call('ana', 'read_records', { document: id })).result).toMatchObject({ records: [{ name: 'Bins' }] })
 
     await call('ana', 'rename_document', { document: id, title: 'Jobs' })
     expect((await call('ben', 'list_documents', { collection: shared })).result).toMatchObject([{ title: 'Jobs' }])

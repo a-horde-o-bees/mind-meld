@@ -24,6 +24,8 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 
 - **The data model says what is stored. A view says how it is looked at.** Showing or hiding a field, numbering, filtering, sorting, grouping and totals are properties of a view or a page, never of the data model.
 - **Nothing is shown unless a view names it.** What appears where can be read from the view alone.
+- **A document has a view from the moment it has a shape.** Its first is called Main view, and it is stored like any other.
+- **Reading is whole or through a view.** A record is given in full, or as a page of a view shows it. Nothing hands back a summary that could be mistaken for the record.
 - **An edit made through a view changes the underlying record.** A view never holds a copy of data.
 - **Views are shared with the document.** Everyone who opens it sees the same views, and anyone who can edit it can change them.
 

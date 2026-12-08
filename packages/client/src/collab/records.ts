@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { isDocumentLink } from '../lib/document-ref'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
-import { DEFAULT_LEVEL, parseLevel, type LevelSettings } from '../lib/level'
+import { DEFAULT_LEVEL, parseLevel, storedTitle, titleField, type LevelSettings } from '../lib/level'
 import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { DEFAULTABLE, REQUIRABLE, parseLimits, type Limits } from '../lib/rules'
@@ -1306,34 +1306,56 @@ export function deleteView(doc: Y.Doc, id: string): void {
   viewsMap(doc).delete(id)
 }
 
-// How each level is presented, keyed by its list field, with the document's
-// own records under a key no field id can be.
+// How each list field's items are presented, keyed by the field.
 const TOP_LEVEL = '$top'
 const levelsMap = (doc: Y.Doc) => doc.getMap<unknown>('levels')
+// What is said of the document's own records, which have no entry of their own to say it on.
+const ownMap = (doc: Y.Doc) => doc.getMap<unknown>('own')
 
-/** How the document's own records, the items of one list field, or the records of one table are presented. */
+const isList = (doc: Y.Doc, id: string | null): id is string => id !== null && getField(doc, id)?.kind === 'list'
+
+/** How the items of a list field are presented. Anything else is presented by the document's views, and reads as the default. */
 export function getLevel(doc: Y.Doc, list: string | null = null): LevelSettings {
-  const stored = levelsMap(doc).get(list ?? TOP_LEVEL)
+  const stored = isList(doc, list) ? levelsMap(doc).get(list) : undefined
   return stored === undefined ? DEFAULT_LEVEL : parseLevel(stored)
 }
 
-/** Every level that has settings of its own, by list field id, with the document's own records under null. */
-export function listLevels(doc: Y.Doc): { list: string | null; settings: LevelSettings }[] {
-  const levels: { list: string | null; settings: LevelSettings }[] = []
-  for (const [key, stored] of levelsMap(doc)) {
-    if (key === TOP_LEVEL) levels.push({ list: null, settings: parseLevel(stored) })
-    else if (isLevel(doc, key)) levels.push({ list: key, settings: parseLevel(stored) })
-  }
+/** Every list field that has settings of its own. */
+export function listLevels(doc: Y.Doc): { list: string; settings: LevelSettings }[] {
+  const levels: { list: string; settings: LevelSettings }[] = []
+  for (const [key, stored] of levelsMap(doc)) if (isList(doc, key)) levels.push({ list: key, settings: parseLevel(stored) })
   return levels
 }
 
 // One value, as a view's settings are: two people changing a level at once
 // keep one person's settings whole.
-export function setLevel(doc: Y.Doc, list: string | null, settings: LevelSettings): void {
-  if (list !== null && !isLevel(doc, list)) throw new SchemaError(`${list} is neither a list field nor a table`)
-  const within = new Set(listFields(doc, list, { includeHidden: true }).map((field) => field.id))
-  for (const id of [settings.title, settings.group, ...(settings.summary ?? [])]) {
-    if (id !== null && !within.has(id)) throw new SchemaError(`field ${id} is not a field of this level`)
-  }
-  levelsMap(doc).set(list ?? TOP_LEVEL, JSON.stringify(settings))
+export function setLevel(doc: Y.Doc, list: string, settings: LevelSettings): void {
+  if (!isList(doc, list)) throw new SchemaError(`${list} is not a list field`)
+  if (settings.group !== null && !listFields(doc, list, { includeHidden: true }).some((field) => field.id === settings.group)) throw new SchemaError(`field ${settings.group} is not a field of this list`)
+  levelsMap(doc).set(list, JSON.stringify(settings))
+}
+
+// The entry of what holds a level's records: a table, a list field, or for the document's own records the document.
+function holderOf(doc: Y.Doc, level: string | null): Y.Map<unknown> | undefined {
+  return level === null ? ownMap(doc) : (tablesMap(doc).get(level) ?? (isList(doc, level) ? fieldsMap(doc).get(level) : undefined))
+}
+
+/**
+ * The text field the records of a level are named by, wherever one of them is
+ * referred to: the one chosen while it exists, otherwise the first text field.
+ * `level` is a table, a list field, or null for the document's own records.
+ */
+export function nameField(doc: Y.Doc, level: string | null): Field | undefined {
+  const chosen = holderOf(doc, level)?.get('nameBy')
+  // A document made before the choice was kept on what it names holds it among its level settings.
+  const named = typeof chosen === 'string' ? chosen : storedTitle(levelsMap(doc).get(level ?? TOP_LEVEL))
+  return titleField(named, listFields(doc, level, { includeHidden: true }))
+}
+
+export function setNameField(doc: Y.Doc, level: string | null, fieldId: string): void {
+  const holder = holderOf(doc, level)
+  if (!holder) throw new SchemaError(`${level} is neither a table nor a list field`)
+  const field = getField(doc, fieldId)
+  if (!field || field.parent !== level || field.kind !== 'text') throw new SchemaError(`field ${fieldId} is not a text field of ${level ?? "the document's own records"}`)
+  holder.set('nameBy', fieldId)
 }

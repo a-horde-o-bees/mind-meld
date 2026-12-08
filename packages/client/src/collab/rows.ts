@@ -1,24 +1,15 @@
 import type * as Y from 'yjs'
-import { summaryFields, titleField } from '../lib/level'
-import { getLevel, getRecord, listChoices, listFields, listRecords, rememberedName, type Field, type RecordItem } from './records'
+import { getRecord, listChoices, listFields, listRecords, nameField, rememberedName, type Field, type RecordItem } from './records'
 
 /**
- * What stands for a record where its level is listed: the name its level
- * names it by, and a line built from the fields its level puts on a row. The
- * app's lists and an agent's reading of a level both show a record this way.
+ * What stands for a record where it is listed: the name its table names it
+ * by, and what each field a row shows has to say.
  */
 
 /** What a person field's value is called. */
 export type PersonName = (id: string) => string
 
 const remembered = (doc: Y.Doc): PersonName => (id) => rememberedName(doc, id) ?? 'Former member'
-
-/** What a row says about one field of its record, on one line, or nothing when the field is empty. */
-export function summaryText(doc: Y.Doc, field: Field, record: RecordItem, personName: PersonName = remembered(doc)): string {
-  return frameParts(doc, field, record, personName)
-    .map((part) => part.replace(/\s*\n\s*/g, ' '))
-    .join(', ')
-}
 
 // What a field has to say, as written. A list that is ticked off speaks
 // through its ticked items, one part each; every other field has one part.
@@ -50,20 +41,9 @@ export function tickField(doc: Y.Doc, list: string | null): Field | undefined {
 }
 
 export function recordTitle(doc: Y.Doc, record: RecordItem): string {
-  const list = record.parent?.field ?? null
-  const title = titleField(getLevel(doc, list), listFields(doc, list, { includeHidden: true }))
+  const title = nameField(doc, record.parent?.field ?? null)
   const value = title && record.values[title.id]
   return typeof value === 'string' && value !== '' ? value : 'Untitled'
-}
-
-/** The line a row shows beside its name: each summary field that has something to say, in the level's field order. `without` leaves one field out, where the row is already listed under what it holds. */
-export function rowSummary(doc: Y.Doc, record: RecordItem, personName: PersonName = remembered(doc), without?: string): string {
-  const list = record.parent?.field ?? null
-  return summaryFields(getLevel(doc, list), listFields(doc, list, { includeHidden: true }))
-    .filter((field) => field.id !== without)
-    .map((field) => summaryText(doc, field, record, personName))
-    .filter((text) => text !== '')
-    .join(' · ')
 }
 
 /** What one field of a record has to say on a row, or null when it is empty. */

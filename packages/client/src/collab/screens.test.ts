@@ -12,7 +12,7 @@ const template = (key: string) => TEMPLATES.find((each) => each.key === key)!
 describe('a document without screens of its own', () => {
   it('shows its own records as a table of every field that is not hidden', () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, template('tasks'))
+    for (const [id, name, kind] of [['t-title', 'Task', 'text'], ['t-status', 'Status', 'choice'], ['t-assignee', 'Assigned to', 'person'], ['t-when', 'When', 'schedule'], ['t-notes', 'Notes', 'richtext']] as const) addField(doc, { id, name, kind })
     const { start, byId, stored } = readScreens(doc)
     expect(stored).toBe(false)
     expect(start).toBe('v-own')
@@ -21,14 +21,14 @@ describe('a document without screens of its own', () => {
     expect(byId.get('v-own-record')).toEqual({ kind: 'record', name: 'One of Records', of: null, show: fields.map((field) => ({ field })) })
   })
 
-  it('carries numbering set on the level into the table that shows it', () => {
+  it("carries numbering set on a list into the table that shows its items", () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, template('tasks'))
-    setLevel(doc, null, { ...getLevel(doc, null), numbering: [{ style: '1', joined: true }] })
-    expect(readScreens(doc).byId.get('v-own')).toMatchObject({ kind: 'table', numbering: [{ style: '1', joined: true }] })
+    applyTemplate(doc, NESTED)
+    setLevel(doc, 'r-orders', { ...getLevel(doc, 'r-orders'), layout: 'table', numbering: [{ style: '1', joined: true }] })
+    expect(getScreen(doc, 'v-r-orders')).toMatchObject({ kind: 'table', numbering: [{ style: '1', joined: true }] })
   })
 
-  it('turns each layout into the screens that show the same thing', () => {
+  it('shows each table plainly, with the records that point at one listed on its page', () => {
     const doc = new Y.Doc()
     const places = addTable(doc, 'Places', 'places')
     const orders = addTable(doc, 'Orders', 'orders')
@@ -40,24 +40,22 @@ describe('a document without screens of its own', () => {
     addField(doc, { id: 'o-who', name: 'Who', kind: 'text', parent: orders.id })
     addField(doc, { id: 'o-what', name: 'Order', kind: 'text', parent: orders.id })
     addField(doc, { id: 'o-active', name: 'Active', kind: 'checkbox', parent: orders.id })
-    setLevel(doc, places.id, { ...DEFAULT_LEVEL, layout: 'pages', summary: ['p-phone'] })
-    setLevel(doc, orders.id, { ...DEFAULT_LEVEL, layout: 'groups', title: 'o-what', group: 'o-who' })
     setTableShown(doc, orders.id, false)
 
     const { start, byId } = deriveScreens(doc)
     expect(start).toBe('v-places')
-    expect(byId.get('v-places')).toEqual({ kind: 'list', name: 'Places', of: 'places', add: true, row: [{ field: 'p-name' }, { field: 'p-phone' }], open: 'v-places-record' })
+    expect(byId.get('v-places')).toEqual({ kind: 'table', name: 'Places', of: 'places', add: true, columns: ['p-name', 'p-phone'] })
     expect(byId.get('v-places-record')).toMatchObject({ show: [{ field: 'p-name' }, { field: 'p-phone' }, { view: 'v-orders', where: { 'o-place': THIS_RECORD } }] })
-    expect(byId.get('v-orders')).toEqual({
-      kind: 'list',
-      name: 'Orders',
-      of: 'orders',
-      add: true,
-      groupBy: 'o-who',
-      row: [{ field: 'o-who' }, { collect: 'o-what', where: { 'o-active': true } }],
-      open: 'v-orders-group',
-    })
-    expect(byId.get('v-orders-group')).toMatchObject({ kind: 'checklist', of: 'orders', tick: 'o-active', row: [{ field: 'o-what' }] })
+    expect(byId.get('v-orders')).toEqual({ kind: 'table', name: 'Orders', of: 'orders', add: true, columns: ['o-place', 'o-who', 'o-what', 'o-active'] })
+  })
+
+  it("turns each layout of a list field into the screens that show its items the same way", () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, NESTED)
+    expect(getScreen(doc, 'v-r-orders')).toEqual({ kind: 'list', name: 'Orders', of: 'r-orders', add: true, row: [{ field: 'o-who' }, { field: 'o-items' }], open: 'v-r-orders-record' })
+    expect(getScreen(doc, 'v-o-items')).toEqual({ kind: 'checklist', name: 'Orders', of: 'o-items', add: true, tick: 'i-active', row: [{ field: 'i-what' }] })
+    setLevel(doc, 'o-items', { layout: 'groups', group: 'i-what' })
+    expect(getScreen(doc, 'v-o-items')).toMatchObject({ kind: 'list', groupBy: 'i-what', open: 'v-o-items-group' })
   })
 
   it('opens on tabs when more than one table is given a tab', () => {
@@ -158,11 +156,15 @@ describe("a document's lenses", () => {
     return doc
   }
 
-  it('has one that holds every screen until a second is added, and nothing is stored for it', () => {
+  it('has one that holds every screen until a second is added, stored from the start by a starting shape and not before', () => {
     const doc = tasks()
-    expect(listLenses(doc)).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: 'v-own', stored: false })])
+    expect(listLenses(doc)).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: 'v-own', stored: true })])
     expect(lensOf(doc, 'v-own-record')).toBe(MAIN_LENS)
-    expect(doc.getMap('lenses').size).toBe(0)
+
+    const bare = new Y.Doc()
+    addField(bare, { name: 'Name', kind: 'text' })
+    expect(listLenses(bare)).toEqual([expect.objectContaining({ id: MAIN_LENS, name: 'Main view', start: 'v-own', stored: false })])
+    expect(bare.getMap('lenses').size).toBe(0)
   })
 
   it('keeps the first as it was when a second is added empty', () => {

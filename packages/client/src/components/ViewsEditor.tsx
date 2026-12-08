@@ -309,7 +309,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
         </label>
         {screen.kind !== 'tabs' && (
           <label>
-            {screen.kind === 'record' ? 'A record of' : 'Records of'}
+            Of
             <select value={screen.of ?? OWN} onChange={(event) => save(plain(doc, screen.kind, screen.name, event.target.value === OWN ? null : event.target.value))}>
               {!levels.includes(screen.of) && <option value={screen.of ?? OWN}>{levelName(doc, screen.of)}</option>}
               {levels.map((level) => (

@@ -1,18 +1,18 @@
 import * as Y from 'yjs'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { makeId } from '../lib/id'
-import { summaryFields, titleField } from '../lib/level'
+import { summaryFields } from '../lib/level'
 import { fieldsUsedBy, parseScreen, screensUsedBy, THIS_RECORD, type Screen, type ShowItem } from '../lib/screen'
-import { deleteView, getField, getLevel, listFields, listRecords, listTables, listViews, referringFields, SchemaError } from './records'
+import { deleteView, getField, getLevel, listFields, listRecords, listTables, listViews, nameField, referringFields, SchemaError } from './records'
 import { tickField } from './rows'
 
 /**
  * A document's screens: everything it shows, each stored whole under its id.
  *
- * A document that has stored none is shown through screens worked out from
- * how its levels were set up before screens existed, so it looks as it always
- * did. The first change to any of them stores them all, and from then on only
- * what is stored is shown.
+ * A document that has stored none is shown through plain ones worked out
+ * from what it holds: a table page and a record page for each table. Taking
+ * a starting shape stores them, and so does the first change to any of them,
+ * and from then on only what is stored is shown.
  */
 
 // The start screen's id sits beside the screens under a key no screen id can be.
@@ -50,7 +50,7 @@ function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>
   const settings = getLevel(doc, level)
   const every = listFields(doc, level, { includeHidden: true })
   const fields = every.filter((field) => !field.hidden)
-  const title = titleField(settings, every)
+  const title = nameField(doc, level)
   const tick = tickField(doc, level)
   const group = every.find((field) => field.id === settings.group)
   const ids = derivedId(level)
@@ -63,7 +63,7 @@ function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>
 
   const checklist = (screenName: string): Screen => ({ kind: 'checklist', name: screenName, of: level, add: true, ...(tick ? { tick: tick.id } : {}), row: named })
   if (settings.layout === 'pages') {
-    into.set(ids.many, { kind: 'list', name, of: level, add: true, row: [...named, ...summaryFields(settings, every).map((field) => ({ field: field.id }))], open: ids.record })
+    into.set(ids.many, { kind: 'list', name, of: level, add: true, row: [...named, ...summaryFields(title, every).map((field) => ({ field: field.id }))], open: ids.record })
   } else if (settings.layout === 'checklist' || (settings.layout === 'groups' && !group)) {
     into.set(ids.many, checklist(name))
   } else if (settings.layout === 'groups' && group) {
@@ -76,7 +76,7 @@ function deriveLevel(doc: Y.Doc, level: string | null, into: Map<string, Screen>
   }
 }
 
-/** The screens a document's levels amount to: what it showed before it had screens of its own. */
+/** The plain screens for what a document holds: what it shows until it stores screens of its own. */
 export function deriveScreens(doc: Y.Doc): Screens {
   const byId = new Map<string, Screen>()
   const tables = listTables(doc)
@@ -288,8 +288,8 @@ export function lensOn(doc: Y.Doc, chosen: string | null): Lens {
   return lenses.find((lens) => lens.id === chosen) ?? lenses[0]!
 }
 
-// Stores the one lens a document without any is shown through, so a second can stand beside it.
-function keepLenses(doc: Y.Doc): void {
+/** Stores the pages a document without any is shown through, and the one view that holds them, as a document is given when it takes its starting shape. */
+export function keepLenses(doc: Y.Doc): void {
   keep(doc)
   if (storedLenses(doc).length > 0) return
   const entry = new Y.Map<unknown>()
