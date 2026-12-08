@@ -280,12 +280,23 @@ function Lit({
       {named && glow.author && pick ? (
         <button type="button" className="lit__tag lit__tag--pick" title="Restore change" onClick={() => pick(glow.record, glow.field)}>
           {label}
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M1 3.5V1h2.5M6.5 1H9v2.5M9 6.5V9H6.5M3.5 9H1V6.5M1 1l2.6 2.6M9 1L6.4 3.6M9 9L6.4 6.4M1 9l2.6-2.6" />
+          </svg>
         </button>
       ) : (
         named && glow.author && <span className="lit__tag">{label}</span>
       )}
     </span>
   )
+}
+
+/** What a changeset did to a field's shape, in a word or two for the name on its heading. */
+function shapeNote(was: Field | null, now: Field): string | undefined {
+  if (!was) return 'added'
+  if (was.kind !== now.kind) return `${KIND_LABELS[was.kind]} to ${KIND_LABELS[now.kind]}`
+  if (was.name !== now.name) return 'renamed'
+  return undefined
 }
 
 /** The mark a record's row carries: for a change to the record itself, or failing that to something in it. */
@@ -618,7 +629,7 @@ function RecordsTable({
         <tr>
           {fields.map((field) => (
             <th key={field.id}>
-              <Lit glow={lit.headings.get(field.id)} named />
+              <Lit glow={lit.headings.get(field.id)} named note={version ? shapeNote(getField(version.before, field.id), field) : undefined} />
               <span className="table__header-name" title={field.description || undefined}>
                 {field.name || 'Untitled'}
               </span>

@@ -233,7 +233,7 @@ export function HistoryView({
     <div className="doc history" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="doc__body doc__body--table">
         <div className="table__scroll" ref={body} inert={picking || restoring || picked !== null}>
-          <div className="doc__meta history__meta">
+          <div className="doc__meta">
             <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
               <span className="status__dot" aria-hidden="true" />
               History
