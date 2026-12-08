@@ -1218,9 +1218,9 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
   const back = above[above.length - 1]?.id ?? null
 
   return (
-    <article className="page">
-      <nav className={glows.has(`${record.id}|`) ? 'page__crumbs is-lit' : 'page__crumbs'} aria-label="Where this record is">
-        <Lit glow={glows.get(`${record.id}|`)} named />
+    <article className={glows.has(`${record.id}|`) ? 'page is-lit' : 'page'}>
+      <Lit glow={glows.get(`${record.id}|`)} named />
+      <nav className="page__crumbs" aria-label="Where this record is">
         <button type="button" onClick={() => open(null)}>
           {documentTitle}
         </button>

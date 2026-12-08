@@ -3798,12 +3798,34 @@ button.history__bubble {
     padding: 8px 10px 6px;
   }
 
+  /* Two rows: the session with the two buttons, then the changeset and the change. */
   .history__stepper {
-    flex: 1;
+    flex: 1 1 0;
+  }
+
+  .history__bar > .history__stepper:nth-child(2),
+  .history__bar > .history__stepper:nth-child(3) {
+    order: 1;
+  }
+
+  .history__bar > .history__stepper:nth-child(2) {
+    flex: 3 1 55%;
+  }
+
+  .history__bar > .history__stepper:nth-child(3) {
+    flex: 2 1 30%;
   }
 
   .history__stepper-label {
     flex: 1;
+  }
+
+  .history__stepper > button:not(.history__stepper-label) {
+    padding: 0 7px;
+  }
+
+  .history__bar > .button {
+    padding-inline: 9px;
   }
 
   .history__spacer {
