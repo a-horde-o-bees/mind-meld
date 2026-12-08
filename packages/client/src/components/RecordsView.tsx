@@ -3,6 +3,7 @@ import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
+import { deletePrompt } from '../lib/delete-prompt'
 import { foldSavedViews, getScreen, hasShape, lensOn, listPageOf, recordScreenOf } from '../collab/screens'
 import { handedOn, refined, rowMatches, type ListScreen, type Passed, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
@@ -19,6 +20,7 @@ import {
   addRecord,
   countBy,
   deleteChoice,
+  belongingTo,
   deleteRecord,
   duplicates,
   getField,
@@ -120,6 +122,14 @@ interface At {
 const OpenScreen = createContext<(screen: string, at: At) => void>(() => {})
 /** The view on show, which says whose page shows a list field's items. */
 const LensOn = createContext<string | undefined>(undefined)
+
+/** Delete a record, asking first when other records go with it. Says whether it went. */
+function removeRecord(doc: Y.Doc, record: RecordItem): boolean {
+  const ask = deletePrompt(recordTitle(doc, record), belongingTo(doc, record.id))
+  if (ask !== null && !window.confirm(ask)) return false
+  deleteRecord(doc, record.id)
+  return true
+}
 
 function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
@@ -845,7 +855,7 @@ function RecordsTable({
                         >
                           {record.flag ? 'Keep here' : 'Outdent'}
                         </button>
-                        <button type="button" className="is-danger" onClick={() => { deleteRecord(doc, record.id); close() }}>
+                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(doc, record) }}>
                           Delete
                         </button>
                       </>
@@ -1371,9 +1381,7 @@ function RecordPage({ handle, record, screen, documentTitle }: { handle: DocHand
                 className="is-danger"
                 onClick={() => {
                   close()
-                  if (!window.confirm(`Delete “${recordTitle(doc, record)}” and everything in it?`)) return
-                  deleteRecord(doc, record.id)
-                  open(back)
+                  if (removeRecord(doc, record)) open(back)
                 }}
               >
                 Delete
@@ -1540,7 +1548,7 @@ function RecordChecklist({ handle, parent, through, tick: tickId, row, sort, fil
             <FieldValue key={field.id} handle={handle} field={field} record={record} records={live} readOnly={readOnly} gone={left !== null} />
           ))}
           {!readOnly && (
-            <button type="button" className="checklist__remove" title="Remove" onClick={() => deleteRecord(doc, record.id)}>
+            <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(doc, record)}>
               ✕
             </button>
           )}

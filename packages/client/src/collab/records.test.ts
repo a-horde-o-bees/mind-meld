@@ -9,6 +9,9 @@ import {
   referrers,
   referringFields,
   setFieldListed,
+  getField,
+  setFieldOwned,
+  belongingTo,
   renameTable,
   setFieldTarget,
   setTableShown,
@@ -1093,6 +1096,95 @@ describe('tables and references', () => {
     expect(tableOf(getRecord(doc, diner.id)!)).toBe(restaurants.id)
     expect(tableOf(own)).toBeNull()
   })
+
+  it('deletes the records a record owns with it, and only empties the field of the ones related to it', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, what, at } = places(doc)
+    const fans = addTable(doc, 'Fans')
+    const favourite = addField(doc, { name: 'Favourite', kind: 'reference', parent: fans.id })
+    setFieldTarget(doc, favourite.id, restaurants.id)
+    setFieldOwned(doc, at.id, true)
+    const diner = addRecord(doc, { parent: inTable(restaurants.id) })
+    const cafe = addRecord(doc, { parent: inTable(restaurants.id) })
+    const soup = addRecord(doc, { parent: inTable(orders.id) })
+    const tea = addRecord(doc, { parent: inTable(orders.id) })
+    const fan = addRecord(doc, { parent: inTable(fans.id) })
+    setValue(doc, soup.id, at.id, diner.id)
+    setValue(doc, soup.id, what.id, 'Soup')
+    setValue(doc, tea.id, at.id, cafe.id)
+    setValue(doc, fan.id, favourite.id, diner.id)
+
+    expect(getField(doc, at.id)).toMatchObject({ owned: true })
+    expect(getField(doc, favourite.id)).toMatchObject({ owned: false })
+    expect(belongingTo(doc, diner.id)).toEqual({ direct: 1, deeper: false })
+
+    deleteRecord(doc, diner.id)
+    expect(listRecords(doc, inTable(orders.id)).map((record) => record.id)).toEqual([tea.id])
+    expect(listRecords(doc, inTable(fans.id)).map((record) => record.values)).toEqual([{}])
+  })
+
+  it('carries a delete down through every record owned in turn, and says so without counting them', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, at } = places(doc)
+    const extras = addTable(doc, 'Extras')
+    const on = addField(doc, { name: 'Order', kind: 'reference', parent: extras.id })
+    setFieldTarget(doc, on.id, orders.id)
+    setFieldOwned(doc, at.id, true)
+    setFieldOwned(doc, on.id, true)
+    const diner = addRecord(doc, { parent: inTable(restaurants.id) })
+    const soup = addRecord(doc, { parent: inTable(orders.id) })
+    const salad = addRecord(doc, { parent: inTable(orders.id) })
+    const bread = addRecord(doc, { parent: inTable(extras.id) })
+    setValue(doc, soup.id, at.id, diner.id)
+    setValue(doc, salad.id, at.id, diner.id)
+    setValue(doc, bread.id, on.id, soup.id)
+
+    expect(belongingTo(doc, diner.id)).toEqual({ direct: 2, deeper: true })
+    expect(belongingTo(doc, soup.id)).toEqual({ direct: 1, deeper: false })
+    expect(belongingTo(doc, bread.id)).toEqual({ direct: 0, deeper: false })
+
+    deleteRecord(doc, diner.id)
+    expect(listRecords(doc, inTable(orders.id))).toEqual([])
+    expect(listRecords(doc, inTable(extras.id))).toEqual([])
+  })
+
+  it('deletes the records that own each other in a loop once, when a field points at its own table', () => {
+    const doc = new Y.Doc()
+    const tasks = addTable(doc, 'Tasks')
+    const part = addField(doc, { name: 'Subtask of', kind: 'reference', parent: tasks.id })
+    setFieldTarget(doc, part.id, tasks.id)
+    setFieldOwned(doc, part.id, true)
+    const a = addRecord(doc, { parent: inTable(tasks.id) })
+    const b = addRecord(doc, { parent: inTable(tasks.id) })
+    const apart = addRecord(doc, { parent: inTable(tasks.id) })
+    setValue(doc, a.id, part.id, b.id)
+    setValue(doc, b.id, part.id, a.id)
+
+    deleteRecord(doc, a.id)
+    expect(listRecords(doc, inTable(tasks.id)).map((record) => record.id)).toEqual([apart.id])
+  })
+
+  it('stops treating a record as owned once its field is set back to related', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, at } = places(doc)
+    setFieldOwned(doc, at.id, true)
+    setFieldOwned(doc, at.id, false)
+    const diner = addRecord(doc, { parent: inTable(restaurants.id) })
+    const soup = addRecord(doc, { parent: inTable(orders.id) })
+    setValue(doc, soup.id, at.id, diner.id)
+
+    expect(belongingTo(doc, diner.id)).toEqual({ direct: 0, deeper: false })
+    deleteRecord(doc, diner.id)
+    expect(listRecords(doc, inTable(orders.id)).map((record) => record.id)).toEqual([soup.id])
+  })
+
+  it('refuses to mark a field that is not a reference as owned', () => {
+    const doc = new Y.Doc()
+    const { name } = places(doc)
+    expect(() => setFieldOwned(doc, name.id, true)).toThrow(SchemaError)
+  })
+
+  it.todo('flags a record whose owner was deleted on one device while it was pointed there on another')
 
   it('refuses a record for a table that does not exist, and a field for something that is neither a list nor a table', () => {
     const doc = new Y.Doc()

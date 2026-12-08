@@ -425,6 +425,16 @@ describe('tables and references as data', () => {
     expect(readSchema(doc).tables[1]!.fields[1]).not.toHaveProperty('listed')
   })
 
+  it('sets whether a reference field\'s record belongs to what it points at, and deletes what a deleted record owns', () => {
+    const { doc, ids } = orders()
+    expect(readSchema(doc).tables[1]!.fields[1]).not.toHaveProperty('owned')
+
+    applyChanges(doc, [{ op: 'change_field', field: ids.at, owned: true }])
+    expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ owned: true })
+    applyChanges(doc, [{ op: 'delete_record', record: ids.diner }])
+    expect(() => readPaged(doc, { record: ids.pancakes! })).toThrow(OperationError)
+  })
+
   it('lists nothing on a page for a reference nobody asked to list', () => {
     const doc = new Y.Doc()
     const made = applyChanges(doc, [

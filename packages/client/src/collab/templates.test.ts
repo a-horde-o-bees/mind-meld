@@ -55,7 +55,7 @@ describe('templates', () => {
     expect(listFields(doc)).toEqual([])
     expect(listFields(doc, 'f-restaurants').map((field) => field.name)).toEqual(['Restaurant', 'Phone or rewards number', 'Notes'])
     expect(listFields(doc, 'f-orders').map((field) => field.name)).toEqual(['Restaurant', 'Who', 'Order', 'Active'])
-    expect(listFields(doc, 'f-orders')[0]).toMatchObject({ kind: 'reference', target: { level: 'f-restaurants' }, listed: true })
+    expect(listFields(doc, 'f-orders')[0]).toMatchObject({ kind: 'reference', target: { level: 'f-restaurants' }, listed: true, owned: true })
     expect(referringFields(doc, 'f-restaurants').map((field) => field.id)).toEqual(['o-restaurant'])
   })
 
