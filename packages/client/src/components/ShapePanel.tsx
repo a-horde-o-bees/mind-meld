@@ -14,6 +14,9 @@ import {
   renameField,
   renameTable,
   canBeUnique,
+  canChangeKind,
+  CHANGEABLE_KINDS,
+  setFieldKind,
   setFieldHidden,
   setFieldNoLoops,
   setFieldTarget,
@@ -25,6 +28,7 @@ import {
 import { LEVEL_LAYOUTS, canSummarise, summaryFields, titleField, type LevelSettings } from '../lib/level'
 import { useState } from 'react'
 import { hasOwnRecords } from '../collab/screens'
+import { readSchema } from '../collab/operations'
 import { CalculationEditor, ChoiceEditor, KIND_LABELS, OWN_RECORDS_NAME, useDocVersion } from './RecordsView'
 import { ViewsEditor } from './ViewsEditor'
 import { DragDropProvider } from '@dnd-kit/react'
@@ -255,8 +259,21 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
           )}
         </div>
       </div>
+      {ownViews && (
+        <details className="views__stored">
+          <summary>As stored</summary>
+          <pre>{JSON.stringify(stored(doc, table), null, 2)}</pre>
+        </details>
+      )}
     </section>
   )
+}
+
+/** A table as the document holds it: what an agent reads, and what a change to the shape is written against. */
+function stored(doc: Y.Doc, table: Table | undefined): unknown {
+  const shape = readSchema(doc)
+  const level = shape.levels.find((each) => each.list === (table?.id ?? null))?.settings
+  return { ...(table ? shape.tables.find((each) => each.id === table.id) : { fields: shape.fields }), ...(level ? { level } : {}) }
 }
 
 /** One field as a row of the fields table, dragged to a new place by its grip, with whatever more its kind needs set on a row beneath. */
@@ -275,7 +292,19 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
         <td className="shape__name">
           <InlineText value={field.name} onChange={(next) => renameField(doc, field.id, next)} placeholder="Untitled" ariaLabel="Field name" />
         </td>
-        <td className="shape__kind">{KIND_LABELS[field.kind]}</td>
+        <td className="shape__kind">
+          {canChangeKind(field) ? (
+            <select aria-label={`Type of ${name}`} value={field.kind} onChange={(event) => setFieldKind(doc, field.id, CHANGEABLE_KINDS.find((kind) => kind === event.target.value) ?? field.kind)}>
+              {CHANGEABLE_KINDS.map((kind) => (
+                <option key={kind} value={kind}>
+                  {KIND_LABELS[kind]}
+                </option>
+              ))}
+            </select>
+          ) : (
+            KIND_LABELS[field.kind]
+          )}
+        </td>
         <td className="shape__unique">
           {canBeUnique(field) && <input type="checkbox" aria-label={`${name} is unique`} checked={field.unique === true} onChange={(event) => setFieldUnique(doc, field.id, event.target.checked)} />}
         </td>
