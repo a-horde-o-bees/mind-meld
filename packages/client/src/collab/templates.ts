@@ -124,18 +124,6 @@ export const SPECIAL: Template[] = [
     ],
   },
   {
-    key: 'notes',
-    base: 'table',
-    title: 'New notes',
-    icon: '🗒️',
-    label: 'Notes',
-    hint: 'Titled pages of formatted text.',
-    fields: [
-      { id: 'n-title', name: 'Title', kind: 'text' },
-      { id: 'n-body', name: 'Text', kind: 'richtext' },
-    ],
-  },
-  {
     key: 'restaurants',
     base: 'list',
     title: 'New food orders',

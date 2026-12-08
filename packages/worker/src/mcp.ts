@@ -154,7 +154,7 @@ export const TOOLS = [
     input: z.object({
       collection,
       title: z.string(),
-      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('text, markdown: one page of plain or formatted text. list: a checklist. tree: an outline. table: a name column. tasks: an outline of tasks with status, assignee, schedule, notes. notes: titled text pages. restaurants: food orders: places to eat, each listing its orders (who, order, active) by person.'),
+      template: z.enum(TEMPLATE_KEYS as [string, ...string[]]).optional().describe('text, markdown: one page of plain or formatted text. list: a checklist. tree: an outline. table: a name column. tasks: an outline of tasks with status, assignee, schedule, notes. restaurants: food orders: places to eat, each listing its orders (who, order, active) by person.'),
     }),
     readOnly: false,
     run: async (access, args) => {

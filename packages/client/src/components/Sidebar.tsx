@@ -350,13 +350,13 @@ function CollectionSection({
           <Menu label="+" title={`New in ${collection.name}`} align="right">
             {(close) => (
               <>
-                <div className="menu__label">New document</div>
-                {shapes(null, close)}
                 {indexDoc && (
                   <button type="button" onClick={() => { createFolder(indexDoc, 'New folder'); setCollapsed(false); close() }}>
                     <span aria-hidden="true">📁</span> Folder
                   </button>
                 )}
+                <div className="menu__label">New document</div>
+                {shapes(null, close)}
               </>
             )}
           </Menu>
