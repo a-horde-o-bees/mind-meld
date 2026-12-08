@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { authorOf, authorsOf, barHeight, glowsOf, openWalk, changedValues, wholeFields, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
+import { authorOf, authorsOf, barHeight, glowsOf, madeOn, openWalk, changedValues, wholeFields, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
+import { addBlock, deleteBlock } from './blocks'
 import { createColours } from './colours'
 import { restoreInto } from './restore'
 import { standingHandle } from './standing'
 import { getRecord, setValue } from './records'
-import { addField, addRecord, listRecords } from './things'
+import { THINGS, addField, addRecord, listRecords } from './things'
 
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 
@@ -136,6 +137,48 @@ describe('walking a history', () => {
 
   it('refuses a version the history does not hold', () => {
     expect(() => openWalk({ base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
+  })
+
+  it('keeps what the author of a changeset had on screen, where the room was told', () => {
+    const { doc, download, edit } = recorded()
+    edit(() => addRecord(doc))
+    edit(() => addRecord(doc))
+    download.steps[1]!.seen = { block: 'b-list', where: { 'f-day': 'Monday' } }
+
+    expect(openWalk(download).changesets.map((changeset) => changeset.seen)).toEqual([undefined, { block: 'b-list', where: { 'f-day': 'Monday' } }])
+  })
+})
+
+describe('where a change was made', () => {
+  const shaped = () => {
+    const doc = new Y.Doc()
+    const record = addRecord(doc).id
+    const page = addBlock(doc, { kind: 'record', of: THINGS }).id
+    const list = addBlock(doc, { kind: 'list', of: THINGS, opens: page }).id
+    const table = addBlock(doc, { kind: 'table', of: THINGS }).id
+    return { doc, record, page, list, table }
+  }
+
+  it('opens the document on a block it opens through', () => {
+    const { doc, table } = shaped()
+    expect(madeOn(doc, { block: table })).toEqual({ open: table })
+  })
+
+  it('opens a page for a record, for narrowed records and for a block only a row opens', () => {
+    const { doc, record, page, list } = shaped()
+    expect(madeOn(doc, { block: page, record })).toEqual({ page: { block: page, record } })
+    expect(madeOn(doc, { record })).toEqual({ page: { record } })
+    expect(madeOn(doc, { block: list, where: { 'f-day': 'Monday' } })).toEqual({ page: { block: list, where: { 'f-day': 'Monday' } } })
+    expect(madeOn(doc, { block: page })).toEqual({ page: { block: page } })
+  })
+
+  it('is nowhere when the room was told nothing, or the version no longer holds the block or the record', () => {
+    const { doc, record, table } = shaped()
+    expect(madeOn(doc, undefined)).toBeNull()
+    expect(madeOn(doc, { block: table, record: 'gone' })).toBeNull()
+    deleteBlock(doc, table)
+    expect(madeOn(doc, { block: table })).toBeNull()
+    expect(madeOn(doc, { record })).toEqual({ page: { record } })
   })
 })
 

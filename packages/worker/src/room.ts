@@ -12,6 +12,7 @@ import { retentionOf } from './retention'
 import type { Env } from './env'
 import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { SavedDocument } from './saved-document'
+import { readSeenMessage, type Seen } from './typed-layer'
 import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, recheckDue, type Author, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
@@ -51,6 +52,8 @@ interface ConnState {
   role: Role
   /** The number this copy writes its changes under, when it said. */
   client: number | null
+  /** What this copy last said it has on screen. Nothing until it says, so what it wrote while away is not taken as made there. */
+  seen?: Seen | null
 }
 
 /**
@@ -91,7 +94,13 @@ export class DocRoom extends YServer<Env> {
   override async onLoad(): Promise<void> {
     this.ledger = { ...NEW_LEDGER, ...(await this.ctx.storage.get<Ledger>(LEDGER_KEY)) }
     await this.saved.load(this.document)
-    this.history.watch(this.document, (origin) => this.authorOf(origin), Date.now, (found) => this.collided.push(...found))
+    this.history.watch(
+      this.document,
+      (origin) => this.authorOf(origin),
+      Date.now,
+      (found) => this.collided.push(...found),
+      (origin) => (origin as Connection<ConnState> | null)?.state?.seen ?? null,
+    )
     this.document.on('update', () => {
       this.unsaved = true
     })
@@ -296,6 +305,14 @@ export class DocRoom extends YServer<Env> {
     await super.onConnect(connection, ctx)
     this.announceCopies()
     this.announceAuthors()
+  }
+
+  /** A copy says what it has on screen, for the history to keep with the changes it makes there. */
+  override onCustomMessage(connection: Connection<ConnState>, message: string): void {
+    const seen = readSeenMessage(message)
+    const state = connection.state
+    if (seen === undefined || !state) return
+    connection.setState({ ...state, seen })
   }
 
   override onClose(connection: Connection<ConnState>, code: number, reason: string, wasClean: boolean): void {

@@ -49,11 +49,12 @@ import { broken } from '../lib/rules'
 import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { chooseView, useChosenView } from '../lib/chosen-view'
+import { readSeen, type Seen } from '../lib/seen'
 import { setMode } from '../lib/doc-mode'
 import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
-import { forecast, parseSchedule, type Schedule } from '../lib/schedule'
+import { forecast, parseSchedule, withTaken, type Schedule } from '../lib/schedule'
 import { aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Sort } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
 import { ConflictsBadge } from './ConflictsPanel'
@@ -295,10 +296,13 @@ export function DocumentBody({
   item,
   handle,
   first,
+  openOn,
 }: {
   collectionId: string
   item: CollectionItem
   handle: DocHandle
+  /** The block to open on in place of the one this device chose, where the document still opens through it. */
+  openOn?: string
   /** What an empty document needs to offer its starting shapes; left out where it must not offer them. */
   first?: { synced: boolean; onTemplate: (template: Template) => void }
 }) {
@@ -339,12 +343,17 @@ export function DocumentBody({
   // What this device has chosen to open the document on, read from whichever copy of it is drawn: a version that lacks it shows its first.
   const chosen = useChosenView(item.id)
   const documentTitle = item.title || 'Untitled'
-  const opening = openingOn(doc, chosen)
+  const opening = openingOn(doc, openOn ?? chosen)
   const readOnly = useReadOnly()
   // A document nobody has given a shape or a record offers its starting shapes, where it may: never on a copy standing at an earlier version.
   const blank = first !== undefined && !readOnly && !hasShape(doc) && listRecords(doc, null).length === 0
   const page = here && (route.block || opened) ? { block: route.block ?? null, where: route.block ? route.where : undefined } : null
   const named = here && route.record ? opened : undefined
+
+  // The room keeps what is on screen with each change made here, which is how history shows a change where it was made.
+  const seen = JSON.stringify(blank ? null : readSeen(page ? { block: page.block, record: named?.id, where: page.where } : { block: opening?.id }))
+  useEffect(() => handle.showing(JSON.parse(seen) as Seen | null), [handle, seen])
+  useEffect(() => () => handle.showing(null), [handle])
 
   return (
     <Members.Provider value={members}>
@@ -1460,7 +1469,7 @@ function BlockContent({
   const body =
     block.kind === 'upcoming' ? (
       scheduled ? (
-        <UpcomingLines block={block} handed={block.through ? record?.id : undefined} />
+        <UpcomingLines handle={handle} block={block} handed={block.through ? record?.id : undefined} />
       ) : editing ? (
         <p className="records__empty">Its schedule field is gone. Open this block to choose another.</p>
       ) : null
@@ -1795,29 +1804,57 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
  * read through the channel as the block shows them. The occurrence due now
  * is ticked off here, and the ones after it follow from that.
  */
-function UpcomingLines({ block, handed }: { block: Extract<Block, { kind: 'upcoming' }>; /** The record it is handed, where it shows only the records that point at one. */ handed?: string }) {
+function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Extract<Block, { kind: 'upcoming' }>; /** The record it is handed, where it shows only the records that point at one. */ handed?: string }) {
   const readOnly = useReadOnly()
   const openBlock = useContext(OpenBlock)
   const data = useData()
   useChanges(data)
+  const version = useVersion()
+  const glows = useGlows(handle)
+  const before = version?.before
+  const was = useMemo(() => (before && getBlock(before, block.id)?.kind === 'upcoming' ? channelOf(before) : null), [before, block.id])
   const days = block.days ?? UPCOMING_DAYS
   const called = data.schema().tables.find((table) => table.id === block.of)?.nameBy
-  const lines = forecast(
-    data.read({ block: block.id, ...(handed === undefined ? {} : { record: handed }) }).map((record) => ({ of: record, schedule: record.values[block.field] as Schedule, outcomes: record.outcomes?.[block.field] ?? [] })),
-    days,
-  )
+  // A version forecasts from its own day, so it lists what its author had coming.
+  const asOf = version ? new Date(version.at) : undefined
+  const coming = (from: Channel) =>
+    forecast(
+      from.read({ block: block.id, ...(handed === undefined ? {} : { record: handed }) }).map((record) => ({ of: record, schedule: record.values[block.field] as Schedule, outcomes: record.outcomes?.[block.field] ?? [] })),
+      days,
+      asOf,
+    )
+  const stood = () => {
+    try {
+      return was ? coming(was) : []
+    } catch {
+      // The record it is handed was not there before the change.
+      return []
+    }
+  }
+  const lines = withTaken(coming(data), stood(), (line) => `${line.of.id}:${line.scheduled}`)
+  // One record can have several lines coming, and its mark stands on the first.
+  const marked = new Set<string>()
+  const markOf = (record: string, taken: boolean): Glow | undefined => {
+    if (marked.has(record)) return undefined
+    const changed = version && taken ? [...version.changed].find((key) => key === `${record}|${block.field}`) ?? [...version.changed].find((key) => key.startsWith(`${record}|`)) : undefined
+    const glow = version && changed !== undefined ? { record, field: changed.slice(record.length + 1) || null, author: version.author, hue: version.hue, at: version.at } : glowOn(glows, record)
+    if (glow) marked.add(record)
+    return glow
+  }
   return (
     <div className="upcoming">
       <p className="upcoming__span">Next {days} days</p>
       {lines.length === 0 && <p className="records__empty">Nothing scheduled.</p>}
       <ul>
-        {lines.map((line) => {
+        {lines.map(({ line, taken }) => {
           const record = line.of
-          const when = whenLabel(record.values[block.field] as Schedule, line.date)
+          const glow = markOf(record.id, taken)
+          const when = whenLabel(record.values[block.field] as Schedule, line.date, asOf)
           const name = called === undefined ? undefined : record.values[called]
           const title = typeof name === 'string' && name !== '' ? name : 'Untitled'
           return (
-            <li key={`${record.id}:${line.scheduled}`} className={when.overdue ? 'is-overdue' : ''}>
+            <li key={`${record.id}:${line.scheduled}${taken ? ':taken' : ''}`} className={`${when.overdue ? 'is-overdue' : ''}${glow ? ' is-lit' : ''}${taken ? ' is-gone' : ''}`}>
+              <Lit glow={glow} named exact={glow?.field === null || glow?.field === block.field || glow?.field === called} gone={taken && glow?.field === null} />
               <span className="upcoming__date">{when.text}</span>
               <span className="upcoming__label">{title}</span>
               {when.overdue && <span className="upcoming__note">overdue</span>}
@@ -1831,7 +1868,7 @@ function UpcomingLines({ block, handed }: { block: Extract<Block, { kind: 'upcom
                   ✓
                 </button>
               )}
-              {block.opens && (
+              {block.opens && !taken && (
                 <button type="button" className="checklist__open" title="Open" aria-label={`Open ${title}`} onClick={() => openBlock(block.opens!, { record: record.id })}>
                   ›
                 </button>

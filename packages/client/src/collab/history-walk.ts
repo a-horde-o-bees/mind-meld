@@ -3,6 +3,9 @@ import type { Author, Glow } from './highlights'
 import { RESTORES, type Restore } from './restore'
 import { shapeChanges } from './shape-diff'
 import { spotsOf } from './spots'
+import type { Seen } from '../lib/seen'
+import { getBlock, openingBlocks } from './blocks'
+import { getRecord } from './records'
 
 /**
  * A document's whole history, walked on this device.
@@ -21,7 +24,7 @@ const POINT_EVERY = 50
 export interface Download {
   /** The state history starts from, base64; empty while it starts from an empty document. */
   base: string
-  steps: { version: number; from: number; to: number; by: string[]; shape: boolean; update: string }[]
+  steps: { version: number; from: number; to: number; by: string[]; shape: boolean; seen?: Seen; update: string }[]
   flags: { version: number }[]
   /** Each author's name by account id. An account that is gone is missing. */
   people: Record<string, string>
@@ -41,6 +44,8 @@ export interface Changeset {
   conflicts: number
   /** Set when it brought an earlier version back: when that version was made. */
   restored?: number
+  /** What its author had on screen as they made it, where the room was told. */
+  seen?: Seen
 }
 
 export interface Session {
@@ -67,6 +72,19 @@ export interface Walk {
   destroy(): void
 }
 
+/**
+ * Where a version shows what the author of a change had on screen: a block the
+ * document opens on, or a page of it. Null where the room was told nothing, or
+ * the version no longer holds the block or the record.
+ */
+export function madeOn(doc: Y.Doc, seen: Seen | undefined): { open: string } | { page: Seen } | null {
+  if (!seen) return null
+  if (seen.block !== undefined && !getBlock(doc, seen.block)) return null
+  if (seen.record !== undefined && !getRecord(doc, seen.record)) return null
+  const bare = seen.block !== undefined && seen.record === undefined && seen.where === undefined
+  return bare && openingBlocks(doc).some((block) => block.id === seen.block) ? { open: seen.block! } : { page: seen }
+}
+
 function bytesOf(base64: string): Uint8Array {
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)
@@ -91,8 +109,8 @@ export function openWalk(download: Download): Walk {
     } else {
       sessions.push({ from: step.from, to: step.to, first: index, last: index, conflicts: lost })
     }
-    const { version, from, to, by, shape } = step
-    changesets.push({ version, from, to, by, shape, size: updates[index]!.length, session: sessions.length - 1, conflicts: lost })
+    const { version, from, to, by, shape, seen } = step
+    changesets.push({ version, from, to, by, shape, size: updates[index]!.length, session: sessions.length - 1, conflicts: lost, ...(seen ? { seen } : {}) })
   })
 
   // The state after changeset `key`; -1 is the state history starts from.

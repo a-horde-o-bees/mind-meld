@@ -12,6 +12,7 @@ import {
   type Outcome,
   type Schedule,
   upcoming,
+  withTaken,
 } from './schedule'
 
 const dates = (schedule: Schedule, outcomes: Outcome[], today: string, to: string) =>
@@ -241,5 +242,29 @@ describe('what is coming for several records', () => {
 
   it('lists nothing for a record whose schedule is finished', () => {
     expect(forecast([{ of: 'dentist', schedule: once, outcomes: [{ scheduled: '2026-03-05', state: 'done' }] }], 60, now)).toEqual([])
+  })
+
+  it('shows a version the lines its change took off, where they stood among what is still coming', () => {
+    const coming = (done: Outcome[], dentist: Outcome[]) =>
+      forecast(
+        [
+          { of: 'bins', schedule: weekly, outcomes: done },
+          { of: 'dentist', schedule: once, outcomes: dentist },
+        ],
+        10,
+        now,
+      )
+    const key = (line: { of: string; scheduled: string }) => `${line.of}:${line.scheduled}`
+    const shown = withTaken(coming([{ scheduled: '2026-03-02', state: 'done' }], [{ scheduled: '2026-03-05', state: 'done' }]), coming([], []), key)
+    expect(shown.map(({ line, taken }) => `${line.of} ${line.scheduled}${taken ? ' taken' : ''}`)).toEqual(['bins 2026-03-02 taken', 'dentist 2026-03-05 taken', 'bins 2026-03-09'])
+  })
+
+  it('never shows an estimate as taken off, since every estimate moves when the one before it is done', () => {
+    const after: Schedule = { start: '2026-03-02', repeat: { kind: 'after', every: 3, unit: 'day' } }
+    const coming = (outcomes: Outcome[]) => forecast([{ of: 'filter', schedule: after, outcomes }], 10, now)
+    const before = coming([])
+    expect(before.some((line) => line.projected)).toBe(true)
+    const shown = withTaken(coming([{ scheduled: '2026-03-02', state: 'done', on: '2026-03-03' }]), before, (line) => `${line.of}:${line.scheduled}`)
+    expect(shown.filter(({ taken }) => taken).map(({ line }) => line.scheduled)).toEqual(['2026-03-02'])
   })
 })

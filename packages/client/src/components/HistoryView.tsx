@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { touchItem } from '../collab/collection-index'
 import { roomFor } from '../collab/docs'
 import type { DocHandle } from '../collab/docs'
-import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
+import { authorsOf, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
 import { createColours, paint, type Colours } from '../collab/colours'
 import type { Author } from '../collab/highlights'
 import { hasShape } from '../collab/blocks'
@@ -53,6 +53,9 @@ interface Shown {
   version: Version
   /** What the changeset touched, as the keys its marks carry. */
   spots: string[]
+  /** Where its author made it, while this version still holds that: a block the document opens on, or the address of a page. */
+  open?: string
+  page?: string
 }
 
 /**
@@ -107,11 +110,14 @@ export function HistoryView({
       standing.current.show(glowsOf(spots, author, hue, changeset.to))
       setPicked(null)
       const keys = spots.map(([record, field]) => `${record ?? ''}|${field ?? ''}`)
-      setShown({ index, doc, handle: standing.current.handle, version: { before, author, hue, at: changeset.to, changed: new Set(keys), ...(canRestore ? { pick } : {}) }, spots: keys })
+      const made = madeOn(doc, changeset.seen)
+      const here = { collectionId, type: item.type, id: item.id }
+      const place = made === null ? {} : 'open' in made ? { open: made.open, page: buildHash(here) } : { page: buildHash({ ...here, ...made.page }) }
+      setShown({ index, doc, handle: standing.current.handle, version: { before, author, hue, at: changeset.to, changed: new Set(keys), ...(canRestore ? { pick } : {}) }, spots: keys, ...place })
       // A changeset that changed only the shape is shown on the shape, where its changes are.
       setShape(spots.length > 0 && spots.every(([record]) => record === null) && hasShape(doc))
     },
-    [room, canRestore, pick],
+    [room, canRestore, pick, collectionId, item.type, item.id],
   )
 
   useEffect(() => {
@@ -173,7 +179,15 @@ export function HistoryView({
     setChanges(keys)
     toChange(keys, 0)
 
-    if (looking.current.index !== shown.index) looking.current = { index: shown.index, places: null }
+    if (looking.current.index !== shown.index) {
+      looking.current = { index: shown.index, places: null }
+      // A change is shown where its author made it, before anywhere else that shows it.
+      if (!shape && shown.page !== undefined && shown.page !== location.hash) {
+        window.history.replaceState(null, '', shown.page)
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+        return
+      }
+    }
     const exact = new Set(marks.filter((mark) => mark.dataset.exact !== undefined).map((mark) => mark.dataset.change))
     const missing = shown.spots.find((spot) => !exact.has(spot))
     // A changeset that only deleted things touched nothing that is left, and shows by the marks on what it took.
@@ -258,7 +272,7 @@ export function HistoryView({
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
               {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
-              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} handle={shown.handle} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} />}
+              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} handle={shown.handle} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} openOn={shown.open} />}
             </VersionProvider>
           </ReadOnlyProvider>
         </div>

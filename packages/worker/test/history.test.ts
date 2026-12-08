@@ -5,6 +5,7 @@ import { addField, addRecord, listRecords } from '@mind-meld/client/src/collab/t
 import { answerRoomCall } from '../src/agent'
 import { DEFAULT_RETENTION, History, HistoryError, SESSION_GAP_MS, type Retention } from '../src/history'
 import { memoryStorage as storage } from './history-storage'
+import type { Seen } from '../src/typed-layer'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -18,7 +19,9 @@ async function room(retention: Retention = DEFAULT_RETENTION) {
   let now = 1_000_000_000_000
   const history = new History(store)
   await history.open(null, now)
-  history.watch(server, (origin) => (typeof origin === 'string' ? origin : 'unknown'), () => now)
+  // What each person's device last said it has on screen.
+  const screens = new Map<string, Seen>()
+  history.watch(server, (origin) => (typeof origin === 'string' ? origin : 'unknown'), () => now, undefined, (origin) => screens.get(origin as string) ?? null)
   const copy = () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(server))
@@ -36,6 +39,7 @@ async function room(retention: Retention = DEFAULT_RETENTION) {
     history,
     copy,
     send,
+    show: (by: string, seen: Seen | null) => (seen ? screens.set(by, seen) : screens.delete(by)),
     pass: (ms: number) => (now += ms),
     now: () => now,
     compact: (through = history.head) => history.compact(now, retention, through),
@@ -204,6 +208,62 @@ describe('recording changes', () => {
     await woken.flush()
     expect((await woken.versions()).sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([2, 1])
     expect(values(await woken.at(2))).toEqual([{ [name.id]: 'x' }])
+  })
+})
+
+describe('what a change was made on', () => {
+  async function tasks() {
+    const world = await room({ detailDays: 2, snapshotDays: 5 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, {})
+    await world.send(ana, 'ana')
+    const edits = async () => (await world.steps()).filter((step) => step.version > 1).reverse()
+    return { world, ana, name, record, edits }
+  }
+
+  it('keeps with a step what its author had on screen, and nothing when their device did not say', async () => {
+    const { world, ana, name, record, edits } = await tasks()
+    setValue(ana, record.id, name.id, 'a')
+    await world.send(ana, 'ana')
+    world.pass(SESSION_GAP_MS)
+    world.show('ana', { block: 'list', record: record.id })
+    setValue(ana, record.id, name.id, 'ab')
+    await world.send(ana, 'ana')
+    expect((await edits()).map((step) => step.seen)).toEqual([undefined, { block: 'list', record: record.id }])
+    // A device that walks the history is handed it with each step.
+    expect((await world.history.whole()).steps.map((step) => step.seen)).toEqual([undefined, undefined, { block: 'list', record: record.id }])
+  })
+
+  it('starts a new step when the same field is changed from another screen', async () => {
+    const { world, ana, name, record, edits } = await tasks()
+    for (const [seen, value] of [
+      [{ block: 'list' }, 'a'],
+      [{ block: 'list' }, 'ab'],
+      [{ block: 'table' }, 'abc'],
+    ] as const) {
+      world.show('ana', seen)
+      setValue(ana, record.id, name.id, value)
+      await world.send(ana, 'ana')
+    }
+    expect((await edits()).map((step) => step.seen)).toEqual([{ block: 'list' }, { block: 'table' }])
+  })
+
+  it('says of a day’s changes merged into one step nothing of where they were made', async () => {
+    const { world, ana, name, record } = await tasks()
+    for (const [seen, value] of [
+      [{ block: 'list' }, 'a'],
+      [{ block: 'table' }, 'ab'],
+    ] as const) {
+      world.pass(SESSION_GAP_MS)
+      world.show('ana', seen)
+      setValue(ana, record.id, name.id, value)
+      await world.send(ana, 'ana')
+    }
+    world.pass(3 * DAY)
+    await world.compact()
+    const merged = (await world.steps()).find((step) => step.version === 3)!
+    expect(merged).not.toHaveProperty('seen')
   })
 })
 

@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { changesShape, lateValues, mergeLosses, traceWhere, type Found, type Where } from './history-flags'
 import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
-import { SESSION_GAP_MS, spotsOf } from './typed-layer'
+import { SESSION_GAP_MS, sameSeen, spotsOf, type Seen } from './typed-layer'
 
 export { SESSION_GAP_MS }
 
@@ -58,6 +58,8 @@ export interface Entry {
   flags: number
   /** The one record and field every change in the entry was made to. Absent when they were made to more than one. */
   place?: string
+  /** What its author had on screen as they made it. Absent when their device did not say, as for work done offline, and for an agent. */
+  seen?: Seen
 }
 
 export interface Flag {
@@ -123,6 +125,7 @@ interface Recorded {
   at: number
   by: string
   shape: boolean
+  seen: Seen | null
   place: string | null
   update: Uint8Array
   found: Found[]
@@ -174,7 +177,7 @@ export class History {
   /** No entry up to this one takes further changes: a room's snapshot already holds them. */
   private sealed = 0
   private late: Found[] = []
-  private readonly seen = new WeakMap<Y.Transaction, { shape: boolean; place: string | null; found: Found[] }>()
+  private readonly examined = new WeakMap<Y.Transaction, { shape: boolean; place: string | null; found: Found[] }>()
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly storage: HistoryStorage) {}
@@ -221,9 +224,10 @@ export class History {
 
   /**
    * Record every change the document takes from here on. `authorOf` names who
-   * sent a change from the origin its transaction carries.
+   * sent a change from the origin its transaction carries, and `seenOf` says
+   * what they had on screen.
    */
-  watch(doc: Y.Doc, authorOf: (origin: unknown) => string, clock: () => number = Date.now, lost?: (found: Found[]) => void): void {
+  watch(doc: Y.Doc, authorOf: (origin: unknown) => string, clock: () => number = Date.now, lost?: (found: Found[]) => void, seenOf: (origin: unknown) => Seen | null = () => null): void {
     doc.on('afterTransaction', (tr: Y.Transaction) => {
       const author = authorOf(tr.origin)
       for (const [client, state] of tr.afterState) {
@@ -238,15 +242,15 @@ export class History {
         // In this order: looking for losses reads maps by name, which gives a
         // top-level type not yet read a new identity the other two cannot find.
         const examined = { shape: changesShape(tr), place: placeOf(tr), found: mergeLosses(tr) }
-        this.seen.set(tr, examined)
+        this.examined.set(tr, examined)
         if (examined.found.length > 0) lost?.(examined.found)
       } catch (err) {
         console.error('[history] change not examined:', err)
       }
     })
     doc.on('update', (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
-      const seen = this.seen.get(tr)
-      this.pending.push({ at: clock(), by: authorOf(origin), shape: seen?.shape ?? false, place: seen?.place ?? null, update, found: [...this.late, ...(seen?.found ?? [])] })
+      const examined = this.examined.get(tr)
+      this.pending.push({ at: clock(), by: authorOf(origin), shape: examined?.shape ?? false, seen: seenOf(origin), place: examined?.place ?? null, update, found: [...this.late, ...(examined?.found ?? [])] })
       this.late = []
     })
   }
@@ -312,6 +316,7 @@ export class History {
             parts: parts.length,
             flags: 0,
             ...(each.place === null ? {} : { place: each.place }),
+            ...(each.seen === null ? {} : { seen: each.seen }),
           }
       if (grows) this.meta.bytes -= grows.entry.bytes
       this.meta.bytes += entry.bytes
@@ -352,8 +357,8 @@ export class History {
 
   /**
    * The entry a change adds to: its author's last one, when that is to the
-   * same record and field in the same stretch of work and nothing since could
-   * have touched that field. Anyone else's change to it, or to more than one
+   * same record and field, made on the same screen in the same stretch of
+   * work, and nothing since could have touched that field. Anyone else's change to it, or to more than one
    * place, ends the entry; so does the author's own change anywhere else.
    */
   private entryFor(each: Recorded, recent: { entry: Entry; update: Uint8Array | null }[]): { entry: Entry; update: Uint8Array | null } | null {
@@ -367,6 +372,7 @@ export class History {
       }
       const joins =
         entry.place === each.place &&
+        sameSeen(entry.seen, each.seen) &&
         entry.shape === each.shape &&
         update !== null &&
         each.at - entry.to < SESSION_GAP_MS &&
@@ -454,7 +460,7 @@ export class History {
       const limit = pageSize(query.limit)
       const stored = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(query.before ?? this.meta.next), reverse: true, limit: limit + 1 })
       const found = [...stored.values()]
-      const page = found.slice(0, limit).map(({ version, from, to, by, shape }) => ({ version, from, to, by, shape }))
+      const page = found.slice(0, limit).map(({ version, from, to, by, shape, seen }) => ({ version, from, to, by, shape, ...(seen ? { seen } : {}) }))
       return { sessions: sessionsOf(page), ...(found.length > limit ? { next: page[page.length - 1]!.version } : {}), oldest: this.meta.base }
     })
   }
@@ -466,8 +472,8 @@ export class History {
       const base = this.meta.baseParts > 0 ? await this.readBase() : new Uint8Array()
       const steps: Whole['steps'] = []
       for (const entry of await this.stored(this.meta.base + 1, this.meta.next)) {
-        const { version, from, to, by, shape } = entry
-        steps.push({ version, from, to, by, shape, update: await this.readUpdate(entry) })
+        const { version, from, to, by, shape, seen } = entry
+        steps.push({ version, from, to, by, shape, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
       }
       const flags = await this.storage.list<Flag>({ prefix: FLAG, start: flagKey(this.meta.base + 1, 0) })
       return { oldest: this.meta.base, base, steps, flags: [...flags.values()] }
@@ -551,7 +557,7 @@ export class History {
     const last = entries[entries.length - 1]!
     const update = Y.mergeUpdates(await Promise.all(entries.map((entry) => this.readUpdate(entry))))
     const parts = partsOf(update)
-    const { place: _place, ...rest } = entryOf(last)
+    const { place: _place, seen: _seen, ...rest } = entryOf(last)
     const merged: Entry = {
       ...rest,
       from: entries[0]!.from,

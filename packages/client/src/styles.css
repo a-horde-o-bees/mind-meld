@@ -2121,6 +2121,13 @@ button:focus-visible {
   color: var(--danger);
 }
 
+.upcoming li.is-gone,
+.upcoming li.is-gone .upcoming__date,
+.upcoming li.is-gone .upcoming__note {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
 .schedule__actions label {
   flex-wrap: wrap;
 }
@@ -3766,6 +3773,12 @@ td.shape__tools {
   font-weight: 600;
   cursor: pointer;
   pointer-events: auto;
+}
+
+/* The name on what a change took away is not itself struck through. */
+.history .is-gone .lit__tag--pick {
+  color: #fff;
+  text-decoration: none;
 }
 
 .history .lit__tag--pick svg {
