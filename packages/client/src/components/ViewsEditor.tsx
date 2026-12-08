@@ -8,7 +8,7 @@ import { AGGREGATES, type AggregateKind, type Filter } from '../lib/view'
 import { SCREEN_KINDS, THIS_RECORD, type RowItem, type Screen, type ScreenKind as AnyKind, type ShowItem, type TextScreen } from '../lib/screen'
 import { DRAG_SENSORS } from '../lib/drag'
 import { NumberingForm } from './NumberingForm'
-import { InlineText, Menu, RenameInput } from './ui'
+import { InlineText, Listed, Menu, RenameInput } from './ui'
 import { screenKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
@@ -345,7 +345,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
       {screen.kind !== 'tabs' && screen.kind !== 'record' && (
         <div className="views__props">
           Properties
-          <Menu label={`${summary.join(', ') || 'None'} ▾`} title={`Properties of ${screen.name || 'Untitled'}`} align="left" className="shape__props-menu">
+          <Menu label={<Listed items={summary} after=" ▾" />} title={`Properties of ${screen.name || 'Untitled'}`} align="left" className="shape__props-menu">
             {() => (
               <div className="level shape__props-panel views__props-panel">
           {(screen.kind === 'list' || screen.kind === 'table') && (
@@ -503,7 +503,7 @@ function ViewCard({ doc, id, screen, start, lens }: { doc: Y.Doc; id: string; sc
             const others = (screen.aggregates ?? []).filter((each) => each.field !== column)
             const on = (screen.aggregates ?? []).filter((each) => each.field === column).map((each) => each.kind)
             return (
-              <Menu label={`${kinds.filter((kind) => on.includes(kind)).map((kind) => AGGREGATE_LABELS[kind]).join(', ') || 'None'} ▾`} title={`Properties of ${nameOf(field)} on this page`} align="right" className="shape__props-menu">
+              <Menu label={<Listed items={kinds.filter((kind) => on.includes(kind)).map((kind) => AGGREGATE_LABELS[kind])} after=" ▾" />} title={`Properties of ${nameOf(field)} on this page`} align="right" className="shape__props-menu">
                 {() => (
                   <div className="level shape__props-panel">
                     <div className="shape__label">Under each group and under the table, show its</div>

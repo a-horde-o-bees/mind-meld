@@ -73,7 +73,8 @@ import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
-import { InlineText, Menu } from './ui'
+import { InlineText, Menu, Sized } from './ui'
+import { chosenLabel } from '../lib/sizing'
 import { ShapePanel } from './ShapePanel'
 import { ViewMenu } from './ViewMenu'
 
@@ -1735,23 +1736,25 @@ function PersonCell({
   const members = useContext(Members)
   const gone = value !== null && !members.some((member) => member.userId === value)
   return (
-    <select
-      value={value ?? ''}
-      disabled={readOnly}
-      aria-label={name}
-      onChange={(event) => {
-        const member = members.find((each) => each.userId === event.target.value)
-        onChange(member ? { id: member.userId, name: member.name } : null)
-      }}
-    >
-      <option value="">—</option>
-      {gone && <option value={value}>{personName(doc, members, value)}</option>}
-      {members.map((member) => (
-        <option key={member.userId} value={member.userId}>
-          {member.name}
-        </option>
-      ))}
-    </select>
+    <Sized kind="choice" text={value === null ? '—' : personName(doc, members, value)}>
+      <select
+        value={value ?? ''}
+        disabled={readOnly}
+        aria-label={name}
+        onChange={(event) => {
+          const member = members.find((each) => each.userId === event.target.value)
+          onChange(member ? { id: member.userId, name: member.name } : null)
+        }}
+      >
+        <option value="">—</option>
+        {gone && <option value={value}>{personName(doc, members, value)}</option>}
+        {members.map((member) => (
+          <option key={member.userId} value={member.userId}>
+            {member.name}
+          </option>
+        ))}
+      </select>
+    </Sized>
   )
 }
 
@@ -1774,14 +1777,16 @@ function ReferenceCell({
   const targets = levelRecords(doc, field.target.level)
   return (
     <span className="records__reference">
-      <select aria-label={field.name || 'Reference'} value={value ?? ''} disabled={readOnly} onChange={(event) => onChange(event.target.value || null)}>
-        <option value="">None</option>
-        {targets.map((target) => (
-          <option key={target.id} value={target.id}>
-            {recordTitle(doc, target)}
-          </option>
-        ))}
-      </select>
+      <Sized kind="choice" text={chosenLabel(targets.map((target) => ({ value: target.id, label: recordTitle(doc, target) })), value, 'None')}>
+        <select aria-label={field.name || 'Reference'} value={value ?? ''} disabled={readOnly} onChange={(event) => onChange(event.target.value || null)}>
+          <option value="">None</option>
+          {targets.map((target) => (
+            <option key={target.id} value={target.id}>
+              {recordTitle(doc, target)}
+            </option>
+          ))}
+        </select>
+      </Sized>
       {value !== null && (
         <button type="button" className="records__through" title="Open it" onClick={() => open(value)}>
           ›
@@ -1860,19 +1865,21 @@ function Cell({
       )
     case 'choice':
       return (
-        <select
-          value={typeof value === 'string' ? value : ''}
-          disabled={readOnly}
-          aria-label={field.name}
-          onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
-        >
-          <option value="">—</option>
-          {choices.map((choice) => (
-            <option key={choice.id} value={choice.id}>
-              {choice.name || 'Untitled'}
-            </option>
-          ))}
-        </select>
+        <Sized kind="choice" text={chosenLabel(choices.map((choice) => ({ value: choice.id, label: choice.name || 'Untitled' })), value, '—')}>
+          <select
+            value={typeof value === 'string' ? value : ''}
+            disabled={readOnly}
+            aria-label={field.name}
+            onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
+          >
+            <option value="">—</option>
+            {choices.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.name || 'Untitled'}
+              </option>
+            ))}
+          </select>
+        </Sized>
       )
     case 'number':
       return (
@@ -1999,10 +2006,18 @@ function DraftInput({
     area.current.style.height = 'auto'
     area.current.style.height = `${area.current.scrollHeight + 2}px`
   }, [draft, lines])
-  if (lines) return <textarea {...editing} ref={area} rows={1} />
+  const shown = draft === '' ? (placeholder ?? '') : draft
+  if (lines)
+    return (
+      <Sized text={shown}>
+        <textarea {...editing} ref={area} rows={1} />
+      </Sized>
+    )
   return (
     <>
-      <input {...editing} inputMode={inputMode} list={suggestions ? listId : undefined} />
+      <Sized text={shown} kind={inputMode === 'decimal' ? 'number' : 'text'}>
+        <input {...editing} inputMode={inputMode} list={suggestions ? listId : undefined} />
+      </Sized>
       {suggestions && (
         <datalist id={listId}>
           {suggestions.map((each) => (
