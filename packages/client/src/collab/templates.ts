@@ -20,7 +20,7 @@ interface TemplateField {
   kind: FieldKind
   choices?: string[]
   /** The table of this template whose records the field describes. */
-  parent?: string
+  parent: string
   /** On a reference field: the table of this template it points into. */
   target?: string
   /** On a reference field: list its records on the page of the record they point at. */
@@ -195,12 +195,12 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
       addTable(doc, table.name, table.id)
     }
     for (const field of template.fields) {
-      addField(doc, { id: field.id, name: field.name, kind: field.kind, parent: field.parent ?? null })
+      addField(doc, { id: field.id, name: field.name, kind: field.kind, parent: field.parent })
       if (field.target) setFieldTarget(doc, field.id, field.target)
       if (field.listed) setFieldListed(doc, field.id, true)
       if (field.owned) setFieldOwned(doc, field.id, true)
       field.choices?.forEach((name, index) => addChoice(doc, field.id, name, `${field.id}-${index}`))
-      if (field.names) setNameField(doc, field.parent ?? null, field.id)
+      if (field.names) setNameField(doc, field.parent, field.id)
     }
     for (const { id, in: within, block } of template.blocks) addBlock(doc, block, { id, ...(within ? { in: within } : {}) })
   })

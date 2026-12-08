@@ -2,13 +2,33 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { flagCollision } from './collisions'
-import { LOOSE_TASKS } from './loose-shape'
-import { addField } from './records'
-import { applyTemplate } from './templates'
+import { addField, addTable } from './records'
+import { applyTemplate, type Template } from './templates'
+
+const T = 't-tasks'
+
+/** A table of tasks and nothing shown of it: what the typed layer is read and changed through. */
+const TASKS: Template = {
+  key: 'plain-tasks',
+  base: 'table',
+  title: 'Tasks',
+  icon: '🧪',
+  label: 'Tasks',
+  hint: '',
+  tables: [{ id: T, name: 'Tasks' }],
+  fields: [
+    { id: 't-title', name: 'Task', kind: 'text', parent: T },
+    { id: 't-status', name: 'Status', kind: 'choice', choices: ['To do', 'Doing', 'Blocked', 'Done'], parent: T },
+    { id: 't-assignee', name: 'Assigned to', kind: 'person', parent: T },
+    { id: 't-when', name: 'When', kind: 'schedule', parent: T },
+    { id: 't-notes', name: 'Notes', kind: 'richtext', parent: T },
+  ],
+  blocks: [],
+}
 
 const tasks = () => {
   const doc = new Y.Doc()
-  applyTemplate(doc, LOOSE_TASKS)
+  applyTemplate(doc, TASKS)
   return doc
 }
 
@@ -16,21 +36,21 @@ describe("a field's rules through changes", () => {
   it('are set by change_field, read back in the schema, and break nothing they flag', () => {
     const doc = tasks()
     applyChanges(doc, [{ op: 'change_field', field: 't-title', required: true, description: 'What to do', default: 'New task', limits: { maxLength: 5 } }])
-    expect(readSchema(doc).fields[0]).toMatchObject({ required: true, description: 'What to do', default: 'New task', limits: { maxLength: 5 } })
-    applyChanges(doc, [{ op: 'add_record', as: 'made' }])
-    expect(readRecords(doc)[0]!.values['t-title']).toBe('New task')
+    expect(readSchema(doc).tables[0]!.fields[0]).toMatchObject({ required: true, description: 'What to do', default: 'New task', limits: { maxLength: 5 } })
+    applyChanges(doc, [{ op: 'add_record', table: T, as: 'made' }])
+    expect(readRecords(doc, { table: T })[0]!.values['t-title']).toBe('New task')
     applyChanges(doc, [{ op: 'change_field', field: 't-title', default: null, limits: null }])
-    expect(readSchema(doc).fields[0]).not.toHaveProperty('default')
-    expect(readSchema(doc).fields[0]).not.toHaveProperty('limits')
+    expect(readSchema(doc).tables[0]!.fields[0]).not.toHaveProperty('default')
+    expect(readSchema(doc).tables[0]!.fields[0]).not.toHaveProperty('limits')
   })
 
   it('lists what a change of kind could not convert under unfit until the field is written', () => {
     const doc = tasks()
-    const [made] = applyChanges(doc, [{ op: 'add_record', values: { 't-title': 'soon' } }])
+    const [made] = applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-title': 'soon' } }])
     applyChanges(doc, [{ op: 'change_field', field: 't-title', kind: 'number' }])
-    expect(readRecords(doc)[0]).toMatchObject({ unfit: { 't-title': 'soon' } })
+    expect(readRecords(doc, { table: T })[0]).toMatchObject({ unfit: { 't-title': 'soon' } })
     applyChanges(doc, [{ op: 'set_values', record: made!.id, values: { 't-title': 3 } }])
-    expect(readRecords(doc)[0]).not.toHaveProperty('unfit')
+    expect(readRecords(doc, { table: T })[0]).not.toHaveProperty('unfit')
   })
 })
 
@@ -41,17 +61,18 @@ describe('conflicts over names, settings and places', () => {
     expect(readOutline(doc).conflicts).toMatchObject([{ map: 'fields', id: 't-title', key: 'name', candidates: [{ value: 'Chore' }, { value: 'Job' }, { by: null }] }])
     expect(() => applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Other' }])).toThrow(OperationError)
     applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Job' }])
-    expect(readSchema(doc).fields.find((field) => field.id === 't-title')!.name).toBe('Job')
+    expect(readSchema(doc).tables[0]!.fields.find((field) => field.id === 't-title')!.name).toBe('Job')
     expect(readSchema(doc)).not.toHaveProperty('conflicts')
   })
 })
 
-/** A document that keeps restaurants as its own records. */
+/** A document that keeps restaurants in one table. */
 function places() {
   const doc = new Y.Doc()
-  addField(doc, { id: 'r-name', name: 'Restaurant', kind: 'text' })
-  addField(doc, { id: 'r-contact', name: 'Phone or rewards number', kind: 'text' })
-  addField(doc, { id: 'r-notes', name: 'Notes', kind: 'text' })
+  addTable(doc, 'Places', 'r-places')
+  addField(doc, { id: 'r-name', name: 'Restaurant', kind: 'text', parent: 'r-places' })
+  addField(doc, { id: 'r-contact', name: 'Phone or rewards number', kind: 'text', parent: 'r-places' })
+  addField(doc, { id: 'r-notes', name: 'Notes', kind: 'text', parent: 'r-places' })
   return doc
 }
 
@@ -59,21 +80,21 @@ describe('reading a document as data', () => {
   it('describes the fields and their choices', () => {
     const doc = tasks()
     const schema = readSchema(doc)
-    expect(schema.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes'])
-    expect(schema.fields[1]!.choices!.map((choice) => choice.name)).toEqual(['To do', 'Doing', 'Blocked', 'Done'])
+    expect(schema.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes'])
+    expect(schema.tables[0]!.fields[1]!.choices!.map((choice) => choice.name)).toEqual(['To do', 'Doing', 'Blocked', 'Done'])
   })
 
   it('reads text as Markdown, a reference that holds several as the ids it points at, and schedules with what is due', () => {
     const doc = tasks()
     const [, first, second] = applyChanges(doc, [
-      { op: 'add_field', name: 'Blocks', kind: 'reference', target: null, several: true, as: 'blocks' },
-      { op: 'add_record', as: 'a', values: { 't-title': 'Water plants', 't-notes': 'Use the **small** can.', 't-when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } } } },
-      { op: 'add_record', as: 'b', values: { 't-title': 'Buy a can' } },
+      { op: 'add_field', table: T, name: 'Blocks', kind: 'reference', target: T, several: true, as: 'blocks' },
+      { op: 'add_record', table: T, as: 'a', values: { 't-title': 'Water plants', 't-notes': 'Use the **small** can.', 't-when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } } } },
+      { op: 'add_record', table: T, as: 'b', values: { 't-title': 'Buy a can' } },
       { op: 'add_link', field: '@blocks', from: '@b', to: '@a' },
       { op: 'set_outcome', record: '@a', field: 't-when', scheduled: '2026-01-05', state: 'done', on: '2026-01-05' },
     ])
-    const blocks = readSchema(doc).fields.find((field) => field.name === 'Blocks')!.id
-    const read = readRecords(doc)
+    const blocks = readSchema(doc).tables[0]!.fields.find((field) => field.name === 'Blocks')!.id
+    const read = readRecords(doc, { table: T })
     expect(read[0]).toEqual({
       id: first!.id,
       values: {
@@ -90,16 +111,27 @@ describe('reading a document as data', () => {
   it('reads one record on its own', () => {
     const doc = tasks()
     const [, pack] = applyChanges(doc, [
-      { op: 'add_record', values: { 't-title': 'Move house' } },
-      { op: 'add_record', values: { 't-title': 'Pack' } },
+      { op: 'add_record', table: T, values: { 't-title': 'Move house' } },
+      { op: 'add_record', table: T, values: { 't-title': 'Pack' } },
     ])
     expect(readRecords(doc, { record: pack!.id })).toEqual([{ id: pack!.id, values: { 't-title': 'Pack' } }])
     expect(() => readRecords(doc, { record: 'nope' })).toThrow(OperationError)
   })
 
-  it('knows no list field: none can be added, and a record is added to a table or to the document itself', () => {
+  it('keeps every field and record in a table: neither is made without one, and nothing is read without saying which', () => {
     const doc = tasks()
-    expect(() => applyChanges(doc, [{ op: 'add_field', name: 'Steps', kind: 'list' }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'add_field', name: 'Loose', kind: 'text' }])).toThrow('give "table": a field belongs to one')
+    expect(() => applyChanges(doc, [{ op: 'add_record' }])).toThrow('give "table": a record belongs to one')
+    expect(() => applyChanges(doc, [{ op: 'add_field', table: T, name: 'Part of', kind: 'reference', target: null }])).toThrow('"target" must be a string')
+    expect(() => applyChanges(doc, [{ op: 'name_records_by', field: 't-title' }])).toThrow('"of" must be a string')
+    expect(() => readRecords(doc)).toThrow('give "table", "record" or "block"')
+    expect(readSchema(doc)).not.toHaveProperty('fields')
+    expect(readOutline(doc)).not.toHaveProperty('fields')
+  })
+
+  it('knows no list field: none can be added, and a field is added only to a table that exists', () => {
+    const doc = tasks()
+    expect(() => applyChanges(doc, [{ op: 'add_field', table: T, name: 'Steps', kind: 'list' }])).toThrow(OperationError)
     expect(() => applyChanges(doc, [{ op: 'add_field', name: 'Step', kind: 'text', table: 't-title' }])).toThrow(OperationError)
   })
 })
@@ -110,26 +142,26 @@ describe('changing a document through named operations', () => {
     const before = Y.encodeStateAsUpdate(doc)
     expect(() =>
       applyChanges(doc, [
-        { op: 'add_record', values: { 't-title': 'Kept?' } },
-        { op: 'add_field', name: 'Cost', kind: 'money' },
+        { op: 'add_record', table: T, values: { 't-title': 'Kept?' } },
+        { op: 'add_field', table: T, name: 'Cost', kind: 'money' },
       ]),
     ).toThrow('change 1 (add_field): unknown field kind money')
     expect(Y.encodeStateAsUpdate(doc)).toEqual(before)
-    expect(readRecords(doc)).toEqual([])
+    expect(readRecords(doc, { table: T })).toEqual([])
   })
 
   it('refuses a value its field cannot hold, as the app does', () => {
     const doc = tasks()
-    expect(() => applyChanges(doc, [{ op: 'add_record', values: { 't-status': 'Done' } }])).toThrow(OperationError)
-    expect(() => applyChanges(doc, [{ op: 'add_record', values: { 't-when': { start: 'tomorrow' } } }])).toThrow('takes a schedule')
-    expect(() => applyChanges(doc, [{ op: 'add_record', values: { nope: 1 } }])).toThrow('no field nope')
+    expect(() => applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-status': 'Done' } }])).toThrow(OperationError)
+    expect(() => applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-when': { start: 'tomorrow' } } }])).toThrow('takes a schedule')
+    expect(() => applyChanges(doc, [{ op: 'add_record', table: T, values: { nope: 1 } }])).toThrow('no field nope')
   })
 
   it('names a person only from the people it is told may be named', () => {
     const doc = tasks()
     const people = { u1: 'Ana' }
-    const [record] = applyChanges(doc, [{ op: 'add_record', values: { 't-assignee': 'u1' } }], { people })
-    expect(readRecords(doc)[0]!.values['t-assignee']).toBe('u1')
+    const [record] = applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-assignee': 'u1' } }], { people })
+    expect(readRecords(doc, { table: T })[0]!.values['t-assignee']).toBe('u1')
     expect(() => applyChanges(doc, [{ op: 'set_values', record: record!.id, values: { 't-assignee': 'u2' } }], { people })).toThrow('member of this collection')
   })
 
@@ -137,22 +169,22 @@ describe('changing a document through named operations', () => {
     const server = tasks()
     const device = new Y.Doc()
     Y.applyUpdate(device, Y.encodeStateAsUpdate(server))
-    const [record] = applyChanges(server, [{ op: 'add_record', values: { 't-title': 'Draft', 't-notes': 'One.\n\nTwo.' } }])
+    const [record] = applyChanges(server, [{ op: 'add_record', table: T, values: { 't-title': 'Draft', 't-notes': 'One.\n\nTwo.' } }])
     Y.applyUpdate(device, Y.encodeStateAsUpdate(server, Y.encodeStateVector(device)))
 
     // Offline, the device adds a record of its own while the agent edits the text.
-    applyChanges(device, [{ op: 'add_record', values: { 't-title': 'From the device' } }])
+    applyChanges(device, [{ op: 'add_record', table: T, values: { 't-title': 'From the device' } }])
     applyChanges(server, [{ op: 'edit_text', record: record!.id, field: 't-notes', find: 'Two.', replace: 'Two, and three.' }])
     Y.applyUpdate(server, Y.encodeStateAsUpdate(device, Y.encodeStateVector(server)))
 
-    const read = readRecords(server)
+    const read = readRecords(server, { table: T })
     expect(read.map((each) => each.values['t-title']).sort()).toEqual(['Draft', 'From the device'])
     expect(read.find((each) => each.id === record!.id)!.values['t-notes']).toBe('One.\n\nTwo, and three.')
   })
 
   it('edits text only where the words to find match exactly once', () => {
     const doc = tasks()
-    const [record] = applyChanges(doc, [{ op: 'add_record', values: { 't-notes': 'la la' } }])
+    const [record] = applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-notes': 'la la' } }])
     const edit = (find: string) => applyChanges(doc, [{ op: 'edit_text', record: record!.id, field: 't-notes', find, replace: 'x' }])
     expect(() => edit('la')).toThrow('matches 2')
     expect(() => edit('zz')).toThrow('matches 0')
@@ -161,11 +193,11 @@ describe('changing a document through named operations', () => {
   it('reshapes fields, nests records by a reference to their own table and removes them', () => {
     const doc = tasks()
     const [a, b] = applyChanges(doc, [
-      { op: 'add_record', values: { 't-title': 'A' } },
-      { op: 'add_record', values: { 't-title': 'B' } },
+      { op: 'add_record', table: T, values: { 't-title': 'A' } },
+      { op: 'add_record', table: T, values: { 't-title': 'B' } },
     ])
     const [part] = applyChanges(doc, [
-      { op: 'add_field', name: 'Part of', kind: 'reference', target: null, owned: true },
+      { op: 'add_field', table: T, name: 'Part of', kind: 'reference', target: T, owned: true },
       { op: 'change_field', field: 't-title', name: 'Title', index: 1 },
       { op: 'change_field', field: 't-notes', hidden: true },
       { op: 'add_choice', field: 't-status', name: 'Waiting' },
@@ -175,31 +207,31 @@ describe('changing a document through named operations', () => {
       { op: 'move_record', record: b!.id, index: 0 },
     ])
     const schema = readSchema(doc)
-    expect(schema.fields.slice(0, 2).map((field) => field.name)).toEqual(['Status', 'Title'])
-    expect(schema.fields.find((field) => field.id === 't-notes')!.hidden).toBe(true)
-    expect(schema.fields[0]!.choices!.at(-1)!.name).toBe('Waiting')
+    expect(schema.tables[0]!.fields.slice(0, 2).map((field) => field.name)).toEqual(['Status', 'Title'])
+    expect(schema.tables[0]!.fields.find((field) => field.id === 't-notes')!.hidden).toBe(true)
+    expect(schema.tables[0]!.fields[0]!.choices!.at(-1)!.name).toBe('Waiting')
     // What a record sits under is a value like any other, and its place is among all the records of its table.
-    expect(readRecords(doc)[0]).toMatchObject({ id: b!.id, values: { [part!.id]: a!.id } })
-    expect(readRecords(doc)[0]).not.toHaveProperty('under')
+    expect(readRecords(doc, { table: T })[0]).toMatchObject({ id: b!.id, values: { [part!.id]: a!.id } })
+    expect(readRecords(doc, { table: T })[0]).not.toHaveProperty('under')
     expect(() => applyChanges(doc, [{ op: 'move_record', record: a!.id, under: b!.id }])).toThrow('"index" must be a position counted from 0')
 
     // The record under it was filled in, and so was the field: neither goes until the change says it knows.
     expect(() => applyChanges(doc, [{ op: 'delete_record', record: a!.id }])).toThrow('it would lose what people filled in (1 filled-in record deleted); repeat it with "confirm": true to go ahead')
     expect(() => applyChanges(doc, [{ op: 'delete_field', field: 't-title' }])).toThrow('2 values emptied in records that stay')
-    expect(readRecords(doc)).toHaveLength(2)
+    expect(readRecords(doc, { table: T })).toHaveLength(2)
     applyChanges(doc, [{ op: 'delete_record', record: a!.id, confirm: true }, { op: 'delete_field', field: 't-when' }])
-    expect(readRecords(doc)).toEqual([])
-    expect(readSchema(doc).fields.some((field) => field.id === 't-when')).toBe(false)
+    expect(readRecords(doc, { table: T })).toEqual([])
+    expect(readSchema(doc).tables[0]!.fields.some((field) => field.id === 't-when')).toBe(false)
   })
 
   it('keeps text that merely looks like a name given earlier', () => {
     const doc = tasks()
     const [part] = applyChanges(doc, [
-      { op: 'add_field', as: 'part', name: 'Part of', kind: 'reference', target: null },
-      { op: 'add_record', as: 'home', values: { 't-title': 'First' } },
-      { op: 'add_record', values: { 't-title': '@work', 't-notes': '@home', '@part': '@home' } },
+      { op: 'add_field', table: T, as: 'part', name: 'Part of', kind: 'reference', target: T },
+      { op: 'add_record', table: T, as: 'home', values: { 't-title': 'First' } },
+      { op: 'add_record', table: T, values: { 't-title': '@work', 't-notes': '@home', '@part': '@home' } },
     ])
-    const [first, second] = readRecords(doc)
+    const [first, second] = readRecords(doc, { table: T })
     expect(second).toMatchObject({ values: { 't-title': '@work', 't-notes': '@home', [part!.id]: first!.id } })
   })
 
@@ -207,17 +239,17 @@ describe('changing a document through named operations', () => {
     const doc = tasks()
     const [choice] = applyChanges(doc, [
       { op: 'add_choice', field: 't-status', name: 'Waiting', as: 'waiting' },
-      { op: 'add_record', values: { 't-status': '@waiting' } },
+      { op: 'add_record', table: T, values: { 't-status': '@waiting' } },
     ])
-    expect(readRecords(doc)[0]!.values['t-status']).toBe(choice!.id)
+    expect(readRecords(doc, { table: T })[0]!.values['t-status']).toBe(choice!.id)
   })
 
-  it('says which text field records are named by, on a table and the document itself', () => {
+  it('says which text field the records of a table are named by', () => {
     const doc = places()
-    expect(readSchema(doc).nameBy).toBe('r-name')
-    applyChanges(doc, [{ op: 'name_records_by', field: 'r-contact' }])
-    expect(readSchema(doc).nameBy).toBe('r-contact')
-    expect(readOutline(doc).nameBy).toBe('r-contact')
+    expect(readSchema(doc).tables[0]!.nameBy).toBe('r-name')
+    applyChanges(doc, [{ op: 'name_records_by', of: 'r-places', field: 'r-contact' }])
+    expect(readSchema(doc).tables[0]!.nameBy).toBe('r-contact')
+    expect(readOutline(doc).tables[0]!.nameBy).toBe('r-contact')
     expect(() => applyChanges(doc, [{ op: 'name_records_by', of: 'r-notes', field: 'r-name' }])).toThrow(OperationError)
 
     const [table, , second] = applyChanges(doc, [
@@ -235,18 +267,18 @@ describe('reading a document the way a person moves through it', () => {
   const restaurants = () => {
     const doc = places()
     const created = applyChanges(doc, [
-      { op: 'add_record', values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } },
-      { op: 'add_record', values: { 'r-name': 'Biscuitville' } },
-      { op: 'add_record', values: { 'r-name': 'Cava' } },
+      { op: 'add_record', table: 'r-places', values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } },
+      { op: 'add_record', table: 'r-places', values: { 'r-name': 'Biscuitville' } },
+      { op: 'add_record', table: 'r-places', values: { 'r-name': 'Cava' } },
     ])
     return { doc, athens: created[0]!.id }
   }
 
-  it('outlines the levels with their fields, leaving the detail to the full schema', () => {
+  it('outlines the tables with their fields, leaving the detail to the full schema', () => {
     const { doc } = restaurants()
     const outline = readOutline(doc)
-    expect(outline).toMatchObject({ nameBy: 'r-name' })
-    expect(outline.fields).toEqual([
+    expect(outline.tables).toMatchObject([{ id: 'r-places', name: 'Places', nameBy: 'r-name' }])
+    expect(outline.tables[0]!.fields).toEqual([
       { id: 'r-name', name: 'Restaurant', kind: 'text' },
       { id: 'r-contact', name: 'Phone or rewards number', kind: 'text' },
       { id: 'r-notes', name: 'Notes', kind: 'text' },
@@ -255,14 +287,13 @@ describe('reading a document the way a person moves through it', () => {
   })
 
   it('counts a choice field\'s choices in the outline without listing them', () => {
-    const doc = new Y.Doc()
-    applyTemplate(doc, LOOSE_TASKS)
-    expect(readOutline(doc).fields.find((field) => field.id === 't-status')).toEqual({ id: 't-status', name: 'Status', kind: 'choice', choices: 4 })
+    const doc = tasks()
+    expect(readOutline(doc).tables[0]!.fields.find((field) => field.id === 't-status')).toEqual({ id: 't-status', name: 'Status', kind: 'choice', choices: 4 })
   })
 
   it('reads a level as its records in full, never a part of one', () => {
     const { doc, athens } = restaurants()
-    expect(readPaged(doc)).toEqual({
+    expect(readPaged(doc, { table: 'r-places' })).toEqual({
       total: 3,
       records: [
         { id: athens, values: { 'r-name': 'Athens Pizza', 'r-contact': '555-0100' } },
@@ -274,19 +305,19 @@ describe('reading a document the way a person moves through it', () => {
 
   it('gives a page at a time and says where the next one starts', () => {
     const { doc } = restaurants()
-    const first = readPaged(doc, { limit: 2 }) as ReadList<ReadRecord>
+    const first = readPaged(doc, { table: 'r-places', limit: 2 }) as ReadList<ReadRecord>
     expect(first.records.map((row) => row.values['r-name'])).toEqual(['Athens Pizza', 'Biscuitville'])
     expect(first.next).toBe('2')
-    const second = readPaged(doc, { limit: 2, cursor: first.next }) as ReadList<ReadRecord>
+    const second = readPaged(doc, { table: 'r-places', limit: 2, cursor: first.next }) as ReadList<ReadRecord>
     expect(second.records.map((row) => row.values['r-name'])).toEqual(['Cava'])
     expect(second.next).toBeUndefined()
   })
 
   it('refuses a limit or cursor it cannot use', () => {
     const { doc } = restaurants()
-    expect(() => readPaged(doc, { limit: 0 })).toThrow(OperationError)
-    expect(() => readPaged(doc, { limit: 201 })).toThrow(OperationError)
-    expect(() => readPaged(doc, { cursor: 'x' })).toThrow(OperationError)
+    expect(() => readPaged(doc, { table: 'r-places', limit: 0 })).toThrow(OperationError)
+    expect(() => readPaged(doc, { table: 'r-places', limit: 201 })).toThrow(OperationError)
+    expect(() => readPaged(doc, { table: 'r-places', cursor: 'x' })).toThrow(OperationError)
   })
 
   it('opens one record with its values and what it is called', () => {
@@ -315,19 +346,18 @@ describe('tables and references as data', () => {
     const { doc, ids } = orders()
     const read = readPaged(doc, { table: ids.orders! }) as ReadList<{ id: string; values: Record<string, unknown> }>
     expect(read.records).toEqual([{ id: ids.pancakes, values: { [ids.what!]: 'Pancakes', [ids.at!]: ids.diner } }])
-    expect(readRecords(doc)).toEqual([])
   })
 
   it('outlines each table with its fields and where its references point', () => {
     const { doc, ids } = orders()
     const outline = readOutline(doc)
-    expect(outline.tables!.map((table) => [table.name, table.fields.map((field) => field.name)])).toEqual([
+    expect(outline.tables.map((table) => [table.name, table.fields.map((field) => field.name)])).toEqual([
       ['Restaurants', ['Name']],
       ['Orders', ['What', 'Restaurant']],
     ])
-    expect(outline.tables![1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
+    expect(outline.tables[1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
     expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
-    expect(readOutline(tasks()).tables).toBeUndefined()
+    expect(readOutline(new Y.Doc()).tables).toEqual([])
   })
 
   it('sets every record a reference that holds several points at in one value, and narrows a block by any of them', () => {
@@ -399,9 +429,10 @@ describe('tables and references as data', () => {
     const made = applyChanges(doc, [
       { op: 'add_table', name: 'Places', as: 'places' },
       { op: 'add_field', name: 'Name', kind: 'text', table: '@places', as: 'name' },
-      { op: 'add_field', name: 'Favourite', kind: 'reference', target: '@places', as: 'favourite' },
+      { op: 'add_table', name: 'People', as: 'people' },
+      { op: 'add_field', name: 'Favourite', kind: 'reference', table: '@people', target: '@places', as: 'favourite' },
       { op: 'add_record', table: '@places', values: { '@name': 'Diner' }, as: 'diner' },
-      { op: 'add_record', values: { '@favourite': '@diner' } },
+      { op: 'add_record', table: '@people', values: { '@favourite': '@diner' } },
     ])
     const diner = made.find((each) => each.as === 'diner')!.id
     expect((readPaged(doc, { record: diner }) as ReadPage).referring).toBeUndefined()
@@ -413,7 +444,7 @@ describe('tables and references as data', () => {
 describe('what a document shows, as data', () => {
   it('is its blocks and nothing else: pages, named views and saved views are not read or changed', () => {
     const doc = tasks()
-    expect(Object.keys(readSchema(doc)).sort()).toEqual(['blocks', 'fields', 'nameBy', 'tables'])
+    expect(Object.keys(readSchema(doc)).sort()).toEqual(['blocks', 'tables'])
     expect(readOutline(doc)).not.toHaveProperty('views')
     for (const op of ['set_screen', 'delete_screen', 'set_start', 'add_lens', 'change_lens', 'delete_lens', 'add_view', 'change_view', 'delete_view']) {
       expect(() => applyChanges(doc, [{ op, id: 'x', name: 'x', screen: { kind: 'tabs', name: '', views: [] } }]), op).toThrow('unknown operation')

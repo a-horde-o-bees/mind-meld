@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { blockText, blocksIn, getBlock, hasShape, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
-import { addField, addRecord, getField, hasOwnRecords, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
+import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
 import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 
@@ -112,7 +112,6 @@ describe('templates', () => {
       applyTemplate(doc, template)
       expect(listFields(doc), template.key).toEqual([])
       expect(listRecords(doc), template.key).toEqual([])
-      if (template.tables) expect(hasOwnRecords(doc), template.key).toBe(false)
     }
   })
 
