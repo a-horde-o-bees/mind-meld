@@ -241,20 +241,20 @@ export function HistoryView({
   return (
     <div className="doc history" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="doc__body doc__body--table">
+        <div className="doc__meta">
+          <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
+            <span className="status__dot" aria-hidden="true" />
+            History
+          </span>
+          <span>{dayAndTime(changeset.to)}</span>
+          {hasShape(shown.doc) && (
+            <button type="button" className="history__part" aria-pressed={shape} title={shape ? 'Show what the document held at this version' : 'Show the fields, tables and views at this version'} onClick={() => setShape(!shape)}>
+              {shape ? 'Show document' : 'Show shape'}
+            </button>
+          )}
+          <ViewMenu doc={live.doc} documentId={item.id} canShape={canRestore && hasShape(live.doc)} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
+        </div>
         <div className="table__scroll" ref={body} inert={picking || restoring || picked !== null}>
-          <div className="doc__meta">
-            <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
-              <span className="status__dot" aria-hidden="true" />
-              History
-            </span>
-            <span>{dayAndTime(changeset.to)}</span>
-            {hasShape(shown.doc) && (
-              <button type="button" className="history__part" aria-pressed={shape} title={shape ? 'Show what the document held at this version' : 'Show the fields, tables and views at this version'} onClick={() => setShape(!shape)}>
-                {shape ? 'Show document' : 'Show shape'}
-              </button>
-            )}
-            <ViewMenu doc={live.doc} documentId={item.id} canShape={canRestore && hasShape(live.doc)} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
-          </div>
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
               {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}

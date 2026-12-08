@@ -341,22 +341,50 @@ function ShapeLevel({ doc, list, name, table }: { doc: Y.Doc; list: string | nul
   const ownViews = table !== undefined || list === null
   const version = useVersion()
   const removed = version ? listFields(version.before, list, { includeHidden: true }).filter((field) => getField(doc, field.id) === null) : []
+  const [renaming, setRenaming] = useState(false)
   return (
     <section className="shape__level">
       {table ? (
         <h3 className="shape__field is-lit">
           <ShapeMark at={tableKey(table.id)} note={version && !listTables(version.before).some((each) => each.id === table.id) ? 'added' : 'renamed'} />
-          <InlineText value={table.name} onChange={(next) => renameTable(doc, table.id, next)} placeholder="Untitled" ariaLabel="Table name" />
-          <button
-            type="button"
-            className="shape__tool is-danger"
-            onClick={() => {
-              const held = listRecords(doc, inTable(table.id)).length
-              if (window.confirm(`Delete the table “${table.name || 'Untitled'}”, its fields and its ${held === 1 ? 'one record' : `${held} records`}?`)) deleteTable(doc, table.id)
-            }}
-          >
-            Delete
-          </button>
+          {renaming ? (
+            <RenameInput
+              value={table.name}
+              label="Table name"
+              onDone={(next) => {
+                setRenaming(false)
+                if (next !== null) renameTable(doc, table.id, next)
+              }}
+            />
+          ) : (
+            <InlineText value={table.name} onChange={(next) => renameTable(doc, table.id, next)} placeholder="Untitled" ariaLabel="Table name" />
+          )}
+          <Menu label="⋯" title={`${table.name || 'Untitled'} actions`} align="left">
+            {(close) => (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenaming(true)
+                    close()
+                  }}
+                >
+                  Rename
+                </button>
+                <button
+                  type="button"
+                  className="is-danger"
+                  onClick={() => {
+                    const held = listRecords(doc, inTable(table.id)).length
+                    if (window.confirm(`Delete the table “${table.name || 'Untitled'}”, its fields and its ${held === 1 ? 'one record' : `${held} records`}?`)) deleteTable(doc, table.id)
+                    close()
+                  }}
+                >
+                  Delete
+                </button>
+              </>
+            )}
+          </Menu>
         </h3>
       ) : (
         <h3>{name}</h3>

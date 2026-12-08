@@ -152,11 +152,11 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   return (
     <div className="doc">
       <div className="doc__body doc__body--table">
+        <DocMeta editedAt={editedAt} handle={handle}>
+          <ConflictsBadge doc={doc} readOnly={readOnly} />
+          <ViewMenu doc={doc} documentId={item.id} canShape={canShape} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
+        </DocMeta>
         <div className="table__scroll">
-          <DocMeta editedAt={editedAt} handle={handle}>
-            <ConflictsBadge doc={doc} readOnly={readOnly} />
-            <ViewMenu doc={doc} documentId={item.id} canShape={canShape} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
-          </DocMeta>
           {shaping ? (
             <ShapePanel doc={doc} documentId={item.id} />
           ) : (
