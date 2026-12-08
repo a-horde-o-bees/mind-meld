@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NO_SETTINGS, filtered, grouped, matches, parseSettings, sorter, total, type ViewField, type ViewRecord } from './view'
+import { NO_SETTINGS, aggregate, filtered, grouped, matches, parseSettings, sorter, total, type ViewField, type ViewRecord } from './view'
 
 const fields: ViewField[] = [
   { id: 'title', kind: 'text' },
@@ -148,5 +148,29 @@ describe('what a view shows of each record', () => {
     const record = (id: string, amount?: number | string): ViewRecord => ({ id, order: id, under: null, values: amount === undefined ? {} : { amount } })
     expect(total([record('a', 0.1), record('b', 0.2), record('c'), record('d', 'x')], 'amount')).toBe(0.3)
     expect(total([], 'amount')).toBe(0)
+  })
+})
+
+describe('a field worked out over records', () => {
+  const rows = [3, 1.5, null, 'x', 6].map((cost, at) => ({ id: `r${at}`, order: `a${at}`, under: null, values: { cost } }))
+
+  it('adds, averages and finds the lowest and highest of the numbers alone', () => {
+    expect(aggregate(rows, 'cost', 'sum')).toBe(10.5)
+    expect(aggregate(rows, 'cost', 'average')).toBe(3.5)
+    expect(aggregate(rows, 'cost', 'min')).toBe(1.5)
+    expect(aggregate(rows, 'cost', 'max')).toBe(6)
+  })
+
+  it('counts the records that hold anything in the field, a number or not', () => {
+    expect(aggregate(rows, 'cost', 'count')).toBe(4)
+  })
+
+  it('has no average, lowest or highest where no record holds a number, and adds up to nothing', () => {
+    const none = rows.filter((row) => typeof row.values.cost !== 'number')
+    expect(aggregate(none, 'cost', 'average')).toBeNull()
+    expect(aggregate(none, 'cost', 'min')).toBeNull()
+    expect(aggregate(none, 'cost', 'max')).toBeNull()
+    expect(aggregate(none, 'cost', 'sum')).toBe(0)
+    expect(aggregate([], 'cost', 'count')).toBe(0)
   })
 })

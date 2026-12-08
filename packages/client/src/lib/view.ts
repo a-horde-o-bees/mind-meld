@@ -203,6 +203,35 @@ export function parseSettings(text: unknown): ViewSettings {
   }
 }
 
+export const AGGREGATES = ['sum', 'count', 'average', 'min', 'max'] as const
+export type AggregateKind = (typeof AGGREGATES)[number]
+
+/** One thing worked out from a field over the records shown. */
+export interface Aggregate {
+  field: string
+  kind: AggregateKind
+}
+
+// Adding decimals in binary leaves dust such as 0.30000000000000004.
+const tidy = (value: number) => Math.round(value * 1e9) / 1e9
+
+/**
+ * A field worked out over some records. A count is of the records that hold
+ * anything in the field. The rest read numbers only, and with no number among
+ * the records an average, a lowest and a highest are null: there is none to give.
+ */
+export function aggregate(records: ViewRecord[], field: string, kind: AggregateKind): number | null {
+  if (kind === 'count') return records.filter((record) => !isEmpty(record.values[field])).length
+  const numbers = records.flatMap((record) => {
+    const value = record.values[field]
+    return typeof value === 'number' && Number.isFinite(value) ? [value] : []
+  })
+  if (kind === 'sum') return total(records, field)
+  if (numbers.length === 0) return null
+  if (kind === 'average') return tidy(numbers.reduce((sum, value) => sum + value, 0) / numbers.length)
+  return kind === 'min' ? Math.min(...numbers) : Math.max(...numbers)
+}
+
 /** The sum of a field over some records. Records with no number in it add nothing. */
 export function total(records: ViewRecord[], field: string): number {
   let sum = 0

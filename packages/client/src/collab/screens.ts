@@ -443,7 +443,7 @@ export function foldSavedViews(doc: Y.Doc): void {
         const screen = storedScreens(doc).get(copy)
         if (!screen || (screen.kind !== 'table' && screen.kind !== 'list' && screen.kind !== 'checklist') || screen.of !== null) continue
         const arranged = { ...screen, ...(filters.length > 0 ? { filters } : {}), ...(sorts.length > 0 ? { sort: sorts } : {}) }
-        const next: Screen = arranged.kind === 'table' ? { ...arranged, columns: arranged.columns.filter((field) => !hide.includes(field)), ...(group ? { groupBy: group } : {}), ...(totals.length > 0 ? { totals } : {}) } : arranged
+        const next: Screen = arranged.kind === 'table' ? { ...arranged, columns: arranged.columns.filter((field) => !hide.includes(field)), ...(group ? { groupBy: group } : {}), ...(totals.length > 0 ? { aggregates: totals.map((field) => ({ field, kind: 'sum' as const })) } : {}) } : arranged
         screensMap(doc).set(copy, JSON.stringify(next))
       }
       deleteView(doc, view.id)
