@@ -27,4 +27,10 @@ describe("a page's properties in a few lines", () => {
       'Filter where Active is ticked and Order contains fries',
     ])
   })
+
+  it('says when groups with nothing to show keep their rows, and only of a page that groups', () => {
+    const page = { readOnly: false, search: false, groups: ['Who'], sorts: [], filters: ['Active is ticked'], opens: null, numbered: false }
+    expect(summarisePage({ ...page, emptyGroups: true })).toEqual(['Group by Who', 'Empty groups shown', 'Filter where Active is ticked'])
+    expect(summarisePage({ ...page, groups: [], emptyGroups: true })).toEqual(['Filter where Active is ticked'])
+  })
 })

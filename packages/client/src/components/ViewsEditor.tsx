@@ -332,6 +332,7 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
     readOnly: !holds && screen.readOnly === true,
     search: !holds && screen.search === true,
     groups: groups.map((fieldId) => nameOf(fieldOf(fieldId))),
+    emptyGroups: screen.kind === 'list' && screen.emptyGroups === true,
     sorts: sorts.map((sort) => `${nameOf(fieldOf(sort.field))}${sort.descending ? ', Z to A' : ''}`),
     filters: filters.map((filter) => describeFilter(doc, fieldOf(filter.field), filter)),
     opens: opens ? pageName(opens) : null,
@@ -361,9 +362,18 @@ function PageProperties({ doc, id, screen, every, save }: { doc: Y.Doc; id: stri
                 onChange={(next) => {
                   // What a row opens depends on whether a row stands for a record or for a group of them.
                   const kept = screen.kind === 'list' && (next.length === 0) !== (groups.length === 0) ? { open: undefined } : {}
-                  set({ groupBy: next.length > 0 ? next : undefined, ...kept })
+                  set({ groupBy: next.length > 0 ? next : undefined, ...kept, ...(next.length === 0 ? { emptyGroups: undefined } : {}) })
                 }}
               />
+            )}
+            {screen.kind === 'list' && groups.length > 0 && (
+              <label className="shape__check">
+                <input type="checkbox" checked={screen.emptyGroups === true} onChange={(event) => set({ emptyGroups: event.target.checked ? true : undefined })} />
+                <span>
+                  Show groups with nothing to show
+                  <small>A group keeps its row when the filters leave none of its records. The filters then decide what each row shows.</small>
+                </span>
+              </label>
             )}
             <Ordered<Sort>
               bare

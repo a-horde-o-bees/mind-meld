@@ -66,6 +66,8 @@ export interface ListScreen extends Many {
   kind: 'list'
   /** With `groupBy`, one row for each value of those fields together, in place of one for each record. */
   row: RowItem[]
+  /** Whether a group keeps its row when the page's filters leave none of its records to show: the filters then say what a row shows, not which rows there are. */
+  emptyGroups?: true
   /** The screen a row opens: a record screen, or for a grouped list a screen of the group's records. */
   open?: string
 }
@@ -205,7 +207,9 @@ function parseKind(input: unknown): Screen | null {
     return { kind: 'checklist', ...many, ...(tick ? { tick } : {}), row: items(raw.row, fieldOf) }
   }
   const open = text(raw.open)
-  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(open ? { open } : {}) }
+  // A row item that chose which of its group it showed never hid the group's row, so a page read from one keeps every row.
+  const emptyGroups = groupBy !== undefined && (raw.emptyGroups === true || fromRows(raw.row).length > 0)
+  return { kind: 'list', ...many, ...(groupBy ? { groupBy } : {}), row: items(raw.row, rowItem), ...(emptyGroups ? { emptyGroups: true as const } : {}), ...(open ? { open } : {}) }
 }
 
 /** Every screen a screen refers to: what it opens, embeds or holds as a tab. */

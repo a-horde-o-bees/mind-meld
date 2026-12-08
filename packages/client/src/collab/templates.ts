@@ -159,7 +159,7 @@ export const SPECIAL: Template[] = [
           kind: 'record',
           name: 'Restaurant',
           of: 'f-restaurants',
-          show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { view: 'orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }],
+          show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }],
         },
         'active-orders-by-person': {
           kind: 'list',
@@ -167,12 +167,12 @@ export const SPECIAL: Template[] = [
           of: 'f-orders',
           groupBy: ['o-who'],
           filters: [{ field: 'o-active', test: 'filled' }],
+          // Someone with nothing ticked keeps their row, or they would add themselves again.
+          emptyGroups: true,
           sort: [{ field: 'o-what', descending: false }],
           row: [{ field: 'o-who' }, { field: 'o-what' }],
           open: 'orders-for-person',
         },
-        // The page above leaves out anyone with nothing ticked, so this one is where an order is ticked again or a person added.
-        'orders-by-person': { kind: 'list', name: 'Everyone', of: 'f-orders', groupBy: ['o-who'], row: [{ field: 'o-who' }], open: 'orders-for-person' },
         'orders-for-person': { kind: 'checklist', name: 'Orders for one person', of: 'f-orders', sort: [{ field: 'o-what', descending: false }], tick: 'o-active', row: [{ field: 'o-what' }] },
       },
     },

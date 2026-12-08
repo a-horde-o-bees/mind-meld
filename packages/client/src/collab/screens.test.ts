@@ -113,13 +113,13 @@ describe('stored screens', () => {
     applyTemplate(doc, template('restaurants'))
     expect(missingScreens(doc)).toEqual([])
     deleteScreen(doc, 'orders-for-person')
-    expect(missingScreens(doc)).toEqual(['active-orders-by-person → orders-for-person', 'orders-by-person → orders-for-person'])
+    expect(missingScreens(doc)).toEqual(['active-orders-by-person → orders-for-person'])
   })
 
   it('lists them from the start in the order one leads to the next', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, template('restaurants'))
-    expect(listScreens(doc).map((each) => each.id)).toEqual(['restaurants', 'restaurant', 'active-orders-by-person', 'orders-for-person', 'orders-by-person'])
+    expect(listScreens(doc).map((each) => each.id)).toEqual(['restaurants', 'restaurant', 'active-orders-by-person', 'orders-for-person'])
   })
 
   it('merge whole: two people changing one screen at once keep one of the two, never a mix', () => {
@@ -144,10 +144,8 @@ describe('the food orders shape', () => {
     expect(stored).toBe(true)
     expect(start).toBe('restaurants')
     expect(byId.get('restaurants')).toMatchObject({ kind: 'list', row: [{ field: 'r-name' }], open: 'restaurant' })
-    expect(byId.get('restaurant')).toMatchObject({ show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { view: 'orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }] })
-    expect(byId.get('active-orders-by-person')).toMatchObject({ groupBy: ['o-who'], filters: [{ field: 'o-active', test: 'filled' }], row: [{ field: 'o-who' }, { field: 'o-what' }], open: 'orders-for-person' })
-    // The filter leaves out anyone with nothing ticked, so a page beside it lists everyone.
-    expect(byId.get('orders-by-person')).toEqual({ kind: 'list', name: 'Everyone', of: 'f-orders', groupBy: ['o-who'], row: [{ field: 'o-who' }], open: 'orders-for-person' })
+    expect(byId.get('restaurant')).toMatchObject({ show: [{ field: 'r-name' }, { view: 'active-orders-by-person', where: { 'o-restaurant': THIS_RECORD } }, { field: 'r-contact' }, { field: 'r-notes' }] })
+    expect(byId.get('active-orders-by-person')).toMatchObject({ groupBy: ['o-who'], filters: [{ field: 'o-active', test: 'filled' }], emptyGroups: true, row: [{ field: 'o-who' }, { field: 'o-what' }], open: 'orders-for-person' })
     expect(byId.get('orders-for-person')).toMatchObject({ kind: 'checklist', tick: 'o-active', row: [{ field: 'o-what' }] })
   })
 })

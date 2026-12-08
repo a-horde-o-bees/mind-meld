@@ -1160,7 +1160,12 @@ function RecordList({ handle, screen, parent, through, holder }: { handle: DocHa
   if (groupFields.length > 0) {
     const labels = (values: Value[]) => values.map((value, at) => groupLabel(doc, groupFields[at]!, value, members))
     const order = sortOf(doc, fields, screen.sort)
-    const groups = nested(order ? [...records].sort(order) : records, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(doc, field)]))).filter(
+    // Kept empty, a group is there for every record the page could show, and the filters say only which of them its row shows.
+    const passing = new Set(records.map((record) => record.id))
+    const among = screen.emptyGroups ? pointing(listRecords(doc, parent), through) : records
+    const groups = nested(order ? [...among].sort(order) : among, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(doc, field)])))
+      .map((group) => (screen.emptyGroups ? { ...group, records: group.records.filter((record) => passing.has(record.id)) } : group))
+      .filter(
       (group) => !screen.search || rowMatches([...labels(group.values), ...group.records.flatMap(said)], typed),
     )
     const openGroup = (values: Value[]) => target && open(target, { record: holder?.id, where: { ...through, ...Object.fromEntries(groupFields.map((field, at) => [field.id, values[at] ?? null])) } })

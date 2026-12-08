@@ -19,6 +19,8 @@ export interface PageSummary {
   search: boolean
   /** The names of the fields gathered by, outermost first. */
   groups: string[]
+  /** Whether a group with nothing left to show keeps its row. */
+  emptyGroups?: boolean
   /** Each key sorted by, as it reads: "Name" or "Name, Z to A". */
   sorts: string[]
   /** Each test, as it reads: "Active is ticked". */
@@ -33,6 +35,7 @@ export function summarisePage(page: PageSummary): string[] {
     page.readOnly ? 'Read only' : null,
     page.search ? 'Search box' : null,
     chained('Group by', page.groups),
+    page.emptyGroups && page.groups.length > 0 ? 'Empty groups shown' : null,
     chained('Sort by', page.sorts),
     allOf('Filter where', page.filters),
     page.opens === null ? null : `Row opens ${page.opens}`,
