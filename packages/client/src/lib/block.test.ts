@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldsNamedBy, parseBlock, settle, handedOn, refined, rowMatches, rowActions, topOf } from './block'
+import { fieldsNamedBy, parseBlock, renamed, settle, handedOn, refined, rowMatches, rowActions, topOf, type BlockProps } from './block'
 
 describe('a block read from storage', () => {
   it('reads each kind back with what it is wired to and how it is set up', () => {
@@ -170,5 +170,52 @@ describe('the block at the top that a block sits in', () => {
   it('stops at a block whose holder is gone, and never walks a circle twice', () => {
     expect(topOf([{ id: 'lost', in: 'nowhere' }], 'lost')).toBe('lost')
     expect(['a', 'b']).toContain(topOf([{ id: 'a', in: 'b' }, { id: 'b', in: 'a' }], 'a'))
+  })
+})
+
+describe('renaming what a block names', () => {
+  const blocks: BlockProps[] = [
+    {
+      kind: 'table',
+      of: 'orders',
+      through: 'at',
+      fields: ['who', 'order'],
+      nestBy: 'part',
+      opens: 'page',
+      filters: [{ field: 'active', test: 'is', value: true }],
+      sort: [{ field: 'who', descending: true }],
+      groupBy: ['who'],
+      aggregates: [{ field: 'cost', kind: 'sum' }],
+    },
+    { kind: 'list', of: 'orders', through: 'at', fields: ['order'], nestBy: 'part', tick: 'active', opens: 'page', filters: [{ field: 'who', test: 'filled' }], sort: [{ field: 'order', descending: false }], groupBy: ['who'] },
+    { kind: 'upcoming', of: 'orders', field: 'when', through: 'at', opens: 'page', filters: [{ field: 'active', test: 'is', value: true }] },
+    { kind: 'record', of: 'orders', filters: [{ field: 'active', test: 'is', value: true }], sort: [{ field: 'who', descending: false }], groupBy: ['who'] },
+    { kind: 'field', field: 'who' },
+    { kind: 'text', editable: true },
+    { kind: 'stack', heading: 'Both', groupBy: ['who'] },
+  ]
+  const prefixed = { table: (id: string) => `t:${id}`, field: (id: string) => `f:${id}`, block: (id: string) => `b:${id}` }
+
+  it('renames every field a block names, whatever it names it for, and its table and the block its rows open', () => {
+    for (const block of blocks) {
+      const copy = renamed(block, prefixed)!
+      expect(fieldsNamedBy(copy)).toEqual(fieldsNamedBy(block).map((id) => `f:${id}`))
+      if ('of' in block) expect(copy).toMatchObject({ of: `t:${block.of}` })
+      if ('opens' in block) expect(copy).toMatchObject({ opens: `b:${block.opens}` })
+    }
+    expect(blocks[0]).toMatchObject({ of: 'orders', fields: ['who', 'order'] })
+  })
+
+  it('leaves out a name the copy cannot keep where the block stands without it', () => {
+    const only = (kept: string[]) => ({ ...prefixed, field: (id: string) => (kept.includes(id) ? id : null), block: () => null })
+    expect(renamed(blocks[1]!, only(['order']))).toEqual({ kind: 'list', of: 't:orders', fields: ['order'], sort: [{ field: 'order', descending: false }] })
+    expect(renamed(blocks[0]!, { ...prefixed, filter: () => null })).not.toHaveProperty('filters')
+  })
+
+  it('is nothing for a block left without its table, or a field or upcoming block without its field', () => {
+    expect(renamed(blocks[0]!, { ...prefixed, table: () => null })).toBeNull()
+    expect(renamed(blocks[4]!, { ...prefixed, field: () => null })).toBeNull()
+    expect(renamed(blocks[2]!, { ...prefixed, field: (id) => (id === 'when' ? null : id) })).toBeNull()
+    expect(renamed(blocks[5]!, { table: () => null, field: () => null, block: () => null })).toEqual({ kind: 'text', editable: true })
   })
 })
