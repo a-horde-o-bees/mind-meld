@@ -534,7 +534,7 @@ function RecordsTable({
   canAdd = true,
 }: {
   handle: DocHandle
-  parent: RecordItem['parent']
+  parent: NonNullable<RecordItem['parent']>
   through?: Through
   /** The fields shown, in this order. Left out, every field that is not hidden. */
   columns?: string[]
@@ -568,7 +568,7 @@ function RecordsTable({
   const [typed, setTyped] = useState('')
   const [stepped, setStepped] = useState<string | null>(() => (levelKey ? (lastLevel.get(levelKey) ?? null) : null))
 
-  const fieldParent = parent?.field ?? null
+  const fieldParent = parent.field
   const every = listFields(doc, fieldParent, { includeHidden: true })
   const records = pointing(listRecords(doc, parent), through)
   const version = useVersion()
@@ -682,7 +682,7 @@ function RecordsTable({
         moveShown(doc, String(source.id), rows.map((row) => row.record.id), source.sortable.index)
       }}
     >
-    <table className={`table records ${parent ? 'records--nested' : ''}`}>
+    <table className="table records records--nested">
       <thead>
         <tr>
           {fields.map((field) => (
@@ -1039,7 +1039,7 @@ interface ListSetup extends Required<Passed> {
 interface ListProps {
   handle: DocHandle
   list: ListSetup
-  parent: RecordItem['parent']
+  parent: NonNullable<RecordItem['parent']>
   through?: Through
 }
 
@@ -1047,7 +1047,7 @@ interface ListProps {
 function RecordList(props: ListProps) {
   const doc = props.handle.doc
   useDocVersion(doc)
-  const fields = listFields(doc, props.parent?.field ?? null, { includeHidden: true })
+  const fields = listFields(doc, props.parent.field, { includeHidden: true })
   // Under what every record here already holds, a line for each of its values would be one line.
   const grouped = props.list.groupBy.some((id) => fields.some((field) => field.id === id && !fixed(props.through, id)))
   return grouped ? <GroupedList {...props} /> : <RecordLines {...props} />
@@ -1065,7 +1065,7 @@ function GroupedList({ handle, list, parent, through }: ListProps) {
   const readOnly = useReadOnly()
   const members = useContext(Members)
   const open = useContext(OpenBlock)
-  const fields = listFields(doc, parent?.field ?? null, { includeHidden: true })
+  const fields = listFields(doc, parent.field, { includeHidden: true })
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
   const version = useVersion()
   const live = filtered(pointing(listRecords(doc, parent), through), list.filters, fields)
@@ -1478,7 +1478,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const readOnly = useReadOnly()
   const members = useContext(Members)
   const open = useContext(OpenBlock)
-  const fields = listFields(doc, parent?.field ?? null, { includeHidden: true })
+  const fields = listFields(doc, parent.field, { includeHidden: true })
   const [title, ...rest] = list.row.flatMap((id) => fields.filter((field) => field.id === id && !fixed(through, id)))
   const tick = fields.find((field) => field.id === list.tick && field.kind === 'checkbox')
   const nestField = fields.find((field) => field.id === list.nestBy && nests(field) && !fixed(through, field.id))

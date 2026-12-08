@@ -10,7 +10,6 @@ A table is the only thing that holds records, and a reference is the only tie be
 
 | Question | Decision | Why |
 |---|---|---|
-| What a record belongs to | Exactly one table. Nothing a person or an agent does makes a field or a record outside one. Still to go: the storage functions accept one, and most of their tests are written against such records | Decided by the user, for orphan control and so nothing is implicit |
 | Older documents | Not converted. Food orders is the one document carried over, and it already has the shape | Decided by the user |
 | What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
 | Building | A mode switch in place, no separate editor. Live data where a block has a record, values not changeable, changes apply for everyone at once, and whoever can change the data model can switch. The data model and a list of every block keep a place of their own | Decided by the user, who may revisit "values not changeable" if it leaves no room for a block's controls |
@@ -18,11 +17,11 @@ A table is the only thing that holds records, and a reference is the only tie be
 | Custom blocks | Composed from shipped blocks, or coded and run in a sandbox with only the typed layer. No chart block ships: a chart is something an agent codes when a document needs one | Decided by the user |
 | Built-in blocks and the typed layer | They move onto it before coded blocks are built | Decided by the user |
 | History | Each change records the block it was made in, and history opens that block as it was | Decided by the user |
+| Upcoming occurrences | A block over a table's schedule field, built after step 3. The list drawn under a document reads only records from before tables, so no document made now shows one until then | Decided by the user |
 
 ## Order of work
 
-2. Blocks stored one by one, rebuilding today's screens. Left: the storage functions refusing a field or a record without a table.
-3. Editing in place, and the Columns block.
+3. Editing in place, and the Columns block. Then the Upcoming block.
 4. Built-in blocks on the typed layer.
 5. History opens the block a change was made in.
 6. Saving blocks, with rewiring.

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { fragmentText } from './rich-text'
-import { addChoice, addField, addLink, addRecord, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldSeveral, setFieldTarget, listChoices, listFields, listLinks, listRecords, renameField, richText, setValue } from './records'
+import { addChoice, addLink, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldSeveral, setFieldTarget, listChoices, listLinks, renameField, richText, setValue } from './records'
+import { addField, addRecord, listFields, listRecords, THINGS } from './things'
 import { fieldBlocked, recordBlocked, removedFieldBlocked, RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
 
 const copy = (doc: Y.Doc) => {
@@ -16,7 +17,7 @@ const write = (doc: Y.Doc, record: string, field: string, text: string) => {
   fragment.delete(0, fragment.length)
   fragment.insert(0, [paragraph])
 }
-const held = (doc: Y.Doc) => ({ fields: listFields(doc, null, { includeHidden: true }), records: listRecords(doc) })
+const held = (doc: Y.Doc) => ({ fields: listFields(doc, THINGS, { includeHidden: true }), records: listRecords(doc) })
 
 function document() {
   const doc = new Y.Doc()
@@ -123,7 +124,7 @@ describe('restoring one change', () => {
   it('puts back what a reference that holds several pointed at', () => {
     const { doc, first, second } = document()
     const related = addField(doc, { name: 'Related', kind: 'reference' }).id
-    setFieldTarget(doc, related, null)
+    setFieldTarget(doc, related, THINGS)
     setFieldSeveral(doc, related, true)
     addLink(doc, related, first, second)
     const version = copy(doc)
@@ -158,7 +159,7 @@ describe('restoring a deleted record', () => {
     const { doc, title, notes, first } = document()
     const items = addTable(doc, 'Items').id
     const of = addField(doc, { name: 'Of', kind: 'reference', parent: items }).id
-    setFieldTarget(doc, of, null)
+    setFieldTarget(doc, of, THINGS)
     setFieldOwned(doc, of, true)
     const item = addRecord(doc, { parent: inTable(items), values: { [of]: first } }).id
     const version = copy(doc)
@@ -201,7 +202,7 @@ describe('restoring a removed field', () => {
     expect(removedFieldBlocked(doc, version, status)).toBeNull()
     expect(restoreRemovedField(doc, version, status)).toBe(true)
     expect(restoreRemovedField(doc, version, notes)).toBe(true)
-    expect(listFields(doc, null, { includeHidden: true }).map((field) => field.id).sort()).toEqual([title, notes, status].sort())
+    expect(listFields(doc, THINGS, { includeHidden: true }).map((field) => field.id).sort()).toEqual([title, notes, status].sort())
     expect(listChoices(doc, status).map((choice) => choice.name)).toEqual(['Packed'])
     expect(getRecord(doc, first)?.values).toMatchObject({ [title]: 'changed since', [status]: packed })
     expect(fragmentText(richText(doc, first, notes))).toBe('as it was')

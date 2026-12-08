@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, deleteField, deleteRecord, listRecords, setValue } from '@mind-meld/client/src/collab/records'
+import { deleteField, deleteRecord, setValue } from '@mind-meld/client/src/collab/records'
+import { addField, addRecord, listRecords } from '@mind-meld/client/src/collab/things'
 import { answerRoomCall } from '../src/agent'
 import { DEFAULT_RETENTION, History, HistoryError, SESSION_GAP_MS, type Retention } from '../src/history'
 import { memoryStorage as storage } from './history-storage'
@@ -42,7 +43,7 @@ async function room(retention: Retention = DEFAULT_RETENTION) {
   }
 }
 
-const values = (doc: Y.Doc) => listRecords(doc, null).map((record) => record.values)
+const values = (doc: Y.Doc) => listRecords(doc).map((record) => record.values)
 
 describe('recording changes', () => {
   /** A room with one record and two fields, each made in its own change. */

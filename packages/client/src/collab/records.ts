@@ -167,8 +167,10 @@ const linkKey = (field: string, from: string, to: string) => `${field}|${from}|$
 // bookkeeping keys carry a prefix no field id can have.
 const tablesMap = (doc: Y.Doc) => doc.getMap<Entry>('tables')
 
-// A record of a table is stored with this name beside the table's id, where
-// one of the document's own records stores neither.
+// A record of a table is stored with this name beside the table's id.
+// Nothing here makes a field or a record outside a table, but a document from
+// before tables may store some, with neither: they are still read, as "the
+// document's own", and null stands for their level wherever one is named.
 const TABLE_OWNER = '$table'
 // A reference to the document's own records names them by this, as their level has no id.
 const OWN_RECORDS = '$top'
@@ -269,11 +271,12 @@ function lastOrder(items: { order: string }[]): string | null {
 export function addField(
   doc: Y.Doc,
   // A template passes its own id, so applying it twice merges into one field.
-  input: { name: string; kind: FieldKind; parent?: string | null; id?: string },
+  input: { name: string; kind: FieldKind; parent: string; id?: string },
 ): Field {
   if (!isKind(input.kind)) throw new SchemaError(`unknown field kind ${String(input.kind)}`)
-  const parent = input.parent ?? null
-  if (parent !== null && !tablesMap(doc).has(parent)) throw new SchemaError(`no table ${parent}`)
+  const parent = input.parent
+  if (typeof parent !== 'string') throw new SchemaError('a field belongs to a table')
+  if (!tablesMap(doc).has(parent)) throw new SchemaError(`no table ${parent}`)
   const id = input.id ?? makeId()
   const order = keyBetween(lastOrder(listFields(doc, parent, { includeHidden: true })), null)
   doc.transact(() => {
@@ -281,7 +284,7 @@ export function addField(
     entry.set('name', input.name)
     entry.set('kind', input.kind)
     entry.set('order', order)
-    if (parent !== null) entry.set('parent', parent)
+    entry.set('parent', parent)
     // A page lists the records that point at it only once someone asks for that list.
     if (input.kind === 'reference') entry.set('unlisted', true)
     fieldsMap(doc).set(id, entry)
@@ -328,11 +331,11 @@ export function deleteTable(doc: Y.Doc, id: string): void {
   })
 }
 
-/** Say whose records a reference field points at: a table's, or with null the document's own. */
-export function setFieldTarget(doc: Y.Doc, fieldId: string, level: string | null): void {
+/** Say which table's records a reference field points at. */
+export function setFieldTarget(doc: Y.Doc, fieldId: string, table: string): void {
   if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
-  if (level !== null && !tablesMap(doc).has(level)) throw new SchemaError(`no table ${level}`)
-  fieldsMap(doc).get(fieldId)!.set('target', level ?? OWN_RECORDS)
+  if (typeof table !== 'string' || !tablesMap(doc).has(table)) throw new SchemaError(`no table ${String(table)}`)
+  fieldsMap(doc).get(fieldId)!.set('target', table)
 }
 
 export function renameField(doc: Y.Doc, id: string, name: string): void {
@@ -655,10 +658,11 @@ export function holds(record: RecordItem, fieldId: string, value: Value): boolea
 export function addRecord(
   doc: Y.Doc,
   // A starting shape passes its own id, so applying it twice merges into one record.
-  input: { parent?: RecordItem['parent']; values?: Record<string, Value>; id?: string } = {},
+  input: { parent: NonNullable<RecordItem['parent']>; values?: Record<string, Value>; id?: string },
 ): RecordItem {
-  const parent = input.parent ?? null
-  if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) throw new SchemaError(`no table ${parent.field}`)
+  const parent = input?.parent
+  if (!parent) throw new SchemaError('a record belongs to a table')
+  if (!(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) throw new SchemaError(`no table ${parent.field}`)
   // A record made among those that point at one through a field that holds several starts with that link.
   const fields = allFields(doc)
   const pointed = Object.entries(input.values ?? {}).filter(([fieldId, value]) => fields.get(fieldId)?.several && value !== null)
@@ -666,13 +670,13 @@ export function addRecord(
   for (const [fieldId, value] of Object.entries(given)) checkValue(doc, { parent }, fieldId, value)
   for (const [fieldId, value] of pointed) {
     const field = fields.get(fieldId)!
-    if (field.parent !== (parent?.field ?? null)) throw new SchemaError(`field ${fieldId} does not belong to this record`)
+    if (field.parent !== parent.field) throw new SchemaError(`field ${fieldId} does not belong to this record`)
     if (typeof value !== 'string' || !fits(doc, field, value)) throw new SchemaError(`value does not fit ${field.kind} field ${fieldId}`)
   }
   // A field's default fills in only what was not said: a value given as null stays empty.
   const values: Record<string, Value> = {}
   for (const field of fields.values()) {
-    if (field.parent === (parent?.field ?? null) && field.defaultValue !== null && !(field.id in given) && fits(doc, field, field.defaultValue)) values[field.id] = field.defaultValue
+    if (field.parent === parent.field && field.defaultValue !== null && !(field.id in given) && fits(doc, field, field.defaultValue)) values[field.id] = field.defaultValue
   }
   Object.assign(values, given)
 
@@ -681,10 +685,8 @@ export function addRecord(
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     entry.set(ORDER, order)
-    if (parent) {
-      entry.set(PARENT_RECORD, parent.record)
-      entry.set(PARENT_FIELD, parent.field)
-    }
+    entry.set(PARENT_RECORD, parent.record)
+    entry.set(PARENT_FIELD, parent.field)
     for (const [fieldId, value] of Object.entries(values)) if (value !== null) entry.set(fieldId, value)
     recordsMap(doc).set(id, entry)
     for (const [fieldId, to] of pointed) linksMap(doc).set(linkKey(fieldId, id, to as string), FIRST_KEY)
@@ -1331,10 +1333,10 @@ export function nameField(doc: Y.Doc, level: string | null): Field | undefined {
   return titleField(typeof chosen === 'string' ? chosen : null, listFields(doc, level, { includeHidden: true }))
 }
 
-export function setNameField(doc: Y.Doc, level: string | null, fieldId: string): void {
-  const holder = holderOf(doc, level)
-  if (!holder) throw new SchemaError(`no table ${level}`)
+export function setNameField(doc: Y.Doc, table: string, fieldId: string): void {
+  const holder = typeof table === 'string' ? tablesMap(doc).get(table) : undefined
+  if (!holder) throw new SchemaError(`no table ${String(table)}`)
   const field = getField(doc, fieldId)
-  if (!field || field.parent !== level || field.kind !== 'text') throw new SchemaError(`field ${fieldId} is not a text field of ${level ?? "the document's own records"}`)
+  if (!field || field.parent !== table || field.kind !== 'text') throw new SchemaError(`field ${fieldId} is not a text field of ${table}`)
   holder.set('nameBy', fieldId)
 }

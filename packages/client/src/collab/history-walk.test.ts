@@ -4,7 +4,8 @@ import { authorOf, authorsOf, barHeight, glowsOf, openWalk, changedValues, whole
 import { createColours } from './colours'
 import { restoreInto } from './restore'
 import { standingHandle } from './standing'
-import { addField, addRecord, getRecord, listRecords, setValue } from './records'
+import { getRecord, setValue } from './records'
+import { addField, addRecord, listRecords } from './things'
 
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 
@@ -76,7 +77,8 @@ describe('walking a history', () => {
     expect(walk.at(60)).toEqual(back)
     expect(walk.at(60).doc).toBe(back.doc)
     expect(listRecords(walk.at(0).doc)).toEqual([])
-    expect(walk.at(0).spots).toEqual([[null, field]])
+    // The first changeset made the field's table too.
+    expect(walk.at(0).spots).toContainEqual([null, field])
   })
 
   it('keeps one document while only moving forward', () => {

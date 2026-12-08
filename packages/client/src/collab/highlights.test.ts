@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { hueAt } from './colours'
 import { createHighlights, GLOW_MS, readAuthors, showIn, type Glow } from './highlights'
-import { addField, addRecord, deleteRecord, renameField, richText, setValue } from './records'
+import { deleteRecord, renameField, richText, setValue } from './records'
+import { addField, addRecord } from './things'
 
 const REMOTE = 'remote'
 const ADA = { id: 'u-ada', name: 'Ada' }
