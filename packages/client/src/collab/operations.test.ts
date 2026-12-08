@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRow } from './operations'
+import { flagCollision } from './collisions'
 import { NESTED } from './nested-shape'
 import { getLevel as getLevelOf } from './records'
 import { DEFAULT_LEVEL } from '../lib/level'
@@ -31,6 +32,18 @@ describe("a field's rules through changes", () => {
     expect(readRecords(doc)[0]).toMatchObject({ unfit: { 't-title': 'soon' } })
     applyChanges(doc, [{ op: 'set_values', record: made!.id, values: { 't-title': 3 } }])
     expect(readRecords(doc)[0]).not.toHaveProperty('unfit')
+  })
+})
+
+describe('conflicts over names, settings and places', () => {
+  it('lists them with the shape and settles one by keeping a candidate', () => {
+    const doc = tasks()
+    flagCollision(doc, { map: 'fields', id: 't-title', key: 'name' }, [{ value: 'Chore', by: 'Ana' }, { value: 'Job', by: 'Ben' }])
+    expect(readOutline(doc).conflicts).toMatchObject([{ map: 'fields', id: 't-title', key: 'name', candidates: [{ value: 'Chore' }, { value: 'Job' }, { by: null }] }])
+    expect(() => applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Other' }])).toThrow(OperationError)
+    applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Job' }])
+    expect(readSchema(doc).fields.find((field) => field.id === 't-title')!.name).toBe('Job')
+    expect(readSchema(doc)).not.toHaveProperty('conflicts')
   })
 })
 

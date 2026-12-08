@@ -743,6 +743,22 @@ export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: V
   })
 }
 
+/** Every field of a record that is in conflict, wherever the record sits. */
+export function listConflicts(doc: Y.Doc): { record: RecordItem; field: Field; candidates: Candidate[] }[] {
+  const places = new Set<string>()
+  for (const key of conflictsMap(doc).keys()) places.add(key.split('|').slice(0, 2).join('|'))
+  const fields = allFields(doc)
+  const found: { record: RecordItem; field: Field; candidates: Candidate[] }[] = []
+  for (const place of places) {
+    const [fieldId, recordId] = place.split('|')
+    const field = fields.get(fieldId!)
+    const record = recordId ? getRecord(doc, recordId) : null
+    const candidates = field && record?.conflicts?.[field.id]
+    if (field && record && candidates) found.push({ record, field, candidates })
+  }
+  return found
+}
+
 /**
  * Flag a field of a record as holding values set without sight of each other.
  * The room calls this as it merges them, the one moment both are known.

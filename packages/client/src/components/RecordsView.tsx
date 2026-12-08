@@ -68,6 +68,7 @@ import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
 import { NO_SETTINGS, filtered, grouped, sorter, total, type Sort, type ViewSettings } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
+import { ConflictsBadge } from './ConflictsPanel'
 import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
@@ -147,6 +148,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
       <div className="doc__body doc__body--table">
         <div className="table__scroll">
           <DocMeta editedAt={editedAt} handle={handle}>
+            <ConflictsBadge doc={doc} readOnly={readOnly} />
             {shaping && (
               <button type="button" className="button button--ghost" onClick={() => setShaping(item.id, false)}>
                 Done editing shape
