@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { broken, parseLimits } from './rules'
+import { broken, parseLimits, summarise } from './rules'
 
 const field = (kind: string, rules: Partial<{ required: boolean; limits: ReturnType<typeof parseLimits> }> = {}) => ({ kind, required: false, limits: null, ...rules })
 
@@ -42,5 +42,12 @@ describe('a value that breaks a rule', () => {
 
   it('is never a blank that nothing requires, whatever the limits', () => {
     expect(broken(field('text', { limits: { minLength: 3 } }), '')).toBeNull()
+  })
+})
+
+describe("a field's rules in a few words", () => {
+  it('names the default first, then each condition as its panel labels it', () => {
+    expect(summarise({ unique: true, required: true, noLoops: false, defaultValue: 'x', limits: { maxLength: 3 } })).toEqual(['Default', 'Required', 'Unique', 'Limits'])
+    expect(summarise({ unique: false, required: false, noLoops: true, defaultValue: null, limits: null })).toEqual(['No loops'])
   })
 })

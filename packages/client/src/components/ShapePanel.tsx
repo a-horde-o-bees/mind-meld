@@ -17,7 +17,6 @@ import {
   canChangeKind,
   CHANGEABLE_KINDS,
   setFieldKind,
-  setFieldListed,
   countUnfit,
   setFieldRules,
   listChoices,
@@ -305,57 +304,15 @@ function attempt(change: () => void): void {
 
 const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw))
 
-/** What a field asks of its values, in the order one thinks of them: what it is for, whether it is needed, what it starts as, what it may be, and whether it may repeat. */
+/** What a field is set up with, then the conditions its values are flagged against, gathered under one heading because none of them is ever enforced on a write. */
 function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
   const limits = field.limits ?? {}
   const limit = (patch: Limits) => attempt(() => setFieldRules(doc, field.id, { limits: { ...limits, ...patch } }))
   const preset = (value: Value) => attempt(() => setFieldRules(doc, field.id, { defaultValue: value }))
   const held = field.defaultValue
+  const validated = REQUIRABLE.includes(field.kind) || canBeUnique(field) || field.kind === 'number' || field.kind === 'text'
   return (
     <div className="level shape__props-panel">
-      <label>
-        Description
-        <input type="text" defaultValue={field.description} placeholder="What this field is for" onBlur={(event) => setFieldRules(doc, field.id, { description: event.target.value.trim() })} />
-      </label>
-      {field.kind === 'reference' && (
-        <>
-          <label>
-            Points at one of
-            <select value={field.target ? (field.target.level ?? OWN) : ''} onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}>
-              {!field.target && <option value="">Choose a table</option>}
-              {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
-              {listTables(doc).map((table) => (
-                <option key={table.id} value={table.id}>
-                  {table.name || 'Untitled'}
-                </option>
-              ))}
-              {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
-            </select>
-          </label>
-          <label className="shape__check">
-            <input type="checkbox" checked={field.listed} onChange={(event) => setFieldListed(doc, field.id, event.target.checked)} />
-            <span>
-              Listed where it points
-              <small>The page of a record shows the records pointing at it.</small>
-            </span>
-          </label>
-        </>
-      )}
-      {field.kind === 'calculated' && (
-        <label>
-          Works out
-          <CalculationEditor doc={doc} field={field} />
-        </label>
-      )}
-      {REQUIRABLE.includes(field.kind) && (
-        <label className="shape__check">
-          <input type="checkbox" checked={field.required} onChange={(event) => setFieldRules(doc, field.id, { required: event.target.checked })} />
-          <span>
-            Required
-            <small>Flags a record that has no value here.</small>
-          </span>
-        </label>
-      )}
       {DEFAULTABLE.includes(field.kind) &&
         (field.kind === 'checkbox' ? (
           <label className="shape__check">
@@ -390,44 +347,80 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
             )}
           </label>
         ))}
-      {field.kind === 'number' && (
-        <div className="shape__limits">
-          <label>
-            Least
-            <input type="number" defaultValue={limits.min ?? ''} onBlur={(event) => limit({ min: numberOr(event.target.value) })} />
-          </label>
-          <label>
-            Most
-            <input type="number" defaultValue={limits.max ?? ''} onBlur={(event) => limit({ max: numberOr(event.target.value) })} />
-          </label>
-        </div>
-      )}
-      {field.kind === 'text' && (
-        <>
-          <div className="shape__limits">
-            <label>
-              Shortest
-              <input type="number" min={0} defaultValue={limits.minLength ?? ''} placeholder="characters" onBlur={(event) => limit({ minLength: numberOr(event.target.value) })} />
-            </label>
-            <label>
-              Longest
-              <input type="number" min={0} defaultValue={limits.maxLength ?? ''} placeholder="characters" onBlur={(event) => limit({ maxLength: numberOr(event.target.value) })} />
-            </label>
-          </div>
-          <label title="A regular expression the whole value must match, such as [A-Z]{2}-\d+">
-            Pattern
-            <input type="text" defaultValue={limits.pattern ?? ''} placeholder="[A-Z]{2}-\d+" onBlur={(event) => limit({ pattern: event.target.value.trim() || undefined })} />
-          </label>
-        </>
-      )}
-      {canBeUnique(field) && (
-        <label className="shape__check">
-          <input type="checkbox" checked={field.unique} onChange={(event) => setFieldUnique(doc, field.id, event.target.checked)} />
-          <span>
-            No duplicates
-            <small>Flags a record whose value another record already has.</small>
-          </span>
+      <label>
+        Description
+        <input type="text" defaultValue={field.description} placeholder="What this field is for" onBlur={(event) => setFieldRules(doc, field.id, { description: event.target.value.trim() })} />
+      </label>
+      {field.kind === 'reference' && (
+        <label>
+          Points at one of
+          <select value={field.target ? (field.target.level ?? OWN) : ''} onChange={(event) => setFieldTarget(doc, field.id, event.target.value === OWN ? null : event.target.value)}>
+            {!field.target && <option value="">Choose a table</option>}
+            {(hasOwnRecords(doc) || field.target?.level === null) && <option value={OWN}>{OWN_RECORDS_NAME}</option>}
+            {listTables(doc).map((table) => (
+              <option key={table.id} value={table.id}>
+                {table.name || 'Untitled'}
+              </option>
+            ))}
+            {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A list's items</option>}
+          </select>
         </label>
+      )}
+      {field.kind === 'calculated' && (
+        <label>
+          Works out
+          <CalculationEditor doc={doc} field={field} />
+        </label>
+      )}
+      {validated && (
+        <fieldset className="shape__validation">
+          <legend>Data validation</legend>
+          <small>Flag values that do not meet the following conditions</small>
+          {REQUIRABLE.includes(field.kind) && (
+            <label className="shape__check">
+              <input type="checkbox" checked={field.required} onChange={(event) => setFieldRules(doc, field.id, { required: event.target.checked })} />
+              <span>
+                Required <small>not blank</small>
+              </span>
+            </label>
+          )}
+          {canBeUnique(field) && (
+            <label className="shape__check">
+              <input type="checkbox" checked={field.unique} onChange={(event) => setFieldUnique(doc, field.id, event.target.checked)} />
+              <span>
+                Unique <small>no duplicates</small>
+              </span>
+            </label>
+          )}
+          {field.kind === 'number' && (
+            <>
+              <label>
+                Min value
+                <input type="number" defaultValue={limits.min ?? ''} onBlur={(event) => limit({ min: numberOr(event.target.value) })} />
+              </label>
+              <label>
+                Max value
+                <input type="number" defaultValue={limits.max ?? ''} onBlur={(event) => limit({ max: numberOr(event.target.value) })} />
+              </label>
+            </>
+          )}
+          {field.kind === 'text' && (
+            <>
+              <label>
+                Min length
+                <input type="number" min={0} defaultValue={limits.minLength ?? ''} placeholder="characters" onBlur={(event) => limit({ minLength: numberOr(event.target.value) })} />
+              </label>
+              <label>
+                Max length
+                <input type="number" min={0} defaultValue={limits.maxLength ?? ''} placeholder="characters" onBlur={(event) => limit({ maxLength: numberOr(event.target.value) })} />
+              </label>
+              <label title="A regular expression the whole value must match, such as [A-Z]{2}-\d+">
+                Pattern
+                <input type="text" defaultValue={limits.pattern ?? ''} placeholder="[A-Z]{2}-\d+" onBlur={(event) => limit({ pattern: event.target.value.trim() || undefined })} />
+              </label>
+            </>
+          )}
+        </fieldset>
       )}
       {field.kind === 'relation' && (
         <label className="shape__check">

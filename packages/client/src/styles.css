@@ -319,8 +319,6 @@ button:focus-visible {
   color: var(--text-faint);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   cursor: pointer;
 }
 
@@ -2245,8 +2243,6 @@ a.records__chip:hover {
 /* A collection's name reads the same above its tabs as in the sidebar heading. */
 .workbench .dv-tab-group-chip-label {
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .doc-tab {
@@ -2516,8 +2512,6 @@ a.records__chip:hover {
   color: var(--text-faint);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .phone-sheet__grid {
@@ -3939,18 +3933,38 @@ button.history__bubble {
 
 .shape__props-panel > label > input:not([type="checkbox"]),
 .shape__props-panel > label > select,
-.shape__limits input {
+.shape__validation input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
 }
 
-.shape__limits {
+.shape__validation {
   display: grid;
-  grid-template-columns: 1fr 1fr;
   gap: 8px;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  min-width: 0;
 }
 
-.shape__limits label {
+.shape__validation legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.shape__validation > small {
+  margin-top: -6px;
+}
+
+.shape__validation .shape__check small {
+  display: inline;
+}
+
+.shape__validation > label:not(.shape__check) {
   display: grid;
   gap: 2px;
   font-size: 12px;
