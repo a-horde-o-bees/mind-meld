@@ -30,6 +30,11 @@ export function hasOwnRecords(doc: Y.Doc): boolean {
   return listTables(doc).length === 0 || listFields(doc, null, { includeHidden: true }).length > 0 || listRecords(doc).length > 0
 }
 
+/** Whether the document holds anything a shape editor could show: a table or a field. */
+export function hasShape(doc: Y.Doc): boolean {
+  return listTables(doc).length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
+}
+
 const keyOf = (level: string | null) => level ?? 'own'
 /** The ids of the screens worked out for a level: its records, one record, and one group of them. */
 export const derivedId = (level: string | null) => ({ many: `v-${keyOf(level)}`, record: `v-${keyOf(level)}-record`, group: `v-${keyOf(level)}-group` })

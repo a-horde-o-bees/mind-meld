@@ -6,8 +6,6 @@ import { copyDocument, moveDocument, saveAsTemplate, transferFolder } from '../c
 import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { useRoute } from '../lib/router'
-import { setHistoryOpen, useHistoryOpen } from '../lib/history-open'
-import { setShaping, useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
 import { Menu } from './ui'
 
@@ -78,8 +76,6 @@ export function DocumentMenu(props: Props) {
 
 function Items({ item, collection, collections, indexDoc, selfId, onRename, close }: Props & { close: () => void }) {
   const actions = useDocumentActions(selfId)
-  const shaping = useShaping(item.id)
-  const history = useHistoryOpen(item.id)
   return (
     <>
       <div className="menu__hint">Updated {relativeTime(item.updatedAt) || 'just now'}</div>
@@ -101,27 +97,6 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
         }}
       >
         Change icon
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setShaping(item.id, !shaping)
-          setHistoryOpen(item.id, false)
-          actions.open(collection.id, item)
-          close()
-        }}
-      >
-        {shaping ? 'Done editing shape' : 'Edit shape'}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setHistoryOpen(item.id, !history)
-          actions.open(collection.id, item)
-          close()
-        }}
-      >
-        {history ? 'Close history' : 'Version history'}
       </button>
       <button
         type="button"

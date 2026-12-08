@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
-import { derivedId, getScreen, readScreens, recordScreenOf } from '../collab/screens'
+import { derivedId, getScreen, hasShape, readScreens, recordScreenOf } from '../collab/screens'
 import { rowMatches, type ListScreen, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -63,7 +63,7 @@ import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templa
 import { listPeople, type Member } from '../lib/collections'
 import { titleField } from '../lib/level'
 import { useRoute } from '../lib/router'
-import { setShaping, useShaping } from '../lib/shaping'
+import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '../lib/types'
 import { addDays, parseSchedule, todayFor, upcoming } from '../lib/schedule'
 import { NO_SETTINGS, filtered, grouped, sorter, total, type Sort, type ViewSettings } from '../lib/view'
@@ -76,6 +76,7 @@ import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { InlineText, Menu } from './ui'
 import { ShapePanel } from './ShapePanel'
 import { ViewBar } from './ViewBar'
+import { ViewMenu } from './ViewMenu'
 
 interface Props {
   collectionId: string
@@ -140,8 +141,8 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
   useDocVersion(doc)
   const readOnly = useReadOnly()
   const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
-  const shaped = listTables(doc).length > 0 || listFields(doc, null, { includeHidden: true }).length > 0
-  const shaping = useShaping(item.id) && shaped && !readOnly
+  const canShape = hasShape(doc) && !readOnly
+  const shaping = useShaping(item.id) && canShape
 
   return (
     <div className="doc">
@@ -149,11 +150,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc }: Props) {
         <div className="table__scroll">
           <DocMeta editedAt={editedAt} handle={handle}>
             <ConflictsBadge doc={doc} readOnly={readOnly} />
-            {shaping && (
-              <button type="button" className="button button--ghost" onClick={() => setShaping(item.id, false)}>
-                Done editing shape
-              </button>
-            )}
+            <ViewMenu documentId={item.id} canShape={canShape} />
           </DocMeta>
           {shaping ? (
             <ShapePanel doc={doc} />

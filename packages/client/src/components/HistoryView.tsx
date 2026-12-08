@@ -6,6 +6,7 @@ import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
 import { createColours, paint, type Colours } from '../collab/colours'
 import type { Author } from '../collab/highlights'
+import { hasShape } from '../collab/screens'
 import { standingHandle } from '../collab/standing'
 import { fragmentText } from '../collab/rich-text'
 import { getField, getRecord, listFields, richText } from '../collab/records'
@@ -20,6 +21,7 @@ import { makeId } from '../lib/id'
 import { buildHash, useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { DocumentBody } from './RecordsView'
+import { ViewMenu } from './ViewMenu'
 
 const DAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
 const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -239,6 +241,7 @@ export function HistoryView({
               History
             </span>
             <span>{dayAndTime(changeset.to)}</span>
+            <ViewMenu documentId={item.id} canShape={canRestore && hasShape(live.doc)} />
           </div>
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
