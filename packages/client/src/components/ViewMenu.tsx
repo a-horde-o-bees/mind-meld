@@ -1,10 +1,10 @@
 import type * as Y from 'yjs'
-import { addLens, lensOn, listLenses } from '../collab/screens'
+import { lensOn, listLenses } from '../collab/screens'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
 import { Menu } from './ui'
 
-const SYSTEM: Record<Exclude<DocMode, 'view'>, string> = { shape: 'Edit shape', history: 'Version history' }
+const SYSTEM: Record<Exclude<DocMode, 'view'>, string> = { shape: 'Edit data model and views', history: 'Version history' }
 
 /**
  * The chooser of what the document shows: one of its views, or one of the two
@@ -77,19 +77,6 @@ export function ViewMenu({
                 </button>
               )
             })}
-            {canShape && (
-              <button
-                type="button"
-                title={`Start a view as a copy of ${current.name || 'Untitled'} and shape it`}
-                onClick={() => {
-                  chooseView(documentId, addLens(doc, 'New view', current.id))
-                  setMode(documentId, 'shape')
-                  close()
-                }}
-              >
-                + New view
-              </button>
-            )}
             <hr className="menu__rule" />
             {canShape && system('shape', close)}
             {system('history', close)}

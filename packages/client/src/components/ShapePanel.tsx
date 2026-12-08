@@ -165,7 +165,7 @@ export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string
     const lensesWas = listLenses(version.before)
     return (
       <div className="shape shape--version">
-        <h2 className="shape__part">Data</h2>
+        <h2 className="shape__part">Data model</h2>
         {hasOwnRecords(doc) && <ShapeLevel doc={doc} list={null} name={OWN_RECORDS_NAME} />}
         {tables.map((table) => (
           <ShapeLevel key={table.id} doc={doc} list={table.id} name={table.name} table={table} />
@@ -200,7 +200,7 @@ export function ShapePanel({ doc, documentId }: { doc: Y.Doc; documentId: string
     <div className="shape">
       <div className="records__tables" role="tablist" aria-label="Parts of the shape">
         <button type="button" role="tab" aria-selected={onData} className={onData ? 'is-active' : ''} onClick={() => setOnData(true)}>
-          Data
+          Data model
         </button>
         <DragDropProvider
           sensors={DRAG_SENSORS}
