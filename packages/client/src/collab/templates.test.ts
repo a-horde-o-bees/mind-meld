@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText } from './records'
-import { MAIN_LENS, listLenses, readScreens } from './screens'
+import { addField, addRecord, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText } from './records'
+import { MAIN_LENS, hasOwnRecords, listLenses, readScreens } from './screens'
 import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 
@@ -20,6 +20,7 @@ describe('templates', () => {
     applyTemplate(doc, template)
     const under = (parent: string | null) => template.fields.filter((field) => (field.parent ?? null) === parent).map((field) => field.name)
     expect(listFields(doc).map((field) => field.name)).toEqual(under(null))
+    for (const table of template.tables ?? []) expect(listFields(doc, table.id).map((field) => field.name)).toEqual(under(table.id))
     for (const field of template.fields) {
       expect(listChoices(doc, field.id).map((choice) => choice.name)).toEqual(field.choices ?? [])
       if (field.kind === 'list') expect(listFields(doc, field.id).map((each) => each.name)).toEqual(under(field.id))
@@ -35,7 +36,8 @@ describe('templates', () => {
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
     Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
     for (const doc of [a, b]) {
-      expect(listFields(doc).map((field) => field.name)).toEqual(template.fields.map((field) => field.name))
+      expect(listTables(doc).map((table) => table.name)).toEqual(['Tasks'])
+      expect(listFields(doc, 't-tasks').map((field) => field.name)).toEqual(template.fields.map((field) => field.name))
       expect(listChoices(doc, 't-status')).toHaveLength(4)
     }
   })
@@ -43,7 +45,7 @@ describe('templates', () => {
   it('gives the task list an "Assigned to" field that picks a collection member', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.label === 'Task list')!)
-    expect(listFields(doc).find((field) => field.name === 'Assigned to')?.kind).toBe('person')
+    expect(listFields(doc, 't-tasks').find((field) => field.name === 'Assigned to')?.kind).toBe('person')
   })
 
   it('keeps food orders as two tables, an order pointing at its restaurant, and nothing of the document\'s own', () => {
@@ -79,7 +81,18 @@ describe('templates', () => {
   it('starts a checklist on a page of items to tick off', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'list')!)
-    expect(readScreens(doc).byId.get(readScreens(doc).start!)).toEqual({ kind: 'checklist', name: 'Records', of: null, tick: 'l-done', row: [{ field: 'l-item' }] })
+    expect(readScreens(doc).byId.get(readScreens(doc).start!)).toEqual({ kind: 'checklist', name: 'Items', of: 'l-items', tick: 'l-done', row: [{ field: 'l-item' }] })
+  })
+
+  it('keeps the records of every shape in a table, leaving only a text document its one text outside', () => {
+    for (const template of TEMPLATES) {
+      const doc = new Y.Doc()
+      applyTemplate(doc, template)
+      if (template.body) continue
+      expect(listTables(doc).length, template.key).toBeGreaterThan(0)
+      expect(listFields(doc), template.key).toEqual([])
+      expect(hasOwnRecords(doc), template.key).toBe(false)
+    }
   })
 
   it('merges into one pair of tables when two devices apply food orders to the same empty document', () => {
@@ -172,15 +185,17 @@ describe('templates', () => {
   it('saves a document as a shape that keeps its fields, choices and views and none of its content', () => {
     const source = new Y.Doc()
     applyTemplate(source, TEMPLATES.find((each) => each.key === 'tasks')!)
-    const extra = addField(source, { name: 'Estimate', kind: 'number' })
-    addRecord(source, { values: { 't-title': 'Buy milk', 't-status': 't-status-0' } })
+    const extra = addField(source, { name: 'Estimate', kind: 'number', parent: 't-tasks' })
+    addRecord(source, { parent: inTable('t-tasks'), values: { 't-title': 'Buy milk', 't-status': 't-status-0' } })
 
     const made = new Y.Doc()
     applyShape(made, JSON.parse(JSON.stringify(readShape(source))))
-    expect(listFields(made)).toEqual(listFields(source))
-    expect(listFields(made).at(-1)!.id).toBe(extra.id)
+    expect(listTables(made)).toEqual(listTables(source))
+    expect(listFields(made, 't-tasks')).toEqual(listFields(source, 't-tasks'))
+    expect(listFields(made, 't-tasks').at(-1)!.id).toBe(extra.id)
     expect(listChoices(made, 't-status')).toEqual(listChoices(source, 't-status'))
-    expect(listRecords(made)).toEqual([])
+    expect(listRecords(source, inTable('t-tasks'))).toHaveLength(1)
+    expect(listRecords(made, inTable('t-tasks'))).toEqual([])
   })
 
   it('starts a document made from a saved text shape with an empty text of its own', () => {
@@ -205,8 +220,8 @@ describe('templates', () => {
     expect(['text', 'markdown', 'list', 'restaurants', 'table'].map(kindOf)).toEqual(['text', 'markdown', 'list', 'list', 'table'])
     const nested = new Y.Doc()
     applyTemplate(nested, TEMPLATES.find((each) => each.key === 'tree')!)
-    const top = addRecord(nested, { values: { 'e-item': 'Top' } })
-    addRecord(nested, { under: top.id, values: { 'e-item': 'Under' } })
+    const top = addRecord(nested, { parent: inTable('e-items'), values: { 'e-item': 'Top' } })
+    addRecord(nested, { parent: inTable('e-items'), under: top.id, values: { 'e-item': 'Under' } })
     expect(inferBase(nested)).toBe('tree')
   })
 

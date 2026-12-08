@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { flagCollision } from './collisions'
-import { NESTED } from './nested-shape'
-import { applyTemplate, TEMPLATES } from './templates'
+import { LOOSE_TASKS, NESTED } from './nested-shape'
+import { applyTemplate } from './templates'
 
 const tasks = () => {
   const doc = new Y.Doc()
-  applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
+  applyTemplate(doc, LOOSE_TASKS)
   return doc
 }
 
@@ -298,7 +298,7 @@ describe('reading a document the way a person moves through it', () => {
 
   it('counts a choice field\'s choices in the outline without listing them', () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'tasks')!)
+    applyTemplate(doc, LOOSE_TASKS)
     expect(readOutline(doc).fields.find((field) => field.id === 't-status')).toEqual({ id: 't-status', name: 'Status', kind: 'choice', choices: 4 })
   })
 

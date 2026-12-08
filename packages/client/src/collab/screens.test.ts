@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { THIS_RECORD, parseScreen } from '../lib/screen'
 import { addField, addTable, addView, listViews, setFieldListed, setFieldTarget, setTableShown, setViewSettings } from './records'
 import { MAIN_LENS, addLens, copyScreen, foldSavedViews, deleteLens, deleteScreen, deriveScreens, getScreen, lensOf, lensOn, listLenses, listPageOf, listScreens, missingScreens, moveLens, moveScreen, readScreens, recordScreenOf, renameLens, setScreen, setStart } from './screens'
-import { NESTED } from './nested-shape'
+import { LOOSE_TASKS, NESTED } from './nested-shape'
 import { TEMPLATES, applyTemplate } from './templates'
 
 const template = (key: string) => TEMPLATES.find((each) => each.key === key)!
@@ -176,7 +176,7 @@ describe('the food orders shape', () => {
 describe("a document's lenses", () => {
   const tasks = () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, template('tasks'))
+    applyTemplate(doc, LOOSE_TASKS)
     return doc
   }
 
@@ -323,7 +323,7 @@ describe('a page copied to another lens', () => {
 describe('saved filters from before lenses', () => {
   const saved = () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, template('tasks'))
+    applyTemplate(doc, LOOSE_TASKS)
     const view = addView(doc, 'Open')
     setViewSettings(doc, view.id, { filters: [{ field: 't-status', test: 'filled' }], sorts: [{ field: 't-title', descending: true }], group: 't-status', hide: ['t-notes'], totals: [] })
     return { doc, view }
@@ -365,7 +365,7 @@ describe('saved filters from before lenses', () => {
 describe('a page with filters', () => {
   it('keeps the tests it can read and refuses one on a field of another table', () => {
     const doc = new Y.Doc()
-    applyTemplate(doc, template('tasks'))
+    applyTemplate(doc, LOOSE_TASKS)
     setScreen(doc, 'open', { kind: 'checklist', name: 'Open', of: null, row: [{ field: 't-title' }], filters: [{ field: 't-status', test: 'filled' }] })
     expect(getScreen(doc, 'open')).toMatchObject({ filters: [{ field: 't-status', test: 'filled' }] })
     expect(() => setScreen(doc, 'bad', { kind: 'table', name: 'Bad', of: null, columns: [], filters: [{ field: 'nowhere', test: 'empty' }] })).toThrow(/not a field/)

@@ -4,7 +4,7 @@ import type { LevelSettings } from '../lib/level'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
 import { THIS_RECORD, type Screen } from '../lib/screen'
 import { keepLenses, putScreens, readScreens } from './screens'
-import { addChoice, addField, addRecord, addTable, getRecord, listRecords, setFieldListed, setFieldOwned, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
+import { addChoice, addField, addRecord, addTable, getRecord, inTable, listRecords, listTables, setFieldListed, setFieldOwned, setFieldTarget, setNameField, setTableShown, type FieldKind } from './records'
 
 /**
  * Starting shapes for a document. A template adds fields and the pages that
@@ -84,14 +84,15 @@ export const BASIC: Template[] = [
     icon: '📋',
     label: 'Checklist',
     hint: 'Items to tick off.',
+    tables: [{ id: 'l-items', name: 'Items' }],
     fields: [
-      { id: 'l-item', name: 'Item', kind: 'text' },
-      { id: 'l-done', name: 'Done', kind: 'checkbox' },
+      { id: 'l-item', name: 'Item', kind: 'text', parent: 'l-items' },
+      { id: 'l-done', name: 'Done', kind: 'checkbox', parent: 'l-items' },
     ],
     screens: {
-      start: 'v-own',
+      start: 'items',
       views: {
-        'v-own': { kind: 'checklist', name: 'Records', of: null, tick: 'l-done', row: [{ field: 'l-item' }] },
+        items: { kind: 'checklist', name: 'Items', of: 'l-items', tick: 'l-done', row: [{ field: 'l-item' }] },
       },
     },
   },
@@ -102,9 +103,10 @@ export const BASIC: Template[] = [
     icon: '🌳',
     label: 'Outline',
     hint: 'Items that nest under each other.',
-    fields: [{ id: 'e-item', name: 'Item', kind: 'text' }],
+    tables: [{ id: 'e-items', name: 'Outline' }],
+    fields: [{ id: 'e-item', name: 'Item', kind: 'text', parent: 'e-items' }],
     // An item is its line: there is nothing more of it to open.
-    screens: { start: 'v-own', views: { 'v-own': { kind: 'table', name: 'Records', of: null, columns: ['e-item'] } } },
+    screens: { start: 'outline', views: { outline: { kind: 'table', name: 'Outline', of: 'e-items', columns: ['e-item'] } } },
   },
   {
     key: 'table',
@@ -113,7 +115,8 @@ export const BASIC: Template[] = [
     icon: '📊',
     label: 'Table',
     hint: 'A name column to build on.',
-    fields: [{ id: 'b-name', name: 'Name', kind: 'text' }],
+    tables: [{ id: 'b-rows', name: 'Records' }],
+    fields: [{ id: 'b-name', name: 'Name', kind: 'text', parent: 'b-rows' }],
   },
 ]
 
@@ -126,12 +129,13 @@ export const SPECIAL: Template[] = [
     icon: '✅',
     label: 'Task list',
     hint: 'Tasks with a status, a schedule that can repeat, and notes.',
+    tables: [{ id: 't-tasks', name: 'Tasks' }],
     fields: [
-      { id: 't-title', name: 'Task', kind: 'text' },
-      { id: 't-status', name: 'Status', kind: 'choice', choices: ['To do', 'Doing', 'Blocked', 'Done'] },
-      { id: 't-assignee', name: 'Assigned to', kind: 'person' },
-      { id: 't-when', name: 'When', kind: 'schedule' },
-      { id: 't-notes', name: 'Notes', kind: 'richtext' },
+      { id: 't-title', name: 'Task', kind: 'text', parent: 't-tasks' },
+      { id: 't-status', name: 'Status', kind: 'choice', choices: ['To do', 'Doing', 'Blocked', 'Done'], parent: 't-tasks' },
+      { id: 't-assignee', name: 'Assigned to', kind: 'person', parent: 't-tasks' },
+      { id: 't-when', name: 'When', kind: 'schedule', parent: 't-tasks' },
+      { id: 't-notes', name: 'Notes', kind: 'richtext', parent: 't-tasks' },
     ],
   },
   {
@@ -259,7 +263,8 @@ export function inferBase(doc: Y.Doc): Base {
   const start = screens.start ? screens.byId.get(screens.start) : undefined
   if (start?.kind === 'text') return start.plain ? 'text' : 'markdown'
   if (start?.kind === 'checklist' || start?.kind === 'list') return 'list'
-  return listRecords(doc).some((record) => record.under !== null) ? 'tree' : 'table'
+  const nests = (parent: Parameters<typeof listRecords>[1]) => listRecords(doc, parent).some((record) => record.under !== null)
+  return nests(null) || listTables(doc).some((table) => nests(inTable(table.id))) ? 'tree' : 'table'
 }
 
 /**
