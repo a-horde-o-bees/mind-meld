@@ -1,0 +1,14 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const sheet = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
+const rule = (selector: string) => sheet.match(new RegExp(`(?:^|\\n)${selector} \\{([^}]*)\\}`))?.[1] ?? ''
+
+describe('the stylesheet', () => {
+  it('gives a drop-down and its options their own text and background, so neither is left to what surrounds it', () => {
+    for (const selector of ['select', 'select option,\\nselect optgroup']) {
+      expect(rule(selector)).toMatch(/\bcolor: var\(--text\);/)
+      expect(rule(selector)).toMatch(/background-color: var\(--bg\);/)
+    }
+  })
+})

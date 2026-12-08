@@ -74,6 +74,25 @@ textarea {
   color: inherit;
 }
 
+/*
+ * A drop-down says its own colours. Inheriting them gives it the dim colour of
+ * the label it sits in, and its list of options, which the browser draws on a
+ * surface of its own, would otherwise pair that with a background the page
+ * never chose.
+ */
+select {
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+select option,
+select optgroup {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
 .button {
   display: inline-flex;
   gap: 6px;
