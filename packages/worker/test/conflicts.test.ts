@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, listRecords, moveRecord, renameField, setValue } from '@mind-meld/client/src/collab/records'
+import { listCollisions } from '@mind-meld/client/src/collab/collisions'
+import { addField, addRecord, listFields, listRecords, moveRecord, renameField, setValue } from '@mind-meld/client/src/collab/records'
 import { flagCollisions } from '../src/conflicts'
 import { History } from '../src/history'
 import type { Found } from '../src/history-flags'
@@ -97,17 +98,26 @@ describe('two people setting one value without seeing each other’s', () => {
     expect(only(server).conflicts![name.id]!.map((each) => each.value).sort()).toEqual(['from ben', 'settled'])
   })
 
-  it('leaves a field’s name and a record’s place to the history alone', async () => {
-    const { server, ana, ben, name, record, send } = await room()
-    const other = addRecord(ana, {})
+  it('flags a field’s name and a record’s place beside the one the merge kept, which stands', async () => {
+    const { server, ana, ben, name, record, send, receive } = await room()
+    addRecord(ana, {})
+    addRecord(ana, {})
     send(ana, 'ana')
-    Y.applyUpdate(ben, Y.encodeStateAsUpdate(server))
+    receive(ben)
     renameField(ana, name.id, 'Title')
     renameField(ben, name.id, 'Label')
     moveRecord(ana, record.id, 1)
-    moveRecord(ben, other.id, 0)
+    moveRecord(ben, record.id, 2)
     send(ana, 'ana')
     send(ben, 'ben')
     expect(server.getMap('conflicts').size).toBe(0)
+    const flagged = listCollisions(server)
+    const renamed = flagged.find((each) => each.map === 'fields')!
+    expect(renamed).toMatchObject({ id: name.id, key: 'name', standing: listFields(server)[0]!.name })
+    expect([...renamed.candidates].sort((a, b) => String(a.value).localeCompare(String(b.value)))).toEqual([
+      { value: 'Label', by: 'ben' },
+      { value: 'Title', by: 'ana' },
+    ])
+    expect(flagged.filter((each) => each.map === 'records').map((each) => each.key)).toEqual(['$order'])
   })
 })

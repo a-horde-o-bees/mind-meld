@@ -11,6 +11,7 @@ export {
 } from '@mind-meld/client/src/collab/operations'
 export { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, touchItem, updateItem } from '@mind-meld/client/src/collab/collection-index'
 export { flagConflict } from '@mind-meld/client/src/collab/records'
+export { flagCollision } from '@mind-meld/client/src/collab/collisions'
 export { makeId } from '@mind-meld/client/src/lib/id'
 export type { Base } from '@mind-meld/client/src/lib/types'
 export { applyTemplate, TEMPLATES } from '@mind-meld/client/src/collab/templates'

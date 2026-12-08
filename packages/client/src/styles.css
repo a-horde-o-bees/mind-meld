@@ -3965,6 +3965,76 @@ button.history__bubble {
   cursor: pointer;
 }
 
+.conflicts {
+  position: relative;
+}
+
+.conflicts__badge {
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.conflicts__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  gap: 12px;
+  width: min(440px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+}
+
+.conflicts__note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.conflicts__item {
+  display: grid;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.conflicts__item h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.conflicts__candidate {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
+}
+
+.conflicts__value {
+  flex: 1 1 12ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.conflicts__by {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
 .records__conflict {
   display: grid;
   gap: 4px;

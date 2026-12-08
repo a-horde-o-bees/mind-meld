@@ -2,6 +2,7 @@ import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
 import { DEFAULT_LEVEL, LEVEL_LAYOUTS, parseLevel, titleField, type LevelSettings } from '../lib/level'
 import { filtered, NO_SETTINGS, parseSettings, sorter, type ViewSettings } from '../lib/view'
+import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { parseScreen, SCREEN_KINDS, type Screen } from '../lib/screen'
 import type { Limits } from '../lib/rules'
@@ -49,6 +50,13 @@ export interface DocumentShape {
   tables: { id: string; name: string; shown: boolean; fields: FieldShape[] }[]
   /** What the document shows: the screen it opens on and every screen by id. `stored` false means they are worked out from the levels, until one is set. */
   screens: { start: string | null; stored: boolean; byId: Record<string, Screen> }
+  /** Names, settings and places that people set without seeing each other's change. `standing` is what holds until one is settled. */
+  conflicts?: Collision[]
+}
+
+const conflictsOf = (doc: Y.Doc): { conflicts?: Collision[] } => {
+  const found = listCollisions(doc)
+  return found.length > 0 ? { conflicts: found } : {}
 }
 
 function shapeOf(doc: Y.Doc, field: Field): FieldShape {
@@ -83,6 +91,7 @@ export function readSchema(doc: Y.Doc): DocumentShape {
     levels: records.listLevels(doc),
     tables: records.listTables(doc).map(({ id, name, shown }) => ({ id, name, shown, fields: shapesUnder(doc, id) })),
     screens: { start: shown.start, stored: shown.stored, byId: Object.fromEntries(shown.byId) },
+    ...conflictsOf(doc),
   }
 }
 
@@ -109,6 +118,7 @@ export interface OutlineLevel {
 export interface DocumentOutline extends OutlineLevel {
   views: { id: string; name: string }[]
   tables?: ({ id: string; name: string } & OutlineLevel)[]
+  conflicts?: Collision[]
 }
 
 function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
@@ -138,7 +148,7 @@ function outlineOf(doc: Y.Doc, list: string | null): OutlineLevel {
  */
 export function readOutline(doc: Y.Doc): DocumentOutline {
   const tables = records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) }))
-  return { ...outlineOf(doc, null), views: records.listViews(doc).map(({ id, name }) => ({ id, name })), ...(tables.length > 0 ? { tables } : {}) }
+  return { ...outlineOf(doc, null), views: records.listViews(doc).map(({ id, name }) => ({ id, name })), ...(tables.length > 0 ? { tables } : {}), ...conflictsOf(doc) }
 }
 
 export type ReadValue = Value | string[] | Schedule
@@ -506,6 +516,15 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_view':
       records.deleteView(doc, text(args, 'view'))
       return null
+    case 'settle_conflict': {
+      const place = { map: text(args, 'map'), id: text(args, 'id'), key: text(args, 'key') }
+      const open = listCollisions(doc).find((each) => each.map === place.map && each.id === place.id && each.key === place.key)
+      if (!open) throw new OperationError('no conflict is open there')
+      const kept = open.candidates.find((each) => JSON.stringify(each.value) === JSON.stringify(args.value ?? null))
+      if (!kept) throw new OperationError('"value" must be one of the conflict\'s candidates')
+      settleCollision(doc, place, kept.value)
+      return null
+    }
     case 'set_screen': {
       const screen = parseScreen(object(args.screen, '"screen"'))
       if (!screen) throw new OperationError(`"screen" needs a "kind", one of ${SCREEN_KINDS.join(', ')}`)
