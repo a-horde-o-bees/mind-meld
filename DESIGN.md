@@ -24,6 +24,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 
 - **The data model says what is stored. A view says how it is looked at.** Showing or hiding a field, numbering, filtering, sorting, grouping and totals are properties of a view or a page, never of the data model.
 - **Nothing is shown unless a view names it.** What appears where can be read from the view alone.
+- **A page works on what the page around it hands it.** Filtering, sorting and grouping are said once, on a page, and reach every page placed inside it; each of those may narrow, order and group further within that, as a query run on another's results. Nothing on a row filters for itself. A page a row opens stands on its own.
 - **A document has a view from the moment it has a shape.** Its first is called Main view, and it is stored like any other.
 - **Reading is whole or through a view.** A record is given in full, or as a page of a view shows it. Nothing hands back a summary that could be mistaken for the record.
 - **An edit made through a view changes the underlying record.** A view never holds a copy of data.
