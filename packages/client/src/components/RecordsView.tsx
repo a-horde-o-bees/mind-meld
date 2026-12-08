@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
-import { deletePrompt } from '../lib/delete-prompt'
+import { choicePrompt, deletePrompt } from '../lib/delete-prompt'
 import { foldSavedViews, getScreen, hasShape, lensOn, recordScreenOf } from '../collab/screens'
 import { handedOn, refined, rowMatches, type ListScreen, type Passed, type RecordScreen } from '../lib/screen'
 import { paint } from '../collab/colours'
@@ -20,7 +20,7 @@ import {
   addRecord,
   countBy,
   deleteChoice,
-  belongingTo,
+  lossOf,
   holds,
   calculationSources,
   deleteRecord,
@@ -119,9 +119,9 @@ interface At {
 /** Open one of the document's screens as a page. */
 const OpenScreen = createContext<(screen: string, at: At) => void>(() => {})
 
-/** Delete a record, asking first when other records go with it. Says whether it went. */
+/** Delete a record, asking first when it takes with it something anyone filled in. Says whether it went. */
 function removeRecord(doc: Y.Doc, record: RecordItem): boolean {
-  const ask = deletePrompt(recordTitle(doc, record), belongingTo(doc, record.id))
+  const ask = deletePrompt(recordTitle(doc, record), lossOf(doc, { record: record.id }))
   if (ask !== null && !window.confirm(ask)) return false
   deleteRecord(doc, record.id)
   return true
@@ -1604,7 +1604,14 @@ export function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
       {choices.map((choice) => (
         <div key={choice.id} className="records__choice">
           <InlineText value={choice.name} onChange={(name) => renameChoice(doc, choice.id, name)} ariaLabel="Choice name" />
-          <button type="button" title="Remove choice" onClick={() => deleteChoice(doc, choice.id)}>
+          <button
+            type="button"
+            title="Remove choice"
+            onClick={() => {
+              const ask = choicePrompt(choice.name || 'Untitled', lossOf(doc, { choice: choice.id }))
+              if (ask === null || window.confirm(ask)) deleteChoice(doc, choice.id)
+            }}
+          >
             ✕
           </button>
         </div>

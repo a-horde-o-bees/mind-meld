@@ -2,10 +2,12 @@ import * as Y from 'yjs'
 import { isDocumentLink } from '../lib/document-ref'
 import { FIRST_KEY, byOrder, keyBetween, orderForIndex } from '../lib/fractional'
 import { titleField } from '../lib/level'
+import { fragmentText } from './rich-text'
 import { NO_SETTINGS, parseSettings, type ViewSettings } from '../lib/view'
 import { isCalendarDate, parseSchedule, type Outcome } from '../lib/schedule'
 import { DEFAULTABLE, REQUIRABLE, parseLimits, type Limits } from '../lib/rules'
 import { makeId } from '../lib/id'
+import type { Loss } from '../lib/delete-prompt'
 
 /**
  * Schema-based document: a schema of fields and the records that fill them,
@@ -1015,27 +1017,102 @@ function taken(tied: Belonging, gone: ReadonlySet<string>, id: string): string[]
   return [...(tied.under.get(id) ?? []), ...freed].filter((each) => !gone.has(each))
 }
 
-/**
- * How much goes with a record when it is deleted: how many records belong to
- * it directly, and whether any of those has records of its own.
- */
-export function belongingTo(doc: Y.Doc, id: string): { direct: number; deeper: boolean } {
-  const direct = new Set(taken(belonging(doc), new Set([id]), id).filter((each) => recordsMap(doc).has(each)))
-  return { direct: direct.size, deeper: withBelongings(doc, id).size > direct.size + 1 }
+// The records in `seeds` and, at every depth, the records that go once they have.
+function goingWith(tied: Belonging, seeds: Iterable<string>): Set<string> {
+  const found = new Set<string>(seeds)
+  const queue = [...found]
+  while (queue.length > 0) {
+    for (const each of taken(tied, found, queue.pop()!)) {
+      found.add(each)
+      queue.push(each)
+    }
+  }
+  return found
 }
 
 /** A record and, at every depth, the records that belong to it. */
 export function withBelongings(doc: Y.Doc, id: string): Set<string> {
-  const tied = belonging(doc)
-  const found = new Set<string>()
-  const queue = [id]
-  while (queue.length > 0) {
-    const at = queue.pop()!
-    if (found.has(at)) continue
-    found.add(at)
-    queue.push(...taken(tied, found, at))
+  return goingWith(belonging(doc), [id])
+}
+
+/** Something a person or an agent can remove that may take what others filled in with it. */
+export type Removal = { record: string } | { table: string } | { field: string } | { choice: string } | { trim: string }
+
+// By record, the fields it holds something in. Text with nothing in it, an
+// unticked checkbox, a counter at nothing and a calculated value are nothing
+// anyone would have to put back.
+function filledIn(doc: Y.Doc, fields: Map<string, Field>, linked: Linked): Map<string, Set<string>> {
+  const filled = new Map<string, Set<string>>()
+  const mark = (record: string, field: string) => filled.set(record, (filled.get(record) ?? new Set<string>()).add(field))
+  const derive = deriver(doc, fields, linked)
+  const flagged = flaggedValues(doc)
+  for (const [id, entry] of recordsMap(doc)) {
+    const record = readRecord(doc, fields, derive, flagged, linked, id, entry)
+    if (!record) continue
+    for (const [fieldId, value] of Object.entries(record.values)) {
+      const kind = fields.get(fieldId)!.kind
+      const nothing = kind === 'calculated' || value === false || (typeof value === 'string' && value.trim() === '') || (kind === 'counter' && value === 0)
+      if (!nothing) mark(id, fieldId)
+    }
+    for (const held of [record.links, record.unfit, record.conflicts]) for (const fieldId of Object.keys(held ?? {})) mark(id, fieldId)
   }
-  return found
+  for (const key of doc.share.keys()) {
+    if (!key.startsWith(RICH_PREFIX)) continue
+    const [, fieldId, recordId] = key.split('|')
+    if (!fieldId || !recordId || fields.get(fieldId)?.kind !== 'richtext' || !recordsMap(doc).has(recordId)) continue
+    if (fragmentText(doc.getXmlFragment(key)).trim() !== '') mark(recordId, fieldId)
+  }
+  return filled
+}
+
+/**
+ * What removing something would lose. A record takes the records that belong
+ * to it, a table takes its records and theirs, and each takes what the
+ * records that stay held in a reference to one that goes.
+ */
+export function lossOf(doc: Y.Doc, removal: Removal): Loss {
+  const fields = allFields(doc)
+  const linked = linkedTargets(doc, fields)
+  const level = (entry: Entry) => readParent(entry)?.field ?? null
+  if ('choice' in removal) {
+    const of = choicesMap(doc).get(removal.choice)?.get('field')
+    const holding = typeof of === 'string' && fields.get(of)?.kind === 'choice' ? [...recordsMap(doc).values()].filter((entry) => entry.get(of) === removal.choice && level(entry) === fields.get(of)!.parent) : []
+    return { records: 0, belonging: 0, values: holding.length, stopped: [] }
+  }
+  if ('trim' in removal) {
+    const held = new Map<string, number>()
+    for (const key of linked.keys()) if (key.split('|')[0] === removal.trim) held.set(key, linked.get(key)!.length)
+    return { records: 0, belonging: 0, values: [...held.values()].filter((count) => count > 1).length, stopped: [] }
+  }
+  const named = new Set<string>()
+  const goneFields = new Set<string>()
+  if ('record' in removal) named.add(removal.record)
+  else if ('field' in removal) goneFields.add(removal.field)
+  else {
+    for (const [id, entry] of recordsMap(doc)) if (readParent(entry)?.record === TABLE_OWNER && level(entry) === removal.table) named.add(id)
+    for (const field of fields.values()) if (field.parent === removal.table) goneFields.add(field.id)
+  }
+  const gone = goingWith(belonging(doc), named)
+  const filled = filledIn(doc, fields, linked)
+  const loss: Loss = { records: 0, belonging: 0, values: 0, stopped: [] }
+  for (const [id, entry] of recordsMap(doc)) {
+    if (gone.has(id)) {
+      // The reference a record belongs through is what takes it, not something it loses.
+      const counted = !('record' in removal && id === removal.record) && [...(filled.get(id) ?? [])].some((fieldId) => !fields.get(fieldId)?.owned)
+      if (counted) loss.records += 1
+      if (counted && !named.has(id)) loss.belonging += 1
+      continue
+    }
+    for (const field of fields.values()) {
+      if (field.parent !== level(entry)) continue
+      if (goneFields.has(field.id) ? filled.get(id)?.has(field.id) : field.kind === 'reference' && targetsOf(doc, linked, field, id, entry).some((target) => gone.has(target))) loss.values += 1
+    }
+  }
+  for (const field of fields.values()) {
+    if (goneFields.has(field.id) || field.kind !== 'calculated' || !field.calc) continue
+    if (goneFields.has(field.calc.over) || (field.calc.sum !== null && goneFields.has(field.calc.sum))) loss.stopped.push(field.name)
+  }
+  return loss
 }
 
 /** Delete a record and, at every depth, the records that belong to it. */
@@ -1097,13 +1174,6 @@ export function moveLink(doc: Y.Doc, fieldId: string, from: string, to: string, 
 
 export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
   linksMap(doc).delete(linkKey(fieldId, from, to))
-}
-
-/** How many records point at more than one through a reference field: those that lose links if it goes back to holding one. */
-export function countSeveral(doc: Y.Doc, fieldId: string): number {
-  const held = new Map<string, number>()
-  for (const link of listLinks(doc, fieldId)) held.set(link.from, (held.get(link.from) ?? 0) + 1)
-  return [...held.values()].filter((count) => count > 1).length
 }
 
 /**
