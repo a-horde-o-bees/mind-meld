@@ -2,6 +2,10 @@
 
 One repo running two live Cloudflare Workers: an always-current dev environment and a user-gated prod.
 
+## Design intent
+
+[DESIGN.md](DESIGN.md) holds the design choices the app is held to: what the product is meant to be and how its interface is meant to behave, stated generally enough to cover features not yet built. It reflects intent, not a description of the code, so the app can fall short of it. Read it before a feature or an interface change, build toward it, and flag a request that conflicts with one of its choices before building. When the user changes a choice, edit it in place in the same pull request.
+
 ## Layout
 
 - `packages/client` — Vite + React PWA. `src/collab/` holds the Yjs documents, `src/lib/` the pure helpers with their tests beside them, `src/components/` the views.
@@ -52,7 +56,7 @@ The one planning file the repo may hold is a plan for work that spans several pu
 
 Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this.
 
-A request that conflicts with a why-note or a test is flagged before either changes; a note is evidence to weigh, not an order.
+A request that conflicts with a why-note, a test or a choice in `DESIGN.md` is flagged before either changes; a note is evidence to weigh, not an order.
 
 ## Testing
 
@@ -64,4 +68,5 @@ A request that conflicts with a why-note or a test is flagged before either chan
 
 - **Why a change was made** goes in the pull request description, under the template's two headings, and in the commit message.
 - **Why the code looks the way it does** goes in a why-note, written only where the code would look wrong without it: a comment beside that code, or a few lines in `docs/DECISIONS.md` when no one place in the code owns it. A note states current reality only: no history, no plans, no placeholders, and nothing the code or a name already says. Delete the note when it stops being true.
-- The repo keeps no architecture or spec documents. Code, its comments and its tests describe the system. The README holds only what the code cannot say — environment setup, dashboard settings, costs — and claims only what has been observed working.
+- **What the app is meant to be** goes in `DESIGN.md`: general choices only, current only, and never how a choice is carried out.
+- The repo keeps no architecture or spec documents. Code, its comments and its tests describe the system; `DESIGN.md` states intent and describes none of it. The README holds only what the code cannot say — environment setup, dashboard settings, costs — and claims only what has been observed working.
