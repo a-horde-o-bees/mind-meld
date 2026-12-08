@@ -119,10 +119,10 @@ describe('the tools an agent has', () => {
 
   it('gives an outline of a document, and every detail only when asked', async () => {
     const id = await newTasks()
-    const outline = (await call('ana', 'read_schema', { document: id })).result as unknown as { fields: { id: string; choices?: unknown }[] }
-    expect(outline.fields.find((field) => field.id === 't-status')!.choices).toBe(4)
-    const full = (await call('ana', 'read_schema', { document: id, full: true })).result as unknown as { fields: { id: string; choices?: unknown[] }[] }
-    expect(full.fields.find((field) => field.id === 't-status')!.choices).toHaveLength(4)
+    const outline = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { fields: { id: string; choices?: unknown }[] }[] }
+    expect(outline.tables[0]!.fields.find((field) => field.id === 't-status')!.choices).toBe(4)
+    const full = (await call('ana', 'read_schema', { document: id, full: true })).result as unknown as { tables: { fields: { id: string; choices?: unknown[] }[] }[] }
+    expect(full.tables[0]!.fields.find((field) => field.id === 't-status')!.choices).toHaveLength(4)
   })
 
   it('returns a link a person can open to the document it creates', async () => {
@@ -170,15 +170,17 @@ describe('the tools an agent has', () => {
     const id = await newTasks()
     expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([{ id, title: 'Chores', icon: '✅' }])
 
-    const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { fields: { name: string }[] }
-    expect(schema.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes'])
+    const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { fields: unknown[]; tables: { name: string; fields: { name: string }[] }[] }
+    expect(schema.fields).toEqual([])
+    expect(schema.tables.map((table) => table.name)).toEqual(['Tasks'])
+    expect(schema.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes'])
 
     const changed = await call('ana', 'change_document', {
       document: id,
-      changes: [{ op: 'add_record', values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } }],
+      changes: [{ op: 'add_record', table: 't-tasks', values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } }],
     })
     expect(changed.result).toMatchObject([{ change: 0 }])
-    expect((await call('ana', 'read_records', { document: id })).result).toMatchObject({
+    expect((await call('ana', 'read_records', { document: id, table: 't-tasks' })).result).toMatchObject({
       total: 1,
       records: [{ values: { 't-title': 'Bins', 't-assignee': 'ben', 't-notes': 'Out by **7**.' } }],
     })
@@ -212,11 +214,11 @@ describe('the tools an agent has', () => {
     const id = await newTasks()
     const refused = await call('ana', 'change_document', {
       document: id,
-      changes: [{ op: 'add_record', values: { 't-title': 'Kept?' } }, { op: 'add_record', values: { 't-assignee': 'cy' } }],
+      changes: [{ op: 'add_record', table: 't-tasks', values: { 't-title': 'Kept?' } }, { op: 'add_record', table: 't-tasks', values: { 't-assignee': 'cy' } }],
     })
     expect(refused.error).toContain('change 1 (add_record)')
     expect(refused.error).toContain('member of this collection')
-    expect((await call('ana', 'read_records', { document: id })).result).toEqual({ records: [], total: 0 })
+    expect((await call('ana', 'read_records', { document: id, table: 't-tasks' })).result).toEqual({ records: [], total: 0 })
   })
 })
 
