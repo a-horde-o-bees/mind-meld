@@ -237,7 +237,12 @@ export interface Origin {
   pieces: string[]
   /** On a copy placed without everything it needs: what each id its blocks name in place of a table or field stands for. */
   lacking?: Record<string, Lacked>
+  /** On a copy that holds a coded block: who saved the block it was placed from. */
+  by?: Saver
 }
+
+/** Which saved block a copy is of, and who saved it. */
+export type From = Pick<Origin, 'collection' | 'block' | 'version' | 'by'>
 
 /** A table a copy was placed without, by what the saved block calls it, or with `field` a field of it. */
 export interface Lacked {
@@ -356,7 +361,7 @@ function makeSlots(doc: Y.Doc, saved: SavedBlock, filling: Filling, made: Map<st
 export interface Placing {
   in?: string | null
   index?: number
-  from?: Pick<Origin, 'collection' | 'block' | 'version'>
+  from?: From
   /** Slots to make something for in place of filling them: a table slot gets a table with every field it needs, a field slot a field. */
   make?: string[]
   /** Place it though slots are left with nothing: the copy then lacks them, and shows nothing of the document where it does, until it is placed again wired. */
@@ -391,7 +396,9 @@ function copied(into: Y.Doc, saved: SavedBlock, full: Filling, holder: string | 
   const wired = wire(into, saved, lacking ? stood.filling : full, holder, ids, lacking)
   // What it lacks is kept with the copy even where nothing says which saved block it came from, since that is all that says what its blocks are missing.
   const kept = lacking ? { filling: Object.fromEntries(Object.entries(full).filter(([slot]) => stood.filling[slot] === full[slot])), lacking: stood.lacking } : { filling: full }
-  return { wired, origin: from || lacking ? { collection: '', block: '', version: '', ...from, ...kept, pieces } : undefined }
+  // Who saved it is kept only with code, which is all it is said for.
+  const { by, ...whence } = from ?? {}
+  return { wired, origin: from || lacking ? { collection: '', block: '', version: '', ...whence, ...(by && hasCode(saved) ? { by } : {}), ...kept, pieces } : undefined }
 }
 
 /**
@@ -430,7 +437,7 @@ function within(saved: SavedBlock, filling: Filling): Filling {
  * place. A block the copy's rows opened stays where a row outside the copy
  * opens it too.
  */
-export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: Pick<Origin, 'collection' | 'block' | 'version'>, make: string[] = [], unwired = false): string[] {
+export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: From, make: string[] = [], unwired = false): string[] {
   const origin = originOf(doc, id)
   const root = getBlock(doc, id)
   if (!origin || !root) throw new SchemaError(`block ${id} was not placed from a saved block`)
@@ -492,6 +499,26 @@ export interface Kept {
   version: string
   order: string
   saved: SavedBlock
+  /** Who saved it last, where that was said. */
+  by?: Saver
+}
+
+/**
+ * Who saved a block, as they were called then. It is what a collection's
+ * members tell each other and no more: anyone who can change the collection
+ * could have written it, so nothing is allowed or refused on its word.
+ */
+export interface Saver {
+  /** An account id, with "agent:" before it for that person's agent. */
+  id: string
+  name: string
+}
+
+const readSaver = (raw: unknown): Saver | undefined => (isObject(raw) && typeof raw.id === 'string' && typeof raw.name === 'string' ? { id: raw.id, name: raw.name } : undefined)
+
+/** Whether a saved block holds a block someone coded. */
+export function hasCode(saved: SavedBlock): boolean {
+  return saved.blocks.some((piece) => piece.block.kind === 'code')
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -530,11 +557,12 @@ const keptMap = (index: Y.Doc) => index.getMap<Y.Map<unknown>>('blocks')
 export function listKept(index: Y.Doc): Kept[] {
   const kept: Kept[] = []
   for (const [id, entry] of keptMap(index)) {
-    const [version, order, stored] = [entry.get('version'), entry.get('order'), entry.get('saved')]
+    const [version, order, stored, said] = [entry.get('version'), entry.get('order'), entry.get('saved'), entry.get('by')]
     if (typeof version !== 'string' || typeof order !== 'string' || typeof stored !== 'string') continue
     try {
       const saved = readSaved(JSON.parse(stored))
-      if (saved) kept.push({ id, version, order, saved })
+      const by = typeof said === 'string' ? readSaver(JSON.parse(said)) : undefined
+      if (saved) kept.push({ id, version, order, saved, ...(by ? { by } : {}) })
     } catch {
       // Not JSON: left out like any other that cannot be read.
     }
@@ -543,19 +571,20 @@ export function listKept(index: Y.Doc): Kept[] {
 }
 
 /** Save a block to a collection. */
-export function keepBlock(index: Y.Doc, saved: SavedBlock): Kept {
-  const kept: Kept = { id: makeId(), version: makeId(), order: keyBetween(listKept(index).at(-1)?.order ?? null, null), saved }
+export function keepBlock(index: Y.Doc, saved: SavedBlock, by?: Saver): Kept {
+  const kept: Kept = { id: makeId(), version: makeId(), order: keyBetween(listKept(index).at(-1)?.order ?? null, null), saved, ...(by ? { by } : {}) }
   index.transact(() => {
     const entry = keptMap(index).set(kept.id, new Y.Map<unknown>())
     entry.set('version', kept.version)
     entry.set('order', kept.order)
     entry.set('saved', JSON.stringify(saved))
+    if (by) entry.set('by', JSON.stringify(by))
   })
   return kept
 }
 
 /** Save a block over one a collection keeps, which every copy placed from it then shows as a newer version. */
-export function keepOver(index: Y.Doc, id: string, saved: SavedBlock): Kept {
+export function keepOver(index: Y.Doc, id: string, saved: SavedBlock, by?: Saver): Kept {
   const entry = keptMap(index).get(id)
   const order = entry?.get('order')
   if (!entry || typeof order !== 'string') throw new SchemaError('that saved block is gone')
@@ -563,8 +592,11 @@ export function keepOver(index: Y.Doc, id: string, saved: SavedBlock): Kept {
   index.transact(() => {
     entry.set('version', version)
     entry.set('saved', JSON.stringify(saved))
+    // What is kept now is this person's saving, or nobody's that was said.
+    if (by) entry.set('by', JSON.stringify(by))
+    else entry.delete('by')
   })
-  return { id, version, order, saved }
+  return { id, version, order, saved, ...(by ? { by } : {}) }
 }
 
 export function deleteKept(index: Y.Doc, id: string): void {

@@ -24,7 +24,7 @@ import { RecordsView } from './RecordsView'
 import type { ShelfSource } from './SavedBlocks'
 import { RenameInput } from './ui'
 
-const Workspace = createContext<{ collections: Collection[]; selfId: string }>({ collections: [], selfId: '' })
+const Workspace = createContext<{ collections: Collection[]; selfId: string; selfName: string }>({ collections: [], selfId: '', selfName: '' })
 
 /** A marker inside each rendered document, by panel id. Its parent is the pane a thumbnail is taken of. */
 const paneMarkers = new Map<string, HTMLElement>()
@@ -170,7 +170,7 @@ export function Workbench({
   }, [api, collections])
 
   return (
-    <Workspace.Provider value={{ collections, selfId: self.id }}>
+    <Workspace.Provider value={{ collections, selfId: self.id, selfName: self.name }}>
       {phone && (
         <PhoneBar
           pane={phone}
@@ -215,7 +215,7 @@ function restore(api: DockviewApi, userId: string): void {
 }
 
 function useItem(tab: Tab) {
-  const { collections, selfId } = useContext(Workspace)
+  const { collections, selfId, selfName } = useContext(Workspace)
   const collection = collections.find((each) => each.id === tab.collectionId) ?? null
   const index = useDoc(collection ? indexRoomFor(tab.collectionId) : null, collection ? tab.collectionId : null)
   const indexDoc = index?.doc ?? null
@@ -224,7 +224,7 @@ function useItem(tab: Tab) {
     () => (indexDoc ? getItem(indexDoc, tab.id) : null),
     [indexDoc, tab.id],
   )
-  return { collection, collections, selfId, index, indexDoc, item }
+  return { collection, collections, selfId, selfName, index, indexDoc, item }
 }
 
 /** The open document's ⋯ menu, for someone who can change it. */
@@ -440,7 +440,7 @@ function Thumbnail({ userId, tab }: { userId: string; tab: Tab }) {
 }
 
 function DocPane({ params }: IDockviewPanelProps<Tab>) {
-  const { collection, collections, indexDoc, item } = useItem(params)
+  const { collection, collections, selfId, selfName, indexDoc, item } = useItem(params)
   const handle = useDoc(item ? roomFor(item.type, item.id) : null, collection?.id ?? null)
   const readOnly = collection !== null && !canWrite(collection)
   // A block is saved for everyone to the document's collection, and for this person alone to their own.
@@ -448,10 +448,10 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
   const ownIndex = useDoc(own ? indexRoomFor(own.id) : null, own?.id ?? null)?.doc ?? null
   const shelves = useMemo(
     (): ShelfSource[] => [
-      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Only me' : collection.name, index: indexDoc, canSave: canWrite(collection) }] : []),
-      ...(own && ownIndex ? [{ collection: own.id, label: 'Only me', index: ownIndex, canSave: true }] : []),
+      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Only me' : collection.name, index: indexDoc, canSave: canWrite(collection), me: { id: selfId, name: selfName } }] : []),
+      ...(own && ownIndex ? [{ collection: own.id, label: 'Only me', index: ownIndex, canSave: true, me: { id: selfId, name: selfName } }] : []),
     ],
-    [collection, indexDoc, own, ownIndex],
+    [collection, indexDoc, own, ownIndex, selfId, selfName],
   )
   useReadOnlyGuard(handle?.doc ?? null, readOnly)
   const history = useHistoryOpen(item?.id ?? null)

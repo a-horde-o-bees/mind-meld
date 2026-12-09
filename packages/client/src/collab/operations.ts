@@ -546,8 +546,10 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       }
       const make = args.make === undefined ? [] : Array.isArray(args.make) && args.make.every((each) => typeof each === 'string') ? (args.make as string[]) : null
       if (make === null) throw new OperationError('"make" must be a list of slot ids')
-      const { collection, block, version } = texts(args.from, '"from"')
-      const from = collection !== undefined && block !== undefined && version !== undefined ? { collection, block, version } : undefined
+      const { by: said, ...whence } = args.from === undefined ? ({} as Args) : object(args.from, '"from"')
+      const { collection, block, version } = texts(whence, '"from"')
+      const by = typeof said === 'object' && said !== null && typeof (said as Args).id === 'string' && typeof (said as Args).name === 'string' ? { id: (said as Args).id as string, name: (said as Args).name as string } : undefined
+      const from = collection !== undefined && block !== undefined && version !== undefined ? { collection, block, version, ...(by ? { by } : {}) } : undefined
       const replace = optionalText(args, 'replace')
       const unwired = args.unwired === true
       // What the document fills by name, then what filled the copy being replaced, then what the change says.

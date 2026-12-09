@@ -9,6 +9,7 @@ import {
   deleteKept,
   getBlock,
   getItem,
+  hasCode,
   keepBlock,
   keepOver,
   liftBlock,
@@ -53,7 +54,7 @@ export type RoomCall =
   | { call: 'touch_item'; id: string }
   /** A collection's saved blocks: all of them in brief, or one whole. */
   | { call: 'kept'; id?: string }
-  | { call: 'keep'; saved: unknown; over?: string }
+  | { call: 'keep'; saved: unknown; over?: string; by?: { id: string; name: string } }
   | { call: 'drop_kept'; id: string }
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
@@ -134,7 +135,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       return null
     case 'kept': {
       const kept = listKept(doc)
-      if (call.id === undefined) return kept.map(({ id, version, saved }) => ({ id, version, name: saved.name, needs: saved.slots }))
+      if (call.id === undefined) return kept.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, ...(by ? { by: by.name } : {}) } : {}) }))
       const one = kept.find((each) => each.id === call.id)
       if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
       return one
@@ -143,7 +144,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       const saved = readSaved(call.saved)
       if (!saved) throw new OperationError('that is not a saved block')
       return shaped(() => {
-        const { id, version } = call.over === undefined ? keepBlock(doc, saved) : keepOver(doc, call.over, saved)
+        const { id, version } = call.over === undefined ? keepBlock(doc, saved, call.by) : keepOver(doc, call.over, saved, call.by)
         return { id, version, name: saved.name, needs: saved.slots }
       })
     }

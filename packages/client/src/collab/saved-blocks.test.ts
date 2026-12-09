@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, lacks, listBlocks, moveBlock } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, deleteTable, getField, listChoices, listFields, listTables, setFieldTarget, SchemaError } from './records'
-import { calledAs, canMake, copyOf, deleteKept, fieldsFor, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
+import { calledAs, canMake, copyOf, deleteKept, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -548,5 +548,70 @@ describe('a copy placed from a saved block', () => {
     expect(ids.every((id) => getBlock(doc, id) !== null)).toBe(true)
     expect(originOf(doc, ids[0]!)).toMatchObject({ version: 'v1' })
     expect(() => replaceCopy(doc, ids[1]!, saved, {}, from)).toThrow('was not placed')
+  })
+})
+
+describe('a saved block that holds a coded block', () => {
+  const from = { collection: 'c1', block: 'k1', version: 'v1' }
+  const ada = { id: 'u-ada', name: 'Ada' }
+  // A tally of orders by state, written against the names "orders", "who" and "state".
+  const tally = (doc: Y.Doc, prefix: string) =>
+    addBlock(doc, { kind: 'code', name: 'Tally', uses: { orders: { table: `${prefix}-orders`, fields: { who: `${prefix}-who`, state: `${prefix}-state` } } }, html: '<ul id="tally"></ul>', script: "render(String((await data.read('orders')).length), '#tally')" }).id
+
+  it('is lifted with its markup and script, each table and field its script reaches a slot under the name the script calls it', () => {
+    const doc = eatery('a')
+    const { saved, wired } = liftBlock(doc, tally(doc, 'a'))
+    expect(hasCode(saved)).toBe(true)
+    expect(saved.blocks[0]!.block).toMatchObject({ kind: 'code', uses: { orders: { table: 't1', fields: { who: 't1.f1', state: 't1.f2' } } }, html: '<ul id="tally"></ul>' })
+    expect(saved.slots.map((slot) => [slot.name, slot.fields.map((field) => `${field.name}:${field.kind}`)])).toEqual([['Orders', ['Who:person', 'State:choice']]])
+    expect(wired).toEqual({ t1: 'a-orders', 't1.f1': 'a-who', 't1.f2': 'a-state' })
+  })
+
+  it('is placed in another document with the same names wired to that document’s table and fields', () => {
+    const source = eatery('a')
+    const { saved } = liftBlock(source, tally(source, 'a'))
+    const doc = eatery('b')
+    const [copy] = placeBlock(doc, saved, matchSlots(doc, saved))
+    expect(getBlock(doc, copy!)).toMatchObject({ kind: 'code', name: 'Tally', uses: { orders: { table: 'b-orders', fields: { who: 'b-who', state: 'b-state' } } }, script: "render(String((await data.read('orders')).length), '#tally')" })
+  })
+
+  it('says of a block of blocks whether any of them is coded', () => {
+    const doc = eatery('a')
+    expect(hasCode(liftBlock(doc, screens(doc, 'a')).saved)).toBe(false)
+    const stack = addBlock(doc, { kind: 'stack', name: 'Both' })
+    addBlock(doc, { kind: 'code', script: 'render(1)' }, { in: stack.id })
+    expect(hasCode(liftBlock(doc, stack.id).saved)).toBe(true)
+  })
+
+  it('is kept with who saved it, and saved over with who saved it then', () => {
+    const doc = eatery('a')
+    const { saved } = liftBlock(doc, tally(doc, 'a'))
+    const index = new Y.Doc()
+    const kept = keepBlock(index, saved, ada)
+    expect(listKept(index)).toMatchObject([{ id: kept.id, by: ada }])
+    keepOver(index, kept.id, saved, { id: 'agent:u-ben', name: 'Ben’s agent' })
+    expect(listKept(index)[0]!.by).toEqual({ id: 'agent:u-ben', name: 'Ben’s agent' })
+    // Saved over by nobody who was said, it is no longer said to be anyone's.
+    keepOver(index, kept.id, saved)
+    expect(listKept(index)[0]).not.toHaveProperty('by')
+  })
+
+  it('gives its copy who saved it, and a copy of a block with no code nothing of the kind', () => {
+    const source = eatery('a')
+    const coded = liftBlock(source, tally(source, 'a')).saved
+    const plain = liftBlock(source, screens(source, 'a')).saved
+    const doc = eatery('b')
+    const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { ...from, by: ada } })
+    expect(originOf(doc, copy!)!.by).toEqual(ada)
+    const [other] = placeBlock(doc, plain, matchSlots(doc, plain), { from: { ...from, by: ada } })
+    expect(originOf(doc, other!)).not.toHaveProperty('by')
+  })
+
+  it('placed before the document has its table, lacks it as any block would', () => {
+    const source = eatery('a')
+    const { saved } = liftBlock(source, tally(source, 'a'))
+    const doc = new Y.Doc()
+    const [copy] = placeBlock(doc, saved, {}, { from, unwired: true })
+    expect(lackingOf(doc, copy!)).toEqual(['a table for Orders'])
   })
 })
