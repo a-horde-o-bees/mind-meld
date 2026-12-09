@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewire, throughFields } from './blocks'
+import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, lacks, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewire, throughFields } from './blocks'
 import { addField, addTable, setFieldTarget, SchemaError } from './records'
 
 // Restaurants and their orders, the shape Food orders has.
@@ -183,6 +183,38 @@ describe('what a block is handed', () => {
     expect(missingBlocks(doc)).toEqual([`${early.id} → later`])
     addBlock(doc, { kind: 'list', name: 'Later', of: 'orders', fields: 'all' }, { id: 'later' })
     expect(missingBlocks(doc)).toEqual([])
+  })
+})
+
+describe('a block wired to what is not there', () => {
+  it('is refused unless it is let in lacking it, and is then held to nothing it cannot meet', () => {
+    const doc = eatery()
+    expect(() => addBlock(doc, { kind: 'list', of: 'nowhere', fields: ['nothing'] })).toThrow('no field nothing')
+    const made = addBlock(doc, { kind: 'list', name: 'Later', of: 'nowhere', fields: ['nothing'] }, { unwired: true })
+    expect(lacks(doc, { kind: 'list', of: 'nowhere', fields: ['nothing'] })).toEqual([
+      { id: 'nowhere', what: 'table' },
+      { id: 'nothing', what: 'field' },
+    ])
+    expect(getBlock(doc, made.id)).toMatchObject({ name: 'Later', of: 'nowhere' })
+  })
+
+  it('is held to every rule when it lacks nothing, however it was let in', () => {
+    const doc = eatery()
+    // A field of another table is there, and still not one this list can show.
+    expect(() => addBlock(doc, { kind: 'list', of: 'orders', fields: ['name'] }, { unwired: true })).toThrow('field name is not a field of table orders')
+  })
+
+  it('is held to every rule again once a change wires it', () => {
+    const doc = eatery()
+    const made = addBlock(doc, { kind: 'list', of: 'nowhere', fields: ['nothing'] }, { unwired: true })
+    expect(() => changeBlock(doc, made.id, { of: 'orders', fields: ['name'] })).toThrow('field name is not a field of table orders')
+    changeBlock(doc, made.id, { of: 'orders', fields: ['who'] })
+    expect(lacks(doc, { kind: 'list', of: 'orders', fields: ['who'] })).toEqual([])
+  })
+
+  it('says a coded block lacks a table its script was to reach', () => {
+    const doc = eatery()
+    expect(lacks(doc, { kind: 'code', uses: { orders: { table: 'orders', fields: { who: 'who' } }, gone: { table: 'nowhere' } } })).toEqual([{ id: 'nowhere', what: 'table' }])
   })
 })
 

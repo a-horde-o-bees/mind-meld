@@ -38,6 +38,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **An edit made through a block changes the underlying record.** A block never holds a copy of data.
 - **A block is changed where it is used.** One switch turns the block a person is on into its editable form, in the same place. There is no separate screen for building.
 - **A block can be kept and placed again.** It is saved to its document, to a collection for everyone in it, or to an account for one person. Outside its document it holds no data and is wired to tables when placed. Placing it makes a copy, so a document always holds everything it shows.
+- **A block that lacks what it is wired to stays where it is and says so.** A saved block can be placed before a document has the tables it needs, or have them made as it is placed. Where a block's table or field is not there, the block is greyed out and names what it lacks until it is wired, and nothing else stops working around it.
 - **Blocks are shared with the document.** Everyone who opens it sees the same blocks, and anyone who can edit it can change them.
 
 ## Nothing anyone wrote is lost quietly

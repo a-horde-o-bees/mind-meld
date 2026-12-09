@@ -3,7 +3,7 @@ import { parseBlock, renamed, type BlockProps } from '../lib/block'
 import { byOrder, keyBetween } from '../lib/fractional'
 import { makeId } from '../lib/id'
 import type { Filter } from '../lib/view'
-import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, listBlocks, many, type Block } from './blocks'
+import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, listBlocks, many, type Block } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, FIELD_KINDS, getField, listChoices, listFields, listTables, SchemaError, setFieldSeveral, setFieldTarget, type Field, type FieldKind } from './records'
 
@@ -196,24 +196,34 @@ export function matchSlots(doc: Y.Doc, saved: SavedBlock): Filling {
   return filling
 }
 
-/** What keeps a saved block from being placed with a filling, in words, one line for each slot at fault. None means it can be placed. */
-export function unfilled(doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] {
+/** A slot a filling leaves a saved block without, and why, in words. */
+interface Fault {
+  slot: string
+  says: string
+}
+
+function faults(doc: Y.Doc, saved: SavedBlock, filling: Filling): Fault[] {
   const tables = new Set(listTables(doc).map((table) => table.id))
-  const problems: string[] = []
+  const found: Fault[] = []
   for (const slot of saved.slots) {
     const table = filling[slot.id]
     if (table === undefined || !tables.has(table)) {
-      problems.push(`${slot.name || 'A table'} needs a table`)
+      found.push({ slot: slot.id, says: `${slot.name || 'A table'} needs a table` })
       continue
     }
     for (const needed of slot.fields) {
       const field = filling[needed.id] === undefined ? null : getField(doc, filling[needed.id]!)
-      if (!field || field.parent !== table) problems.push(`${needed.name || 'A field'} needs a field of the table that fills ${slot.name || 'its table'}`)
-      else if (!fills(field, needed)) problems.push(`${needed.name || 'A field'} needs a field of the same kind`)
-      else if (needed.target !== undefined && field.target?.level !== filling[needed.target]) problems.push(`${needed.name || 'A field'} needs a reference to the table that fills ${saved.slots.find((each) => each.id === needed.target)?.name || 'its target'}`)
+      if (!field || field.parent !== table) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a field of the table that fills ${slot.name || 'its table'}` })
+      else if (!fills(field, needed)) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a field of the same kind` })
+      else if (needed.target !== undefined && field.target?.level !== filling[needed.target]) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a reference to the table that fills ${saved.slots.find((each) => each.id === needed.target)?.name || 'its target'}` })
     }
   }
-  return problems
+  return found
+}
+
+/** What keeps a saved block from being placed with a filling, in words, one line for each slot at fault. None means it can be placed wired. */
+export function unfilled(doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] {
+  return faults(doc, saved, filling).map((fault) => fault.says)
 }
 
 /** Where a placed copy came from: the saved block and its version, what filled its slots, and the blocks that were placed. */
@@ -225,6 +235,14 @@ export interface Origin {
   filling: Filling
   /** Every block of the copy, the saved block's own first. */
   pieces: string[]
+  /** On a copy placed without everything it needs: what each id its blocks name in place of a table or field stands for. */
+  lacking?: Record<string, Lacked>
+}
+
+/** A table a copy was placed without, by what the saved block calls it, or with `field` a field of it. */
+export interface Lacked {
+  table: string
+  field?: string
 }
 
 // By the id of the copy's own block. Kept beside the blocks and not in them, so a block's properties stay what its kind defines.
@@ -258,15 +276,15 @@ interface Wired {
 }
 
 /** A saved block's pieces as they go into a document under the ids given, or the reason they cannot. */
-function wire(doc: Y.Doc, saved: SavedBlock, filling: Filling, holder: string | null, ids: Map<string, string>): Wired[] {
+function wire(doc: Y.Doc, saved: SavedBlock, filling: Filling, holder: string | null, ids: Map<string, string>, lacking: boolean): Wired[] {
   const problems = unfilled(doc, saved, filling)
-  if (problems.length > 0) throw new SchemaError(problems.join('; '))
+  if (problems.length > 0 && !lacking) throw new SchemaError(problems.join('; '))
   const slotOf = new Map(saved.slots.flatMap((table) => table.fields.map((field) => [field.id, field] as const)))
   const filter = (each: Filter): Filter | null => {
     const slot = slotOf.get(each.field)
     if (slot?.kind !== 'choice' || !('value' in each) || typeof each.value !== 'string') return each
     const name = slot.choices?.[each.value]
-    const choice = name === undefined ? undefined : listChoices(doc, filling[slot.id]!).find((one) => same(one.name, name))
+    const choice = name === undefined || !getField(doc, filling[slot.id]!) ? undefined : listChoices(doc, filling[slot.id]!).find((one) => same(one.name, name))
     return choice ? { ...each, value: choice.id } : null
   }
   const wired = saved.blocks.map((piece, index): Wired => {
@@ -277,13 +295,14 @@ function wire(doc: Y.Doc, saved: SavedBlock, filling: Filling, holder: string | 
     return { id: ids.get(piece.id)!, block, holder: within, ...(piece.text === undefined ? {} : { text: piece.text }) }
   })
   if (wired.length === 0) throw new SchemaError('the saved block holds no block')
-  if (!fitsIn(doc, wired[0]!.block, holder)) throw new SchemaError('the saved block does not fit there')
+  // A copy placed lacking something is held to where it fits once it is wired.
+  if (!lacking && !fitsIn(doc, wired[0]!.block, holder)) throw new SchemaError('the saved block does not fit there')
   return wired
 }
 
 function put(doc: Y.Doc, wired: Wired[], index: number | undefined, origin: Origin | undefined): void {
   wired.forEach(({ id, block, holder, text }, at) => {
-    addBlock(doc, block, { id, in: holder, ...(at === 0 && index !== undefined ? { index } : {}) })
+    addBlock(doc, block, { id, in: holder, unwired: origin?.lacking !== undefined, ...(at === 0 && index !== undefined ? { index } : {}) })
     if (text !== undefined) writeMarkdown(blockText(doc, id), text)
   })
   if (origin) origins(doc).set(wired[0]!.id, JSON.stringify(origin))
@@ -340,6 +359,39 @@ export interface Placing {
   from?: Pick<Origin, 'collection' | 'block' | 'version'>
   /** Slots to make something for in place of filling them: a table slot gets a table with every field it needs, a field slot a field. */
   make?: string[]
+  /** Place it though slots are left with nothing: the copy then lacks them, and shows nothing of the document where it does, until it is placed again wired. */
+  unwired?: boolean
+}
+
+/**
+ * What stands in a copy's blocks for the slots a filling leaves with
+ * nothing: an id that names nothing in the document, for each such slot and
+ * for every field slot of a table slot left so. Says the filling with those
+ * in it, and what each stands for.
+ */
+function standIns(doc: Y.Doc, saved: SavedBlock, filling: Filling, spare: Map<string, string>): { filling: Filling; lacking: Record<string, Lacked> } {
+  const at = new Set(faults(doc, saved, filling).map((fault) => fault.slot))
+  const stood: Filling = {}
+  const lacking: Record<string, Lacked> = {}
+  for (const slot of saved.slots) {
+    const table = slot.name || 'Untitled'
+    if (at.has(slot.id)) lacking[(stood[slot.id] = spare.get(slot.id)!)] = { table }
+    for (const needed of slot.fields) if (at.has(slot.id) || at.has(needed.id)) lacking[(stood[needed.id] = spare.get(needed.id)!)] = { table, field: needed.name || 'Untitled' }
+  }
+  return { filling: { ...filling, ...stood }, lacking }
+}
+
+/** An id for every slot, settled before anything is placed, so a rehearsal and the change itself stand the same ids in. */
+const spareIds = (saved: SavedBlock) => new Map(saved.slots.flatMap((table) => [table.id, ...table.fields.map((field) => field.id)]).map((slot) => [slot, makeId()]))
+
+/** A copy's blocks and where it came from, for a filling that may leave slots with nothing when that is allowed. */
+function copied(into: Y.Doc, saved: SavedBlock, full: Filling, holder: string | null, ids: Map<string, string>, pieces: string[], from: Placing['from'], spare: Map<string, string> | null): { wired: Wired[]; origin: Origin | undefined } {
+  const stood = spare ? standIns(into, saved, full, spare) : null
+  const lacking = stood !== null && Object.keys(stood.lacking).length > 0
+  const wired = wire(into, saved, lacking ? stood.filling : full, holder, ids, lacking)
+  // What it lacks is kept with the copy even where nothing says which saved block it came from, since that is all that says what its blocks are missing.
+  const kept = lacking ? { filling: Object.fromEntries(Object.entries(full).filter(([slot]) => stood.filling[slot] === full[slot])), lacking: stood.lacking } : { filling: full }
+  return { wired, origin: from || lacking ? { collection: '', block: '', version: '', ...from, ...kept, pieces } : undefined }
 }
 
 /**
@@ -352,9 +404,11 @@ export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: 
   const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
   const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
   const made = makeIds(saved, at.make ?? [])
+  const spare = at.unwired ? spareIds(saved) : null
   rehearsed(doc, (into) => {
     const full = within(saved, { ...filling, ...makeSlots(into, saved, filling, made) })
-    put(into, wire(into, saved, full, at.in ?? null, ids), at.index, at.from ? { ...at.from, filling: full, pieces } : undefined)
+    const { wired, origin } = copied(into, saved, full, at.in ?? null, ids, pieces, at.from, spare)
+    put(into, wired, at.index, origin)
   })
   return pieces
 }
@@ -376,7 +430,7 @@ function within(saved: SavedBlock, filling: Filling): Filling {
  * place. A block the copy's rows opened stays where a row outside the copy
  * opens it too.
  */
-export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: Pick<Origin, 'collection' | 'block' | 'version'>, make: string[] = []): string[] {
+export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: Pick<Origin, 'collection' | 'block' | 'version'>, make: string[] = [], unwired = false): string[] {
   const origin = originOf(doc, id)
   const root = getBlock(doc, id)
   if (!origin || !root) throw new SchemaError(`block ${id} was not placed from a saved block`)
@@ -384,6 +438,7 @@ export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: 
   const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
   const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
   const made = makeIds(saved, make)
+  const spare = unwired ? spareIds(saved) : null
   rehearsed(doc, (into) => {
     const outside = listBlocks(into).filter((block) => !origin.pieces.includes(block.id))
     for (const piece of origin.pieces) {
@@ -392,9 +447,42 @@ export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: 
     }
     origins(into).delete(id)
     const full = within(saved, { ...filling, ...makeSlots(into, saved, filling, made) })
-    put(into, wire(into, saved, full, root.in, ids), index, { ...from, filling: full, pieces })
+    const { wired, origin: next } = copied(into, saved, full, root.in, ids, pieces, from, spare)
+    put(into, wired, index, next)
   })
   return pieces
+}
+
+/**
+ * What a block lacks, in words: for a copy placed without everything it
+ * needs, the tables it was placed without and the fields it was placed
+ * without in tables that are there, and for any other block that a table or
+ * a field it showed is gone.
+ */
+export function lackingOf(doc: Y.Doc, id: string): string[] {
+  const block = getBlock(doc, id)
+  if (!block) return []
+  const missing = lacks(doc, properties(block))
+  if (missing.length === 0) return []
+  const said = copyOf(doc, id)?.origin.lacking ?? {}
+  const tables = new Set(missing.flatMap((lack) => (said[lack.id] && said[lack.id]!.field === undefined ? [said[lack.id]!.table] : [])))
+  const words = missing.flatMap((lack) => {
+    const was = said[lack.id]
+    if (!was) return [`a ${lack.what} that is gone`]
+    if (was.field === undefined) return [`a table for ${was.table}`]
+    // A table it lacks says it all: its fields come with whatever fills it.
+    return tables.has(was.table) ? [] : [`a field for ${was.field} in ${was.table}`]
+  })
+  return [...new Set(words)]
+}
+
+/** The placed copy a block is part of, by the copy's own block, or null for a block that is part of none. */
+export function copyOf(doc: Y.Doc, id: string): { root: string; origin: Origin } | null {
+  for (const root of origins(doc).keys()) {
+    const origin = originOf(doc, root)
+    if (origin?.pieces.includes(id)) return { root, origin }
+  }
+  return null
 }
 
 /** A saved block as a collection keeps it for everyone in it, or an account's own collection for that person alone. */

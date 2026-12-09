@@ -40,7 +40,7 @@ import { Ordered } from './Ordered'
 import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
-import { NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
+import { LackingNotice, NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
 
 export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns', code: 'Coded' }
 
@@ -603,6 +603,7 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
     <section className="shape__level views__card blocks__card">
       <BlockHead doc={doc} block={block} index={index} count={count} standing={standing} />
       <NewerNotice doc={doc} block={block} />
+      <LackingNotice doc={doc} block={block} />
       <div className="level">{wiring}</div>
       {block.kind !== 'field' && block.kind !== 'text' && block.kind !== 'code' && <BlockProperties doc={doc} block={block} set={set} />}
       {shows}

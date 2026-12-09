@@ -133,6 +133,31 @@ function needs(doc: Y.Doc, block: BlockProps): string | null {
   return null
 }
 
+/** Something a block is wired to that the document does not hold. */
+export interface Lack {
+  id: string
+  what: 'table' | 'field'
+}
+
+/**
+ * What a block is wired to that the document does not hold: its tables and
+ * fields that are not there. A block that lacks anything shows nothing of
+ * the document until it is wired to what is.
+ */
+export function lacks(doc: Y.Doc, block: BlockProps): Lack[] {
+  const tables = new Set(listTables(doc).map((table) => table.id))
+  const named = block.kind === 'code' ? Object.values(block.uses ?? {}).map((wire) => wire.table) : 'of' in block ? [block.of] : []
+  const gone = (ids: string[], what: Lack['what'], there: (id: string) => boolean) => [...new Set(ids)].filter((id) => !there(id)).map((id): Lack => ({ id, what }))
+  return [...gone(named, 'table', (id) => tables.has(id)), ...gone(fieldsNamedBy(block), 'field', (id) => getField(doc, id) !== null)]
+}
+
+// A block that already lacked something may be changed while it lacks no more than it did: it cannot be held to rules it could not meet before the change.
+function stillLacking(doc: Y.Doc, was: BlockProps, next: BlockProps): boolean {
+  const before = new Set(lacks(doc, was).map((lack) => lack.id))
+  const after = lacks(doc, next)
+  return after.length > 0 && after.every((lack) => before.has(lack.id))
+}
+
 function check(doc: Y.Doc, block: BlockProps, holder: string | null): void {
   for (const id of fieldsNamedBy(block)) if (!getField(doc, id)) throw new SchemaError(`no field ${id}`)
   const handed = handedIn(doc, holder)
@@ -222,13 +247,13 @@ function understood(given: unknown): BlockProps {
  * after the blocks already there or at `index` among them. A starting shape
  * passes its own id, so applying it twice merges into one block.
  */
-export function addBlock(doc: Y.Doc, given: unknown, place: { in?: string | null; index?: number; id?: string } = {}): Block {
+export function addBlock(doc: Y.Doc, given: unknown, place: { in?: string | null; index?: number; id?: string; /** Let it in though it names tables or fields that are not there: it is placed lacking them. */ unwired?: boolean } = {}): Block {
   const block = understood(given)
   const holder = place.in ?? null
   const id = place.id ?? makeId()
   if (id === '' || id.includes('|')) throw new SchemaError('a block id is a name without "|"')
   requireHolder(doc, holder)
-  check(doc, block, holder)
+  if (!(place.unwired && lacks(doc, block).length > 0)) check(doc, block, holder)
   const beside = blocksIn(doc, holder).filter((each) => each.id !== id)
   const order = orderForIndex(beside.map((each) => each.order), Math.max(0, Math.min(place.index ?? beside.length, beside.length)))
   doc.transact(() => {
@@ -252,7 +277,7 @@ export function changeBlock(doc: Y.Doc, id: string, patch: Record<string, unknow
   if ('kind' in patch && patch.kind !== was.kind) throw new SchemaError('a block keeps its kind: add another and delete this one')
   const merged = Object.fromEntries(Object.entries({ ...was, ...patch }).filter(([, value]) => value !== null && value !== undefined))
   const next = understood(merged)
-  check(doc, next, holder)
+  if (!stillLacking(doc, was as BlockProps, next)) check(doc, next, holder)
   // Only the keys given are written, so a property someone else set meanwhile is left as they set it.
   const entry = blocksMap(doc).get(id)!
   doc.transact(() => {
@@ -291,7 +316,7 @@ export function moveBlock(doc: Y.Doc, id: string, to: { in?: string | null; inde
   const holder = to.in === undefined ? was : to.in
   if (holder !== null && (holder === id || inside(listBlocks(doc), id).includes(holder))) throw new SchemaError('a block cannot sit inside itself')
   requireHolder(doc, holder)
-  check(doc, block as BlockProps, holder)
+  if (lacks(doc, block as BlockProps).length === 0) check(doc, block as BlockProps, holder)
   const beside = blocksIn(doc, holder).filter((each) => each.id !== id)
   const order = orderForIndex(beside.map((each) => each.order), Math.max(0, Math.min(to.index ?? beside.length, beside.length)))
   doc.transact(() => {

@@ -101,7 +101,10 @@ function shapesUnder(doc: Y.Doc, table: string): FieldShape[] {
 export function readSchema(doc: Y.Doc): DocumentShape {
   return {
     tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
-    blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => block),
+    blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => {
+      const lacking = saving.lackingOf(doc, block.id)
+      return lacking.length > 0 ? { ...block, lacks: lacking } : block
+    }),
     ...conflictsOf(doc),
   }
 }
@@ -546,11 +549,12 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       const { collection, block, version } = texts(args.from, '"from"')
       const from = collection !== undefined && block !== undefined && version !== undefined ? { collection, block, version } : undefined
       const replace = optionalText(args, 'replace')
+      const unwired = args.unwired === true
       // What the document fills by name, then what filled the copy being replaced, then what the change says.
       const filling = { ...saving.matchSlots(doc, saved), ...(replace === undefined ? {} : saving.originOf(doc, replace)?.filling), ...texts(args.filling, '"filling"') }
-      if (replace === undefined) return saving.placeBlock(doc, saved, filling, { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}), ...(from ? { from } : {}), make })[0]!
+      if (replace === undefined) return saving.placeBlock(doc, saved, filling, { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}), ...(from ? { from } : {}), make, unwired })[0]!
       if (!from) throw new OperationError('"replace" is for a copy placed from a saved block, with the newer version of that block')
-      return saving.replaceCopy(doc, replace, saved, filling, from, make)[0]!
+      return saving.replaceCopy(doc, replace, saved, filling, from, make, unwired)[0]!
     }
     case 'add_record': {
       const record = records.addRecord(doc, { parent: records.inTable(tableOf(args, 'a record')) })
