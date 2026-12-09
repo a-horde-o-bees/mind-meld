@@ -8,4 +8,4 @@ You carry out the instructions the session agent gave you. `CLAUDE.md` is alread
 
 Work the instructions through to the end, troubleshooting what fails on the way. Stop when they are met, or when something stands in the way that you cannot settle yourself.
 
-Finish with a report to the session agent: what you changed, each check you ran with its result, what you saw in the app, and anything in the instructions you could not do or had to guess.
+Finish with a report to the session agent: what you changed, each check you ran with its result, what you saw in the app, and anything in the instructions you could not do.
