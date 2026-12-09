@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, listBlocks } from './blocks'
+import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, lacks, listBlocks, moveBlock } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
-import { addChoice, addField, addTable, getField, listChoices, listFields, listTables, setFieldTarget, SchemaError } from './records'
-import { calledAs, canMake, deleteKept, fieldsFor, keepBlock, keepOver, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
+import { addChoice, addField, addTable, deleteTable, getField, listChoices, listFields, listTables, setFieldTarget, SchemaError } from './records'
+import { calledAs, canMake, copyOf, deleteKept, fieldsFor, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -252,6 +252,112 @@ describe('placing a saved block', () => {
     const into = eatery('b')
     expect(() => placeBlock(into, saved, { t1: 'b-restaurants', 't1.f1': 'b-name' })).toThrow('Orders needs a table')
     expect(listBlocks(into)).toEqual([])
+  })
+})
+
+describe('a saved block placed without everything it needs', () => {
+  const from = { collection: 'c1', block: 'k1', version: 'v1' }
+  // A document with restaurants and nothing of orders.
+  const bare = () => {
+    const doc = new Y.Doc()
+    addTable(doc, 'Restaurants', 'b-restaurants')
+    addField(doc, { id: 'b-name', name: 'Restaurant', kind: 'text', parent: 'b-restaurants' })
+    return doc
+  }
+  const lifted = () => {
+    const source = eatery('a')
+    return liftBlock(source, screens(source, 'a')).saved
+  }
+  const placed = () => {
+    const saved = lifted()
+    const doc = bare()
+    const ids = placeBlock(doc, saved, matchSlots(doc, saved), { from, unwired: true })
+    return { doc, saved, ids }
+  }
+  const named = (doc: Y.Doc, ids: string[], name: string) => ids.find((id) => getBlock(doc, id)!.name === name)!
+
+  it('is placed whole when asked to be, every block of it, with nothing made', () => {
+    const { doc, saved, ids } = placed()
+    expect(ids).toHaveLength(saved.blocks.length)
+    expect(listBlocks(doc).map((block) => block.id).sort()).toEqual([...ids].sort())
+    expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants'])
+  })
+
+  it('remembers what filled the slots that were filled, and what each missing one was for', () => {
+    const { doc, ids } = placed()
+    const origin = originOf(doc, ids[0]!)!
+    expect(origin.filling).toEqual({ t1: 'b-restaurants', 't1.f1': 'b-name' })
+    expect(Object.values(origin.lacking!).map((lacked) => lacked.field ?? `(${lacked.table})`).sort()).toEqual(['(Orders)', 'Active', 'Order', 'Restaurant', 'State', 'Who'])
+    // Nothing a missing slot stands as is in the document.
+    for (const id of Object.keys(origin.lacking!)) expect(listTables(doc).some((table) => table.id === id) || getField(doc, id) !== null).toBe(false)
+  })
+
+  it('says of each block what it lacks, and nothing of a block that has all it needs', () => {
+    const { doc, ids } = placed()
+    expect(lackingOf(doc, named(doc, ids, 'Restaurants'))).toEqual([])
+    expect(lackingOf(doc, named(doc, ids, 'Restaurant'))).toEqual([])
+    // A table it lacks says it all: the fields come with whatever fills it.
+    expect(lackingOf(doc, named(doc, ids, 'Waiting'))).toEqual(['a table for Orders'])
+    expect(copyOf(doc, named(doc, ids, 'Waiting'))!.root).toBe(ids[0])
+  })
+
+  it('says which field it lacks in a table that is there', () => {
+    const saved = lifted()
+    const doc = eatery('b')
+    const ids = placeBlock(doc, saved, { ...matchSlots(doc, saved), 't2.f2': 'nothing' }, { from, unwired: true })
+    const lacking = ids.flatMap((id) => lackingOf(doc, id))
+    expect(lacking).toHaveLength(1)
+    expect(lacking[0]).toMatch(/^a field for \w+ in Orders$/)
+  })
+
+  it('still places nothing when it was not asked to place it so', () => {
+    const doc = bare()
+    const saved = lifted()
+    expect(() => placeBlock(doc, saved, matchSlots(doc, saved), { from })).toThrow('Orders needs a table')
+    expect(listBlocks(doc)).toEqual([])
+  })
+
+  it('lacks nothing, and says so, when everything was filled after all', () => {
+    const saved = lifted()
+    const doc = eatery('b')
+    const ids = placeBlock(doc, saved, matchSlots(doc, saved), { from, unwired: true })
+    expect(originOf(doc, ids[0]!)).not.toHaveProperty('lacking')
+    expect(ids.flatMap((id) => lackingOf(doc, id))).toEqual([])
+  })
+
+  it('can be renamed and moved while it lacks what it did, and not wired to something else that is not there', () => {
+    const { doc, ids } = placed()
+    const waiting = named(doc, ids, 'Waiting')
+    changeBlock(doc, waiting, { name: 'Still waiting' })
+    expect(getBlock(doc, waiting)!.name).toBe('Still waiting')
+    moveBlock(doc, waiting, { in: null })
+    expect(getBlock(doc, waiting)!.in).toBeNull()
+    expect(() => changeBlock(doc, waiting, { of: 'nowhere' })).toThrow(SchemaError)
+  })
+
+  it('is wired by placing it again over itself once the document has what it needs', () => {
+    const { doc, saved, ids } = placed()
+    const was = originOf(doc, ids[0]!)!
+    const again = replaceCopy(doc, ids[0]!, saved, was.filling, from, ['t2'])
+    expect(ids.every((id) => getBlock(doc, id) === null)).toBe(true)
+    expect(again.flatMap((id) => lackingOf(doc, id))).toEqual([])
+    expect(originOf(doc, again[0]!)).not.toHaveProperty('lacking')
+    expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants', 'Orders'])
+    // The list of orders is over the table made for it.
+    const waiting = getBlock(doc, named(doc, again, 'Waiting'))! as { of: string }
+    expect(listTables(doc).find((table) => table.id === waiting.of)!.name).toBe('Orders')
+  })
+
+  it('says a block lacks a table that was deleted after it was made', () => {
+    const doc = eatery('b')
+    const list = addBlock(doc, { kind: 'list', of: 'b-orders', fields: ['b-order'] })
+    expect(lackingOf(doc, list.id)).toEqual([])
+    deleteTable(doc, 'b-orders')
+    expect(lacks(doc, { kind: 'list', of: 'b-orders', fields: ['b-order'] })).toEqual([
+      { id: 'b-orders', what: 'table' },
+      { id: 'b-order', what: 'field' },
+    ])
+    expect(lackingOf(doc, list.id)).toEqual(['a table that is gone', 'a field that is gone'])
   })
 })
 

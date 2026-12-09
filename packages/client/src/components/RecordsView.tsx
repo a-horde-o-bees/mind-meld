@@ -59,7 +59,8 @@ import { Menu, Sized } from './ui'
 import { chosenLabel } from '../lib/sizing'
 import { ShapePanel } from './ShapePanel'
 import { AddBlock, AllBlocks, BlockSetup, KIND_NAMES, called } from './BlocksEditor'
-import { Shelves, useShelves, type ShelfSource } from './SavedBlocks'
+import { Shelves, lackingSaid, useShelves, type ShelfSource } from './SavedBlocks'
+import { lackingOf } from '../collab/saved-blocks'
 import { Grip, SortableRow, SortableTr } from './SortableRows'
 import { ViewMenu } from './ViewMenu'
 
@@ -1396,6 +1397,16 @@ function BlockContent({
   const data = useData()
   const fixed = useReadOnly()
   if (!block || depth > DEEPEST) return <p className="records__empty">This block no longer exists.</p>
+
+  // A block wired to a table or field the document does not hold shows nothing of it, and says what it lacks.
+  const lacking = block.kind !== 'record' || record || editing ? lackingOf(doc, id) : []
+  if (lacking.length > 0) {
+    return (
+      <p className="blocks__unwired" role="note">
+        <strong>{called(doc, block)}</strong> shows nothing until it is wired: it lacks {lackingSaid(lacking)}. {editing ? 'Open it to wire it.' : 'Edit the document to wire it.'}
+      </p>
+    )
+  }
 
   if (block.kind === 'code') {
     // Its script changes nothing while the document is being arranged or an earlier state of it is being looked at.

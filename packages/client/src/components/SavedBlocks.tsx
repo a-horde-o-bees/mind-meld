@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { getBlock, type Block } from '../collab/blocks'
 import { useYValue } from '../collab/hooks'
 import { listTables, SchemaError } from '../collab/records'
-import { calledAs, canMake, deleteKept, fieldsFor, keepBlock, keepOver, liftBlock, listKept, matchFields, matchSlots, newerFor, originOf, placeBlock, replaceCopy, setOrigin, unfilled, type Filling, type Kept, type Origin, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
+import { calledAs, canMake, copyOf, deleteKept, fieldsFor, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchFields, matchSlots, newerFor, originOf, placeBlock, replaceCopy, setOrigin, unfilled, type Filling, type Kept, type Origin, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
 
 /** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
 export interface ShelfSource {
@@ -180,6 +180,9 @@ export function PlaceAsked({ doc, holder, asking, onDone }: { doc: Y.Doc; holder
       onFilled={(filling, make) => {
         if (attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept), make }))) onDone()
       }}
+      onLacking={(filling, make) => {
+        if (attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept), make, unwired: true }))) onDone()
+      }}
     />
   )
 }
@@ -191,7 +194,26 @@ const NEW = '+'
  * the document or a new one, and under a table of the document a field for
  * each field it needs of it, or a new one.
  */
-function FillSlots({ doc, saved, start, action, note, onFilled, onCancel }: { doc: Y.Doc; saved: SavedBlock; start: Filling; action: string; note?: ReactNode; onFilled: (filling: Filling, make: string[]) => void; onCancel: () => void }) {
+function FillSlots({
+  doc,
+  saved,
+  start,
+  action,
+  note,
+  onFilled,
+  onLacking,
+  onCancel,
+}: {
+  doc: Y.Doc
+  saved: SavedBlock
+  start: Filling
+  action: string
+  note?: ReactNode
+  onFilled: (filling: Filling, make: string[]) => void
+  /** Place it with what is chosen so far, lacking the rest. Left out where that is not offered. */
+  onLacking?: (filling: Filling, make: string[]) => void
+  onCancel: () => void
+}) {
   const [filling, setFilling] = useState<Filling>(start)
   const [make, setMake] = useState<string[]>([])
   const tables = listTables(doc)
@@ -261,6 +283,11 @@ function FillSlots({ doc, saved, start, action, note, onFilled, onCancel }: { do
           <button type="button" className="button button--primary" disabled={!ready} onClick={() => onFilled(filling, make)}>
             {action}
           </button>
+          {onLacking && !ready && (
+            <button type="button" className="button" title="It stays greyed out, saying what it lacks, until it is wired" onClick={() => onLacking(filling, make)}>
+              Place anyway
+            </button>
+          )}
           <button type="button" className="button button--ghost" onClick={onCancel}>
             Cancel
           </button>
@@ -307,6 +334,51 @@ export function NewerNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
           onCancel={() => setAsking(false)}
           onFilled={(filling, make) => {
             if (take(filling, make)) setAsking(false)
+          }}
+        />
+      )}
+    </p>
+  )
+}
+
+/** What a block lacks as a sentence: "a table for Orders and a field for Who in Tasks". */
+export function lackingSaid(lacking: string[]): string {
+  return lacking.length < 2 ? lacking.join('') : `${lacking.slice(0, -1).join(', ')} and ${lacking.at(-1)}`
+}
+
+/**
+ * On a block that lacks a table or field it is wired to: what it lacks, and
+ * for a copy of a saved block the way to wire it, which places the saved
+ * block again where the copy stands.
+ */
+export function LackingNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
+  const shelves = useContext(Shelves)
+  const [asking, setAsking] = useState(false)
+  const lacking = lackingOf(doc, block.id)
+  if (lacking.length === 0) return null
+  const copy = copyOf(doc, block.id)
+  const shelf = copy?.origin.lacking ? shelves.find((each) => each.collection === copy.origin.collection) : undefined
+  const kept = shelf?.kept.find((each) => each.id === copy!.origin.block)
+  return (
+    <p className="blocks__lacking" role="note">
+      It shows nothing until it is wired: it lacks {lackingSaid(lacking)}.
+      {copy && shelf && kept ? (
+        <button type="button" className="button" title={`Choose what fills each place “${kept.saved.name || 'Untitled'}” has, in this document`} onClick={() => setAsking(true)}>
+          Wire it
+        </button>
+      ) : (
+        ' Choose what it shows below, or delete it.'
+      )}
+      {asking && copy && shelf && kept && (
+        <FillSlots
+          doc={doc}
+          saved={kept.saved}
+          start={{ ...matchSlots(doc, kept.saved), ...copy.origin.filling }}
+          action="Wire"
+          note="Choose the table and fields of this document that fill each place it has. The copy is placed again wired, so what was changed in it since it was placed is lost."
+          onCancel={() => setAsking(false)}
+          onFilled={(filling, make) => {
+            if (attempt(() => getBlock(doc, copy.root) && replaceCopy(doc, copy.root, kept.saved, filling, from(shelf, kept), make))) setAsking(false)
           }}
         />
       )}

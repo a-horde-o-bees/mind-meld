@@ -4787,3 +4787,30 @@ button.history__bubble {
 .coded__wires {
   grid-column: 1 / -1;
 }
+
+/* A block wired to something the document does not hold: greyed out where it stands, saying what it lacks. */
+.blocks__unwired {
+  margin: 8px 16px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+}
+
+.page__section .blocks__unwired,
+.blocks__stack .blocks__unwired {
+  margin: 8px 0;
+}
+
+.blocks__lacking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--warn);
+}

@@ -430,6 +430,26 @@ describe('blocks saved to place again', () => {
     expect(copy).toMatchObject({ name: 'Places to eat', in: null, of: after.tables[1]!.id })
   })
 
+  it('places a saved block lacking what the document has none of when asked to, says what each block lacks, and wires it when it is placed again', async () => {
+    const food = await newFood()
+    const saved = await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })
+    const needs = ((await call('ana', 'saved_blocks', { collection: shared })).result as unknown as Kept[])[0]!.needs
+    const chores = await newTasks()
+    const [{ id: copy }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id, unwired: true }] })).result as unknown as [{ id: string }]
+    const lacking = (await shapeOf(chores)) as unknown as { tables: { name: string }[]; blocks: { id: string; lacks?: string[] }[] }
+    expect(lacking.tables.map((table) => table.name)).toEqual(['Tasks'])
+    expect(lacking.blocks.find((block) => block.id === copy)!.lacks).toContain('a table for Restaurants')
+    // The blocks that were there before lack nothing, and say nothing of it.
+    expect(lacking.blocks.filter((block) => block.lacks === undefined).length).toBeGreaterThan(0)
+
+    const [{ id: wired }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id, replace: copy, make: needs.map((slot) => slot.id) }] })).result as unknown as [{ id: string }]
+    const after = (await shapeOf(chores)) as unknown as { tables: { name: string }[]; blocks: { id: string; lacks?: string[] }[] }
+    expect(after.tables.map((table) => table.name)).toEqual(['Tasks', 'Restaurants', 'Orders'])
+    expect(after.blocks.some((block) => block.id === copy)).toBe(false)
+    expect(after.blocks.find((block) => block.id === wired)).not.toHaveProperty('lacks')
+    expect(after.blocks.every((block) => block.lacks === undefined)).toBe(true)
+  })
+
   it('places a newer version where a copy stands, once the saved block is saved over', async () => {
     const food = await newFood()
     const top = opening(await shapeOf(food)).id
