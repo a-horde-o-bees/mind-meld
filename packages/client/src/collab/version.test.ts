@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addLink, addTable, deleteRecord, getField, getRecord, inTable, setFieldSeveral, setFieldTarget, setValue } from './records'
+import { channelOf } from './channel'
+import { readingOf } from './reading'
+import { addLink, addTable, deleteRecord, getField, getRecord, inTable, moveRecord, setFieldSeveral, setFieldTarget, setOutcome, setValue } from './records'
 import { addField, addRecord, listRecords, THINGS } from './things'
-import { sameValue, withGone } from './version'
+import { movedAmong, sameValue, withGone, type Side } from './version'
+
+/** One record as a block reads it from one copy of the document. */
+const side = (of: Y.Doc, record: string): Side => {
+  const reading = readingOf(channelOf(of))
+  return { record: reading.record(record)!, outcomes: (field) => reading.outcomes(field, record) }
+}
 
 /** A document and a copy of it as it stood before `change`. */
 function changed(setup: (doc: Y.Doc) => void, change: (doc: Y.Doc) => void) {
@@ -24,6 +32,23 @@ describe('the records a version shows', () => {
     const shown = withGone(listRecords(doc), listRecords(before), (id) => getRecord(doc, id) !== null)
     expect(shown.records.map((record) => record.id)).toEqual(ids)
     expect([...shown.gone]).toEqual([ids[1]])
+  })
+
+  it('places deleted records by where they stood, whatever each copy keys its records by, and leaves them sortable', () => {
+    let ids: string[] = []
+    const { doc, before } = changed(
+      (doc) => (ids = [addRecord(doc).id, addRecord(doc).id, addRecord(doc).id, addRecord(doc).id]),
+      (doc) => {
+        deleteRecord(doc, ids[0]!)
+        deleteRecord(doc, ids[2]!)
+        deleteRecord(doc, ids[3]!)
+      },
+    )
+    const read = (of: Y.Doc) => readingOf(channelOf(of)).records(THINGS)
+    const shown = withGone(read(doc), read(before), (id) => getRecord(doc, id) !== null)
+    expect(shown.records.map((record) => record.id)).toEqual(ids)
+    expect([...shown.records].sort((a, b) => (a.order < b.order ? -1 : 1)).map((record) => record.id)).toEqual(ids)
+    expect([...shown.gone].sort()).toEqual([ids[0], ids[2], ids[3]].sort())
   })
 
   it('adds nothing when the changeset deleted nothing, and does not count a record that is still somewhere in the document as gone', () => {
@@ -54,9 +79,8 @@ describe('telling whether a field changed', () => {
       },
       (doc) => setValue(doc, record, field, 'two'),
     )
-    const side = (of: Y.Doc) => ({ doc: of, record: getRecord(of, record)! })
-    expect(sameValue(getField(doc, field)!, record, side(before), side(doc))).toBe(false)
-    expect(sameValue(getField(doc, field)!, record, side(doc), side(doc))).toBe(true)
+    expect(sameValue(getField(doc, field)!, side(before, record), side(doc, record))).toBe(false)
+    expect(sameValue(getField(doc, field)!, side(doc, record), side(doc, record))).toBe(true)
   })
 
   it('compares what a reference that holds several points at, which the record itself does not hold', () => {
@@ -73,8 +97,53 @@ describe('telling whether a field changed', () => {
       },
       (doc) => addLink(doc, field, from, to),
     )
-    const side = (of: Y.Doc) => ({ doc: of, record: getRecord(of, from)! })
-    expect(sameValue(getField(doc, field)!, from, side(before), side(doc))).toBe(false)
+    expect(sameValue(getField(doc, field)!, side(before, from), side(doc, from))).toBe(false)
+    expect(sameValue(getField(doc, field)!, side(doc, from), side(doc, from))).toBe(true)
+  })
+
+  it("compares what is recorded about a schedule's occurrences, which the record itself does not hold", () => {
+    let field = ''
+    let record = ''
+    const { doc, before } = changed(
+      (doc) => {
+        field = addField(doc, { name: 'When', kind: 'schedule' }).id
+        record = addRecord(doc, { values: { [field]: JSON.stringify({ start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } }) } }).id
+      },
+      (doc) => setOutcome(doc, field, record, { scheduled: '2026-01-05', state: 'done', on: '2026-01-05' }),
+    )
+    expect(sameValue(getField(doc, field)!, side(before, record), side(doc, record))).toBe(false)
+    expect(sameValue(getField(doc, field)!, side(before, record), side(before, record))).toBe(true)
+  })
+})
+
+describe('telling whether a record was moved', () => {
+  const read = (of: Y.Doc) => readingOf(channelOf(of)).records(THINGS)
+
+  it('says so of the record that stands next to different ones, and not of one whose neighbours only came or went', () => {
+    let ids: string[] = []
+    const { doc, before } = changed(
+      (doc) => (ids = [addRecord(doc).id, addRecord(doc).id, addRecord(doc).id, addRecord(doc).id]),
+      (doc) => {
+        moveRecord(doc, ids[0]!, 2)
+        deleteRecord(doc, ids[3]!)
+        addRecord(doc)
+      },
+    )
+    expect(read(doc).map((record) => record.id).slice(0, 3)).toEqual([ids[1], ids[2], ids[0]])
+    expect(movedAmong(ids[0]!, read(before), read(doc))).toBe(true)
+    expect(movedAmong(ids[3]!, read(before), read(doc))).toBe(false)
+  })
+
+  it('says not of any record when the changeset only added and deleted', () => {
+    let ids: string[] = []
+    const { doc, before } = changed(
+      (doc) => (ids = [addRecord(doc).id, addRecord(doc).id, addRecord(doc).id]),
+      (doc) => {
+        deleteRecord(doc, ids[1]!)
+        moveRecord(doc, addRecord(doc).id, 0)
+      },
+    )
+    for (const id of ids) expect(movedAmong(id, read(before), read(doc))).toBe(false)
   })
 })
 

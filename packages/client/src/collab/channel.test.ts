@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { channelOf } from './channel'
-import { OperationError } from './operations'
-import { addField, addTable } from './records'
+import { LossRefusal, OperationError } from './operations'
+import { addField, addTable, setFieldOwned, setFieldTarget } from './records'
 
 function tasks(): Y.Doc {
   const doc = new Y.Doc()
@@ -30,6 +30,27 @@ describe('the channel a block reaches a document through', () => {
         { op: 'set_values', record: 'nobody', values: { title: 'x' } },
       ]),
     ).toThrow(OperationError)
+    expect(data.read({ table: 'tasks' })).toEqual([])
+  })
+
+  it('refuses a delete that takes filled-in records with it, counting them, until the change says it knows', () => {
+    const doc = tasks()
+    addField(doc, { id: 'part', name: 'Part of', kind: 'reference', parent: 'tasks' })
+    setFieldTarget(doc, 'part', 'tasks')
+    setFieldOwned(doc, 'part', true)
+    const data = channelOf(doc)
+    const [whole] = data.change([{ op: 'add_record', table: 'tasks', values: { title: 'Garden' } }])
+    data.change([{ op: 'add_record', table: 'tasks', values: { title: 'Water plants', part: whole!.id } }])
+    let refused: unknown
+    try {
+      data.change([{ op: 'delete_record', record: whole!.id }])
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(LossRefusal)
+    expect((refused as LossRefusal).loss).toMatchObject({ records: 1, values: 0 })
+    expect(data.read({ table: 'tasks' })).toHaveLength(2)
+    data.change([{ op: 'delete_record', record: whole!.id, confirm: true }])
     expect(data.read({ table: 'tasks' })).toEqual([])
   })
 
@@ -76,5 +97,13 @@ describe('the views that draw blocks', () => {
     // Proof the import was found, so an empty answer is not a pass.
     expect(names).toContain('listRecords')
     expect(names.filter((name) => /^(add|set|delete|remove|move|rename|count|clear|settle|flag)[A-Z]/.test(name))).toEqual([])
+  })
+
+  it('read tables, fields, choices and records only through the channel', () => {
+    const names = taken('../components/RecordsView.tsx').filter((name) => /^[a-z]/.test(name))
+    // What is left either takes no document (duplicates, holds, inTable, nests) or reads what the channel does not
+    // carry: formatted text where it is typed, the name remembered for someone who left, and whether a document
+    // nobody has given a shape holds a record of its own.
+    expect(names.sort()).toEqual(['duplicates', 'holds', 'inTable', 'listRecords', 'nests', 'rememberedName', 'richText'])
   })
 })

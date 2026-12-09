@@ -14,12 +14,9 @@ A table is the only thing that holds records, and a reference is the only tie be
 | What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Upcoming, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
 | Saving a block | To a collection or to an account, from a block's menu, and placed from the add menu. Placing copies it in, and the copy shows "Newer version available" when its original is saved again. A second copy in the same document is Duplicate. Agents do the same through the connector | Decided by the user |
 | Custom blocks | Composed from shipped blocks, or coded and run in a sandbox with only the typed layer. No chart block ships: a chart is something an agent codes when a document needs one | Decided by the user |
-| Built-in blocks and the typed layer | They move onto it before coded blocks are built. Their changes to records are on it, and Upcoming reads through it. Table, List, Record and Field still read storage | Decided by the user |
 
 ## Order of work
 
-4. Built-in blocks on the typed layer.
-6. Saving blocks, with rewiring.
 7. Coded blocks in a sandbox.
 
 ## Open questions
@@ -28,6 +25,7 @@ A table is the only thing that holds records, and a reference is the only tie be
 - Moving a block by dragging its handle. Today it moves through its menu.
 - Text typed into a Text block or a formatted text field is bound to storage as it is typed, so two people typing in one place merge letter by letter. The typed layer changes text only whole or by find and replace. Whether a coded block gets live typing is open.
 - Whether a block's channel refuses changes to tables, fields and blocks. Built-in blocks make none.
+- How a coded block learns what a person is called. The channel gives a person as an account id, and the built-in blocks get names from the collection's members and from what the document remembers of someone who left.
 - What a table slot offers in a document with no table that fits it. Built as proposed, pending the user's answer: making the table with the fields the slot needs, and a missing field in a table that is there.
 - Whether the connector's tool list may grow past 7,500 characters for the saved_blocks tool. Built as proposed, pending the user's answer: the cap is 7,800.
 - Who may save a block to a collection, or take one away. Built as proposed: anyone who can change its documents.

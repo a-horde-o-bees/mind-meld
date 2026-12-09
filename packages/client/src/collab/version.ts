@@ -1,8 +1,9 @@
 import { createContext, useContext } from 'react'
 import type * as Y from 'yjs'
-import { byOrder } from '../lib/fractional'
+import type { Outcome } from '../lib/schedule'
 import type { Author } from './highlights'
-import { listLinks, listOutcomes, type Field, type RecordItem } from './records'
+import { placeKey } from './reading'
+import type { Field, RecordItem } from './records'
 
 /**
  * The changeset a document is being shown at. What it changed is told apart by
@@ -31,28 +32,58 @@ export function useVersion(): Version | null {
 
 /**
  * One list's records as a version shows them: those in it now, and among them,
- * where they stood, those the changeset deleted. `exists` says whether a record
- * is still anywhere in the document, since one moved to another list is not gone.
+ * each after the record it stood after, those the changeset deleted. `exists`
+ * says whether a record is still anywhere in the document, since one moved to
+ * another list is not gone.
  */
 export function withGone(now: RecordItem[], before: RecordItem[], exists: (id: string) => boolean): { records: RecordItem[]; gone: ReadonlySet<string> } {
-  const gone = before.filter((record) => !exists(record.id))
-  if (gone.length === 0) return { records: now, gone: NONE }
-  return { records: [...now, ...gone].sort(byOrder), gone: new Set(gone.map((record) => record.id)) }
+  const gone = new Set(before.filter((record) => !exists(record.id)).map((record) => record.id))
+  if (gone.size === 0) return { records: now, gone: NONE }
+  const here = new Set(now.map((record) => record.id))
+  // What was deleted, by the record still here that it stood after: null for those that stood before them all.
+  const after = new Map<string | null, RecordItem[]>()
+  let last: string | null = null
+  for (const record of before) {
+    if (gone.has(record.id)) after.set(last, [...(after.get(last) ?? []), record])
+    else if (here.has(record.id)) last = record.id
+  }
+  const merged = [...(after.get(null) ?? []), ...now.flatMap((record) => [record, ...(after.get(record.id) ?? [])])]
+  // The two copies key their records apart, so each is keyed again by where it now stands.
+  return { records: merged.map((record, index) => ({ ...record, order: placeKey(index) })), gone }
 }
 
 const NONE: ReadonlySet<string> = new Set()
 
+/** A record as one copy of the document holds it, with what that copy has recorded about its schedules by field id. */
+export interface Side {
+  record: RecordItem
+  outcomes: (field: string) => Outcome[]
+}
+
 /** Whether a record holds the same thing in a field in two copies of the document. */
-export function sameValue(field: Field, record: string, was: { doc: Y.Doc; record: RecordItem }, now: { doc: Y.Doc; record: RecordItem }): boolean {
+export function sameValue(field: Field, was: Side, now: Side): boolean {
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   if (field.several) {
-    const linked = (doc: Y.Doc) =>
-      listLinks(doc, field.id)
-        .filter((link) => link.from === record)
-        .map((link) => link.to)
-        .sort()
-    return same(linked(was.doc), linked(now.doc))
+    const linked = (side: Side) => [...(side.record.links?.[field.id] ?? [])].sort()
+    return same(linked(was), linked(now))
   }
-  if (field.kind === 'schedule' && !same(listOutcomes(was.doc, field.id, record), listOutcomes(now.doc, field.id, record))) return false
+  if (field.kind === 'schedule' && !same(was.outcomes(field.id), now.outcomes(field.id))) return false
   return same(was.record.values[field.id], now.record.values[field.id])
+}
+
+/**
+ * Whether a record stands somewhere else among those of its list that both
+ * copies hold: next to a different one, above or below.
+ */
+export function movedAmong(id: string, before: RecordItem[], now: RecordItem[]): boolean {
+  const kept = new Set(now.map((record) => record.id))
+  const was = before.filter((record) => kept.has(record.id)).map((record) => record.id)
+  const held = new Set(was)
+  const is = now.filter((record) => held.has(record.id)).map((record) => record.id)
+  const beside = (among: string[]) => {
+    const at = among.indexOf(id)
+    return at < 0 ? null : [among[at - 1] ?? null, among[at + 1] ?? null]
+  }
+  const [then, here] = [beside(was), beside(is)]
+  return then !== null && here !== null && (then[0] !== here[0] || then[1] !== here[1])
 }
