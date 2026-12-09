@@ -16,7 +16,6 @@ A table is the only thing that holds records, and a reference is the only tie be
 | Custom blocks | Composed from shipped blocks, or coded and run in a sandbox with only the typed layer. No chart block ships: a chart is something an agent codes when a document needs one | Decided by the user |
 | A coded block someone else wrote | Works the moment it is placed, with one line saying who wrote it and that it contains code | Decided by the user |
 | A saved block placed where a table it needs is missing | It offers to make the table, or is placed anyway: unwired it stays greyed out and says what it lacks until it is wired | Decided by the user |
-| The connector's tool list | No test caps it at a number of characters. It follows progressive disclosure: each tool says what it is for in a line or two, and the detail is read on demand | Decided by the user |
 
 ## Order of work
 

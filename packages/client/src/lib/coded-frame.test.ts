@@ -14,8 +14,10 @@ describe('what a coded block’s markup keeps', () => {
     expect(keepAttribute('svg', 'onload', 'x()')).toBe(false)
   })
 
-  it('keeps an address only where it is a place in the block or a picture carried in the markup', () => {
-    expect(keepAttribute('a', 'href', '#totals')).toBe(true)
+  it('keeps an address only where a drawing points at a part of itself or a picture is carried in the markup', () => {
+    // A link to a place in the block would be followed as an address of the app's own.
+    expect(keepAttribute('a', 'href', '#totals')).toBe(false)
+    expect(keepAttribute('a', 'xlink:href', '#totals')).toBe(false)
     expect(keepAttribute('use', 'href', '#dot')).toBe(true)
     expect(keepAttribute('use', 'xlink:href', '#dot')).toBe(true)
     expect(keepAttribute('img', 'src', 'data:image/png;base64,AAAA')).toBe(true)
