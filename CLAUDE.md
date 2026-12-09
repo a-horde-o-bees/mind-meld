@@ -42,9 +42,9 @@ This repo uses no spec framework. Every change follows the same loop, built only
 1. **Clarify** what the request leaves open (below).
 2. **Plan** in plan mode. The plan is thrown away once the work lands.
 3. **Instruct.** The session agent hands `implementer` a set of instructions: what to change, each behaviour that must hold, and what should be seen in the app afterwards.
-4. **Build.** `implementer` makes the change with its tests (see Testing), runs `/verify`, checks in the running app that what was meant to change has changed, and commits with `/commit`. It never pushes.
-5. **Review.** The session agent reads the diff and sends adjustments and fixes back to the same `implementer` until the instructions are met.
-6. **Open a pull request into `dev`** using the template's two headings. The session agent pushes the branch, once the whole set of instructions is complete.
+4. **Build.** `implementer` makes the change with its tests (see Testing), runs `/verify`, and checks in the running app that what was meant to change has changed. It never commits or pushes.
+5. **Review.** The session agent reads the uncommitted diff and sends adjustments and fixes back to the same `implementer` until the instructions are met.
+6. **`/commit`, then open a pull request into `dev`** using the template's two headings. Both are the session agent's, once the whole set of instructions is complete.
 7. **Merge it into `dev` once its checks pass**, without waiting for review. The user reviews changes live on the dev site, and `main` is where their approval is required.
 
 Spec and planning tools are not used here, even when one is installed on the machine: no Superpowers brainstorming or plan-writing skills, no spec-kit, no OpenSpec, and no per-change spec, design or proposal files.
