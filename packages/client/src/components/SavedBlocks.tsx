@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import { getBlock, type Block } from '../collab/blocks'
 import { useYValue } from '../collab/hooks'
 import { listTables, SchemaError } from '../collab/records'
-import { calledAs, canMake, copyOf, deleteKept, fieldsFor, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchFields, matchSlots, newerFor, originOf, placeBlock, replaceCopy, setOrigin, unfilled, type Filling, type Kept, type Origin, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
+import { calledAs, canMake, copyOf, deleteKept, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchFields, matchSlots, newerFor, originOf, placeBlock, replaceCopy, setOrigin, unfilled, type Filling, type Kept, type From, type Saver, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
 
 /** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
 export interface ShelfSource {
@@ -13,6 +13,8 @@ export interface ShelfSource {
   index: Y.Doc
   /** Whether this person may save there, save over what is there and take it away. */
   canSave: boolean
+  /** The person looking, who is said to have saved what they save. */
+  me?: Saver
 }
 
 export interface Shelf extends ShelfSource {
@@ -40,7 +42,10 @@ function attempt(change: () => void): boolean {
   }
 }
 
-const from = (shelf: ShelfSource, kept: Kept): Pick<Origin, 'collection' | 'block' | 'version'> => ({ collection: shelf.collection, block: kept.id, version: kept.version })
+const from = (shelf: ShelfSource, kept: Kept): From => ({ collection: shelf.collection, block: kept.id, version: kept.version, ...(kept.by ? { by: kept.by } : {}) })
+
+/** That a saved block holds code, and who saved it, in a line. */
+const codeSaid = (shelf: ShelfSource, by: Saver | undefined) => `Contains code${by ? `, saved to ${shelf.label} by ${by.id === shelf.me?.id ? 'you' : by.name}` : ''}. It runs apart from the app and reaches only the tables it is wired to.`
 
 /**
  * What a block's ⋯ menu offers for keeping it: a second copy beside it, saving
@@ -79,7 +84,7 @@ export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; b
             onClick={() =>
               run(() => {
                 const { saved, wired, pieces } = liftBlock(doc, block.id)
-                const kept = keepBlock(shelf.index, calledAs(saved, shown))
+                const kept = keepBlock(shelf.index, calledAs(saved, shown), shelf.me)
                 // This block is the first copy of what was just saved, so it can be saved over it later.
                 setOrigin(doc, block.id, { ...from(shelf, kept), filling: wired, pieces })
               })
@@ -96,7 +101,7 @@ export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; b
             run(() => {
               if (!window.confirm(`Save this over “${original.saved.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
               const { saved, wired, pieces } = liftBlock(doc, block.id, origin.filling)
-              const kept = keepOver(home.index, original.id, calledAs(saved, original.saved.name || shown))
+              const kept = keepOver(home.index, original.id, calledAs(saved, original.saved.name || shown), home.me)
               setOrigin(doc, block.id, { ...from(home, kept), filling: wired, pieces })
             })
           }
@@ -144,6 +149,11 @@ export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder:
                     }}
                   >
                     {kept.saved.name || 'Untitled'}
+                    {hasCode(kept.saved) && (
+                      <span className="menu__code" title={codeSaid(shelf, kept.by)}>
+                        code
+                      </span>
+                    )}
                   </button>
                   {shelf.canSave && (
                     <button
@@ -176,6 +186,7 @@ export function PlaceAsked({ doc, holder, asking, onDone }: { doc: Y.Doc; holder
       saved={kept.saved}
       start={matchSlots(doc, kept.saved)}
       action="Place"
+      also={hasCode(kept.saved) ? codeSaid(shelf, kept.by) : undefined}
       onCancel={onDone}
       onFilled={(filling, make) => {
         if (attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept), make }))) onDone()
@@ -200,6 +211,7 @@ function FillSlots({
   start,
   action,
   note,
+  also,
   onFilled,
   onLacking,
   onCancel,
@@ -209,6 +221,8 @@ function FillSlots({
   start: Filling
   action: string
   note?: ReactNode
+  /** Something else to say of what is being placed. */
+  also?: string
   onFilled: (filling: Filling, make: string[]) => void
   /** Place it with what is chosen so far, lacking the rest. Left out where that is not offered. */
   onLacking?: (filling: Filling, make: string[]) => void
@@ -242,6 +256,7 @@ function FillSlots({
       >
         <h2>What “{saved.name || 'Untitled'}” shows here</h2>
         <p className="modal__note">{note ?? 'It was saved without data. Choose the table and fields of this document that fill each place it had.'}</p>
+        {also && <p className="modal__note">{also}</p>}
         {saved.slots.map((slot) => {
           const made = make.includes(slot.id)
           const table = filling[slot.id]
@@ -382,6 +397,24 @@ export function LackingNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
           }}
         />
       )}
+    </p>
+  )
+}
+
+/**
+ * On a copy of a saved block that holds a coded block someone else saved:
+ * that it contains code and who saved it. It asks nothing, since what the
+ * code can reach is already bounded.
+ */
+export function CodeNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
+  const shelves = useContext(Shelves)
+  const origin = originOf(doc, block.id)
+  if (!origin?.by) return null
+  const shelf = shelves.find((each) => each.collection === origin.collection)
+  if (origin.by.id === shelf?.me?.id || !origin.pieces.some((piece) => getBlock(doc, piece)?.kind === 'code')) return null
+  return (
+    <p className="blocks__code" role="note">
+      Contains code, saved{shelf ? ` to ${shelf.label}` : ''} by {origin.by.name}. It runs apart from the app and reaches only the tables it is wired to.
     </p>
   )
 }

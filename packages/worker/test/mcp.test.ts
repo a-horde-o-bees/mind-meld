@@ -1,4 +1,5 @@
 import { createFolder, moveItem } from '@mind-meld/client/src/collab/collection-index'
+import { originOf } from '@mind-meld/client/src/collab/saved-blocks'
 import { FRAME_EVENTS } from '@mind-meld/client/src/lib/coded-markup'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { readFileSync } from 'node:fs'
@@ -428,6 +429,22 @@ describe('blocks saved to place again', () => {
     expect(after.blocks.length - before).toBe((await shapeOf(food)).blocks.length)
     const copy = after.blocks.find((block) => block.id === (placed.result as unknown as [{ id: string }])[0]!.id)!
     expect(copy).toMatchObject({ name: 'Places to eat', in: null, of: after.tables[1]!.id })
+  })
+
+  it('says of a saved block that holds code that it does and who saved it, and tells the copy placed from it', async () => {
+    const chores = await newTasks()
+    const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render(String((await data.read('tasks')).length))" }
+    const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
+    const saved = (await save('ana', { document: chores, block: made })) as unknown as { id: string; code?: boolean; by?: string }
+    expect(saved).toMatchObject({ code: true })
+    expect(saved.by).toMatch(/’s agent$/)
+    // A saved block with no code says nothing of who saved it.
+    const food = await newFood()
+    expect(await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })).not.toHaveProperty('code')
+
+    const other = await newTasks()
+    const [{ id: copy }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: saved.id }] })).result as unknown as [{ id: string }]
+    expect(originOf(world.docs.get(`doc_${other}`)!, copy)!.by).toMatchObject({ id: 'agent:ana' })
   })
 
   it('places a saved block lacking what the document has none of when asked to, says what each block lacks, and wires it when it is placed again', async () => {

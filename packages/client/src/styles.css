@@ -4814,3 +4814,21 @@ button.history__bubble {
   background: var(--warn-soft);
   color: var(--warn);
 }
+
+.blocks__code {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.menu__code {
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-dim);
+}

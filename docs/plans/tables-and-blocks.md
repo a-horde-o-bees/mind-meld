@@ -11,14 +11,10 @@ A table is the only thing that holds records, and a reference is the only tie be
 | Question | Decision | Why |
 |---|---|---|
 | Older documents | Not converted. Food orders is the one document carried over, and it already has the shape | Decided by the user |
-| What is on screen | Blocks, stored one by one with a pointer to the block they sit in and an order key. Shipped: Table, List, Upcoming, Record, Field, Text, Stack, Tabs, Columns | Decided by the user. Two people changing different blocks of one screen both keep their work |
-| Saving a block | To a collection or to an account, from a block's menu, and placed from the add menu. Placing copies it in, and the copy shows "Newer version available" when its original is saved again. A second copy in the same document is Duplicate. Agents do the same through the connector | Decided by the user |
-| Custom blocks | Composed from shipped blocks, or coded and run in a sandbox with only the typed layer. No chart block ships: a chart is something an agent codes when a document needs one | Decided by the user |
-| A coded block someone else wrote | Works the moment it is placed, with one line saying who wrote it and that it contains code | Decided by the user |
 
 ## Order of work
 
-7. Coded blocks in a sandbox.
+8. Release: `dev` merged into `main` at the user's directive, after listing the live site's documents, since those made before blocks show a notice in place of their old screens.
 
 ## Open questions
 
@@ -31,3 +27,4 @@ A table is the only thing that holds records, and a reference is the only tie be
 - Who may save a block to a collection, or take one away. Built as proposed: anyone who can change its documents.
 - Whether a block can be kept per person, not only shared by the document.
 - Change history: whether a checkpoint is saved whenever a shape is edited, so an edit made offline against the old shape can be remapped by reading the old shape with the data that filled it.
+- Who a coded block is said to be saved by. Built: whoever saved it to the collection, as they were called then, written into the collection by their own app or agent. Another member of the collection could write a different name there. Whether the server should be the one to say it is open.

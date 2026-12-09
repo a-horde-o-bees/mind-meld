@@ -18,6 +18,6 @@ export { applyTemplate, TEMPLATES } from '@mind-meld/client/src/collab/templates
 export { spotsOf } from '@mind-meld/client/src/collab/spots'
 export { SESSION_GAP_MS } from '@mind-meld/client/src/collab/history-walk'
 export { readSeenMessage, sameSeen, type Seen } from '@mind-meld/client/src/lib/seen'
-export { calledAs, deleteKept, keepBlock, keepOver, liftBlock, listKept, originOf, readSaved, setOrigin, type Origin } from '@mind-meld/client/src/collab/saved-blocks'
+export { calledAs, deleteKept, hasCode, keepBlock, keepOver, liftBlock, listKept, originOf, readSaved, setOrigin, type Origin } from '@mind-meld/client/src/collab/saved-blocks'
 export { getBlock } from '@mind-meld/client/src/collab/blocks'
 export { SchemaError } from '@mind-meld/client/src/collab/records'
