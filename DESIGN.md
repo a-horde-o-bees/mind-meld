@@ -55,6 +55,7 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **The collection is the permission boundary.** A collection is a group of people and their documents. There are no permissions inside a document; a different audience means a different collection.
 - **The server enforces permissions on every change.** Nothing stored in a document is trusted to protect it.
 - **Agents act as a person, through the same operations the app uses.** An agent gets the role its person has, no more, and nothing writes to a document except through the typed operations.
+- **An agent is told up front only what each tool is for.** What a kind of change takes is read when that kind of change is about to be made, a part at a time, so an agent that never touches a part of the app never pays for its reference.
 - **Every block reaches data through those operations.** A block someone coded runs apart from the app, with no network and no reach into the screen around it.
 - **A coded block reaches only what it is wired to.** Whoever places it chooses the tables and fields its script is handed. It reads those and changes their records, never the document's shape, and a removal it asks for is still put to the person in front of it.
 - **A coded block someone else wrote works the moment it is placed.** It says who wrote it and that it contains code, and asks nothing more, because what it can reach is already bounded.

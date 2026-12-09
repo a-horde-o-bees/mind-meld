@@ -1,5 +1,7 @@
 import { createFolder, moveItem } from '@mind-meld/client/src/collab/collection-index'
+import { FRAME_EVENTS } from '@mind-meld/client/src/lib/coded-markup'
 import { createMcpHandler } from '@modelcontextprotocol/server'
+import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { answerRoomCall, OperationError, type RoomCall } from '../src/agent'
@@ -8,7 +10,7 @@ import { History, HistoryError } from '../src/history'
 import { memoryStorage } from './history-storage'
 import { CAPS } from '../src/limits'
 import { indexRoomOf } from '../src/routing'
-import { agentServer, ToolError, TOOLS } from '../src/mcp'
+import { agentServer, CHANGE_GROUPS, ToolError, TOOLS } from '../src/mcp'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 /** Rooms as plain documents, answering as a room does. */
@@ -90,20 +92,57 @@ describe('the tools an agent has', () => {
     ])
   })
 
-  // Every agent pays for the tool list in every conversation, whether or not it uses this app.
-  it('keeps what an agent is told up front within a budget, with the change reference left for when it asks', async () => {
-    const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask }))
-    const response = await handler.fetch(
-      new Request('https://planner.example.com/mcp', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-      }),
-    )
-    const text = await response.text()
-    const listed = text.startsWith('{') ? text : text.slice(text.indexOf('data: ') + 6)
-    expect(listed.length).toBeLessThan(7800)
-    expect(listed).not.toContain('set_outcome')
+  // Every agent pays for the tool list in every conversation, whether or not it uses this app, so the list says what
+  // each tool is for and the reference is read a part at a time, by an agent that needs that part.
+  describe('what an agent is told up front, and what only when it asks', () => {
+    const operations = [...readFileSync(new URL('../../client/src/collab/operations.ts', import.meta.url), 'utf8').split('function make(')[1]!.matchAll(/^ {4}case '([a-z_]+)':/gm)].map((found) => found[1]!)
+    const reference = async (group: string) => ((await call('ana', 'describe_changes', { group })).result as unknown as { operations: string }).operations
+    const listed = async () => {
+      const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask }))
+      const response = await handler.fetch(
+        new Request('https://planner.example.com/mcp', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+        }),
+      )
+      const text = await response.text()
+      return (JSON.parse(text.startsWith('{') ? text : text.slice(text.indexOf('data: ') + 6)) as { result: { tools: { name: string; description: string }[] } }).result.tools
+    }
+
+    it('knows every operation the typed layer takes', () => {
+      expect(operations).toContain('add_table')
+      expect(operations).toContain('edit_text')
+      expect(operations.length).toBeGreaterThan(20)
+    })
+
+    it('spells out no operation in the tool list', async () => {
+      const upFront = JSON.stringify(await listed())
+      // "count" is also a word; the rest are names nothing else would be called.
+      for (const operation of operations.filter((each) => each.includes('_'))) expect(upFront, operation).not.toContain(operation)
+    })
+
+    it('describes every operation in one part of the reference and no other', async () => {
+      const parts = await Promise.all(CHANGE_GROUPS.map(async (group) => [group, await reference(group)] as const))
+      for (const operation of operations) {
+        const where = parts.filter(([, text]) => new RegExp(`(^|[^a-z_"'])${operation} \\{`, 'm').test(text)).map(([group]) => group)
+        expect(where, operation).toHaveLength(1)
+      }
+    })
+
+    it('says where each part of the reference is, in the tool that reads it', async () => {
+      const describe = (await listed()).find((tool) => tool.name === 'describe_changes')!
+      for (const group of CHANGE_GROUPS) expect(describe.description, group).toContain(`${group}: `)
+    })
+
+    it('opens every description with what the tool is for, in a sentence that stands alone', async () => {
+      // A host that shows an agent a catalogue of tools shows it this much of each.
+      for (const tool of await listed()) {
+        const first = tool.description.split(/(?<=[.:]) /)[0]!
+        expect(first, tool.name).toMatch(/^[A-Z].*[.:]$/)
+        expect(first, tool.name).not.toMatch(/^See\b/)
+      }
+    })
   })
 
   it('describes the changes of one kind when asked', async () => {
@@ -112,14 +151,38 @@ describe('the tools an agent has', () => {
     expect(records.operations).toContain('add_record')
     expect(records.operations).not.toContain('add_field')
     const shape = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
-    expect(shape.operations).toContain('add_block')
+    expect(shape.operations).toContain('add_field')
+    expect(shape.operations).not.toContain('add_block')
+    const blocks = (await call('ana', 'describe_changes', { group: 'blocks' })).result as unknown as { operations: string }
     // The kinds of block follow the line that says a block is one of them, with nothing in between.
-    expect(shape.operations).toMatch(/block is one of:\n {2}\{ kind: "table"/)
-    expect(shape.operations).toContain('place_block')
-    expect(shape.operations).not.toContain('set_screen')
-    expect(shape.operations).not.toContain('set_level')
+    expect(blocks.operations).toMatch(/block is one of:\n {2}\{ kind: "table"/)
+    expect(blocks.operations).not.toContain('set_screen')
+    expect(blocks.operations).not.toContain('set_level')
+    const saved = (await call('ana', 'describe_changes', { group: 'saved' })).result as unknown as { operations: string }
+    expect(saved.operations).toContain('place_block')
     const history = (await call('ana', 'describe_changes', { group: 'history' })).result as unknown as { operations: string }
     expect(history.operations).toContain('"conflict"')
+    const reading = (await call('ana', 'describe_changes', { group: 'reading' })).result as unknown as { operations: string }
+    expect(reading.operations).toContain('"referring"')
+  })
+
+  it('tells an agent writing a coded block everything its script is handed', async () => {
+    const code = ((await call('ana', 'describe_changes', { group: 'code' })).result as unknown as { operations: string }).operations
+    expect(code).toContain('{ kind: "code", name?, uses?, html?, script?, readOnly? }')
+    for (const handed of ['data.tables', 'data.record', 'data.readOnly', 'data.read(', 'data.change(', 'data.watch(', 'render(', 'on(']) expect(code, handed).toContain(handed)
+    // Every event a script can hear is named, and none that it cannot.
+    expect(/type is one of ([a-z, ]+)\./.exec(code)![1]!.split(', ')).toEqual(FRAME_EVENTS)
+  })
+
+  it('lets an agent place a coded block wired to a table and read it back', async () => {
+    const id = await newTasks()
+    const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title', status: 't-status' } } }, html: '<ul id="tally"></ul>', script: "render('<li>' + (await data.read('tasks')).length + '</li>', '#tally')" }
+    const made = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_block', block }] })).result as unknown as { id: string }[]
+    const full = (await call('ana', 'read_schema', { document: id, full: true })).result as unknown as { blocks: { id: string }[] }
+    expect(full.blocks.find((each) => each.id === made[0]!.id)).toMatchObject(block)
+    // A field of another table is not one its script can be handed under this table.
+    const refused = await call('ana', 'change_document', { document: id, changes: [{ op: 'change_block', block: made[0]!.id, set: { uses: { tasks: { table: 't-tasks', fields: { x: 'nothing' } } } } }] })
+    expect((refused as { error?: string }).error).toContain('no field nothing')
   })
 
   it('gives an outline of a document, and every detail only when asked', async () => {
