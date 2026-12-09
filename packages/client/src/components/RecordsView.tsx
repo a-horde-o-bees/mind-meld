@@ -49,6 +49,7 @@ import type { CollectionItem } from '../lib/types'
 import { forecast, parseSchedule, withTaken, type Schedule } from '../lib/schedule'
 import { aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Sort } from '../lib/view'
 import { toWebAddress } from '../lib/web-address'
+import { CodedBlock } from './CodedBlock'
 import { ConflictsBadge } from './ConflictsPanel'
 import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
@@ -1392,7 +1393,22 @@ function BlockContent({
   const version = useVersion()
   // While the document is being changed a block shows what it has, and where it has no record to show, what would stand there.
   const editing = useContext(Editing)
+  const data = useData()
+  const fixed = useReadOnly()
   if (!block || depth > DEEPEST) return <p className="records__empty">This block no longer exists.</p>
+
+  if (block.kind === 'code') {
+    // Its script changes nothing while the document is being arranged or an earlier state of it is being looked at.
+    const coded = <CodedBlock block={block} data={data} record={record?.id} readOnly={block.readOnly === true || fixed || editing || version !== null} />
+    return headed ? (
+      <section className="page__section">
+        {block.name !== '' && <h3>{block.name}</h3>}
+        {coded}
+      </section>
+    ) : (
+      <div className="doc__coded">{coded}</div>
+    )
+  }
 
   if (block.kind === 'field') {
     const field = shown.field(block.field)

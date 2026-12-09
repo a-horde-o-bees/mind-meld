@@ -4691,3 +4691,99 @@ button.history__bubble {
   background: var(--bg-sunken);
   font-size: 13px;
 }
+
+/* A coded block draws itself in a frame as tall as what it draws. */
+.coded__frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  color-scheme: inherit;
+}
+
+.coded__failed {
+  color: var(--danger);
+}
+
+.coded__wire {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 6px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.coded__wire legend,
+.coded__field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.coded__wire legend {
+  padding: 0 4px;
+  font-weight: 650;
+}
+
+.coded__wire legend span,
+.coded__field > span {
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.coded__field label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.coded__wire .inline-text,
+.coded__can code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.coded__unwire {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.coded__source {
+  display: grid;
+  margin-bottom: 8px;
+}
+
+.coded__source textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 2;
+  white-space: pre;
+  resize: vertical;
+}
+
+.coded__can {
+  margin: 6px 0;
+}
+
+.coded__can dd {
+  margin: 0 0 6px 12px;
+}
+
+/* Alone at the top of a document, with the room around it that a page of words has. */
+.doc__coded {
+  padding: 12px 16px;
+}
+
+.coded__wires {
+  grid-column: 1 / -1;
+}

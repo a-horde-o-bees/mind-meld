@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldsNamedBy, parseBlock, renamed, settle, handedOn, refined, rowMatches, rowActions, topOf, type BlockProps } from './block'
+import { fieldsNamedBy, parseBlock, renamed, settle, handedOn, refined, rowMatches, rowActions, topOf, wireName, type BlockProps } from './block'
 
 describe('a block read from storage', () => {
   it('reads each kind back with what it is wired to and how it is set up', () => {
@@ -37,6 +37,21 @@ describe('a block read from storage', () => {
     })
   })
 
+  it('reads a coded block with the tables it is wired to, leaving out a name its script could not write', () => {
+    expect(
+      parseBlock({
+        kind: 'code',
+        name: 'Spend',
+        html: '<svg id="chart"></svg>',
+        script: 'render("x")',
+        readOnly: true,
+        uses: { orders: { table: 't1', fields: { cost: 'f1', 'not a name': 'f2', who: 7 } }, 'two words': { table: 't2' }, places: { fields: { name: 'f3' } }, people: { table: 't3' } },
+      }),
+    ).toEqual({ kind: 'code', name: 'Spend', html: '<svg id="chart"></svg>', script: 'render("x")', readOnly: true, uses: { orders: { table: 't1', fields: { cost: 'f1' } }, people: { table: 't3' } } })
+    // One with nothing in it yet is still a block: it is written after it is placed.
+    expect(parseBlock({ kind: 'code', uses: 'orders', html: 7 })).toEqual({ kind: 'code' })
+  })
+
   it('looks ahead a whole number of days, and where the number given is not one, as far as it does unasked', () => {
     const upcoming = { kind: 'upcoming', of: 'tasks', field: 'when' }
     expect(parseBlock({ ...upcoming, days: 7 })).toEqual({ ...upcoming, days: 7 })
@@ -63,6 +78,7 @@ describe('a block read from storage', () => {
     expect(fieldsNamedBy(parseBlock({ kind: 'field', field: 'a' })!)).toEqual(['a'])
     expect(fieldsNamedBy(parseBlock({ kind: 'stack', groupBy: ['a'] })!)).toEqual(['a'])
     expect(fieldsNamedBy(parseBlock({ kind: 'text' })!)).toEqual([])
+    expect(fieldsNamedBy(parseBlock({ kind: 'code', uses: { orders: { table: 't', fields: { cost: 'a', who: 'b' } }, places: { table: 'u', fields: { name: 'c' } }, people: { table: 'v' } } })!)).toEqual(['a', 'b', 'c'])
   })
 })
 
@@ -193,6 +209,7 @@ describe('renaming what a block names', () => {
     { kind: 'field', field: 'who' },
     { kind: 'text', editable: true },
     { kind: 'stack', heading: 'Both', groupBy: ['who'] },
+    { kind: 'code', script: 'render("x")', uses: { orders: { table: 'orders', fields: { cost: 'cost', who: 'who' } }, places: { table: 'places' } } },
   ]
   const prefixed = { table: (id: string) => `t:${id}`, field: (id: string) => `f:${id}`, block: (id: string) => `b:${id}` }
 
@@ -204,12 +221,16 @@ describe('renaming what a block names', () => {
       if ('opens' in block) expect(copy).toMatchObject({ opens: `b:${block.opens}` })
     }
     expect(blocks[0]).toMatchObject({ of: 'orders', fields: ['who', 'order'] })
+    expect(renamed(blocks[7]!, prefixed)).toEqual({ kind: 'code', script: 'render("x")', uses: { orders: { table: 't:orders', fields: { cost: 'f:cost', who: 'f:who' } }, places: { table: 't:places' } } })
   })
 
   it('leaves out a name the copy cannot keep where the block stands without it', () => {
     const only = (kept: string[]) => ({ ...prefixed, field: (id: string) => (kept.includes(id) ? id : null), block: () => null })
     expect(renamed(blocks[1]!, only(['order']))).toEqual({ kind: 'list', of: 't:orders', fields: ['order'], sort: [{ field: 'order', descending: false }] })
     expect(renamed(blocks[0]!, { ...prefixed, filter: () => null })).not.toHaveProperty('filters')
+    // A coded block keeps the names that are still wired, and stands with none.
+    expect(renamed(blocks[7]!, { ...prefixed, table: (id) => (id === 'places' ? null : id), field: (id) => (id === 'who' ? null : id) })).toEqual({ kind: 'code', script: 'render("x")', uses: { orders: { table: 'orders', fields: { cost: 'cost' } } } })
+    expect(renamed(blocks[7]!, { ...prefixed, table: () => null })).toEqual({ kind: 'code', script: 'render("x")' })
   })
 
   it('is nothing for a block left without its table, or a field or upcoming block without its field', () => {
@@ -217,5 +238,32 @@ describe('renaming what a block names', () => {
     expect(renamed(blocks[4]!, { ...prefixed, field: () => null })).toBeNull()
     expect(renamed(blocks[2]!, { ...prefixed, field: (id) => (id === 'when' ? null : id) })).toBeNull()
     expect(renamed(blocks[5]!, { table: () => null, field: () => null, block: () => null })).toEqual({ kind: 'text', editable: true })
+  })
+})
+
+describe('what a script calls a table or field', () => {
+  it('runs the words of its name together', () => {
+    expect(wireName('Food orders')).toBe('foodOrders')
+    expect(wireName('Due date (UTC)')).toBe('dueDateUtc')
+    expect(wireName('Café')).toBe('cafe')
+  })
+
+  it('is always something a script can write after a dot', () => {
+    expect(wireName('2024 totals')).toBe('_2024Totals')
+    expect(wireName('', [], 'table')).toBe('table')
+    expect(wireName('日本語', [], 'field')).toBe('field')
+    expect(wireName('x'.repeat(80)).length).toBeLessThanOrEqual(40)
+  })
+
+  it('takes a number where the name is taken', () => {
+    expect(wireName('Name', ['name'])).toBe('name2')
+    expect(wireName('Name', ['name', 'name2'])).toBe('name3')
+  })
+
+  it('makes names a coded block keeps', () => {
+    for (const name of ['Food orders', '2024 totals', '', 'x'.repeat(80)]) {
+      const called = wireName(name, ['it'])
+      expect(parseBlock({ kind: 'code', uses: { [called]: { table: 't', fields: { [called]: 'f' } } } })).toEqual({ kind: 'code', uses: { [called]: { table: 't', fields: { [called]: 'f' } } } })
+    }
   })
 })
