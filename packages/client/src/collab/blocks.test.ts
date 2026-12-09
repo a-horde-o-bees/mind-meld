@@ -186,6 +186,44 @@ describe('what a block is handed', () => {
   })
 })
 
+describe('a block someone coded', () => {
+  it('keeps what its script calls each table and field, its markup and its script', () => {
+    const doc = eatery()
+    const made = addBlock(doc, { kind: 'code', name: 'Tally', uses: { orders: { table: 'orders', fields: { who: 'who' } } }, html: '<b id="n"></b>', script: 'render(1)' })
+    expect(getBlock(doc, made.id)).toMatchObject({ kind: 'code', name: 'Tally', uses: { orders: { table: 'orders', fields: { who: 'who' } } }, html: '<b id="n"></b>', script: 'render(1)' })
+  })
+
+  it('is wired only to tables that are there and to fields of those tables', () => {
+    const doc = eatery()
+    expect(() => addBlock(doc, { kind: 'code', uses: { gone: { table: 'nowhere' } } })).toThrow('no table nowhere')
+    expect(() => addBlock(doc, { kind: 'code', uses: { orders: { table: 'orders', fields: { x: 'nothing' } } } })).toThrow('no field nothing')
+    expect(() => addBlock(doc, { kind: 'code', uses: { orders: { table: 'orders', fields: { name: 'name' } } } })).toThrow('field name is not a field of table orders, which the script calls "orders"')
+  })
+
+  it('replaces what it is wired to whole, so a name taken away is gone', () => {
+    const doc = eatery()
+    const made = addBlock(doc, { kind: 'code', uses: { orders: { table: 'orders', fields: { who: 'who' } }, places: { table: 'restaurants' } } })
+    changeBlock(doc, made.id, { uses: { places: { table: 'restaurants', fields: { name: 'name' } } } })
+    expect(getBlock(doc, made.id)).toMatchObject({ uses: { places: { table: 'restaurants', fields: { name: 'name' } } } })
+    expect(Object.keys((getBlock(doc, made.id) as { uses: object }).uses)).toEqual(['places'])
+  })
+
+  it('holds no more markup or script than a document should carry', () => {
+    const doc = eatery()
+    expect(() => addBlock(doc, { kind: 'code', script: 'x'.repeat(100_001) })).toThrow('at most 100000 characters')
+    expect(() => addBlock(doc, { kind: 'code', html: 'x'.repeat(100_001) })).toThrow('at most 100000 characters')
+    expect(() => addBlock(doc, { kind: 'code', html: 'x'.repeat(100_000) })).not.toThrow()
+  })
+
+  it('fits wherever a block fits, and holds none itself', () => {
+    const doc = eatery()
+    const place = addBlock(doc, { kind: 'record', of: 'restaurants' })
+    const made = addBlock(doc, { kind: 'code' }, { in: place.id })
+    expect(made.in).toBe(place.id)
+    expect(() => addBlock(doc, { kind: 'text' }, { in: made.id })).toThrow()
+  })
+})
+
 describe('what a document opens on', () => {
   it('lists the blocks at the top that no row opens, in order, and never a record block', () => {
     const doc = eatery()
@@ -423,7 +461,7 @@ describe('what an editor offers', () => {
 
   it('offers at the top every table as a table, a list and a page for one record, and the blocks that need nothing', () => {
     const doc = eatery()
-    expect(said(doc, null)).toEqual(['table: Restaurants', 'table: Orders', 'list: Restaurants', 'list: Orders', 'record: Restaurants', 'record: Orders', 'text: ', 'stack: ', 'tabs: ', 'columns: '])
+    expect(said(doc, null)).toEqual(['table: Restaurants', 'table: Orders', 'list: Restaurants', 'list: Orders', 'record: Restaurants', 'record: Orders', 'text: ', 'stack: ', 'tabs: ', 'columns: ', 'code: '])
     // A line of a list says what its record is called, and a table shows every field.
     expect(offers(doc, null).find((offer) => offer.kind === 'list')!.block).toMatchObject({ of: 'restaurants', fields: ['name'] })
     expect(offers(doc, null).find((offer) => offer.kind === 'table')!.block).toMatchObject({ of: 'restaurants', fields: 'all' })
@@ -445,6 +483,7 @@ describe('what an editor offers', () => {
       'stack: ',
       'tabs: ',
       'columns: ',
+      'code: ',
     ])
     const narrowed = offers(doc, place.id).find((offer) => offer.label.includes('where'))!
     expect(addBlock(doc, narrowed.block, { in: place.id })).toMatchObject({ through: 'at', of: 'orders' })

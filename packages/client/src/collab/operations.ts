@@ -26,6 +26,8 @@ export class LossRefusal extends OperationError {
   constructor(
     message: string,
     readonly loss: Loss,
+    /** Which change of the list was refused, counted from 0. */
+    readonly change = 0,
   ) {
     super(message)
   }
@@ -719,7 +721,7 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
         if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
         if (id !== null && as !== undefined) named.set(as, id)
       } catch (err) {
-        if (err instanceof LossRefusal) throw new LossRefusal(`change ${change} (${op}): ${err.message}`, err.loss)
+        if (err instanceof LossRefusal) throw new LossRefusal(`change ${change} (${op}): ${err.message}`, err.loss, change)
         if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
           throw new OperationError(`change ${change} (${op}): ${err.message}`)
         }

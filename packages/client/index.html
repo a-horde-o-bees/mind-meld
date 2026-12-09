@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- A coded block's frame is written by the app and never loaded from an address, so no frame may go to one. The one address allowed is the sign-up check's. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src https://challenges.cloudflare.com" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#12141a" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />

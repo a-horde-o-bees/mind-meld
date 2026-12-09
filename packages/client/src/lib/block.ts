@@ -8,7 +8,7 @@
 import { parseNumbering, type Numbering } from './numbering'
 import { AGGREGATES, parseFilters, type Aggregate, type AggregateKind, type Filter, type Sort } from './view'
 
-export const BLOCK_KINDS = ['table', 'list', 'upcoming', 'record', 'field', 'text', 'stack', 'tabs', 'columns'] as const
+export const BLOCK_KINDS = ['table', 'list', 'upcoming', 'record', 'field', 'text', 'stack', 'tabs', 'columns', 'code'] as const
 export type BlockKind = (typeof BLOCK_KINDS)[number]
 
 /** The kinds that hold other blocks. */
@@ -174,7 +174,50 @@ export interface ColumnsBlock extends Placed, Passed {
   heading?: string
 }
 
-export type Block = TableBlock | ListBlock | UpcomingBlock | RecordBlock | FieldBlock | TextBlock | StackBlock | TabsBlock | ColumnsBlock
+/** A table a coded block is wired to, with the fields of it the script names, each by what the script calls it. */
+export interface Wire {
+  table: string
+  fields?: Record<string, string>
+}
+
+/** The most a coded block's markup or its script can hold, in characters. */
+export const CODE_MOST = 100_000
+
+// What a script calls a table or a field is something it can write after a dot.
+const WIRE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+
+/**
+ * What a script would call a table or field that people call `name`: its
+ * words run together, and a number after it where `taken` already holds that.
+ */
+export function wireName(name: string, taken: Iterable<string> = [], fallback = 'it'): string {
+  const words = name.normalize('NFKD').match(/[A-Za-z0-9]+/g) ?? []
+  const joined = words.map((word, at) => (at === 0 ? word.toLowerCase() : word[0]!.toUpperCase() + word.slice(1).toLowerCase())).join('')
+  const base = (/^[A-Za-z_]/.test(joined) ? joined : joined === '' ? fallback : `_${joined}`).slice(0, 36)
+  const held = new Set(taken)
+  let found = base
+  for (let count = 2; held.has(found); count++) found = `${base}${count}`
+  return found
+}
+
+/**
+ * A block someone coded: markup, and a script that draws into it and hears
+ * what people do there. The script runs apart from the app and reaches
+ * nothing but the tables the block is wired to, each under the name the
+ * script calls it, so the same block works wherever those names are wired.
+ */
+export interface CodeBlock extends Placed {
+  kind: 'code'
+  /** The tables its script reads and changes, by what the script calls each. */
+  uses?: Record<string, Wire>
+  /** What it shows before its script draws anything. */
+  html?: string
+  script?: string
+  /** Whether it only shows: its script can change nothing. */
+  readOnly?: true
+}
+
+export type Block = TableBlock | ListBlock | UpcomingBlock | RecordBlock | FieldBlock | TextBlock | StackBlock | TabsBlock | ColumnsBlock | CodeBlock
 
 /** A block as given when it is made or changed: what it is wired to and how it is set up, without where it sits. */
 export type BlockProps = { [K in BlockKind]: Omit<Extract<Block, { kind: K }>, keyof Placed> & { name?: string } }[BlockKind]
@@ -190,6 +233,7 @@ export const BLOCK_PROPS: Record<BlockKind, readonly string[]> = {
   stack: ['heading', 'filters', 'sort', 'groupBy'],
   tabs: ['heading', 'filters', 'sort', 'groupBy'],
   columns: ['heading', 'filters', 'sort', 'groupBy'],
+  code: ['uses', 'html', 'script', 'readOnly'],
 }
 
 // Ten years: past it a daily pattern is thousands of lines for one record.
@@ -200,6 +244,18 @@ const text = (raw: unknown): string | undefined => (typeof raw === 'string' && r
 const texts = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((each): each is string => typeof each === 'string' && each !== ''))] : [])
 const flag = <K extends string>(raw: Record<string, unknown>, key: K): { [P in K]?: true } => (raw[key] === true ? ({ [key]: true } as { [P in K]?: true }) : {})
 const named = <K extends string>(raw: Record<string, unknown>, key: K): { [P in K]?: string } => (text(raw[key]) ? ({ [key]: text(raw[key]) } as { [P in K]?: string }) : {})
+
+// The tables a coded block is wired to, with every entry that cannot be read left out.
+function wires(raw: unknown): Record<string, Wire> {
+  if (!isObject(raw)) return {}
+  const read: Record<string, Wire> = {}
+  for (const [name, wire] of Object.entries(raw)) {
+    if (!WIRE_NAME.test(name) || !isObject(wire) || !text(wire.table)) continue
+    const fields = Object.fromEntries(Object.entries(isObject(wire.fields) ? wire.fields : {}).filter((each): each is [string, string] => WIRE_NAME.test(each[0]) && text(each[1]) !== undefined))
+    read[name] = { table: wire.table as string, ...(Object.keys(fields).length > 0 ? { fields } : {}) }
+  }
+  return read
+}
 
 function passed(raw: Record<string, unknown>): Passed {
   const filters = parseFilters(raw.filters)
@@ -219,6 +275,10 @@ export function parseBlock(raw: unknown): BlockProps | null {
   const name = typeof raw.name === 'string' ? { name: raw.name } : {}
   const kind = raw.kind as BlockKind
   if (kind === 'text') return { kind, ...name, ...flag(raw, 'editable'), ...flag(raw, 'plain') }
+  if (kind === 'code') {
+    const uses = wires(raw.uses)
+    return { kind, ...name, ...(Object.keys(uses).length > 0 ? { uses } : {}), ...named(raw, 'html'), ...named(raw, 'script'), ...flag(raw, 'readOnly') }
+  }
   if (kind === 'stack' || kind === 'tabs' || kind === 'columns') return { kind, ...name, ...named(raw, 'heading'), ...passed(raw) }
   if (kind === 'field') {
     const field = text(raw.field)
@@ -256,6 +316,7 @@ export function parseBlock(raw: unknown): BlockProps | null {
 /** Every field a block names, whatever it names it for. */
 export function fieldsNamedBy(block: BlockProps): string[] {
   if (block.kind === 'text') return []
+  if (block.kind === 'code') return Object.values(block.uses ?? {}).flatMap((wire) => Object.values(wire.fields ?? {}))
   if (block.kind === 'field') return [block.field]
   if (block.kind === 'upcoming') return [block.field, ...(block.through ? [block.through] : []), ...(block.filters ?? []).map((each) => each.field)]
   const arranged = [...(block.filters ?? []).map((each) => each.field), ...(block.sort ?? []).map((each) => each.field), ...(block.groupBy ?? [])]
@@ -286,6 +347,17 @@ export function renamed(block: BlockProps, to: Renaming): BlockProps | null {
     const of = to.table(raw.of)
     if (of === null) return null
     raw.of = of
+  }
+  if (block.kind === 'code' && block.uses) {
+    // A coded block stands without a table or a field it named: its script is told that name is not wired.
+    const uses = Object.entries(block.uses).flatMap(([name, wire]): [string, Wire][] => {
+      const table = to.table(wire.table)
+      if (table === null) return []
+      const fields = Object.fromEntries(Object.entries(wire.fields ?? {}).flatMap(([called, id]) => (to.field(id) === null ? [] : [[called, to.field(id)!]])))
+      return [[name, { table, ...(Object.keys(fields).length > 0 ? { fields } : {}) }]]
+    })
+    if (uses.length > 0) raw.uses = Object.fromEntries(uses)
+    else delete raw.uses
   }
   if (typeof raw.field === 'string') {
     const field = to.field(raw.field)

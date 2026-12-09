@@ -56,6 +56,8 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 - **The server enforces permissions on every change.** Nothing stored in a document is trusted to protect it.
 - **Agents act as a person, through the same operations the app uses.** An agent gets the role its person has, no more, and nothing writes to a document except through the typed operations.
 - **Every block reaches data through those operations.** A block someone coded runs apart from the app, with no network and no reach into the screen around it.
+- **A coded block reaches only what it is wired to.** Whoever places it chooses the tables and fields its script is handed. It reads those and changes their records, never the document's shape, and a removal it asks for is still put to the person in front of it.
+- **A coded block someone else wrote works the moment it is placed.** It says who wrote it and that it contains code, and asks nothing more, because what it can reach is already bounded.
 - **A link stores only an id.** Whether it opens is decided by the reader's own permissions, so a link leaks nothing and survives a move.
 
 ## The interface
@@ -82,4 +84,3 @@ A choice here is current, not historical. When one changes, edit it in place. Ho
 ## Not yet settled
 
 - Whether a block can be kept per person, not only shared by the document.
-- Whether a coded block someone else wrote works the moment it is placed.

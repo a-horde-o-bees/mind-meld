@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import { BLOCK_PROPS, HOLDERS, fieldsNamedBy, parseBlock, settle, type Block, type BlockKind, type BlockProps, type Shown } from '../lib/block'
+import { BLOCK_PROPS, CODE_MOST, HOLDERS, fieldsNamedBy, parseBlock, settle, type Block, type BlockKind, type BlockProps, type Shown } from '../lib/block'
 import { byOrder, orderForIndex } from '../lib/fractional'
 import { makeId } from '../lib/id'
 import { getField, listFields, listTables, nameField, nests, SchemaError } from './records'
@@ -24,7 +24,7 @@ const blocksMap = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('blocks')
 const TEXT_PREFIX = 'bt|'
 
 // Properties that are lists or objects are stored as JSON: each is replaced whole.
-const WHOLE = new Set(['fields', 'filters', 'sort', 'groupBy', 'aggregates', 'numbering'])
+const WHOLE = new Set(['fields', 'filters', 'sort', 'groupBy', 'aggregates', 'numbering', 'uses'])
 
 function stored(entry: Y.Map<unknown>): Record<string, unknown> {
   const raw: Record<string, unknown> = {}
@@ -141,6 +141,14 @@ function check(doc: Y.Doc, block: BlockProps, holder: string | null): void {
     return
   }
   if (block.kind === 'text' || block.kind === 'stack' || block.kind === 'tabs' || block.kind === 'columns') return
+  if (block.kind === 'code') {
+    for (const [name, wire] of Object.entries(block.uses ?? {})) {
+      if (!listTables(doc).some((table) => table.id === wire.table)) throw new SchemaError(`no table ${wire.table}`)
+      for (const id of Object.values(wire.fields ?? {})) if (getField(doc, id)!.parent !== wire.table) throw new SchemaError(`field ${id} is not a field of table ${wire.table}, which the script calls "${name}"`)
+    }
+    for (const part of ['html', 'script'] as const) if ((block[part]?.length ?? 0) > CODE_MOST) throw new SchemaError(`a coded block's ${part} holds at most ${CODE_MOST} characters`)
+    return
+  }
   if (!listTables(doc).some((table) => table.id === block.of)) throw new SchemaError(`no table ${block.of}`)
   // A record block inside another block lays out the record it is handed there, so it is of that record's table.
   if (block.kind === 'record') {
@@ -390,6 +398,7 @@ export function offers(doc: Y.Doc, holder: string | null): Offer[] {
     { kind: 'stack', label: '', block: { kind: 'stack' } },
     { kind: 'tabs', label: '', block: { kind: 'tabs' } },
     { kind: 'columns', label: '', block: { kind: 'columns' } },
+    { kind: 'code', label: '', block: { kind: 'code' } },
   ]
   return found.filter((offer) => fitsIn(doc, offer.block, holder))
 }

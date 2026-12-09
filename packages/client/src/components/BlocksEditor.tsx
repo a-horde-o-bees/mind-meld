@@ -33,6 +33,7 @@ import { SchemaError, getField, listChoices, listFields, listTables, nests, type
 import { HOLDERS, UPCOMING_DAYS } from '../lib/block'
 import { summarisePage } from '../lib/properties'
 import { AGGREGATES, type Aggregate, type Filter, type Sort } from '../lib/view'
+import { CodedSource, CodedWiring } from './CodedSetup'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
 import { NumberingForm } from './NumberingForm'
 import { Ordered } from './Ordered'
@@ -41,7 +42,7 @@ import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 import { NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
 
-export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns' }
+export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns', code: 'Coded' }
 
 const KIND_HINTS: Record<BlockKind, string> = {
   table: 'Records as rows of cells, edited in place',
@@ -53,6 +54,7 @@ const KIND_HINTS: Record<BlockKind, string> = {
   stack: 'Blocks one under another',
   tabs: 'Blocks one at a time, as tabs',
   columns: 'Blocks side by side, each as wide as the others',
+  code: 'Markup and a script of its own, run apart from the app and handed only the tables it is wired to',
 }
 
 // How far ahead an upcoming block can be set to look, in days.
@@ -205,7 +207,7 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
  * and list inside it, before each says its own. An upcoming block is in date
  * order and only narrows.
  */
-function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block, { kind: 'field' | 'text' }>; set: (patch: Record<string, unknown>) => void }) {
+function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block, { kind: 'field' | 'text' | 'code' }>; set: (patch: Record<string, unknown>) => void }) {
   const over = block.kind === 'table' || block.kind === 'list' ? block : null
   const rows = many(block) ? block : null
   const fields = rows ? listFields(doc, rows.of, { includeHidden: true }) : [...new Set(block.kind === 'record' ? [block.of, ...tablesInside(doc, block.id)] : tablesInside(doc, block.id))].flatMap((table) => listFields(doc, table, { includeHidden: true }))
@@ -580,6 +582,14 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
         </div>
       </div>
     ) : null
+  } else if (block.kind === 'code') {
+    wiring = (
+      <>
+        <CodedWiring doc={doc} block={block} set={set} />
+        {check(block.readOnly === true, (next) => set({ readOnly: next ? true : undefined }), 'Read only', 'Its script reads its tables and changes nothing in them.')}
+      </>
+    )
+    shows = <CodedSource block={block} set={set} />
   } else {
     wiring = (
       <label>
@@ -594,7 +604,7 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
       <BlockHead doc={doc} block={block} index={index} count={count} standing={standing} />
       <NewerNotice doc={doc} block={block} />
       <div className="level">{wiring}</div>
-      {block.kind !== 'field' && block.kind !== 'text' && <BlockProperties doc={doc} block={block} set={set} />}
+      {block.kind !== 'field' && block.kind !== 'text' && block.kind !== 'code' && <BlockProperties doc={doc} block={block} set={set} />}
       {shows}
       {held && !alone && (
         <div className="blocks__inside">
