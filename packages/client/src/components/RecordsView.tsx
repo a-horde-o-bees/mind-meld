@@ -2,38 +2,30 @@ import { Fragment, createContext, useCallback, useContext, useEffect, useId, use
 import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
-import { frameOf, recordTitle, type RowFrame } from '../collab/rows'
+import type { RowFrame } from '../collab/rows'
 import { deletePrompt } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
 import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingBlocks, openingOn, recordBlockOf, type Block } from '../collab/blocks'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
 import { channelOf, type Change, type Channel } from '../collab/channel'
+import { LossRefusal } from '../collab/operations'
+import { readingOf, type Reading } from '../collab/reading'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
 import { useLastEdit } from '../collab/last-edit'
 import { ReadOnlyProvider, useReadOnly } from '../collab/read-only'
-import { sameValue, useVersion, withGone } from '../collab/version'
+import { movedAmong, sameValue, useVersion, withGone, type Side, type Version } from '../collab/version'
 import { diffWords } from '../lib/text-diff'
 import {
-  lossOf,
   holds,
   duplicates,
-  getField,
-  nameField,
-  getRecord,
   inTable,
-  levelRecords,
-  listChoices,
-  listFields,
-  listOutcomes,
   listRecords,
-  listTables,
   nests,
   rememberedName,
   richText,
-  valuesOf,
   type Candidate,
   type Choice,
   type Field,
@@ -126,6 +118,31 @@ function useData(): Channel {
   return data
 }
 
+// What the blocks of the document on show read of it, all through that channel and each thing once until the document changes.
+const Shown = createContext<Reading | null>(null)
+
+function useShown(): Reading {
+  const shown = useContext(Shown)
+  if (!shown) throw new Error('a block is drawn inside a document')
+  return shown
+}
+
+// The copy a version is told apart by stands still while that version is on show, and moves on to serve the next: what is read of it is kept by version.
+const earlier = new WeakMap<Version, Reading>()
+
+/** At a version, the document as it stood just before, read as a block reads the one on show. */
+function useWas(): Reading | null {
+  const version = useVersion()
+  if (!version) return null
+  if (!earlier.has(version)) earlier.set(version, readingOf(channelOf(version.before)))
+  return earlier.get(version)!
+}
+
+/** What a person is called, by account id: a member's name, or the one the document remembers of someone who left. */
+const PersonNames = createContext<(id: string) => string>(() => 'Former member')
+
+const sideOf = (from: Reading, record: RecordItem): Side => ({ record, outcomes: (field) => from.outcomes(field, record.id) })
+
 // A block still holds a record's values as storage keeps them, and a change gives a value as the typed layer reads
 // it back: a schedule as its pattern, and a reference that holds several as the list it points at.
 function given(field: Field | null | undefined, value: Value): unknown {
@@ -152,19 +169,25 @@ function useChanges(data: Channel): void {
   useSyncExternalStore(store.subscribe, store.read, store.read)
 }
 
-const adding = (doc: Y.Doc, parent: NonNullable<RecordItem['parent']>, values: Record<string, Value> = {}): Change => ({
+const adding = (shown: Reading, parent: NonNullable<RecordItem['parent']>, values: Record<string, Value> = {}): Change => ({
   op: 'add_record',
   table: parent.field,
-  values: Object.fromEntries(Object.entries(values).map(([field, value]) => [field, given(getField(doc, field), value)])),
+  values: Object.fromEntries(Object.entries(values).map(([field, value]) => [field, given(shown.field(field), value)])),
 })
 
 /** Delete a record, asking first when it takes with it something anyone filled in. Says whether it went. */
-function removeRecord(data: Channel, doc: Y.Doc, record: RecordItem): boolean {
-  const ask = deletePrompt(recordTitle(doc, record), lossOf(doc, { record: record.id }))
-  if (ask !== null && !window.confirm(ask)) return false
-  // Asked or not, whoever deletes it here has seen what goes with it.
-  data.change([{ op: 'delete_record', record: record.id, confirm: true }])
-  return true
+function removeRecord(data: Channel, shown: Reading, record: RecordItem): boolean {
+  try {
+    data.change([{ op: 'delete_record', record: record.id }])
+    return true
+  } catch (refused) {
+    // The channel refuses a delete that loses what people filled in and counts it, which is what there is to ask about.
+    if (!(refused instanceof LossRefusal)) throw refused
+    const ask = deletePrompt(shown.title(record), refused.loss)
+    if (ask !== null && !window.confirm(ask)) return false
+    data.change([{ op: 'delete_record', record: record.id, confirm: true }])
+    return true
+  }
 }
 
 function personName(doc: Y.Doc, members: Member[], id: string): string {
@@ -329,11 +352,14 @@ export function DocumentBody({
   }, [collectionId])
 
   const doc = handle.doc
-  useDocVersion(doc)
+  const changes = useDocVersion(doc)
   // Asked for at each change, so a person picked just after the list of members arrives is known by name.
   const people = useRef(members)
   people.current = members
   const data = useMemo(() => channelOf(doc, () => ({ people: Object.fromEntries(people.current.map((member) => [member.userId, member.name])) })), [doc])
+  // Read afresh after every change to the document.
+  const shown = useMemo(() => readingOf(data), [data, changes])
+  const personNames = useCallback((id: string) => personName(doc, members, id), [doc, members])
   const [route, navigate] = useRoute()
   const open = useCallback(
     (record: string | null) => navigate({ collectionId, type: item.type, id: item.id, ...(record ? { record } : {}) }),
@@ -345,7 +371,7 @@ export function DocumentBody({
   )
   // Several documents can be on screen at once, and the address names a record or a block of only one of them.
   const here = route.collectionId === collectionId && route.id === item.id
-  const opened = here && route.record ? getRecord(doc, route.record) : null
+  const opened = here && route.record ? shown.record(route.record) : null
   // What this device has chosen to open the document on, read from whichever copy of it is drawn: a version that lacks it shows its first.
   const chosen = useChosenView(item.id)
   const documentTitle = item.title || 'Untitled'
@@ -364,6 +390,8 @@ export function DocumentBody({
   return (
     <Members.Provider value={members}>
       <Data.Provider value={data}>
+        <Shown.Provider value={shown}>
+        <PersonNames.Provider value={personNames}>
         <OpenRecord.Provider value={open}>
           <OpenBlock.Provider value={openBlock}>
             {blank ? (
@@ -379,6 +407,8 @@ export function DocumentBody({
             )}
           </OpenBlock.Provider>
         </OpenRecord.Provider>
+        </PersonNames.Provider>
+        </Shown.Provider>
       </Data.Provider>
     </Members.Provider>
   )
@@ -480,13 +510,13 @@ function FieldValue({
   /** The record is one the version's changeset deleted, drawn from the copy that still holds it. */
   gone?: boolean
 }) {
-  const version = useVersion()
   const glows = useGlows(handle)
-  const doc = handle.doc
+  const shown = useShown()
+  const before = useWas()
   const rivals = gone ? undefined : record.conflicts?.[field.id]
-  if (rivals) return <ConflictCell doc={doc} field={field} record={record} rivals={rivals} readOnly={readOnly} />
-  const was = version && !gone && glows.has(`${record.id}|${field.id}`) ? getRecord(version.before, record.id) : null
-  const changed = version && was && !sameValue(field, record.id, { doc: version.before, record: was }, { doc, record })
+  if (rivals) return <ConflictCell from={shown} field={field} record={record} rivals={rivals} readOnly={readOnly} />
+  const was = before && !gone && glows.has(`${record.id}|${field.id}`) ? before.record(record.id) : null
+  const changed = before && was && !sameValue(field, sideOf(before, was), sideOf(shown, record))
   if (changed && field.kind === 'text') {
     return <TextDiff before={String(was.values[field.id] ?? '')} after={String(record.values[field.id] ?? '')} />
   }
@@ -494,10 +524,10 @@ function FieldValue({
     <>
       {changed && (
         <span className="was">
-          <ValueCell doc={version.before} field={field} record={was} readOnly />
+          <ValueCell from={before} field={field} record={was} readOnly />
         </span>
       )}
-      <ValueCell doc={gone && version ? version.before : doc} field={field} record={record} readOnly={readOnly || gone} suggestions={suggestions} />
+      <ValueCell from={gone && before ? before : shown} field={field} record={record} readOnly={readOnly || gone} suggestions={suggestions} />
     </>
   )
 }
@@ -506,7 +536,7 @@ function FieldValue({
  * A field two or more people set without seeing each other's value. Every
  * value is shown and none stands as the record's until someone keeps one.
  */
-function ConflictCell({ doc, field, record, rivals, readOnly }: { doc: Y.Doc; field: Field; record: RecordItem; rivals: Candidate[]; readOnly: boolean }) {
+function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading; field: Field; record: RecordItem; rivals: Candidate[]; readOnly: boolean }) {
   const data = useData()
   return (
     <div className="records__conflict" role="group" aria-label={`${field.name}: edits in conflict`}>
@@ -516,7 +546,7 @@ function ConflictCell({ doc, field, record, rivals, readOnly }: { doc: Y.Doc; fi
       {rivals.map((each, at) => (
         <div className="records__candidate" key={at}>
           <div className="records__candidate-value">
-            {each.value === null ? <em>Empty</em> : <ValueCell doc={doc} field={field} record={{ ...record, values: { ...record.values, [field.id]: each.value } }} readOnly />}
+            {each.value === null ? <em>Empty</em> : <ValueCell from={from} field={field} record={{ ...record, values: { ...record.values, [field.id]: each.value } }} readOnly />}
           </div>
           {each.by !== null && <span className="records__candidate-by">{each.by}</span>}
           {!readOnly && (
@@ -537,8 +567,9 @@ function ConflictCell({ doc, field, record, rivals, readOnly }: { doc: Y.Doc; fi
  */
 function RichChange({ handle, record, field, children }: { handle: DocHandle; record: string; field: string; children: ReactNode }) {
   const version = useVersion()
+  const before = useWas()
   const glows = useGlows(handle)
-  if (!version || !glows.has(`${record}|${field}`) || !getRecord(version.before, record)) return <>{children}</>
+  if (!version || !glows.has(`${record}|${field}`) || !before?.record(record)) return <>{children}</>
   return <TextDiff before={fragmentText(richText(version.before, record, field))} after={fragmentText(richText(handle.doc, record, field))} />
 }
 
@@ -553,14 +584,14 @@ function TextDiff({ before, after }: { before: string; after: string }) {
   )
 }
 
-function groupLabel(doc: Y.Doc, field: Field, value: Value, members: Member[]): string {
+function groupLabel(shown: Reading, field: Field, value: Value, name: (id: string) => string): string {
   if (value === null) return field.kind === 'checkbox' ? 'Not ticked' : 'None'
   if (field.kind === 'checkbox') return 'Ticked'
-  if (field.kind === 'person') return personName(doc, members, String(value))
-  if (field.kind === 'choice') return listChoices(doc, field.id).find((choice) => choice.id === value)?.name || 'Untitled'
+  if (field.kind === 'person') return name(String(value))
+  if (field.kind === 'choice') return shown.choices(field.id).find((choice) => choice.id === value)?.name || 'Untitled'
   if (field.kind === 'reference') {
-    const target = getRecord(doc, String(value))
-    return target ? recordTitle(doc, target) : 'None'
+    const target = shown.record(String(value))
+    return target ? shown.title(target) : 'None'
   }
   return String(value)
 }
@@ -592,9 +623,9 @@ export function useDocVersion(doc: Y.Doc): number {
 }
 
 /** The order a field's values come in where it is not their own: a choice field's choices, and the records a reference picks from. */
-function valueOrder(doc: Y.Doc, field: Field): string[] | undefined {
-  if (field.kind === 'choice') return listChoices(doc, field.id).map((choice) => choice.id)
-  if (field.kind === 'reference' && field.target) return levelRecords(doc, field.target.level).map((record) => record.id)
+function valueOrder(shown: Reading, field: Field): string[] | undefined {
+  if (field.kind === 'choice') return shown.choices(field.id).map((choice) => choice.id)
+  if (field.kind === 'reference' && field.target) return shown.records(field.target.level).map((record) => record.id)
   return undefined
 }
 
@@ -608,9 +639,9 @@ type Through = Record<string, Value>
 const NO_RECORDS: ReadonlySet<string> = new Set()
 
 /** The comparison a view's own sort amounts to, or none where it has no sort. */
-function sortOf(doc: Y.Doc, fields: Field[], sort: Sort[] | undefined): ((a: RecordItem, b: RecordItem) => number) | undefined {
+function sortOf(shown: Reading, fields: Field[], sort: Sort[] | undefined): ((a: RecordItem, b: RecordItem) => number) | undefined {
   if (!sort || sort.length === 0) return undefined
-  return sorter(sort, Object.fromEntries(fields.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : []))))
+  return sorter(sort, Object.fromEntries(fields.flatMap((field) => (valueOrder(shown, field) ? [[field.id, valueOrder(shown, field)!]] : []))))
 }
 
 const pointing = (records: RecordItem[], through?: Through) =>
@@ -661,26 +692,26 @@ function RecordsTable({
 }) {
   const doc = handle.doc
   const data = useData()
-  useDocVersion(doc)
+  const shown = useShown()
+  const before = useWas()
   const readOnly = useReadOnly()
-  const members = useContext(Members)
-  const open = useContext(OpenRecord)
+  const name = useContext(PersonNames)
   const openBlock = useContext(OpenBlock)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [typed, setTyped] = useState('')
   const [stepped, setStepped] = useState<string | null>(() => (levelKey ? (lastLevel.get(levelKey) ?? null) : null))
 
   const fieldParent = parent.field
-  const every = listFields(doc, fieldParent, { includeHidden: true })
-  const records = pointing(listRecords(doc, parent), through)
+  const every = shown.fields(fieldParent, { includeHidden: true })
+  const records = pointing(shown.records(fieldParent), through)
   const version = useVersion()
-  const listed = version ? withGone(records, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records, gone: NO_RECORDS }
+  const listed = before ? withGone(records, pointing(before.records(fieldParent), through), (id) => shown.record(id) !== null) : { records, gone: NO_RECORDS }
   // Under the record they all point at, gathering by that reference or showing it would say the same thing on every row.
   const groupFields = (groupBy ?? []).flatMap((id) => every.filter((field) => field.id === id && !fixed(through, id)))
   const visible = every.filter((field) => !field.hidden && !fixed(through, field.id))
   const fields = columns ? columns.flatMap((id) => visible.filter((field) => field.id === id)) : visible
   // Fields the version's changeset removed stand after those still here, drawn from the copy that holds them.
-  const removed = version ? listFields(version.before, fieldParent).filter((field) => getField(doc, field.id) === null && !fixed(through, field.id)) : []
+  const removed = before ? before.fields(fieldParent).filter((field) => shown.field(field.id) === null && !fixed(through, field.id)) : []
   // Each field once, with everything worked out from it: "Cost: total 12, average 4".
   const totalled = every.filter((field) => (aggregates ?? []).some((each) => each.field === field.id))
   const totals = (rows: OutlineRow<RecordItem>[]) =>
@@ -690,7 +721,7 @@ function RecordsTable({
         return `${field.name || 'Untitled'}: ${worked.join(', ')}`
       })
       .join(' · ')
-  const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(doc, field) ? [[field.id, valueOrder(doc, field)!]] : [])))
+  const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(shown, field) ? [[field.id, valueOrder(shown, field)!]] : [])))
   const nestField = every.find((field) => field.id === nestBy && nests(field) && !fixed(through, field.id))
   const tree = nest(listed.records, nestField?.id)
   // Columns line up only among records at one depth, so a table that nests shows one level and steps between them.
@@ -708,21 +739,21 @@ function RecordsTable({
   const passing = meets(here.rows)
   const under = (id: string) => meets(tree.filter((record) => record.under === id)).length + tree.filter((record) => record.closes === id).length
   const placed = { ...pointed(through), ...(here.at && nestField ? { [nestField.id]: here.at.id } : {}) }
-  const shown = search && typed.trim() !== '' ? passing.filter((record) => rowMatches(fields.flatMap((field) => frameOf(doc, field, record, (id) => personName(doc, members, id))?.parts ?? []), typed)) : passing
+  const found = search && typed.trim() !== '' ? passing.filter((record) => rowMatches(fields.flatMap((field) => shown.frame(field, record, name)?.parts ?? []), typed)) : passing
   const compare = sort && sort.length > 0 ? sorter(sort, choiceOrder) : undefined
   const sections: { label: string | null; values: Value[]; rows: OutlineRow<RecordItem>[] }[] =
     groupFields.length > 0
-      ? nested(shown, groupFields.map((field) => field.id), choiceOrder).map((group) => ({
-          label: group.values.map((value, at) => groupLabel(doc, groupFields[at]!, value, members)).join(' › '),
+      ? nested(found, groupFields.map((field) => field.id), choiceOrder).map((group) => ({
+          label: group.values.map((value, at) => groupLabel(shown, groupFields[at]!, value, name)).join(' › '),
           values: group.values,
           rows: outline(group.records, compare),
         }))
-      : [{ label: null, values: [], rows: outline(shown, compare) }]
+      : [{ label: null, values: [], rows: outline(found, compare) }]
   // A record added under a heading takes what the heading stands for, where every part of it is something a record can simply be given.
   const startsWith = (values: Value[]) => (groupFields.every((field, at) => values[at] !== null && ['text', 'choice'].includes(field.kind)) ? Object.fromEntries(groupFields.map((field, at) => [field.id, values[at]!])) : null)
   // Names already typed for the field the records are gathered by, so one person's orders stay in one group.
   const named = groupFields.find((field) => field.kind === 'text')
-  const suggested = named ? { field: named.id, values: valuesOf(doc, named.id) } : null
+  const suggested = named ? { field: named.id, values: shown.typed(named.id) } : null
   const rows = sections.flatMap((section) => section.rows)
   const repeated = new Map(fields.filter((field) => field.unique).map((field) => [field.id, duplicates(records, field.id)]))
   const glows = useGlows(handle)
@@ -761,16 +792,16 @@ function RecordsTable({
     {here.at && (
       <nav className="page__crumbs records__trail" aria-label="Where these records are">
         <button type="button" onClick={() => stepTo(null)}>
-          {listTables(doc).find((table) => table.id === fieldParent)?.name || 'Untitled'}
+          {shown.tables().find((table) => table.id === fieldParent)?.name || 'Untitled'}
         </button>
         {here.trail.map((each) => (
           <Fragment key={each.id}>
             <span aria-hidden="true">›</span>
             {each.id === here.at?.id ? (
-              <span aria-current="true">{recordTitle(doc, each) || 'Untitled'}</span>
+              <span aria-current="true">{shown.title(each) || 'Untitled'}</span>
             ) : (
               <button type="button" onClick={() => stepTo(each.id)}>
-                {recordTitle(doc, each) || 'Untitled'}
+                {shown.title(each) || 'Untitled'}
               </button>
             )}
           </Fragment>
@@ -790,7 +821,7 @@ function RecordsTable({
         <tr>
           {fields.map((field) => (
             <th key={field.id}>
-              <Lit glow={lit.headings.get(field.id)} named note={version ? shapeNote(getField(version.before, field.id), field) : undefined} />
+              <Lit glow={lit.headings.get(field.id)} named note={before ? shapeNote(before.field(field.id), field) : undefined} />
               <span className="table__header-name" title={field.description || undefined}>
                 {field.name || 'Untitled'}
               </span>
@@ -820,7 +851,7 @@ function RecordsTable({
                       type="button"
                       className="records__new"
                       title={`Add to ${section.label}`}
-                      onClick={() => data.change([adding(doc, parent, { ...placed, ...startsWith(section.values) })])}
+                      onClick={() => data.change([adding(shown, parent, { ...placed, ...startsWith(section.values) })])}
                     >
                       + Add
                     </button>
@@ -831,11 +862,10 @@ function RecordsTable({
         {section.rows.map(({ record, index, siblings }) => {
           // A record the changeset deleted is drawn from the copy that still holds it.
           const gone = version && listed.gone.has(record.id) ? version : null
-          const source = gone ? gone.before : doc
+          const source = gone && before ? before : shown
           const rowGlow = gone ? { record: record.id, field: null, author: gone.author, hue: gone.hue, at: gone.at } : lit.rows.get(record.id)
           const rowExact = rowGlow?.record === record.id && rowGlow.field === null
-          const was = version && !gone && rowExact ? getRecord(version.before, record.id) : null
-          const moved = was && was.order !== record.order ? 'moved' : undefined
+          const moved = before && !gone && rowExact && movedAmong(record.id, before.records(fieldParent), shown.records(fieldParent)) ? 'moved' : undefined
           return (
           <Fragment key={record.id}>
             <SortableTr id={record.id} index={rows.findIndex((row) => row.record.id === record.id)} fixed={!draggable} className={gone ? 'table__row is-gone' : 'table__row'}>
@@ -869,7 +899,7 @@ function RecordsTable({
                         onClick={() => toggle(`${record.id}:${field.id}`)}
                       >
                         {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
-                        {preview(richText(source, record.id, field.id)) || 'Empty'}
+                        {preview(richText(gone ? gone.before : doc, record.id, field.id)) || 'Empty'}
                       </button>
                     </RichChange>
                   ) : (
@@ -897,11 +927,12 @@ function RecordsTable({
                 )
               })}
               {version &&
+                before &&
                 removed.map((field) => {
-                  const held = getRecord(version.before, record.id)
+                  const held = before.record(record.id)
                   return (
                     <td key={field.id} className="is-gone">
-                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : <ValueCell doc={version.before} field={field} record={held} readOnly />)}
+                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : <ValueCell from={before} field={field} record={held} readOnly />)}
                     </td>
                   )
                 })}
@@ -909,7 +940,7 @@ function RecordsTable({
                 <td className={rowGlow || litUnder(record.id) ? 'records__children is-lit' : 'records__children'}>
                   <Lit glow={rowGlow} exact={rowExact} gone={gone !== null} part="middle" />
                   <Lit glow={litUnder(record.id)} exact={false} />
-                  <button type="button" title={`Show what is under ${recordTitle(source, record) || 'this record'}`} onClick={() => stepTo(record.id)}>
+                  <button type="button" title={`Show what is under ${source.title(record) || 'this record'}`} onClick={() => stepTo(record.id)}>
                     {under(record.id)} <span aria-hidden="true">›</span>
                   </button>
                 </td>
@@ -918,12 +949,12 @@ function RecordsTable({
                 <Lit glow={rowGlow} exact={rowExact} part="end" />
                 {actions.includes('under') && <Lit glow={litUnder(record.id)} exact={false} />}
                 {actions.includes('under') && (
-                  <button type="button" className="records__under" title={`Show what is under ${recordTitle(source, record) || 'this record'}`} onClick={() => stepTo(record.id)}>
+                  <button type="button" className="records__under" title={`Show what is under ${source.title(record) || 'this record'}`} onClick={() => stepTo(record.id)}>
                     <span aria-hidden="true">↳</span> {under(record.id)}
                   </button>
                 )}
                 {opens && actions.includes('open') && !gone && (
-                  <button type="button" className="records__open" title="Open" aria-label={`Open ${recordTitle(source, record) || 'this record'}`} onClick={() => openBlock(opens, { record: record.id })}>
+                  <button type="button" className="records__open" title="Open" aria-label={`Open ${source.title(record) || 'this record'}`} onClick={() => openBlock(opens, { record: record.id })}>
                     ›
                   </button>
                 )}
@@ -956,7 +987,7 @@ function RecordsTable({
                             Move up a level
                           </button>
                         )}
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, doc, record) }}>
+                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, shown, record) }}>
                           Delete
                         </button>
                       </>
@@ -991,7 +1022,7 @@ function RecordsTable({
           <tr key={`back:${back.id}`} className="records__back">
             <td colSpan={span} title={BACK_TITLE}>
               <button type="button" className="records__list-toggle" onClick={() => stepTo(back.id)}>
-                ↩ {recordTitle(doc, back) || 'Untitled'}
+                ↩ {shown.title(back) || 'Untitled'}
               </button>
             </td>
           </tr>
@@ -1006,7 +1037,7 @@ function RecordsTable({
         {!readOnly && canAdd && (
           <tr>
             <td colSpan={span}>
-              <button type="button" className="records__new" onClick={() => data.change([adding(doc, parent, placed)])}>
+              <button type="button" className="records__new" onClick={() => data.change([adding(shown, parent, placed)])}>
                 + New
               </button>
             </td>
@@ -1028,13 +1059,14 @@ function RecordsTable({
 
 /** One record's value in a field whose kind is edited in place: everything but formatted text. */
 function ValueCell({
-  doc,
+  from,
   field,
   record,
   readOnly,
   suggestions,
 }: {
-  doc: Y.Doc
+  /** What the record was read from: the document on show, or at a version the copy that still holds it. */
+  from: Reading
   field: Field
   record: RecordItem
   readOnly: boolean
@@ -1055,7 +1087,7 @@ function ValueCell({
       return (
         <ScheduleCell
           value={(record.values[field.id] as string | undefined) ?? null}
-          outcomes={listOutcomes(doc, field.id, record.id)}
+          outcomes={from.outcomes(field.id, record.id)}
           readOnly={readOnly}
           onChange={set}
           onOutcome={(outcome) => data.change([{ op: 'set_outcome', record: record.id, field: field.id, ...outcome }])}
@@ -1064,7 +1096,6 @@ function ValueCell({
     case 'person':
       return (
         <PersonCell
-          doc={doc}
           name={field.name}
           value={(record.values[field.id] as string | undefined) ?? null}
           readOnly={readOnly}
@@ -1073,11 +1104,11 @@ function ValueCell({
       )
     case 'reference':
       if (field.several) {
-        return <LinksCell doc={doc} field={field} held={record.links?.[field.id] ?? []} readOnly={readOnly} onAdd={(to) => data.change([{ op: 'add_link', field: field.id, from: record.id, to }])} onRemove={(to) => data.change([{ op: 'remove_link', field: field.id, from: record.id, to }])} />
+        return <LinksCell from={from} field={field} held={record.links?.[field.id] ?? []} readOnly={readOnly} onAdd={(to) => data.change([{ op: 'add_link', field: field.id, from: record.id, to }])} onRemove={(to) => data.change([{ op: 'remove_link', field: field.id, from: record.id, to }])} />
       }
       return (
         <ReferenceCell
-          doc={doc}
+          from={from}
           field={field}
           value={(record.values[field.id] as string | undefined) ?? null}
           readOnly={readOnly}
@@ -1099,7 +1130,7 @@ function ValueCell({
       return (
         <Cell
           field={field}
-          choices={field.kind === 'choice' ? listChoices(doc, field.id) : []}
+          choices={field.kind === 'choice' ? from.choices(field.id) : []}
           value={record.values[field.id] ?? null}
           readOnly={readOnly}
           suggestions={suggestions}
@@ -1156,9 +1187,7 @@ interface ListProps {
 
 /** A list: a line for each record, or where it gathers its records by a field, a line for each group. */
 function RecordList(props: ListProps) {
-  const doc = props.handle.doc
-  useDocVersion(doc)
-  const fields = listFields(doc, props.parent.field, { includeHidden: true })
+  const fields = useShown().fields(props.parent.field, { includeHidden: true })
   // Under what every record here already holds, a line for each of its values would be one line.
   const grouped = props.list.groupBy.some((id) => fields.some((field) => field.id === id && !fixed(props.through, id)))
   return grouped ? <GroupedList {...props} /> : <RecordLines {...props} />
@@ -1170,19 +1199,17 @@ function RecordList(props: ListProps) {
  * it is called. A line opens the block the list names, narrowed to its group,
  * and so does a new name for a group, which exists once it holds a record.
  */
-function GroupedList({ handle, list, parent, through }: ListProps) {
-  const doc = handle.doc
-  useDocVersion(doc)
+function GroupedList({ list, parent, through }: ListProps) {
+  const shown = useShown()
+  const before = useWas()
   const readOnly = useReadOnly()
-  const members = useContext(Members)
+  const name = useContext(PersonNames)
   const open = useContext(OpenBlock)
-  const fields = listFields(doc, parent.field, { includeHidden: true })
+  const fields = shown.fields(parent.field, { includeHidden: true })
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
-  const version = useVersion()
-  const live = filtered(pointing(listRecords(doc, parent), through), list.filters, fields)
+  const live = filtered(pointing(shown.records(parent.field), through), list.filters, fields)
   // At a version, a record its changeset deleted still counts towards the group it was in.
-  const records = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null).records : live
-  const name = (id: string) => personName(doc, members, id)
+  const records = before ? withGone(live, pointing(before.records(parent.field), through), (id) => shown.record(id) !== null).records : live
   // Under what every record here already holds, a row for each of its values would be one row.
   const groupFields = list.groupBy.flatMap((id) => fields.filter((field) => field.id === id && !fixed(through, id)))
   const [draft, setDraft] = useState('')
@@ -1193,17 +1220,17 @@ function GroupedList({ handle, list, parent, through }: ListProps) {
   const said = (record: RecordItem) =>
     list.row.flatMap((item) => {
       const field = fieldOf(item)
-      return field ? (frameOf(doc, field, record, name)?.parts ?? []) : []
+      return field ? (shown.frame(field, record, name)?.parts ?? []) : []
     })
   const search = list.search && <SearchBox value={typed} onChange={setTyped} />
   const nothing = typed.trim() === '' ? 'Nothing here yet.' : 'Nothing matches.'
 
-  const labels = (values: Value[]) => values.map((value, at) => groupLabel(doc, groupFields[at]!, value, members))
-  const order = sortOf(doc, fields, list.sort)
+  const labels = (values: Value[]) => values.map((value, at) => groupLabel(shown, groupFields[at]!, value, name))
+  const order = sortOf(shown, fields, list.sort)
   // Kept empty, a group is there for every record the page could show, and the filters say only which of them its row shows.
   const passing = new Set(records.map((record) => record.id))
-  const among = list.emptyGroups ? pointing(listRecords(doc, parent), through) : records
-  const groups = nested(order ? [...among].sort(order) : among, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(doc, field)])))
+  const among = list.emptyGroups ? pointing(shown.records(parent.field), through) : records
+  const groups = nested(order ? [...among].sort(order) : among, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(shown, field)])))
     .map((group) => (list.emptyGroups ? { ...group, records: group.records.filter((record) => passing.has(record.id)) } : group))
     .filter(
     (group) => !list.search || rowMatches([...labels(group.values), ...group.records.flatMap(said)], typed),
@@ -1229,7 +1256,7 @@ function GroupedList({ handle, list, parent, through }: ListProps) {
           }
           // A row stands for every record in its group, so a field the group is not gathered by is shown for each of them.
           const field = fieldOf(item)
-          const gathered = field ? group.records.flatMap((record) => frameOf(doc, field, record, name)?.parts.join('\n') ?? []) : []
+          const gathered = field ? group.records.flatMap((record) => shown.frame(field, record, name)?.parts.join('\n') ?? []) : []
           return <RowPart key={at} title={at === 0} gathered frame={field && gathered.length > 0 ? { field: field.id, name: field.name || 'Untitled', parts: gathered } : null} />
         })
         return target ? (
@@ -1267,18 +1294,12 @@ function GroupedList({ handle, list, parent, through }: ListProps) {
 
 /** A record opened as a page: where it is, what can be done with it, and under that whatever lays it out. */
 function RecordFrame({ handle, record, documentTitle, children }: { handle: DocHandle; record: RecordItem; documentTitle: string; children: ReactNode }) {
-  const doc = handle.doc
   const data = useData()
+  const shown = useShown()
   // Nothing about a record is changed while the document is being changed, its deletion included.
   const readOnly = useReadOnly() || useContext(Editing)
   const glows = useGlows(handle)
   const open = useContext(OpenRecord)
-
-  const above: RecordItem[] = []
-  for (let at = record.parent && getRecord(doc, record.parent.record); at; at = at.parent && getRecord(doc, at.parent.record)) {
-    above.unshift(at)
-  }
-  const back = above[above.length - 1]?.id ?? null
 
   return (
     <article className={glows.has(`${record.id}|`) ? 'page is-lit' : 'page'}>
@@ -1287,16 +1308,8 @@ function RecordFrame({ handle, record, documentTitle, children }: { handle: DocH
         <button type="button" onClick={() => open(null)}>
           {documentTitle}
         </button>
-        {above.map((each) => (
-          <Fragment key={each.id}>
-            <span aria-hidden="true">›</span>
-            <button type="button" onClick={() => open(each.id)}>
-              {recordTitle(doc, each)}
-            </button>
-          </Fragment>
-        ))}
         <span aria-hidden="true">›</span>
-        <span aria-current="page">{recordTitle(doc, record)}</span>
+        <span aria-current="page">{shown.title(record)}</span>
         {!readOnly && (
           <Menu label="⋯" title="Record actions" align="right" className="page__actions">
             {(close) => (
@@ -1305,7 +1318,7 @@ function RecordFrame({ handle, record, documentTitle, children }: { handle: DocH
                 className="is-danger"
                 onClick={() => {
                   close()
-                  if (removeRecord(data, doc, record)) open(back)
+                  if (removeRecord(data, shown, record)) open(null)
                 }}
               >
                 Delete
@@ -1326,7 +1339,7 @@ function FieldRow({ handle, record, field }: { handle: DocHandle; record: Record
   const readOnly = useReadOnly()
   const version = useVersion()
   const glows = useGlows(handle)
-  const title = nameField(doc, record.parent?.field ?? null)
+  const title = useShown().nameField(record.parent?.field ?? null)
   return (
     <div className={`page__field${field.id === title?.id ? ' page__field--title' : ''}${glows.has(`${record.id}|${field.id}`) ? ' is-lit' : ''}`}>
       <Lit glow={glows.get(`${record.id}|${field.id}`)} named />
@@ -1373,6 +1386,7 @@ function BlockContent({
 }) {
   const doc = handle.doc
   useDocVersion(doc)
+  const shown = useShown()
   const block = getBlock(doc, id)
   const [tab, setTab] = useState(() => lastTab.get(`${doc.guid}:${id}`) ?? null)
   const version = useVersion()
@@ -1381,7 +1395,7 @@ function BlockContent({
   if (!block || depth > DEEPEST) return <p className="records__empty">This block no longer exists.</p>
 
   if (block.kind === 'field') {
-    const field = getField(doc, block.field)
+    const field = shown.field(block.field)
     if (!field) return null
     if (!record || field.parent !== (record.parent?.field ?? null)) {
       return editing ? (
@@ -1462,16 +1476,16 @@ function BlockContent({
     )
   }
 
-  if (!listTables(doc).some((table) => table.id === block.of)) return null
+  if (!shown.tables().some((table) => table.id === block.of)) return null
   // Wired through a reference to the record it is handed, it shows nothing where it is handed none.
   if (block.through && !record) return editing ? <p className="records__empty">Shows the records that point at the record on its page.</p> : null
   const parent = inTable(block.of)
   const narrowed = { ...where, ...(block.through && record ? { [block.through]: record.id } : {}) }
   const through = Object.keys(narrowed).length > 0 ? narrowed : undefined
-  const every = listFields(doc, block.of, { includeHidden: true })
+  const every = shown.fields(block.of, { includeHidden: true })
   const carried = new Set(every.map((field) => field.id))
   const { filters, sort, groupBy } = refined(passed, block, (field) => carried.has(field))
-  const scheduled = block.kind === 'upcoming' ? getField(doc, block.field) : null
+  const scheduled = block.kind === 'upcoming' ? shown.field(block.field) : null
   const body =
     block.kind === 'upcoming' ? (
       scheduled ? (
@@ -1548,7 +1562,8 @@ function BlockPage({
   documentTitle: string
 }) {
   const doc = handle.doc
-  const members = useContext(Members)
+  const shown = useShown()
+  const name = useContext(PersonNames)
   const open = useContext(OpenRecord)
   const editing = useContext(Editing)
   const table = record?.parent?.field ?? null
@@ -1563,7 +1578,7 @@ function BlockPage({
   if (record && id === null) {
     return (
       <RecordFrame handle={handle} record={record} documentTitle={documentTitle}>
-        {listFields(doc, table).map((field) => (
+        {shown.fields(table).map((field) => (
           <FieldRow key={field.id} handle={handle} record={record} field={field} />
         ))}
       </RecordFrame>
@@ -1589,12 +1604,12 @@ function BlockPage({
   // Opened from a row of the table it shows, a block that nests shows what stands under that row's record.
   const under = many?.nestBy && record ? { ...where, [many.nestBy]: record.id } : where
   const narrowed = Object.entries(where ?? {}).flatMap(([fieldId, value]) => {
-    const field = getField(doc, fieldId)
+    const field = shown.field(fieldId)
     return field ? [{ field, value }] : []
   })
   // What the records shown all point at leads back there; what else they share names the page.
-  const pointedAt = narrowed.flatMap(({ field, value }) => (field.kind === 'reference' && typeof value === 'string' ? (getRecord(doc, value) ?? []) : []))
-  const shared = narrowed.filter(({ field }) => field.kind !== 'reference').map(({ field, value }) => groupLabel(doc, field, value, members))
+  const pointedAt = narrowed.flatMap(({ field, value }) => (field.kind === 'reference' && typeof value === 'string' ? (shown.record(value) ?? []) : []))
+  const shared = narrowed.filter(({ field }) => field.kind !== 'reference').map(({ field, value }) => groupLabel(shown, field, value, name))
   const found = many !== null && record !== null
   const label = found ? shared.join(' · ') || many.name || 'Untitled' : 'Not found'
   return (
@@ -1607,7 +1622,7 @@ function BlockPage({
           <Fragment key={each.id}>
             <span aria-hidden="true">›</span>
             <button type="button" onClick={() => open(each.id)}>
-              {recordTitle(doc, each)}
+              {shown.title(each)}
             </button>
           </Fragment>
         ))}
@@ -1647,27 +1662,26 @@ function Frame({ name, parts, gathered }: { name: string; parts: string[]; gathe
  * one button that opens it; any other is edited where it is.
  */
 function RecordLines({ handle, list, parent, through }: ListProps) {
-  const doc = handle.doc
   const data = useData()
-  useDocVersion(doc)
+  const shown = useShown()
+  const before = useWas()
   const readOnly = useReadOnly()
-  const members = useContext(Members)
+  const name = useContext(PersonNames)
   const open = useContext(OpenBlock)
-  const fields = listFields(doc, parent.field, { includeHidden: true })
+  const fields = shown.fields(parent.field, { includeHidden: true })
   const [title, ...rest] = list.row.flatMap((id) => fields.filter((field) => field.id === id && !fixed(through, id)))
   const tick = fields.find((field) => field.id === list.tick && field.kind === 'checkbox')
   const nestField = fields.find((field) => field.id === list.nestBy && nests(field) && !fixed(through, field.id))
   const version = useVersion()
   const glows = useGlows(handle)
-  const name = (id: string) => personName(doc, members, id)
-  const live = pointing(listRecords(doc, parent), through)
-  const listed = version ? withGone(live, pointing(listRecords(version.before, parent), through), (id) => getRecord(doc, id) !== null) : { records: live, gone: NO_RECORDS }
+  const live = pointing(shown.records(parent.field), through)
+  const listed = before ? withGone(live, pointing(before.records(parent.field), through), (id) => shown.record(id) !== null) : { records: live, gone: NO_RECORDS }
   const [sought, setSought] = useState('')
   const searching = list.search === true && sought.trim() !== ''
-  const said = (record: RecordItem) => [title, ...rest].flatMap((field) => (field ? (frameOf(doc, field, record, name)?.parts ?? []) : []))
+  const said = (record: RecordItem) => [title, ...rest].flatMap((field) => (field ? (shown.frame(field, record, name)?.parts ?? []) : []))
   // A line that passes keeps the lines it stands under, so what is left is still a tree.
   const passing = filtered(nest(listed.records, nestField?.id), list.filters, fields)
-  const compare = sortOf(doc, fields, list.sort)
+  const compare = sortOf(shown, fields, list.sort)
   const rows = outline(searching ? passing.filter((record) => rowMatches(said(record), sought)) : passing, compare)
   const shownIds = rows.map((row) => row.record.id)
   const drawn = new Set([title, ...rest, tick].flatMap((field) => field?.id ?? []))
@@ -1679,7 +1693,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const add = () => {
     const text = draft.trim()
     if (text === '' || !title) return
-    data.change([adding(doc, parent, { ...pointed(through), [title.id]: text })])
+    data.change([adding(shown, parent, { ...pointed(through), [title.id]: text })])
     setDraft('')
   }
   const still = readOnly || version !== null || compare !== undefined || searching
@@ -1698,7 +1712,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
         {list.search && <SearchBox value={sought} onChange={setSought} />}
         {rows.map(({ record, depth, index, path, siblings, closing }, at) => {
           const left = version && listed.gone.has(record.id) ? version : null
-          const source = left ? left.before : doc
+          const source = left && before ? before : shown
           const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
           return (
             <Fragment key={record.id}>
@@ -1716,7 +1730,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                     type="checkbox"
                     checked={record.values[tick.id] === true}
                     disabled={readOnly}
-                    aria-label={`${tick.name || 'Ticked'}: ${recordTitle(source, record)}`}
+                    aria-label={`${tick.name || 'Ticked'}: ${source.title(record)}`}
                     onChange={(event) => data.change([setting(record.id, tick, event.target.checked ? true : null)])}
                   />
                 )}
@@ -1725,12 +1739,12 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                   <FieldValue key={field.id} handle={handle} field={field} record={record} readOnly={readOnly} gone={left !== null} />
                 ))}
                 {target && lineActions.includes('open') && !left && (
-                  <button type="button" className="checklist__open" title="Open" aria-label={`Open ${recordTitle(source, record) || 'this line'}`} onClick={() => open(target, { record: record.id })}>
+                  <button type="button" className="checklist__open" title="Open" aria-label={`Open ${source.title(record) || 'this line'}`} onClick={() => open(target, { record: record.id })}>
                     ›
                   </button>
                 )}
                 {!readOnly && !nestField && (
-                  <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(data, doc, record)}>
+                  <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(data, shown, record)}>
                     ✕
                   </button>
                 )}
@@ -1738,7 +1752,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                   <Menu label="⋯" title="Line actions" align="right">
                     {(close) => (
                       <>
-                        <button type="button" onClick={() => { data.change([adding(doc, parent, { ...pointed(through), [nestField.id]: record.id })]); close() }}>
+                        <button type="button" onClick={() => { data.change([adding(shown, parent, { ...pointed(through), [nestField.id]: record.id })]); close() }}>
                           Add under
                         </button>
                         <button type="button" disabled={index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
@@ -1756,7 +1770,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                         >
                           Outdent
                         </button>
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, doc, record) }}>
+                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, shown, record) }}>
                           Delete
                         </button>
                       </>
@@ -1766,7 +1780,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
               </SortableRow>
               {closing.map((back) => (
                 <div key={`back:${back.id}`} className="checklist__row pages__back" style={indent(depth + 1)} title={BACK_TITLE}>
-                  ↩ {recordTitle(doc, back) || 'Untitled'}
+                  ↩ {shown.title(back) || 'Untitled'}
                 </div>
               ))}
             </Fragment>
@@ -1795,7 +1809,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
           // What a line is called cannot be typed here, so a new one is made empty and opened where its list opens one.
           !readOnly &&
           target && (
-            <button type="button" className="records__new" onClick={() => open(target, { record: data.change([adding(doc, parent, pointed(through))])[0]!.id })}>
+            <button type="button" className="records__new" onClick={() => open(target, { record: data.change([adding(shown, parent, pointed(through))])[0]!.id })}>
               + New
             </button>
           )
@@ -1888,13 +1902,13 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
 }
 
 /** Every record a reference field that holds several points at, each opened by its name and taken away by its ✕, with the rest of the table it points at to add from. */
-function LinksCell({ doc, field, held, readOnly, onAdd, onRemove }: { doc: Y.Doc; field: Field; held: string[]; readOnly: boolean; onAdd: (to: string) => void; onRemove: (to: string) => void }) {
+function LinksCell({ from, field, held, readOnly, onAdd, onRemove }: { from: Reading; field: Field; held: string[]; readOnly: boolean; onAdd: (to: string) => void; onRemove: (to: string) => void }) {
   const open = useContext(OpenRecord)
   if (!field.target) return <span className="records__calculated">Not set up</span>
-  const targets = levelRecords(doc, field.target.level)
+  const targets = from.records(field.target.level)
   const labelOf = (id: string) => {
     const target = targets.find((each) => each.id === id)
-    return target ? recordTitle(doc, target) : 'Untitled'
+    return target ? from.title(target) : 'Untitled'
   }
   return (
     <span className="records__links">
@@ -1917,7 +1931,7 @@ function LinksCell({ doc, field, held, readOnly, onAdd, onRemove }: { doc: Y.Doc
             .filter((target) => !held.includes(target.id))
             .map((target) => (
               <option key={target.id} value={target.id}>
-                {recordTitle(doc, target)}
+                {from.title(target)}
               </option>
             ))}
         </select>
@@ -1927,22 +1941,21 @@ function LinksCell({ doc, field, held, readOnly, onAdd, onRemove }: { doc: Y.Doc
 }
 
 function PersonCell({
-  doc,
   name,
   value,
   readOnly,
   onChange,
 }: {
-  doc: Y.Doc
   name: string
   value: string | null
   readOnly: boolean
   onChange: (person: { id: string; name: string } | null) => void
 }) {
   const members = useContext(Members)
+  const called = useContext(PersonNames)
   const gone = value !== null && !members.some((member) => member.userId === value)
   return (
-    <Sized kind="choice" text={value === null ? '—' : personName(doc, members, value)}>
+    <Sized kind="choice" text={value === null ? '—' : called(value)}>
       <select
         value={value ?? ''}
         disabled={readOnly}
@@ -1953,7 +1966,7 @@ function PersonCell({
         }}
       >
         <option value="">—</option>
-        {gone && <option value={value}>{personName(doc, members, value)}</option>}
+        {gone && <option value={value}>{called(value)}</option>}
         {members.map((member) => (
           <option key={member.userId} value={member.userId}>
             {member.name}
@@ -1966,13 +1979,13 @@ function PersonCell({
 
 /** One record of another table, picked by name, with a way through to it. */
 function ReferenceCell({
-  doc,
+  from,
   field,
   value,
   readOnly,
   onChange,
 }: {
-  doc: Y.Doc
+  from: Reading
   field: Field
   value: string | null
   readOnly: boolean
@@ -1980,15 +1993,15 @@ function ReferenceCell({
 }) {
   const open = useContext(OpenRecord)
   if (!field.target) return <span className="records__calculated">Not set up</span>
-  const targets = levelRecords(doc, field.target.level)
+  const targets = from.records(field.target.level)
   return (
     <span className="records__reference">
-      <Sized kind="choice" text={chosenLabel(targets.map((target) => ({ value: target.id, label: recordTitle(doc, target) })), value, 'None')}>
+      <Sized kind="choice" text={chosenLabel(targets.map((target) => ({ value: target.id, label: from.title(target) })), value, 'None')}>
         <select aria-label={field.name || 'Reference'} value={value ?? ''} disabled={readOnly} onChange={(event) => onChange(event.target.value || null)}>
           <option value="">None</option>
           {targets.map((target) => (
             <option key={target.id} value={target.id}>
-              {recordTitle(doc, target)}
+              {from.title(target)}
             </option>
           ))}
         </select>

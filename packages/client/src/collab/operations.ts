@@ -5,7 +5,7 @@ import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
 import type { Limits } from '../lib/rules'
-import { lossSummary } from '../lib/delete-prompt'
+import { lossSummary, type Loss } from '../lib/delete-prompt'
 import * as records from './records'
 import * as blocks from './blocks'
 import * as saving from './saved-blocks'
@@ -20,6 +20,16 @@ import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } 
  */
 
 export class OperationError extends Error {}
+
+/** A removal refused because it would lose what people filled in, with what it would lose, for whoever asked to put to a person in words of its own. */
+export class LossRefusal extends OperationError {
+  constructor(
+    message: string,
+    readonly loss: Loss,
+  ) {
+    super(message)
+  }
+}
 
 export interface FieldShape {
   id: string
@@ -628,7 +638,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
 function confirmed(doc: Y.Doc, args: Args, removal: records.Removal): void {
   const loss = records.lossOf(doc, removal)
   const lost = 'trim' in removal ? (loss.values === 0 ? null : `records that keep only the first they point at: ${loss.values}`) : lossSummary(loss)
-  if (lost !== null && optionalFlag(args, 'confirm') !== true) throw new OperationError(`it would lose what people filled in (${lost}); repeat it with "confirm": true to go ahead`)
+  if (lost !== null && optionalFlag(args, 'confirm') !== true) throw new LossRefusal(`it would lose what people filled in (${lost}); repeat it with "confirm": true to go ahead`, loss)
 }
 
 function changeField(doc: Y.Doc, id: string, args: Args): void {
@@ -709,6 +719,7 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
         if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
         if (id !== null && as !== undefined) named.set(as, id)
       } catch (err) {
+        if (err instanceof LossRefusal) throw new LossRefusal(`change ${change} (${op}): ${err.message}`, err.loss)
         if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
           throw new OperationError(`change ${change} (${op}): ${err.message}`)
         }

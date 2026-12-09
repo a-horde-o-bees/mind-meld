@@ -30,7 +30,7 @@ export type Change =
 export interface Channel {
   schema(): DocumentShape
   read(query: RecordQuery): ReadRecord[]
-  /** Make a list of changes, all of them or none. Answers with what they created. */
+  /** Make a list of changes, all of them or none. Answers with what they created. A removal that would lose what people filled in throws a `LossRefusal` that counts it, until the change carries `confirm`. */
   change(changes: Change[]): Created[]
   /** Be told after every change to the document, whoever made it, until the answer is called. What was read before may no longer hold. */
   watch(changed: () => void): () => void
