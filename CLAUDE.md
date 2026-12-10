@@ -43,7 +43,7 @@ To check a change in the running app, follow the README's "Getting started" once
 - **Order is a fractional key, never an array position.** Records, fields, links and sidebar items sort by their `order` string (`lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
 - **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
 - **No personal values in committed files.** The repo is public and nothing checks this automatically; an address or key the Worker needs is a per-Worker secret.
-- **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push, and are squash-merged as soon as their checks pass, each becoming one commit that carries its description. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
+- **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push, and are squash-merged as soon as their checks pass, each becoming one commit that carries its description. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A release's description says in a few lines what changes for the people using prod, then lists every pull request it carries, and is the merge commit's message. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
 
 ## Workflow
 
