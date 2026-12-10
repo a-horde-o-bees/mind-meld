@@ -1,6 +1,6 @@
-# Work the design rules imply
+# Rules worklist
 
-The design rules in `CLAUDE.md` were rewritten as intent, and the app falls short of several. This lists the work that closes the gap, and what was decided against. An entry leaves this file when a test or the code carries it, and the file is deleted when the work lands.
+The design rules in `CLAUDE.md` state intent, and the app falls short of several. This lists the work that closes the gap, what is still open from earlier plans, and what was decided against. An entry leaves this file when a test or the code carries it, and the file is deleted when the work lands.
 
 ## How an entry is worked
 
@@ -32,6 +32,24 @@ One entry at a time. The session agent describes what is planned for the entry a
 | Review the whole app against accessibility practice | none | Followed as general good practice; needs a fuller check than one rule could hold. |
 | Bulk editing for users in the interface | idea | A coded block is a user's bulk tool today. |
 | Lighter wiring when adding a custom block | idea | For example reading the names a script uses and asking the user to confirm them. |
+
+## Carried from earlier plans
+
+Still open when the two earlier plans were retired.
+
+| Work | Rule | Notes |
+|---|---|---|
+| Keep both when two users edit one coded block's script at once | 12 | Markup and script are each kept whole when their box is left, so the last to leave wins today. |
+| Have the system say who saved a block | 15 | The name is written by the saver's own app or agent, so another member of the collection could write a different one. |
+| Decide how a field's kind changes | 9, 10 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
+| Decide what happens to data that only grows | 2 | Logs, and counters that keep one subtotal per editing session. Out of scope so far beyond the account storage limit. |
+| Settle the per-account caps and rate limits | none | Proposed values are live in `packages/worker/src/limits.ts`, awaiting the repo owner's word. |
+| Tell a user their account is out of storage | none | `GET /api/usage` reports what an account has used; the client says nothing yet. |
+| Move the typed layer into a shared package | 8 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
+
+## Before the next release
+
+List the live site's documents before `dev` is merged into `main`. Documents made before blocks were not converted, and show a notice in place of their old screens.
 
 ## Decided against
 
