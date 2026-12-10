@@ -20,7 +20,7 @@ npm run build          # client
 npm run dev            # the real Worker on :8787 via wrangler dev --env dev
 ```
 
-Run only the checks for the paths a change touches, found with `git status --short` and `git diff --name-only dev...HEAD`:
+Run only the checks for the paths a change touches, found with `git status --short` and `git diff --name-only origin/dev...HEAD`:
 
 | Changed path | Run from the repo root |
 |---|---|
@@ -47,10 +47,10 @@ To check a change in the running app, follow the README's "Getting started" once
 
 ## Workflow
 
-This repo uses no spec framework. Every change follows the same loop, built only from this file, the `implementer` agent and the pull request template. The session agent is the one the user talks to. It plans and reviews, and `implementer` does the building.
+This repo uses no spec framework or planning tool, even when one is installed on the machine, and keeps no per-change spec, design or proposal files. Every change follows the same loop, built only from this file, the `implementer` agent and the pull request template. The session agent is the one the user talks to. It plans and reviews, and `implementer` does the building.
 
 1. **Clarify** what the request leaves open (below).
-2. **Plan** in plan mode. The plan is thrown away once the work lands.
+2. **Plan.** The session agent describes what is planned and builds only after the user signs off. The plan is thrown away once the work lands.
 3. **Instruct.** The session agent hands `implementer` a set of instructions: what to change, each behaviour that must hold, and what should be seen in the app afterwards.
 4. **Build.** `implementer` makes the change with its tests (see Testing), runs the checks for what it changed (see Commands), and checks in the running app that what was meant to change has changed. It never commits or pushes.
 5. **Review.** The session agent reads the uncommitted diff, answers what `implementer` raised, and sends adjustments and fixes back to the same `implementer` until the instructions are met and nothing in the diff is one of:
@@ -65,9 +65,7 @@ This repo uses no spec framework. Every change follows the same loop, built only
    - runs the checks once more on the final diff and stops on a failure;
    - stages the files that belong to the change by name and commits them, with a title of at most 72 characters in the imperative;
    - pushes the branch and opens a pull request into `dev` under the template's two headings. The Summary says why the change was made, what was settled with the user and what was ruled out, and names each design rule changed;
-   - squash-merges it once its checks pass, without waiting for review, with the pull request's title and description as the commit message. The user reviews changes live on the dev site, and `main` is where their approval is required.
-
-Spec and planning tools are not used here, even when one is installed on the machine: no Superpowers brainstorming or plan-writing skills, no spec-kit, no OpenSpec, and no per-change spec, design or proposal files.
+   - squash-merges it once its checks pass, without waiting for review. The user reviews changes live on the dev site, and `main` is where their approval is required.
 
 The one planning file the repo may hold is a plan for work that spans several pull requests, in `docs/plans/`. It lists decisions and open questions only, loses each decision once a test or the code carries it, and is deleted when the work lands. Read the plan before working on its area.
 
@@ -75,7 +73,7 @@ The one planning file the repo may hold is a plan for work that spans several pu
 
 Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this.
 
-A request that conflicts with a why-note, a test or a design rule below is flagged before either changes; a note is evidence to weigh, not an order.
+A request that conflicts with a why-note or a test is flagged before either changes; a note is evidence to weigh, not an order. A conflict with a design rule is handled as that section says.
 
 ## Testing
 
@@ -85,7 +83,7 @@ A request that conflicts with a why-note, a test or a design rule below is flagg
 
 ## Where the why goes
 
-- **Why a change was made** goes in the pull request description, under the template's two headings. The squash merge makes that description the commit message on `dev`, so the history is whole in git.
+- **Why a change was made** goes in the pull request description, under the template's two headings, which becomes the commit message on `dev`.
 - **Why the code looks the way it does** goes in a why-note, written only where the code would look wrong without it: a comment beside that code, or a few lines in `docs/DECISIONS.md` when no one place in the code owns it. A note states current reality only: no history, no plans, no placeholders, and nothing the code or a name already says. Delete the note when it stops being true.
 - **What the app is meant to be** goes in the design rules below: general rules only, current only, and never how a rule is carried out.
 - The repo keeps no architecture or spec documents. Code, its comments and its tests describe the system; the design rules state intent and describe none of it. The README holds only what the code cannot say — environment setup, dashboard settings, costs — and claims only what has been observed working.
