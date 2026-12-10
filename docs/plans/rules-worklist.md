@@ -4,48 +4,71 @@ The design rules in `CLAUDE.md` state intent, and the app falls short of several
 
 ## How an entry is worked
 
-One entry at a time. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. When it lands, the remaining entries are updated with whatever the work changed.
+One entry at a time, in the order below unless the repo owner picks another: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. When it lands, the remaining entries are updated with whatever the work changed.
 
-## Entries
+## The channel and the kinds of data
 
-| Work | Rule | Notes |
-|---|---|---|
-| Show every change in history as a standard difference, old beside new, the same for a person's change and an agent's | 14 | Needs a difference display for every field kind, for structure changes and for interface changes. Choice fields cannot show old beside new today. |
-| Remove showing a change in the block it was made in, as its author saw it | 14 | Built and held by tests today. To be removed on purpose. |
-| Show one agent call as one reviewable step in history | 14 | History already names an agent's step after its person. |
-| Let users define new kinds by combining system kinds | 5 | For example an address made of several basic fields. |
-| Decide which basic kinds the system makes visible | 5 | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
-| Rework recurrence as a combination of basic kinds | 5 | Today the schedule behaviour is one kind the system defines whole. |
-| Reuse a block within a document by reference | 4 | Duplicating or placing a block inside a document makes a separate copy today. |
-| Copy a block into a document once when it is brought in from elsewhere | 1, 4 | One copy per document, references within it. |
-| Store a block's code and its configuration separately | 6 | Today what is saved amounts to a block's settings. |
-| Generate a block's settings view from the settings its code declares | 6 | Gives custom blocks a settings panel, and setting changes a standard difference. |
-| Keep system blocks tied to the system, with code readable in place | 6 | Making one editable copies it into the document and stops its updates, after a warning the user accepts or cancels. |
-| Store a custom block's code as the user wrote it | 6 | Script with its imports and styles, nothing unpacked or flattened. |
-| Run every block sealed off, the system's own included | 7 | Speed has not been measured. |
-| Keep the components beneath blocks stable | 6, 7 | Blocks import system components, such as the widget for each kind of data. Custom and detached code must keep working as those change. |
-| Move every remaining direct read of record storage onto the channel | 8 | One view file is guarded by a test today; several components read storage directly. |
-| Stop a file being carried inside a document as encoded text | 2 | A coded block's markup can carry a picture inside it today, and a test allows that. Protections: the sealed frame refuses to show encoded pictures and media; saving refuses encoded-file addresses and long unbroken encoded runs; size limits on a value, an interface's code and a document. None is complete alone. |
-| Show on anything that depends on a conflict that it does, with a pointer to the conflict | 12 | Totals, filters and anything else derived from data must know when an input is in conflict. Known gaps where a winner is picked today are recorded as todo tests. |
-| Show the side effects of any change before it is made, not only of a removal | 10 | Today removals count what they take. Changes that would invalidate content or create conflicts, such as adding a limit or making a field unique, need the same. |
-| A personal or shared switch on an interface | 1, 14, 15 | A personal interface is stored in the document like any other and listed only for its owner. It is not secret: other users can still find and open it. A user who may only read cannot make one. |
-| Review the whole app against accessibility practice | none | Followed as general good practice; needs a fuller check than one rule could hold. |
-| Bulk editing for users in the interface | idea | A coded block is a user's bulk tool today. |
-| Lighter wiring when adding a custom block | idea | For example reading the names a script uses and asking the user to confirm them. |
+Everything else reads, changes or describes data through these.
 
-## Carried from earlier plans
+| # | Work | Rule | Builds on | Notes |
+|---|---|---|---|---|
+| 1 | Move every remaining direct read of record storage onto the channel | 8 |  | One view file is guarded by a test today; several components read storage directly. |
+| 2 | Move the typed layer into a shared package | 8 | 1 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
+| 3 | Decide which basic kinds the system makes visible | 5 |  | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
+| 4 | Decide how a field's kind changes | 9, 10 | 3 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
+| 5 | Let users define new kinds by combining system kinds | 5 | 3 | For example an address made of several basic fields. |
+| 6 | Rework recurrence as a combination of basic kinds | 5 | 5 | Today the schedule behaviour is one kind the system defines whole. |
 
-Still open when the two earlier plans were retired.
+## What a change tells its user
 
-| Work | Rule | Notes |
-|---|---|---|
-| Keep both when two users edit one coded block's script at once | 12 | Markup and script are each kept whole when their box is left, so the last to leave wins today. |
-| Have the system say who saved a block | 15 | The name is written by the saver's own app or agent, so another member of the collection could write a different one. |
-| Decide how a field's kind changes | 9, 10 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
-| Decide what happens to data that only grows | 2 | Logs, and counters that keep one subtotal per editing session. Out of scope so far beyond the account storage limit. |
-| Settle the per-account caps and rate limits | none | Proposed values are live in `packages/worker/src/limits.ts`, awaiting the repo owner's word. |
-| Tell a user their account is out of storage | none | `GET /api/usage` reports what an account has used; the client says nothing yet. |
-| Move the typed layer into a shared package | 8 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
+Needs only the channel.
+
+| # | Work | Rule | Builds on | Notes |
+|---|---|---|---|---|
+| 7 | Show the side effects of any change before it is made, not only of a removal | 10 | 1 | Today removals count what they take. Changes that would invalidate content or create conflicts, such as adding a limit or making a field unique, need the same. |
+| 8 | Show on anything that depends on a conflict that it does, with a pointer to the conflict | 12 | 1 | Totals, filters and anything else derived from data must know when an input is in conflict. Known gaps where a winner is picked today are recorded as todo tests. |
+
+## What an interface is
+
+Splitting code from configuration comes first; the rest of the interface work stands on it.
+
+| # | Work | Rule | Builds on | Notes |
+|---|---|---|---|---|
+| 9 | Store a block's code and its configuration separately | 6 |  | Today what is saved amounts to a block's settings. |
+| 10 | Keep the components beneath blocks stable | 6, 7 | 9 | Blocks import system components, such as the widget for each kind of data. Custom and detached code must keep working as those change. |
+| 11 | Store a custom block's code as the user wrote it | 6 | 9 | Script with its imports and styles, nothing unpacked or flattened. |
+| 12 | Run every block sealed off, the system's own included | 7 | 9, 10 | Speed has not been measured. |
+| 13 | Keep system blocks tied to the system, with code readable in place | 6 | 9, 12 | Making one editable copies it into the document and stops its updates, after a warning the user accepts or cancels. |
+| 14 | Generate a block's settings view from the settings its code declares | 6 | 3, 9 | Gives custom blocks a settings panel, and setting changes a standard difference. |
+| 15 | Reuse a block within a document by reference | 4 | 9 | Duplicating or placing a block inside a document makes a separate copy today. |
+| 16 | Copy a block into a document once when it is brought in from elsewhere | 1, 4 | 15 | One copy per document, references within it. |
+| 17 | A personal or shared switch on an interface | 1, 14, 15 | 9 | A personal interface is stored in the document like any other and listed only for its owner. It is not secret: other users can still find and open it. A user who may only read cannot make one. |
+| 18 | Stop a file being carried inside a document as encoded text | 2 | 11, 12 | A coded block's markup can carry a picture inside it today, and a test allows that. Protections: the sealed frame refuses to show encoded pictures and media; saving refuses encoded-file addresses and long unbroken encoded runs; size limits on a value, an interface's code and a document. None is complete alone. |
+| 19 | Keep both when two users edit one coded block's script at once | 12 | 11 | Markup and script are each kept whole when their box is left, so the last to leave wins today. |
+| 20 | Have the system say who saved a block | 15 |  | The name is written by the saver's own app or agent, so another member of the collection could write a different one. |
+| 21 | Lighter wiring when adding a custom block | idea | 14 | For example reading the names a script uses and asking the user to confirm them. |
+
+## History
+
+A standard difference needs the kinds of data settled, and for interface changes the split of code from configuration.
+
+| # | Work | Rule | Builds on | Notes |
+|---|---|---|---|---|
+| 22 | Show every change in history as a standard difference, old beside new, the same for a person's change and an agent's | 14 | 3, 9 | Needs a difference display for every field kind, for structure changes and for interface changes. Choice fields cannot show old beside new today. |
+| 23 | Show one agent call as one reviewable step in history | 14 | 22 | History already names an agent's step after its person. |
+| 24 | Remove showing a change in the block it was made in, as its author saw it | 14 | 22 | Built and held by tests today. To be removed on purpose, once the standard difference replaces it. |
+
+## Stands alone
+
+Nothing here waits on anything above.
+
+| # | Work | Rule | Builds on | Notes |
+|---|---|---|---|---|
+| 25 | Settle the per-account caps and rate limits | none |  | Proposed values are live in `packages/worker/src/limits.ts`, awaiting the repo owner's word. |
+| 26 | Tell a user their account is out of storage | none |  | `GET /api/usage` reports what an account has used; the client says nothing yet. |
+| 27 | Decide what happens to data that only grows | 2 |  | Logs, and counters that keep one subtotal per editing session. Out of scope so far beyond the account storage limit. |
+| 28 | Review the whole app against accessibility practice | none |  | Followed as general good practice; needs a fuller check than one rule could hold. |
+| 29 | Bulk editing for users in the interface | idea |  | A coded block is a user's bulk tool today. |
 
 ## Before the next release
 
