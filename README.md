@@ -129,7 +129,7 @@ Connecting a Worker to the repository requires the Cloudflare Workers and Pages 
 
 A pull request into `dev` is squash-merged with its title and description as the commit message, so each becomes one commit on `dev` that carries its description.
 
-A release is a pull request from `dev` into `main`, merged with a merge commit so `dev` stays an ancestor of `main` and nothing is rebased. A hotfix merged straight to `main` is merged back into `dev` at once.
+A release is a pull request from `dev` into `main`, merged with a merge commit so `dev` stays an ancestor of `main` and nothing is rebased. Its description says in a few lines what changes for the people using prod, then lists every pull request it carries, which `git log --first-parent --format=%s origin/main..origin/dev` prints. The description is passed as the merge commit's message, since the repository's merge-commit setting keeps only the title. A hotfix merged straight to `main` is merged back into `dev` at once.
 
 `main` is protected by a GitHub ruleset that targets the branch by name rather than "default branch" (the default is `dev`): a pull request is required, the CI check must pass, only merge commits are allowed, and required approvals are zero.
 
