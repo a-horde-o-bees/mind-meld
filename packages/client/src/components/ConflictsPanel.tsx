@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type * as Y from 'yjs'
-import { listCollisions, settleCollision, type Collision } from '../collab/collisions'
-import { getField, getRecord, listChoices, listConflicts, listTables, setValue, type Candidate, type Field, type FieldKind } from '../collab/records'
+import { channelOf } from '../collab/channel'
+import { listCollisions, type Collision } from '../collab/collisions'
+import { getField, getRecord, listChoices, listConflicts, listTables, type Candidate, type Field, type FieldKind } from '../collab/records'
 import { recordTitle } from '../collab/rows'
 import { KIND_LABELS, useDocVersion } from './RecordsView'
 
@@ -50,6 +51,7 @@ function cellValue(doc: Y.Doc, field: Field, value: Candidate['value']): string 
  */
 export function ConflictsBadge({ doc, readOnly }: { doc: Y.Doc; readOnly: boolean }) {
   useDocVersion(doc)
+  const data = useMemo(() => channelOf(doc), [doc])
   const [open, setOpen] = useState(false)
   const cells = listConflicts(doc)
   const places = listCollisions(doc)
@@ -68,7 +70,7 @@ export function ConflictsBadge({ doc, readOnly }: { doc: Y.Doc; readOnly: boolea
               key={`${field.id}|${record.id}`}
               title={`Row ${quoted(recordTitle(doc, record))} · ${field.name || 'Untitled'}`}
               note="Counts as empty until one is kept"
-              candidates={candidates.map((each) => ({ label: cellValue(doc, field, each.value), by: each.by, keep: () => setValue(doc, record.id, field.id, each.value) }))}
+              candidates={candidates.map((each) => ({ label: cellValue(doc, field, each.value), by: each.by, keep: () => data.change([{ op: 'settle_conflict', record: record.id, field: field.id, value: each.value }]) }))}
               readOnly={readOnly}
             />
           ))}
@@ -82,7 +84,7 @@ export function ConflictsBadge({ doc, readOnly }: { doc: Y.Doc; readOnly: boolea
                   label: valueOf(doc, collision, each.value, each.by),
                   by: each.by,
                   standing: JSON.stringify(each.value) === JSON.stringify(collision.standing),
-                  keep: () => settleCollision(doc, collision, each.value),
+                  keep: () => data.change([{ op: 'settle_conflict', map: collision.map, id: collision.id, key: collision.key, value: each.value }]),
                 }))}
                 readOnly={readOnly}
               />

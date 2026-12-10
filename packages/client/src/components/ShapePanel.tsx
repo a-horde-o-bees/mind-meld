@@ -1,43 +1,24 @@
 import type * as Y from 'yjs'
 import {
   FIELD_KINDS,
-  addChoice,
-  addField,
   calculationSources,
-  deleteChoice,
-  renameChoice,
-  setCalculation,
-  addTable,
-  deleteField,
-  deleteTable,
   getField,
   listFields,
   listTables,
-  moveField,
-  renameField,
-  renameTable,
   canBeUnique,
   canChangeKind,
   CHANGEABLE_KINDS,
-  setFieldKind,
   countUnfit,
-  setFieldRules,
   listChoices,
-  SchemaError,
   type Value,
-  setFieldHidden,
-  setFieldSeveral,
   lossOf,
-  setFieldOwned,
-  setFieldTarget,
-  setFieldUnique,
   nameField,
-  setNameField,
   type Field,
   type Table,
 } from '../collab/records'
-import { useState } from 'react'
-import { readSchema } from '../collab/operations'
+import { useMemo, useState } from 'react'
+import { channelOf, type Change, type Channel } from '../collab/channel'
+import { LossRefusal, OperationError, readSchema } from '../collab/operations'
 import { KIND_LABELS, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
 import { levelKey, tableKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
@@ -46,19 +27,19 @@ import type { DocHandle } from '../collab/docs'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
-import { choicePrompt, fieldPrompt, tablePrompt, trimPrompt } from '../lib/delete-prompt'
+import { choicePrompt, fieldPrompt, tablePrompt, trimPrompt, type Loss } from '../lib/delete-prompt'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
 
 /** The text field a level's records are called by, wherever one of them is named. */
-function NamedBy({ doc, list }: { doc: Y.Doc; list: string }) {
+function NamedBy({ doc, data, list }: { doc: Y.Doc; data: Channel; list: string }) {
   const named = nameField(doc, list)
   return (
     <label>
       Name records by
-      <select value={named?.id ?? ''} onChange={(event) => event.target.value && setNameField(doc, list, event.target.value)}>
+      <select value={named?.id ?? ''} onChange={(event) => event.target.value && data.change([{ op: 'name_records_by', of: list, field: event.target.value }])}>
         {!named && <option value="">No text field</option>}
         {listFields(doc, list, { includeHidden: true })
           .filter((field) => field.kind === 'text')
@@ -78,6 +59,7 @@ function NamedBy({ doc, list }: { doc: Y.Doc; list: string }) {
  */
 export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
   useDocVersion(doc)
+  const data = useMemo(() => channelOf(doc), [doc])
   const tables = listTables(doc)
   const version = useVersion()
   if (version) {
@@ -87,7 +69,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
       <div className="shape shape--version">
         <h2 className="shape__part">Data model</h2>
         {tables.map((table) => (
-          <ShapeLevel key={table.id} doc={doc} table={table} />
+          <ShapeLevel key={table.id} doc={doc} data={data} table={table} />
         ))}
         {removed.map((table) => (
           <section key={table.id} className="shape__level is-lit is-gone">
@@ -104,16 +86,16 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
     <div className="shape">
       <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
       {tables.map((table) => (
-        <ShapeLevel key={table.id} doc={doc} table={table} />
+        <ShapeLevel key={table.id} doc={doc} data={data} table={table} />
       ))}
-      <button type="button" className="records__new" onClick={() => addTable(doc, 'New table')}>
+      <button type="button" className="records__new" onClick={() => data.change([{ op: 'add_table', name: 'New table' }])}>
         + Table
       </button>
     </div>
   )
 }
 
-function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
+function ShapeLevel({ doc, data, table }: { doc: Y.Doc; data: Channel; table: Table }) {
   const list = table.id
   const fields = listFields(doc, list, { includeHidden: true })
   const version = useVersion()
@@ -129,11 +111,11 @@ function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
               label="Table name"
               onDone={(next) => {
                 setRenaming(false)
-                if (next !== null) renameTable(doc, table.id, next)
+                if (next !== null) data.change([{ op: 'change_table', table: table.id, name: next }])
               }}
             />
           ) : (
-            <InlineText value={table.name} onChange={(next) => renameTable(doc, table.id, next)} placeholder="Untitled" ariaLabel="Table name" />
+            <InlineText value={table.name} onChange={(next) => data.change([{ op: 'change_table', table: table.id, name: next }])} placeholder="Untitled" ariaLabel="Table name" />
           )}
           <Menu label="⋯" title={`${table.name || 'Untitled'} actions`} align="left">
             {(close) => (
@@ -151,7 +133,7 @@ function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
                   type="button"
                   className="is-danger"
                   onClick={() => {
-                    if (window.confirm(tablePrompt(table.name || 'Untitled', lossOf(doc, { table: table.id })))) deleteTable(doc, table.id)
+                    if (window.confirm(tablePrompt(table.name || 'Untitled', lossOf(doc, { table: table.id })))) data.change([{ op: 'delete_table', table: table.id, confirm: true }])
                     close()
                   }}
                 >
@@ -165,7 +147,7 @@ function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
         <ShapeMark at={levelKey(list)} />
         <div className="shape__label">Properties</div>
         <div className="level">
-          <NamedBy doc={doc} list={list} />
+          <NamedBy doc={doc} data={data} list={list} />
         </div>
       </div>
       <div>
@@ -177,7 +159,7 @@ function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
               onDragEnd={(event) => {
                 const source = event.operation.source
                 if (event.canceled || !isSortable(source) || source.sortable.index === source.sortable.initialIndex) return
-                moveField(doc, String(source.id), source.sortable.index)
+                data.change([{ op: 'change_field', field: String(source.id), index: source.sortable.index }])
               }}
             >
               <div className="shape__scroll">
@@ -191,7 +173,7 @@ function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
                   </tr>
                 </thead>
                 {fields.map((field, index) => (
-                  <ShapeField key={field.id} doc={doc} field={field} index={index} />
+                  <ShapeField key={field.id} doc={doc} data={data} field={field} index={index} />
                 ))}
                 {removed.map((field) => (
                   <tbody key={field.id} className="shape__item is-gone">
@@ -225,7 +207,7 @@ function ShapeLevel({ doc, table }: { doc: Y.Doc; table: Table }) {
                     key={kind}
                     type="button"
                     onClick={() => {
-                      addField(doc, { name: KIND_LABELS[kind], kind, parent: list })
+                      data.change([{ op: 'add_field', table: list, name: KIND_LABELS[kind], kind }])
                       close()
                     }}
                   >
@@ -268,17 +250,30 @@ function attempt(change: () => void): void {
   try {
     change()
   } catch (error) {
-    if (!(error instanceof SchemaError)) throw error
+    if (!(error instanceof OperationError)) throw error
+  }
+}
+
+/** Make a removal, and where the channel refuses it for what people filled in, ask about that loss first. */
+function remove(data: Channel, change: Extract<Change, { op: 'delete_choice' }> | { op: 'change_field'; field: string; several: false }, ask: (loss: Loss) => string | null): void {
+  try {
+    data.change([change])
+  } catch (refused) {
+    if (!(refused instanceof LossRefusal)) throw refused
+    const question = ask(refused.loss)
+    if (question !== null && !window.confirm(question)) return
+    data.change([{ ...change, confirm: true }])
   }
 }
 
 const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw))
 
 /** What a field is set up with, then the conditions its values are flagged against, gathered under one heading because none of them is ever enforced on a write. */
-function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
+function FieldProperties({ doc, data, field }: { doc: Y.Doc; data: Channel; field: Field }) {
   const limits = field.limits ?? {}
-  const limit = (patch: Limits) => attempt(() => setFieldRules(doc, field.id, { limits: { ...limits, ...patch } }))
-  const preset = (value: Value) => attempt(() => setFieldRules(doc, field.id, { defaultValue: value }))
+  const set = (settings: Omit<Extract<Change, { op: 'change_field'; several?: true }>, 'op' | 'field'>) => data.change([{ op: 'change_field', field: field.id, ...settings }])
+  const limit = (patch: Limits) => attempt(() => set({ limits: { ...limits, ...patch } }))
+  const preset = (value: Value) => attempt(() => set({ default: value }))
   const held = field.defaultValue
   const validated = REQUIRABLE.includes(field.kind) || canBeUnique(field) || field.kind === 'number' || field.kind === 'text'
   const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
@@ -287,7 +282,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
       <label>
         Type
         {canChangeKind(field) ? (
-          <select value={field.kind} onChange={(event) => setFieldKind(doc, field.id, CHANGEABLE_KINDS.find((kind) => kind === event.target.value) ?? field.kind)}>
+          <select value={field.kind} onChange={(event) => set({ kind: CHANGEABLE_KINDS.find((kind) => kind === event.target.value) ?? field.kind })}>
             {CHANGEABLE_KINDS.map((kind) => (
               <option key={kind} value={kind}>
                 {KIND_LABELS[kind]}
@@ -337,12 +332,12 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
         ))}
       <label>
         Description
-        <input type="text" defaultValue={field.description} placeholder="What this field is for" onBlur={(event) => setFieldRules(doc, field.id, { description: event.target.value.trim() })} />
+        <input type="text" defaultValue={field.description} placeholder="What this field is for" onBlur={(event) => set({ description: event.target.value.trim() })} />
       </label>
       {field.kind === 'reference' && (
         <label>
           Points at
-          <select value={field.target?.level ?? ''} onChange={(event) => event.target.value && setFieldTarget(doc, field.id, event.target.value)}>
+          <select value={field.target?.level ?? ''} onChange={(event) => event.target.value && set({ target: event.target.value })}>
             {!field.target?.level && <option value="">Choose a table</option>}
             {listTables(doc).map((table) => (
               <option key={table.id} value={table.id}>
@@ -359,8 +354,8 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
           <select
             value={field.several ? 'several' : 'one'}
             onChange={(event) => {
-              const ask = event.target.value === 'one' ? trimPrompt(field.name || 'Untitled', lossOf(doc, { trim: field.id })) : null
-              if (ask === null || window.confirm(ask)) setFieldSeveral(doc, field.id, event.target.value === 'several')
+              if (event.target.value === 'several') set({ several: true })
+              else remove(data, { op: 'change_field', field: field.id, several: false }, (loss) => trimPrompt(field.name || 'Untitled', loss))
             }}
           >
             <option value="one">One record</option>
@@ -371,7 +366,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
       {field.kind === 'reference' && (
         <label>
           {field.several ? 'When those records are deleted' : 'When that record is deleted'}
-          <select value={field.owned ? 'owned' : 'related'} onChange={(event) => setFieldOwned(doc, field.id, event.target.value === 'owned')}>
+          <select value={field.owned ? 'owned' : 'related'} onChange={(event) => set({ owned: event.target.value === 'owned' })}>
             <option value="related">{field.several ? 'Keep this one, without them' : 'Keep this one, with the field left empty'}</option>
             <option value="owned">{field.several ? 'Delete this one too, once the last of them is gone' : 'Delete this one too, since it belongs to it'}</option>
           </select>
@@ -380,7 +375,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
       {field.kind === 'calculated' && (
         <label>
           Works out
-          <CalculationEditor doc={doc} field={field} />
+          <CalculationEditor doc={doc} data={data} field={field} />
         </label>
       )}
       {validated && (
@@ -389,7 +384,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
           <small>Flag values that do not meet the following conditions</small>
           {REQUIRABLE.includes(field.kind) && (
             <label className="shape__check">
-              <input type="checkbox" checked={field.required} onChange={(event) => setFieldRules(doc, field.id, { required: event.target.checked })} />
+              <input type="checkbox" checked={field.required} onChange={(event) => set({ required: event.target.checked })} />
               <span>
                 Required <small>not blank</small>
               </span>
@@ -397,7 +392,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
           )}
           {canBeUnique(field) && (
             <label className="shape__check">
-              <input type="checkbox" checked={field.unique} onChange={(event) => setFieldUnique(doc, field.id, event.target.checked)} />
+              <input type="checkbox" checked={field.unique} onChange={(event) => set({ unique: event.target.checked })} />
               <span>
                 Unique <small>no duplicates</small>
               </span>
@@ -438,7 +433,7 @@ function FieldProperties({ doc, field }: { doc: Y.Doc; field: Field }) {
 }
 
 /** One field as a row of the fields table, dragged to a new place by its grip: its name, then everything set on it, type first, summed up and opened in place to change. Whatever more its kind holds sits on a row beneath. */
-function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: number }) {
+function ShapeField({ doc, data, field, index }: { doc: Y.Doc; data: Channel; field: Field; index: number }) {
   const name = field.name || 'Untitled'
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
   const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
@@ -458,7 +453,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
         <td className="shape__name is-lit">
           <ShapeMark at={field.id} part="middle" />
           {was && was.name !== field.name && <span className="was">{was.name || 'Untitled'} </span>}
-          <InlineText value={field.name} onChange={(next) => renameField(doc, field.id, next)} placeholder="Untitled" ariaLabel="Field name" />
+          <InlineText value={field.name} onChange={(next) => data.change([{ op: 'change_field', field: field.id, name: next }])} placeholder="Untitled" ariaLabel="Field name" />
           {field.description !== '' && <div className="shape__described">{field.description}</div>}
         </td>
         <td className="shape__props is-lit">
@@ -472,14 +467,14 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
               ...summarise({ ...field, unique: field.unique && canBeUnique(field) }),
             ]}
           >
-            {() => <FieldProperties doc={doc} field={field} />}
+            {() => <FieldProperties doc={doc} data={data} field={field} />}
           </Expandable>
         </td>
         <td className="shape__tools is-lit">
           <ShapeMark at={field.id} note={note} part="end" />
           {/* Which fields a view shows is the view's to say. This only brings back a field hidden before that was so. */}
           {field.hidden && (
-            <button type="button" className="shape__tool" onClick={() => setFieldHidden(doc, field.id, false)}>
+            <button type="button" className="shape__tool" onClick={() => data.change([{ op: 'change_field', field: field.id, hidden: false }])}>
               Show
             </button>
           )}
@@ -487,7 +482,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
             type="button"
             className="shape__tool is-danger"
             onClick={() => {
-              if (window.confirm(fieldPrompt(name, lossOf(doc, { field: field.id })))) deleteField(doc, field.id)
+              if (window.confirm(fieldPrompt(name, lossOf(doc, { field: field.id })))) data.change([{ op: 'delete_field', field: field.id, confirm: true }])
             }}
           >
             Delete
@@ -498,7 +493,7 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
         <tr>
           <td />
           <td colSpan={3} className="shape__detail">
-            <ChoiceEditor doc={doc} field={field} />
+            <ChoiceEditor doc={doc} data={data} field={field} />
           </td>
         </tr>
       )}
@@ -506,28 +501,25 @@ function ShapeField({ doc, field, index }: { doc: Y.Doc; field: Field; index: nu
   )
 }
 
-function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+function ChoiceEditor({ doc, data, field }: { doc: Y.Doc; data: Channel; field: Field }) {
   useDocVersion(doc)
   const [draft, setDraft] = useState('')
   const choices = listChoices(doc, field.id)
   const add = () => {
     const name = draft.trim()
     if (name === '') return
-    addChoice(doc, field.id, name)
+    data.change([{ op: 'add_choice', field: field.id, name }])
     setDraft('')
   }
   return (
     <div className="records__choices">
       {choices.map((choice) => (
         <div key={choice.id} className="records__choice">
-          <InlineText value={choice.name} onChange={(name) => renameChoice(doc, choice.id, name)} ariaLabel="Choice name" />
+          <InlineText value={choice.name} onChange={(name) => data.change([{ op: 'rename_choice', choice: choice.id, name }])} ariaLabel="Choice name" />
           <button
             type="button"
             title="Remove choice"
-            onClick={() => {
-              const ask = choicePrompt(choice.name || 'Untitled', lossOf(doc, { choice: choice.id }))
-              if (ask === null || window.confirm(ask)) deleteChoice(doc, choice.id)
-            }}
+            onClick={() => remove(data, { op: 'delete_choice', choice: choice.id }, (loss) => choicePrompt(choice.name || 'Untitled', loss))}
           >
             ✕
           </button>
@@ -549,7 +541,7 @@ function ChoiceEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
 }
 
 /** Which records a calculated field reads, and whether it counts them or adds up one of their numbers. */
-function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
+function CalculationEditor({ doc, data, field }: { doc: Y.Doc; data: Channel; field: Field }) {
   const sources = calculationSources(doc, field.parent)
   const over = sources.find((source) => source.id === field.calc?.over)
   const numbers = over ? listFields(doc, over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
@@ -561,7 +553,7 @@ function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
         aria-label="Records to read"
         value={over?.id ?? ''}
         onChange={(event) => {
-          if (event.target.value !== '') setCalculation(doc, field.id, { over: event.target.value, sum: null })
+          if (event.target.value !== '') data.change([{ op: 'change_field', field: field.id, calc: { over: event.target.value, sum: null } }])
         }}
       >
         {!over && <option value="">Pick what to read</option>}
@@ -575,7 +567,7 @@ function CalculationEditor({ doc, field }: { doc: Y.Doc; field: Field }) {
         <select
           aria-label="What to work out"
           value={numbers.some((number) => number.id === field.calc?.sum) ? field.calc!.sum! : ''}
-          onChange={(event) => setCalculation(doc, field.id, { over: over.id, sum: event.target.value === '' ? null : event.target.value })}
+          onChange={(event) => data.change([{ op: 'change_field', field: field.id, calc: { over: over.id, sum: event.target.value === '' ? null : event.target.value } }])}
         >
           <option value="">Count them</option>
           {numbers.map((number) => (

@@ -54,6 +54,27 @@ describe('the channel a block reaches a document through', () => {
     expect(data.read({ table: 'tasks' })).toEqual([])
   })
 
+  it('changes the shape too, refusing to delete a choice records hold, counting them, until the change says it knows', () => {
+    const data = channelOf(tasks())
+    const [, urgent] = data.change([
+      { op: 'add_field', table: 'tasks', name: 'Priority', kind: 'choice', as: 'priority' },
+      { op: 'change_field', field: '@priority', name: 'Urgency', index: 0 },
+      { op: 'add_choice', field: '@priority', name: 'Urgent', as: 'urgent' },
+      { op: 'add_record', table: 'tasks', values: { '@priority': '@urgent' } },
+    ])
+    let refused: unknown
+    try {
+      data.change([{ op: 'delete_choice', choice: urgent!.id }])
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(LossRefusal)
+    expect((refused as LossRefusal).loss).toMatchObject({ records: 0, values: 1 })
+    expect(data.schema().tables[0]!.fields[0]).toMatchObject({ name: 'Urgency', choices: [{ id: urgent!.id }] })
+    data.change([{ op: 'delete_choice', choice: urgent!.id, confirm: true }])
+    expect(data.schema().tables[0]!.fields[0]).toMatchObject({ name: 'Urgency', choices: [] })
+  })
+
   it('asks who is in the collection at each change, not when it was made', () => {
     const people: Record<string, string> = {}
     const data = channelOf(tasks(), () => ({ people }))
@@ -84,19 +105,22 @@ describe('watching a document through its channel', () => {
   })
 })
 
-describe('the views that draw blocks', () => {
-  // What a module takes from record storage, by the names it imports.
-  const taken = (file: string): string[] => {
-    const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-    const from = /import\s*\{([^}]*)\}\s*from '\.\.\/collab\/records'/.exec(source)
-    return (from?.[1] ?? '').split(',').map((name) => name.trim().replace(/^type\s+/, '')).filter((name) => name !== '')
-  }
+// What a module takes from one of the collab modules, by the names it imports.
+const taken = (file: string, from = 'records'): string[] => {
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8')
+  const found = new RegExp(`import\\s*\\{([^}]*)\\}\\s*from '\\.\\./collab/${from}'`).exec(source)
+  return (found?.[1] ?? '').split(',').map((name) => name.trim().replace(/^type\s+/, '')).filter((name) => name !== '')
+}
 
+// countUnfit only reads, so of the names that start with count only countBy writes.
+const writes = (names: string[]) => names.filter((name) => /^(add|set|delete|remove|move|rename|clear|settle|flag)[A-Z]|^countBy$/.test(name))
+
+describe('the views that draw blocks', () => {
   it('change records only through the channel: they take nothing from record storage that writes', () => {
     const names = taken('../components/RecordsView.tsx')
     // Proof the import was found, so an empty answer is not a pass.
     expect(names).toContain('listRecords')
-    expect(names.filter((name) => /^(add|set|delete|remove|move|rename|count|clear|settle|flag)[A-Z]/.test(name))).toEqual([])
+    expect(writes(names)).toEqual([])
   })
 
   it('read tables, fields, choices and records only through the channel', () => {
@@ -105,5 +129,18 @@ describe('the views that draw blocks', () => {
     // carry: formatted text where it is typed, the name remembered for someone who left, and whether a document
     // nobody has given a shape holds a record of its own.
     expect(names.sort()).toEqual(['duplicates', 'holds', 'inTable', 'listRecords', 'nests', 'rememberedName', 'richText'])
+  })
+})
+
+describe('the panels that change a document\'s shape and settle its conflicts', () => {
+  it('change it only through the channel: they take nothing that writes from record storage or the conflicts it flags', () => {
+    const shape = taken('../components/ShapePanel.tsx')
+    const conflicts = taken('../components/ConflictsPanel.tsx')
+    const collisions = taken('../components/ConflictsPanel.tsx', 'collisions')
+    // Proof each import was found, so an empty answer is not a pass.
+    expect(shape).toContain('listFields')
+    expect(conflicts).toContain('listConflicts')
+    expect(collisions).toContain('listCollisions')
+    expect([...writes(shape), ...writes(conflicts), ...writes(collisions)]).toEqual([])
   })
 })

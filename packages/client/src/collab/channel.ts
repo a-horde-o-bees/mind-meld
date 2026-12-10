@@ -1,9 +1,30 @@
 import type * as Y from 'yjs'
+import type { Limits } from '../lib/rules'
 import type { Outcome } from '../lib/schedule'
 import { applyChanges, readRecords, readSchema, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery } from './operations'
+import type { FieldKind, Value } from './records'
+
+/** What add_field and change_field set on a field, each left as it is when not given. */
+type FieldSettings = {
+  kind?: FieldKind
+  hidden?: boolean
+  unique?: boolean
+  required?: boolean
+  description?: string
+  default?: Value
+  limits?: Limits | null
+  listed?: boolean
+  owned?: boolean
+  target?: string
+  calc?: { over: string; sum?: string | null }
+} & (
+  | { several?: true; confirm?: never }
+  /** Back to holding one record: `confirm` says whoever asked knows each record keeps only the first it points at. */
+  | { several: false; confirm?: true }
+)
 
 /**
- * A change a block makes to records, as the typed layer names it. A value is
+ * A change to a document, as the typed layer names it. A value is
  * given as that layer reads it back: a schedule as its pattern, a reference
  * that holds several as the list of ids it points at, a person as an account
  * id.
@@ -20,6 +41,20 @@ export type Change =
   | { op: 'remove_link'; field: string; from: string; to: string }
   | ({ op: 'set_outcome'; record: string; field: string } & Outcome)
   | { op: 'clear_outcome'; record: string; field: string; scheduled: string }
+  | { op: 'add_table'; name: string; as?: string }
+  | { op: 'change_table'; table: string; name: string }
+  | { op: 'delete_table'; table: string; confirm?: true }
+  | { op: 'name_records_by'; of: string; field: string }
+  | ({ op: 'add_field'; table: string; name: string; kind: FieldKind; choices?: string[]; as?: string } & FieldSettings)
+  /** `index` is its place among the fields of its table, from 0. */
+  | ({ op: 'change_field'; field: string; name?: string; index?: number } & FieldSettings)
+  | { op: 'delete_field'; field: string; confirm?: true }
+  | { op: 'add_choice'; field: string; name: string; as?: string }
+  | { op: 'rename_choice'; choice: string; name: string }
+  | { op: 'delete_choice'; choice: string; confirm?: true }
+  /** Keep one of the candidates of a conflict: over a name, a setting or a place, or over a record's value. */
+  | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
+  | { op: 'settle_conflict'; record: string; field: string; value: Value }
 
 /**
  * What a block reaches a document through: the reads and the changes of the

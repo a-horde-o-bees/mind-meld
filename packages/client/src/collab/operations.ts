@@ -511,6 +511,15 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       records.deleteChoice(doc, text(args, 'choice'))
       return null
     case 'settle_conflict': {
+      if (args.record !== undefined) {
+        const [record, field] = [text(args, 'record'), text(args, 'field')]
+        const open = records.listConflicts(doc).find((each) => each.record.id === record && each.field.id === field)
+        if (!open) throw new OperationError('no conflict is open there')
+        const kept = open.candidates.find((each) => JSON.stringify(each.value) === JSON.stringify(args.value ?? null))
+        if (!kept) throw new OperationError('"value" must be one of the conflict\'s candidates')
+        records.setValue(doc, record, field, kept.value)
+        return null
+      }
       const place = { map: text(args, 'map'), id: text(args, 'id'), key: text(args, 'key') }
       const open = listCollisions(doc).find((each) => each.map === place.map && each.id === place.id && each.key === place.key)
       if (!open) throw new OperationError('no conflict is open there')
