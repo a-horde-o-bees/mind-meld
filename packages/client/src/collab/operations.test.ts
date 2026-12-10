@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { flagCollision } from './collisions'
-import { addField, addTable } from './records'
+import { addField, addTable, flagConflict, listConflicts, setValue } from './records'
 import { applyTemplate, type Template } from './templates'
 
 const T = 't-tasks'
@@ -63,6 +63,39 @@ describe('conflicts over names, settings and places', () => {
     applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Job' }])
     expect(readSchema(doc).tables[0]!.fields.find((field) => field.id === 't-title')!.name).toBe('Job')
     expect(readSchema(doc)).not.toHaveProperty('conflicts')
+  })
+})
+
+describe("conflicts over a record's value", () => {
+  const argued = () => {
+    const doc = tasks()
+    const [made] = applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-title': 'Water plants' } }])
+    flagConflict(doc, made!.id, 't-title', [{ value: 'Water the plants', by: 'Ana' }, { value: 'Water the ferns', by: 'Ben' }])
+    return { doc, record: made!.id }
+  }
+
+  it('settles one by keeping a candidate, as writing that candidate does', () => {
+    const { doc, record } = argued()
+    const written = new Y.Doc()
+    Y.applyUpdate(written, Y.encodeStateAsUpdate(doc))
+    applyChanges(doc, [{ op: 'settle_conflict', record, field: 't-title', value: 'Water the ferns' }])
+    setValue(written, record, 't-title', 'Water the ferns')
+    expect(readRecords(doc, { record })).toEqual([{ id: record, values: { 't-title': 'Water the ferns' } }])
+    expect(listConflicts(doc)).toEqual([])
+    expect(readRecords(doc, { table: T })).toEqual(readRecords(written, { table: T }))
+  })
+
+  it('refuses a value that is none of the candidates, and changes nothing', () => {
+    const { doc, record } = argued()
+    expect(() => applyChanges(doc, [{ op: 'settle_conflict', record, field: 't-title', value: 'Plant watering' }])).toThrow(`"value" must be one of the conflict's candidates`)
+    expect(readRecords(doc, { record })[0]!.conflicts!['t-title']!.map((each) => each.value)).toEqual(['Water the plants', 'Water the ferns', 'Water plants'])
+  })
+
+  it('refuses where no conflict is open', () => {
+    const { doc, record } = argued()
+    applyChanges(doc, [{ op: 'settle_conflict', record, field: 't-title', value: 'Water the ferns' }])
+    expect(() => applyChanges(doc, [{ op: 'settle_conflict', record, field: 't-title', value: 'Water the ferns' }])).toThrow('no conflict is open there')
+    expect(() => applyChanges(doc, [{ op: 'settle_conflict', record, field: 't-status', value: null }])).toThrow('no conflict is open there')
   })
 })
 
