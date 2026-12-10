@@ -33,6 +33,8 @@ npm run build                                           # build the client
 npm run dev                                             # http://localhost:8787
 ```
 
+In a Claude Code cloud session, the SessionStart hook in [`.claude/hooks/session-start.sh`](.claude/hooks/session-start.sh) does the first three steps when the session starts, generating the `.env` secret itself, so only `npm run build` and `npm run dev` remain. It reinstalls or re-migrates only when the lockfile, a `package.json` or the migrations have changed.
+
 `npm run dev` runs the real Worker locally via `wrangler dev --env dev`, serving the built client, the auth endpoints and the sync sockets from one origin, with `.env` supplying the secrets a deployed Worker gets from `wrangler secret put`. With no `RESEND_API_KEY` set, verification and password-reset emails are printed to the console instead of sent — which is usually what you want locally.
 
 On a machine that cannot reach Cloudflare's Turnstile check, the sign-up form cannot make an account. `node scripts/local-session.mjs` writes one into the local database and prints its session cookie to set in the browser.
