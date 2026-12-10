@@ -1,7 +1,6 @@
 ---
 name: commit
 description: Verify, review and commit the current changes. Use when asked to commit. Never pushes.
-disable-model-invocation: true
 allowed-tools: Bash(git status *) Bash(git diff *) Bash(git log *) Bash(git add *) Bash(git commit *)
 ---
 
