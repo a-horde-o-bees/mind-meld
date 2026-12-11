@@ -1,5 +1,5 @@
-import type * as Y from 'yjs'
-import { openingBlocks, openingName, openingOn } from '../collab/blocks'
+import { openingBlocks, openingName, openingOn } from '../collab/outline'
+import type { Reading } from '../collab/reading'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
 import { Menu } from './ui'
@@ -12,12 +12,12 @@ const HISTORY = 'Version history'
  * document is being changed leaves it being changed.
  */
 export function ViewMenu({
-  doc,
+  shown,
   documentId,
   onHome,
 }: {
   /** The document as it is now, whose opening blocks are offered. */
-  doc: Y.Doc
+  shown: Reading
   documentId: string
   /** Leave whatever page is open for the block chosen. */
   onHome: () => void
@@ -25,9 +25,9 @@ export function ViewMenu({
   const chosen = useMode(documentId)
   const mode: Exclude<DocMode, 'shape'> = chosen === 'history' ? 'history' : 'view'
   const picked = useChosenView(documentId)
-  const offered = openingBlocks(doc).map((block, at) => ({ id: block.id, name: openingName(block, at) }))
-  const shown = openingOn(doc, picked)?.id ?? null
-  const current = offered.find((each) => each.id === shown)
+  const offered = openingBlocks(shown).map((block, at) => ({ id: block.id, name: openingName(block, at) }))
+  const on = openingOn(shown, picked)?.id ?? null
+  const current = offered.find((each) => each.id === on)
   return (
     <span className="doc__view">
       <Menu
@@ -43,14 +43,14 @@ export function ViewMenu({
         {(close) => (
           <>
             {offered.map((block) => {
-              const on = mode === 'view' && block.id === shown
+              const active = mode === 'view' && block.id === on
               return (
                 <button
                   key={block.id}
                   type="button"
                   role="menuitemradio"
-                  aria-checked={on}
-                  className={on ? 'is-active' : ''}
+                  aria-checked={active}
+                  className={active ? 'is-active' : ''}
                   onClick={() => {
                     chooseView(documentId, block.id)
                     if (chosen === 'history') setMode(documentId, 'view')

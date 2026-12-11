@@ -1,33 +1,11 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import type * as Y from 'yjs'
-import {
-  blockText,
-  blocksIn,
-  countInside,
-  fitsIn,
-  handedIn,
-  holdersFor,
-  listBlocks,
-  many,
-  offers,
-  openingBlocks,
-  openingName,
-  outlineBlocks,
-  opensTargets,
-  recordBlockOf,
-  rewiring,
-  throughFields,
-  type Block,
-  type BlockKind,
-  type BlockProps,
-  type Offer,
-} from '../collab/blocks'
-import { channelOf } from '../collab/channel'
+import { useState, type ReactNode } from 'react'
+import { blockText, type Block, type BlockKind, type BlockProps } from '../collab/blocks'
 import type { DocHandle } from '../collab/docs'
 import { OperationError } from '../collab/operations'
+import { blocksIn, countInside, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, outlineBlocks, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type Outline } from '../collab/outline'
+import type { Reading } from '../collab/reading'
 import { blockKey } from '../collab/shape-diff'
-import { useVersion } from '../collab/version'
-import { SchemaError, getField, listChoices, listFields, listTables, nests, type Field } from '../collab/records'
+import { SchemaError, nests, type Field } from '../collab/records'
 import { HOLDERS, UPCOMING_DAYS } from '../lib/block'
 import { summarisePage } from '../lib/properties'
 import { AGGREGATES, type Aggregate, type Filter, type Sort } from '../lib/view'
@@ -35,7 +13,7 @@ import { CodedSource, CodedWiring } from './CodedSetup'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
 import { NumberingForm } from './NumberingForm'
 import { Ordered } from './Ordered'
-import { AGGREGATE_LABELS, ShapeMark } from './RecordsView'
+import { AGGREGATE_LABELS, ShapeMark, useWas, type Reach } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 import { CodeNotice, LackingNotice, NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
@@ -62,13 +40,13 @@ const AHEAD = [7, 14, 30, 60, 90, 180, 365]
 const SORTABLE = ['text', 'number', 'checkbox', 'date', 'choice', 'link']
 
 const nameOf = (field: Field | undefined | null) => field?.name || 'Untitled'
-const tableName = (doc: Y.Doc, id: string) => listTables(doc).find((each) => each.id === id)?.name || 'Untitled'
+const tableName = (shown: Outline, id: string) => shown.tables().find((each) => each.id === id)?.name || 'Untitled'
 
 /** What a block is called in this list: its name, and without one what it is and what it is wired to. */
-export function called(doc: Y.Doc, block: Block): string {
+export function called(shown: Outline, block: Block): string {
   if (block.name !== '') return block.name
-  if (block.kind === 'field') return nameOf(getField(doc, block.field))
-  return 'of' in block ? `${KIND_NAMES[block.kind]} of ${tableName(doc, block.of)}` : KIND_NAMES[block.kind]
+  if (block.kind === 'field') return nameOf(shown.field(block.field))
+  return 'of' in block ? `${KIND_NAMES[block.kind]} of ${tableName(shown, block.of)}` : KIND_NAMES[block.kind]
 }
 
 // A change the rules refuse is said to whoever tried it, and nothing is changed.
@@ -82,24 +60,24 @@ function attempt(change: () => void): void {
   }
 }
 
-function describeFilter(doc: Y.Doc, field: Field | undefined, filter: Filter): string {
+function describeFilter(shown: Reading, field: Field | undefined, filter: Filter): string {
   const test = (field && TESTS[field.kind]?.find(([each]) => each === filter.test)?.[1]) ?? filter.test
   if (!('value' in filter)) return `${nameOf(field)} ${test}`
-  const value = filter.test === 'is' || filter.test === 'isNot' ? (field ? listChoices(doc, field.id).find((choice) => choice.id === filter.value)?.name || 'Untitled' : String(filter.value)) : String(filter.value)
+  const value = filter.test === 'is' || filter.test === 'isNot' ? (field ? shown.choices(field.id).find((choice) => choice.id === filter.value)?.name || 'Untitled' : String(filter.value)) : String(filter.value)
   return `${nameOf(field)} ${test} ${value}`
 }
 
 /** The tables whose records the blocks inside a block show, at every depth. */
-function tablesInside(doc: Y.Doc, id: string): string[] {
-  return blocksIn(doc, id).flatMap((each) => (many(each) ? [each.of] : HOLDERS.includes(each.kind) ? tablesInside(doc, each.id) : []))
+function tablesInside(shown: Reading, id: string): string[] {
+  return blocksIn(shown, id).flatMap((each) => (many(each) ? [each.of] : HOLDERS.includes(each.kind) ? tablesInside(shown, each.id) : []))
 }
 
 /** The menu that adds a block where it is: only the kinds that fit there, and under each what it could be wired to. */
-export function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null }) {
+export function AddBlock({ reach, holder }: { reach: Reach; holder: string | null }) {
   const [expanded, setExpanded] = useState<BlockKind | null>(null)
   const [asking, setAsking] = useState<Parameters<typeof PlaceAsked>[0]['asking']>(null)
-  const data = useMemo(() => channelOf(doc), [doc])
-  const offered = offers(doc, holder)
+  const { data, shown } = reach
+  const offered = offers(shown, holder)
   const kinds = [...new Set(offered.map((offer) => offer.kind))]
   const add = (offer: Offer, close: () => void) => {
     attempt(() => data.change([{ op: 'add_block', block: offer.block, in: holder }]))
@@ -134,27 +112,27 @@ export function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null })
                 </span>
               )
             })}
-            <SavedOffers doc={doc} holder={holder} close={close} onAsk={setAsking} />
+            <SavedOffers reach={reach} holder={holder} close={close} onAsk={setAsking} />
           </>
         )}
       </Menu>
-      <PlaceAsked doc={doc} holder={holder} asking={asking} onDone={() => setAsking(null)} />
+      <PlaceAsked reach={reach} holder={holder} asking={asking} onDone={() => setAsking(null)} />
     </>
   )
 }
 
 /** A block's name and kind, where it stands in the document, and under its ⋯ what can be done to it as a whole. */
-function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: Block; index: number; count: number; standing: string | null }) {
+function BlockHead({ reach, block, index, count, standing }: { reach: Reach; block: Block; index: number; count: number; standing: string | null }) {
   const [moving, setMoving] = useState(false)
-  const data = useMemo(() => channelOf(doc), [doc])
+  const { data } = reach
   const { id: _id, in: _in, order: _order, ...props } = block
-  const into = holdersFor(doc, block.id)
-  const shown = called(doc, block)
-  const inside = countInside(doc, block.id)
-  const version = useVersion()
+  const into = holdersFor(reach.shown, block.id)
+  const shown = called(reach.shown, block)
+  const inside = countInside(reach.shown, block.id)
+  const was = useWas()
   return (
     <h3 className="shape__field is-lit">
-      <ShapeMark at={blockKey(block.id)} note={version && !listBlocks(version.before).some((each) => each.id === block.id) ? 'added' : 'changed'} />
+      <ShapeMark at={blockKey(block.id)} note={was && !was.block(block.id) ? 'added' : 'changed'} />
       <InlineText value={block.name} onChange={(name) => attempt(() => data.change([{ op: 'change_block', block: block.id, set: { name } }]))} placeholder={shown} ariaLabel="Block name" />
       <span className="shape__kind" title={KIND_HINTS[block.kind]}>
         {KIND_NAMES[block.kind]}
@@ -180,12 +158,12 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
             <>
               {act('Move up', () => data.change([{ op: 'move_block', block: block.id, index: index - 1 }]), { disabled: index === 0 })}
               {act('Move down', () => data.change([{ op: 'move_block', block: block.id, index: index + 1 }]), { disabled: index === count - 1 })}
-              <button type="button" aria-expanded={moving} disabled={into.length === 0 && (block.in === null || !fitsIn(doc, props as BlockProps, null))} onClick={() => setMoving(!moving)}>
+              <button type="button" aria-expanded={moving} disabled={into.length === 0 && (block.in === null || !fitsIn(reach.shown, props as BlockProps, null))} onClick={() => setMoving(!moving)}>
                 Move into <span aria-hidden="true">{moving ? '▾' : '▸'}</span>
               </button>
-              {moving && block.in !== null && fitsIn(doc, props as BlockProps, null) && act('The top of the document', () => data.change([{ op: 'move_block', block: block.id, in: null }]), { nested: true })}
-              {moving && into.map((holder) => <span key={holder.id} className="menu__group">{act(called(doc, holder), () => data.change([{ op: 'move_block', block: block.id, in: holder.id }]), { nested: true })}</span>)}
-              <SaveActions doc={doc} block={block} shown={shown} index={index} close={close} />
+              {moving && block.in !== null && fitsIn(reach.shown, props as BlockProps, null) && act('The top of the document', () => data.change([{ op: 'move_block', block: block.id, in: null }]), { nested: true })}
+              {moving && into.map((holder) => <span key={holder.id} className="menu__group">{act(called(reach.shown, holder), () => data.change([{ op: 'move_block', block: block.id, in: holder.id }]), { nested: true })}</span>)}
+              <SaveActions reach={reach} block={block} shown={shown} index={index} close={close} />
               {act(
                 'Delete',
                 () => {
@@ -208,18 +186,18 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
  * and list inside it, before each says its own. An upcoming block is in date
  * order and only narrows.
  */
-function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block, { kind: 'field' | 'text' | 'code' }>; set: (patch: Record<string, unknown>) => void }) {
+function BlockProperties({ shown, block, set }: { shown: Reading; block: Exclude<Block, { kind: 'field' | 'text' | 'code' }>; set: (patch: Record<string, unknown>) => void }) {
   const over = block.kind === 'table' || block.kind === 'list' ? block : null
   const rows = many(block) ? block : null
-  const fields = rows ? listFields(doc, rows.of, { includeHidden: true }) : [...new Set(block.kind === 'record' ? [block.of, ...tablesInside(doc, block.id)] : tablesInside(doc, block.id))].flatMap((table) => listFields(doc, table, { includeHidden: true }))
+  const fields = rows ? shown.fields(rows.of, { includeHidden: true }) : [...new Set(block.kind === 'record' ? [block.of, ...tablesInside(shown, block.id)] : tablesInside(shown, block.id))].flatMap((table) => shown.fields(table, { includeHidden: true }))
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
   const groups = block.kind === 'upcoming' ? [] : (block.groupBy ?? [])
   const sorts = block.kind === 'upcoming' ? [] : (block.sort ?? [])
   const filters = block.filters ?? []
-  const targets = rows ? opensTargets(doc, block.id) : []
+  const targets = rows ? opensTargets(shown, block.id) : []
   const blockName = (id: string) => {
-    const found = listBlocks(doc).find((each) => each.id === id)
-    return found ? called(doc, found) : `${id} (missing)`
+    const found = shown.block(id)
+    return found ? called(shown, found) : `${id} (missing)`
   }
   const nesting = fields.filter(nests)
   const groupable = (field: Field) => GROUPABLE.includes(field.kind) && !field.several && !groups.includes(field.id)
@@ -236,7 +214,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
   )
   const fieldSelect = (value: string, allowed: (field: Field) => boolean, onPick: (fieldId: string) => void, label: string) => (
     <select aria-label={label} value={value} onChange={(event) => onPick(event.target.value)}>
-      {!fields.some((field) => field.id === value) && <option value={value}>{nameOf(getField(doc, value))}</option>}
+      {!fields.some((field) => field.id === value) && <option value={value}>{nameOf(shown.field(value))}</option>}
       {fields
         .filter((field) => field.id === value || allowed(field))
         .map((field) => (
@@ -252,16 +230,16 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
     groups: groups.map((id) => nameOf(fieldOf(id))),
     emptyGroups: block.kind === 'list' && block.emptyGroups === true,
     sorts: sorts.map((sort) => `${nameOf(fieldOf(sort.field))}${sort.descending ? ', Z to A' : ''}`),
-    filters: filters.map((filter) => describeFilter(doc, fieldOf(filter.field), filter)),
+    filters: filters.map((filter) => describeFilter(shown, fieldOf(filter.field), filter)),
     opens: rows?.opens ? blockName(rows.opens) : null,
-    nestBy: over?.nestBy ? nameOf(fieldOf(over.nestBy) ?? getField(doc, over.nestBy)) : undefined,
+    nestBy: over?.nestBy ? nameOf(fieldOf(over.nestBy) ?? shown.field(over.nestBy)) : undefined,
     numbered: block.kind === 'list' && block.numbering !== undefined,
     children: block.kind === 'table' && block.nestBy ? block.children : undefined,
   })
   return (
     <div className="views__props">
       <div className="shape__label">Properties</div>
-      <Expandable summary={summary} of={called(doc, block)}>
+      <Expandable summary={summary} of={called(shown, block)}>
         {() => (
           <div className="level shape__props-panel views__props-panel">
             {!rows && <p className="shape__hint">These reach every table and list inside this block. Each can add its own, which apply within these.</p>}
@@ -320,19 +298,19 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
                 if (!field) return null
                 return (
                   <span className="views__rule">
-                    {fieldSelect(filter.field, filterable, (next) => replace(blank(fieldOf(next)!, TESTS[fieldOf(next)!.kind]![0]![0], doc)), 'Field to test')}
-                    <select aria-label="Condition" value={filter.test} onChange={(event) => replace(blank(field, event.target.value as Test, doc))}>
+                    {fieldSelect(filter.field, filterable, (next) => replace(blank(fieldOf(next)!, TESTS[fieldOf(next)!.kind]![0]![0], shown)), 'Field to test')}
+                    <select aria-label="Condition" value={filter.test} onChange={(event) => replace(blank(field, event.target.value as Test, shown))}>
                       {(TESTS[field.kind] ?? []).map(([test, label]) => (
                         <option key={test} value={test}>
                           {label}
                         </option>
                       ))}
                     </select>
-                    {'value' in filter && <FilterValue doc={doc} field={field} filter={filter} readOnly={false} onChange={replace} />}
+                    {'value' in filter && <FilterValue shown={shown} field={field} filter={filter} readOnly={false} onChange={replace} />}
                   </span>
                 )
               }}
-              options={fields.filter(filterable).map((field) => ({ label: nameOf(field), item: blank(field, TESTS[field.kind]![0]![0], doc) }))}
+              options={fields.filter(filterable).map((field) => ({ label: nameOf(field), item: blank(field, TESTS[field.kind]![0]![0], shown) }))}
               onChange={(next) => set({ filters: next.length > 0 ? next : undefined })}
             />
             {rows && (
@@ -344,7 +322,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
                     {rows.opens && !targets.some((each) => each.id === rows.opens) && <option value={rows.opens}>{blockName(rows.opens)}</option>}
                     {targets.map((each) => (
                       <option key={each.id} value={each.id}>
-                        {called(doc, each)}
+                        {called(shown, each)}
                       </option>
                     ))}
                   </select>
@@ -364,7 +342,7 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
                 <div className="shape__field">
                   <select aria-label="Field to nest by" value={over.nestBy ?? ''} onChange={(event) => set({ nestBy: event.target.value || undefined })}>
                     <option value="">Nothing</option>
-                    {over.nestBy && !nesting.some((field) => field.id === over.nestBy) && <option value={over.nestBy}>{nameOf(getField(doc, over.nestBy))}</option>}
+                    {over.nestBy && !nesting.some((field) => field.id === over.nestBy) && <option value={over.nestBy}>{nameOf(shown.field(over.nestBy))}</option>}
                     {nesting.map((field) => (
                       <option key={field.id} value={field.id}>
                         {nameOf(field)}
@@ -398,12 +376,12 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
 }
 
 /** One block: what it is wired to, how it is set up, and the blocks inside it, each a card of its own within this one. */
-function BlockCard({ doc, handle, block, index, count, standing, alone = false }: { doc: Y.Doc; handle?: DocHandle; block: Block; index: number; count: number; standing: string | null; /** Without the blocks inside it, which are set up where they stand. */ alone?: boolean }) {
-  const data = useMemo(() => channelOf(doc), [doc])
+function BlockCard({ reach, handle, block, index, count, standing, alone = false }: { reach: Reach; handle?: DocHandle; block: Block; index: number; count: number; standing: string | null; /** Without the blocks inside it, which are set up where they stand. */ alone?: boolean }) {
+  const { doc, data, shown } = reach
   // Leaving a key out where it is cleared: a property given as null is removed from what is stored.
   const set = (patch: Record<string, unknown>) => attempt(() => data.change([{ op: 'change_block', block: block.id, set: Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value])) }]))
-  const tables = listTables(doc)
-  const held = HOLDERS.includes(block.kind) ? blocksIn(doc, block.id) : null
+  const tables = shown.tables()
+  const held = HOLDERS.includes(block.kind) ? blocksIn(shown, block.id) : null
   const check = (checked: boolean, onChange: (next: boolean) => void, label: string, hint: string) => (
     <label className="shape__check">
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
@@ -416,8 +394,8 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
   let wiring: ReactNode = null
   let shows: ReactNode = null
   if (block.kind === 'upcoming') {
-    const schedules = tables.flatMap((table) => listFields(doc, table.id, { includeHidden: true }).filter((field) => field.kind === 'schedule').map((field) => ({ table, field })))
-    const through = throughFields(doc, block.id)
+    const schedules = tables.flatMap((table) => shown.fields(table.id, { includeHidden: true }).filter((field) => field.kind === 'schedule').map((field) => ({ table, field })))
+    const through = throughFields(shown, block.id)
     const days = block.days ?? UPCOMING_DAYS
     wiring = (
       <>
@@ -431,7 +409,7 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
               if (next) set(next.table.id === block.of ? { field: next.field.id } : { of: next.table.id, field: next.field.id, through: undefined, filters: undefined, opens: undefined })
             }}
           >
-            {!schedules.some((each) => each.field.id === block.field) && <option value={block.field}>{nameOf(getField(doc, block.field))}</option>}
+            {!schedules.some((each) => each.field.id === block.field) && <option value={block.field}>{nameOf(shown.field(block.field))}</option>}
             {schedules.map(({ table, field }) => (
               <option key={field.id} value={field.id}>
                 {table.name || 'Untitled'}, by {nameOf(field)}
@@ -444,10 +422,10 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
             Shows
             <select value={block.through ?? ''} onChange={(event) => set({ through: event.target.value || undefined })}>
               <option value="">Every record</option>
-              {block.through && !through.includes(block.through) && <option value={block.through}>Records whose {nameOf(getField(doc, block.through))} is this record</option>}
+              {block.through && !through.includes(block.through) && <option value={block.through}>Records whose {nameOf(shown.field(block.through))} is this record</option>}
               {through.map((id) => (
                 <option key={id} value={id}>
-                  Records whose {nameOf(getField(doc, id))} is this record
+                  Records whose {nameOf(shown.field(id))} is this record
                 </option>
               ))}
             </select>
@@ -468,16 +446,16 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
       </>
     )
   } else if (block.kind === 'table' || block.kind === 'list' || block.kind === 'record') {
-    const fields = listFields(doc, block.of, { includeHidden: true })
+    const fields = shown.fields(block.of, { includeHidden: true })
     const fixed = block.kind === 'record' && (held?.length ?? 0) > 0
-    const through = block.kind === 'record' ? [] : throughFields(doc, block.id)
+    const through = block.kind === 'record' ? [] : throughFields(shown, block.id)
     wiring = (
       <>
         <label>
           Of
           <select value={block.of} disabled={fixed} title={fixed ? 'The blocks inside it are wired to this table’s fields' : undefined} onChange={(event) =>
               attempt(() => {
-                const patch = rewiring(doc, block.id, event.target.value)
+                const patch = rewiring(shown, block.id, event.target.value)
                 if (patch) data.change([{ op: 'change_block', block: block.id, set: patch }])
               })
             }>
@@ -494,10 +472,10 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
             Shows
             <select value={block.through ?? ''} onChange={(event) => set({ through: event.target.value || undefined })}>
               <option value="">Every record</option>
-              {block.through && !through.includes(block.through) && <option value={block.through}>Records whose {nameOf(getField(doc, block.through))} is this record</option>}
+              {block.through && !through.includes(block.through) && <option value={block.through}>Records whose {nameOf(shown.field(block.through))} is this record</option>}
               {through.map((id) => (
                 <option key={id} value={id}>
-                  Records whose {nameOf(getField(doc, id))} is this record
+                  Records whose {nameOf(shown.field(id))} is this record
                 </option>
               ))}
             </select>
@@ -532,7 +510,7 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
             <Ordered<string>
               label={block.kind === 'table' ? 'Columns' : 'Each line shows'}
               items={listed}
-              describe={(id) => nameOf(fields.find((field) => field.id === id) ?? getField(doc, id))}
+              describe={(id) => nameOf(fields.find((field) => field.id === id) ?? shown.field(id))}
               options={fields.filter((field) => !field.hidden && !listed.includes(field.id)).map((field) => ({ label: nameOf(field), item: field.id }))}
               onChange={(next) => set({ fields: next })}
             />
@@ -556,14 +534,14 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
       )
     }
   } else if (block.kind === 'field') {
-    const handed = handedIn(doc, block.in)
-    const fields = handed === null ? [] : listFields(doc, handed, { includeHidden: true })
+    const handed = handedIn(shown, block.in)
+    const fields = handed === null ? [] : shown.fields(handed, { includeHidden: true })
     wiring = (
       <>
         <label>
           Field
           <select value={block.field} onChange={(event) => set({ field: event.target.value })}>
-            {!fields.some((field) => field.id === block.field) && <option value={block.field}>{nameOf(getField(doc, block.field))}</option>}
+            {!fields.some((field) => field.id === block.field) && <option value={block.field}>{nameOf(shown.field(block.field))}</option>}
             {fields.map((field) => (
               <option key={field.id} value={field.id}>
                 {nameOf(field)}
@@ -592,7 +570,7 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
   } else if (block.kind === 'code') {
     wiring = (
       <>
-        <CodedWiring doc={doc} block={block} set={set} />
+        <CodedWiring shown={shown} block={block} set={set} />
         {check(block.readOnly === true, (next) => set({ readOnly: next ? true : undefined }), 'Read only', 'Its script reads its tables and changes nothing in them.')}
       </>
     )
@@ -608,20 +586,20 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
   const { id, in: within, order: _order, ...stored } = block
   return (
     <section className="shape__level views__card blocks__card">
-      <BlockHead doc={doc} block={block} index={index} count={count} standing={standing} />
-      <NewerNotice doc={doc} block={block} />
-      <LackingNotice doc={doc} block={block} />
-      <CodeNotice doc={doc} block={block} />
+      <BlockHead reach={reach} block={block} index={index} count={count} standing={standing} />
+      <NewerNotice reach={reach} block={block} />
+      <LackingNotice reach={reach} block={block} />
+      <CodeNotice reach={reach} block={block} />
       <div className="level">{wiring}</div>
-      {block.kind !== 'field' && block.kind !== 'text' && block.kind !== 'code' && <BlockProperties doc={doc} block={block} set={set} />}
+      {block.kind !== 'field' && block.kind !== 'text' && block.kind !== 'code' && <BlockProperties shown={shown} block={block} set={set} />}
       {shows}
       {held && !alone && (
         <div className="blocks__inside">
           <div className="shape__label">{block.kind === 'tabs' ? 'Tabs' : block.kind === 'columns' ? 'Side by side' : 'Inside it'}</div>
           {held.map((each, at) => (
-            <BlockCard key={each.id} doc={doc} handle={handle} block={each} index={at} count={held.length} standing={null} />
+            <BlockCard key={each.id} reach={reach} handle={handle} block={each} index={at} count={held.length} standing={null} />
           ))}
-          <AddBlock doc={doc} holder={block.id} />
+          <AddBlock reach={reach} holder={block.id} />
         </div>
       )}
       <details className="views__stored">
@@ -637,22 +615,22 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
  * the cards of the blocks inside it.
  */
 /** How each block at the top of the document is reached, in a few words. */
-function standings(doc: Y.Doc): (block: Block) => string {
-  const opening = openingBlocks(doc)
-  const opened = new Set(listBlocks(doc).flatMap((block) => (many(block) && block.opens ? [block.opens] : [])))
+function standings(shown: Reading): (block: Block) => string {
+  const opening = openingBlocks(shown)
+  const opened = new Set(shown.blocks().flatMap((block) => (many(block) && block.opens ? [block.opens] : [])))
   return (block) => {
     const at = opening.findIndex((each) => each.id === block.id)
     if (at === 0) return `The document opens here, as “${openingName(block, 0)}”`
     if (at > 0) return `In the menu, as “${openingName(block, at)}”`
     if (opened.has(block.id)) return 'A row opens this'
-    return block.kind === 'record' && recordBlockOf(doc, block.of)?.id === block.id ? 'Shown for a record reached through a reference' : 'Nothing opens this yet'
+    return block.kind === 'record' && recordBlockOf(shown, block.of)?.id === block.id ? 'Shown for a record reached through a reference' : 'Nothing opens this yet'
   }
 }
 
 /** One block's name, wiring and properties, opened where the block stands on the page. The blocks inside it are set up where they stand. */
-export function BlockSetup({ doc, handle, block }: { doc: Y.Doc; handle?: DocHandle; block: Block }) {
-  const beside = blocksIn(doc, block.in)
-  return <BlockCard doc={doc} handle={handle} block={block} index={beside.findIndex((each) => each.id === block.id)} count={beside.length} standing={block.in === null ? standings(doc)(block) : null} alone />
+export function BlockSetup({ reach, handle, block }: { reach: Reach; handle?: DocHandle; block: Block }) {
+  const beside = blocksIn(reach.shown, block.in)
+  return <BlockCard reach={reach} handle={handle} block={block} index={beside.findIndex((each) => each.id === block.id)} count={beside.length} standing={block.in === null ? standings(reach.shown)(block) : null} alone />
 }
 
 /**
@@ -660,11 +638,11 @@ export function BlockSetup({ doc, handle, block }: { doc: Y.Doc; handle?: DocHan
  * is shown: a block that nothing opens cannot be reached by moving through
  * the document.
  */
-export function AllBlocks({ doc, onOpen }: { doc: Y.Doc; onOpen: (block: string) => void }) {
-  const all = outlineBlocks(doc)
+export function AllBlocks({ reach, onOpen }: { reach: Reach; onOpen: (block: string) => void }) {
+  const all = outlineBlocks(reach.shown)
   const byId = new Map(all.map((block) => [block.id, block]))
   const depth = (block: Block): number => (block.in !== null && byId.has(block.in) ? 1 + depth(byId.get(block.in)!) : 0)
-  const standing = standings(doc)
+  const standing = standings(reach.shown)
   return (
     <div className="shape">
       <p className="shape__hint">Every block in this document. Choosing one shows it where it stands, ready to change. Changes apply at once, for everyone.</p>
@@ -672,37 +650,37 @@ export function AllBlocks({ doc, onOpen }: { doc: Y.Doc; onOpen: (block: string)
         {all.map((block) => (
           <li key={block.id} style={{ paddingLeft: depth(block) * 20 }}>
             <button type="button" onClick={() => onOpen(block.id)}>
-              {called(doc, block)}
+              {called(reach.shown, block)}
             </button>
             <span className="shape__kind">{KIND_NAMES[block.kind]}</span>
             {block.in === null && <span className="shape__kind">{standing(block)}</span>}
           </li>
         ))}
       </ul>
-      <AddBlock doc={doc} holder={null} />
+      <AddBlock reach={reach} holder={null} />
     </div>
   )
 }
 
-export function BlocksEditor({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
-  const top = blocksIn(doc, null)
-  const all = listBlocks(doc)
-  const version = useVersion()
-  const standing = standings(doc)
+export function BlocksEditor({ reach, handle }: { reach: Reach; handle?: DocHandle }) {
+  const top = blocksIn(reach.shown, null)
+  const was = useWas()
+  const standing = standings(reach.shown)
   return (
     <>
       <p className="shape__hint">Everything this document shows is a block. The document opens on the first block at its top that no row opens, and its menu offers the others like it. Changes apply at once, for everyone.</p>
       {top.map((block, at) => (
-        <BlockCard key={block.id} doc={doc} handle={handle} block={block} index={at} count={top.length} standing={standing(block)} />
+        <BlockCard key={block.id} reach={reach} handle={handle} block={block} index={at} count={top.length} standing={standing(block)} />
       ))}
-      <AddBlock doc={doc} holder={null} />
-      {version &&
-        listBlocks(version.before)
-          .filter((block) => !all.some((each) => each.id === block.id))
+      <AddBlock reach={reach} holder={null} />
+      {was &&
+        was
+          .blocks()
+          .filter((block) => !reach.shown.block(block.id))
           .map((block) => (
             <section key={block.id} className="shape__level is-lit is-gone">
               <ShapeMark at={blockKey(block.id)} gone note="removed" />
-              <h3>{called(version.before, block)}</h3>
+              <h3>{called(was, block)}</h3>
             </section>
           ))}
     </>

@@ -74,6 +74,8 @@ export interface DocumentShape {
   blocks: (BlockProps & {
     id: string
     in: string | null
+    /** On a block wired to a table or field the document does not hold: what it lacks, in words. */
+    lacks?: string[]
     /** On a block whose rows open a block the document does not hold, as merging people's changes can leave it. */
     opensMissing?: true
   })[]

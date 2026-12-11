@@ -5,7 +5,8 @@ import { fragmentText } from '../collab/rich-text'
 import type { RowFrame } from '../collab/rows'
 import { deletePrompt } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
-import { blockText, blocksIn, getBlock, hasShape, listBlocks, openingBlocks, openingOn, recordBlockOf, type Block } from '../collab/blocks'
+import { blockText, hasShape, type Block } from '../collab/blocks'
+import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '../collab/outline'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
 import { channelOf, type Change, type Channel } from '../collab/channel'
 import { LossRefusal } from '../collab/operations'
@@ -60,7 +61,6 @@ import { chosenLabel } from '../lib/sizing'
 import { ShapePanel } from './ShapePanel'
 import { AddBlock, AllBlocks, BlockSetup, KIND_NAMES, called } from './BlocksEditor'
 import { Shelves, lackingSaid, useShelves, type ShelfSource } from './SavedBlocks'
-import { lackingOf } from '../collab/saved-blocks'
 import { Grip, SortableRow, SortableTr } from './SortableRows'
 import { ViewMenu } from './ViewMenu'
 
@@ -133,7 +133,7 @@ function useShown(): Reading {
 const earlier = new WeakMap<Version, Reading>()
 
 /** At a version, the document as it stood just before, read as a block reads the one on show. */
-function useWas(): Reading | null {
+export function useWas(): Reading | null {
   const version = useVersion()
   if (!version) return null
   if (!earlier.has(version)) earlier.set(version, readingOf(channelOf(version.before)))
@@ -155,8 +155,8 @@ function given(field: Field | null | undefined, value: Value): unknown {
 
 const setting = (record: string, field: Field, value: Value): Change => ({ op: 'set_values', record, values: { [field.id]: given(field, value) } })
 
-/** Draw again whenever the document a channel reaches has changed: what was read through it may no longer hold. */
-function useChanges(data: Channel): void {
+/** Draw again whenever the document a channel reaches has changed: what was read through it may no longer hold. Says how many changes there have been. */
+function useChanges(data: Channel): number {
   const store = useMemo(() => {
     let version = 0
     return {
@@ -168,7 +168,72 @@ function useChanges(data: Channel): void {
       read: () => version,
     }
   }, [data])
-  useSyncExternalStore(store.subscribe, store.read, store.read)
+  return useSyncExternalStore(store.subscribe, store.read, store.read)
+}
+
+/** What is read of a document through its channel, read afresh after every change anyone makes to it. */
+export function useReading(data: Channel): Reading {
+  const changes = useChanges(data)
+  return useMemo(() => readingOf(data), [data, changes])
+}
+
+/** Who can open a collection: the people a person field picks from. Offline the list stays empty and a person field shows remembered names. */
+function useMembers(collectionId: string): Member[] {
+  const [members, setMembers] = useState<Member[]>([])
+  useEffect(() => {
+    let current = true
+    setMembers([])
+    listPeople(collectionId).then(
+      (people) => {
+        if (current) setMembers(people.members)
+      },
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [collectionId])
+  return members
+}
+
+/** The channel onto a document, which asks at each change who is in the collection, so a person picked just after the list of members arrives is known by name. */
+function useChannel(doc: Y.Doc, members: Member[]): Channel {
+  const people = useRef(members)
+  people.current = members
+  return useMemo(() => channelOf(doc, () => ({ people: Object.fromEntries(people.current.map((member) => [member.userId, member.name])) })), [doc])
+}
+
+/**
+ * What the views of a document reach it through: the channel, what was read
+ * through it since the last change, and the document itself for what the
+ * channel does not carry, which is a text block's words and where a block
+ * was placed from.
+ */
+export interface Reach {
+  doc: Y.Doc
+  data: Channel
+  shown: Reading
+}
+
+/** The reach of the document on show, for the views drawn inside it. */
+export function useReach(doc: Y.Doc): Reach {
+  const data = useData()
+  const shown = useShown()
+  return useMemo(() => ({ doc, data, shown }), [doc, data, shown])
+}
+
+/** Hand the views inside what they read a document through, and who is in its collection. */
+function Reads({ doc, data, shown, members, children }: { doc: Y.Doc; data: Channel; shown: Reading; members: Member[]; children: ReactNode }) {
+  const personNames = useCallback((id: string) => personName(doc, members, id), [doc, members])
+  return (
+    <Members.Provider value={members}>
+      <Data.Provider value={data}>
+        <Shown.Provider value={shown}>
+          <PersonNames.Provider value={personNames}>{children}</PersonNames.Provider>
+        </Shown.Provider>
+      </Data.Provider>
+    </Members.Provider>
+  )
 }
 
 const adding = (shown: Reading, parent: NonNullable<RecordItem['parent']>, values: Record<string, Value> = {}): Change => ({
@@ -213,7 +278,9 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   }, [handle])
 
   const doc = handle.doc
-  useDocVersion(doc)
+  const members = useMembers(collectionId)
+  const data = useChannel(doc, members)
+  const shown = useReading(data)
   const readOnly = useReadOnly()
   const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
   const canShape = hasShape(doc) && !readOnly
@@ -223,7 +290,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   const [part, setPart] = useState<'page' | 'blocks' | 'model'>('page')
   const home = () => navigate({ collectionId, type: item.type, id: item.id })
   const body = (
-    <DocumentBody
+    <DocumentPage
       collectionId={collectionId}
       item={item}
       handle={handle}
@@ -232,8 +299,8 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   )
   // A block is shown where it stands: through the menu when the document opens on the block at the top around it, and on a page of its own otherwise.
   const show = (block: string) => {
-    const top = topOf(listBlocks(doc), block)
-    if (openingBlocks(doc).some((each) => each.id === top)) {
+    const top = topOf(shown.blocks(), block)
+    if (openingBlocks(shown).some((each) => each.id === top)) {
       chooseView(item.id, top)
       home()
     } else navigate({ collectionId, type: item.type, id: item.id, block: top })
@@ -241,53 +308,55 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   }
 
   return (
-    <div className="doc">
-      <div className="doc__body doc__body--table">
-        <DocMeta editedAt={editedAt} handle={handle}>
-          <ConflictsBadge doc={doc} readOnly={readOnly} />
-          {canShape && (
-            <button
-              type="button"
-              className={shaping ? 'doc__edit is-active' : 'doc__edit'}
-              aria-pressed={shaping}
-              title={shaping ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
-              onClick={() => {
-                setPart('page')
-                setMode(item.id, shaping ? 'view' : 'shape')
-              }}
-            >
-              {shaping ? 'Done' : 'Edit'}
-            </button>
-          )}
-          <ViewMenu
-            doc={doc}
-            documentId={item.id}
-            onHome={() => {
-              setPart('page')
-              home()
-            }}
-          />
-        </DocMeta>
-        {shaping && (
-          <div className="records__tables edit__bar" role="tablist" aria-label="What is being changed">
-            {(
-              [
-                ['page', 'This page'],
-                ['blocks', 'All blocks'],
-                ['model', 'Data model'],
-              ] as const
-            ).map(([to, label]) => (
-              <button key={to} type="button" role="tab" aria-selected={part === to} className={part === to ? 'is-active' : ''} onClick={() => setPart(to)}>
-                {label}
+    <Reads doc={doc} data={data} shown={shown} members={members}>
+      <div className="doc">
+        <div className="doc__body doc__body--table">
+          <DocMeta editedAt={editedAt} handle={handle}>
+            <ConflictsBadge data={data} shown={shown} readOnly={readOnly} />
+            {canShape && (
+              <button
+                type="button"
+                className={shaping ? 'doc__edit is-active' : 'doc__edit'}
+                aria-pressed={shaping}
+                title={shaping ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
+                onClick={() => {
+                  setPart('page')
+                  setMode(item.id, shaping ? 'view' : 'shape')
+                }}
+              >
+                {shaping ? 'Done' : 'Edit'}
               </button>
-            ))}
+            )}
+            <ViewMenu
+              shown={shown}
+              documentId={item.id}
+              onHome={() => {
+                setPart('page')
+                home()
+              }}
+            />
+          </DocMeta>
+          {shaping && (
+            <div className="records__tables edit__bar" role="tablist" aria-label="What is being changed">
+              {(
+                [
+                  ['page', 'This page'],
+                  ['blocks', 'All blocks'],
+                  ['model', 'Data model'],
+                ] as const
+              ).map(([to, label]) => (
+                <button key={to} type="button" role="tab" aria-selected={part === to} className={part === to ? 'is-active' : ''} onClick={() => setPart(to)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="table__scroll">
+            <Shelves.Provider value={saved}>{!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks reach={{ doc, data, shown }} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</Shelves.Provider>
           </div>
-        )}
-        <div className="table__scroll">
-          <Shelves.Provider value={saved}>{!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks doc={doc} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</Shelves.Provider>
         </div>
       </div>
-    </div>
+    </Reads>
   )
 }
 
@@ -318,17 +387,7 @@ function StartChooser({ data, synced, onTemplate }: { data: Channel; synced: boo
   )
 }
 
-/**
- * What a document shows, drawn from whichever copy of it the handle holds: the
- * live one, or one standing at an earlier version.
- */
-export function DocumentBody({
-  collectionId,
-  item,
-  handle,
-  first,
-  openOn,
-}: {
+interface BodyProps {
   collectionId: string
   item: CollectionItem
   handle: DocHandle
@@ -336,32 +395,28 @@ export function DocumentBody({
   openOn?: string
   /** What an empty document needs to offer its starting shapes; left out where it must not offer them. */
   first?: { synced: boolean; onTemplate: (template: Template) => void }
-}) {
-  const [members, setMembers] = useState<Member[]>([])
-  useEffect(() => {
-    let current = true
-    setMembers([])
-    // Offline the list stays empty and a person field shows remembered names.
-    listPeople(collectionId).then(
-      (people) => {
-        if (current) setMembers(people.members)
-      },
-      () => {},
-    )
-    return () => {
-      current = false
-    }
-  }, [collectionId])
+}
 
+/**
+ * What a document shows, drawn from whichever copy of it the handle holds: the
+ * live one, or one standing at an earlier version.
+ */
+export function DocumentBody(props: BodyProps) {
+  const members = useMembers(props.collectionId)
+  const data = useChannel(props.handle.doc, members)
+  const shown = useReading(data)
+  return (
+    <Reads doc={props.handle.doc} data={data} shown={shown} members={members}>
+      <DocumentPage {...props} />
+    </Reads>
+  )
+}
+
+/** What a document shows, read through what the views around it read the document through. */
+function DocumentPage({ collectionId, item, handle, first, openOn }: BodyProps) {
   const doc = handle.doc
-  const changes = useDocVersion(doc)
-  // Asked for at each change, so a person picked just after the list of members arrives is known by name.
-  const people = useRef(members)
-  people.current = members
-  const data = useMemo(() => channelOf(doc, () => ({ people: Object.fromEntries(people.current.map((member) => [member.userId, member.name])) })), [doc])
-  // Read afresh after every change to the document.
-  const shown = useMemo(() => readingOf(data), [data, changes])
-  const personNames = useCallback((id: string) => personName(doc, members, id), [doc, members])
+  const shown = useShown()
+  const data = useData()
   const [route, navigate] = useRoute()
   const open = useCallback(
     (record: string | null) => navigate({ collectionId, type: item.type, id: item.id, ...(record ? { record } : {}) }),
@@ -377,7 +432,7 @@ export function DocumentBody({
   // What this device has chosen to open the document on, read from whichever copy of it is drawn: a version that lacks it shows its first.
   const chosen = useChosenView(item.id)
   const documentTitle = item.title || 'Untitled'
-  const opening = openingOn(doc, openOn ?? chosen)
+  const opening = openingOn(shown, openOn ?? chosen)
   const readOnly = useReadOnly()
   // A document nobody has given a shape or a record offers its starting shapes, where it may: never on a copy standing at an earlier version.
   const blank = first !== undefined && !readOnly && !hasShape(doc) && listRecords(doc, null).length === 0
@@ -390,29 +445,21 @@ export function DocumentBody({
   useEffect(() => () => handle.showing(null), [handle])
 
   return (
-    <Members.Provider value={members}>
-      <Data.Provider value={data}>
-        <Shown.Provider value={shown}>
-        <PersonNames.Provider value={personNames}>
-        <OpenRecord.Provider value={open}>
-          <OpenBlock.Provider value={openBlock}>
-            {blank ? (
-              <StartChooser data={data} synced={first.synced} onTemplate={first.onTemplate} />
-            ) : page ? (
-              <BlockPage handle={handle} id={page.block} record={named} where={page.where} documentTitle={documentTitle} />
-            ) : opening ? (
-              <BlockBody key={opening.id} handle={handle} id={opening.id} />
-            ) : listBlocks(doc).length > 0 ? (
-              <p className="records__start">This document opens on nothing yet: every block at its top is one a row opens.</p>
-            ) : (
-              <p className="records__start">This document holds no blocks, so it shows nothing. Choose Edit, then add one under All blocks.</p>
-            )}
-          </OpenBlock.Provider>
-        </OpenRecord.Provider>
-        </PersonNames.Provider>
-        </Shown.Provider>
-      </Data.Provider>
-    </Members.Provider>
+    <OpenRecord.Provider value={open}>
+      <OpenBlock.Provider value={openBlock}>
+        {blank ? (
+          <StartChooser data={data} synced={first.synced} onTemplate={first.onTemplate} />
+        ) : page ? (
+          <BlockPage handle={handle} id={page.block} record={named} where={page.where} documentTitle={documentTitle} />
+        ) : opening ? (
+          <BlockBody key={opening.id} handle={handle} id={opening.id} />
+        ) : shown.blocks().length > 0 ? (
+          <p className="records__start">This document opens on nothing yet: every block at its top is one a row opens.</p>
+        ) : (
+          <p className="records__start">This document holds no blocks, so it shows nothing. Choose Edit, then add one under All blocks.</p>
+        )}
+      </OpenBlock.Provider>
+    </OpenRecord.Provider>
   )
 }
 
@@ -604,25 +651,6 @@ function preview(fragment: Y.XmlFragment): string {
 }
 
 const BACK_TITLE = 'These records point at each other in a circle, so it is drawn once and closes here.'
-
-/** Re-render on any change to the document; the lists below are rebuilt from it. */
-export function useDocVersion(doc: Y.Doc): number {
-  const [store] = useState(() => {
-    let version = 0
-    return {
-      subscribe: (onChange: () => void) => {
-        const bump = () => {
-          version += 1
-          onChange()
-        }
-        doc.on('update', bump)
-        return () => doc.off('update', bump)
-      },
-      read: () => version,
-    }
-  })
-  return useSyncExternalStore(store.subscribe, store.read, store.read)
-}
 
 /** The order a field's values come in where it is not their own: a choice field's choices, and the records a reference picks from. */
 function valueOrder(shown: Reading, field: Field): string[] | undefined {
@@ -1387,11 +1415,11 @@ function BlockContent({
   depth?: number
 }) {
   const doc = handle.doc
-  useDocVersion(doc)
   const shown = useShown()
-  const block = getBlock(doc, id)
+  const block = shown.block(id)
   const [tab, setTab] = useState(() => lastTab.get(`${doc.guid}:${id}`) ?? null)
   const version = useVersion()
+  const was = useWas()
   // While the document is being changed a block shows what it has, and where it has no record to show, what would stand there.
   const editing = useContext(Editing)
   const data = useData()
@@ -1399,11 +1427,11 @@ function BlockContent({
   if (!block || depth > DEEPEST) return <p className="records__empty">This block no longer exists.</p>
 
   // A block wired to a table or field the document does not hold shows nothing of it, and says what it lacks.
-  const lacking = block.kind !== 'record' || record || editing ? lackingOf(doc, id) : []
+  const lacking = block.kind !== 'record' || record || editing ? shown.lacking(id) : []
   if (lacking.length > 0) {
     return (
       <p className="blocks__unwired" role="note">
-        <strong>{called(doc, block)}</strong> shows nothing until it is wired: it lacks {lackingSaid(lacking)}. {editing ? 'Open it to wire it.' : 'Edit the document to wire it.'}
+        <strong>{called(shown, block)}</strong> shows nothing until it is wired: it lacks {lackingSaid(lacking)}. {editing ? 'Open it to wire it.' : 'Edit the document to wire it.'}
       </p>
     )
   }
@@ -1442,7 +1470,7 @@ function BlockContent({
     if (!block.editable && words.length === 0) return editing ? <p className="records__empty">Fixed wording, not written yet. Open this block to write it.</p> : null
     const frame = `${headed ? 'blocks__text' : 'doc__text'}${block.editable ? '' : ' blocks__text--fixed'}`
     // At a version, words the changeset changed are shown as what went and what came.
-    const before = version && getBlock(version.before, id)?.kind === 'text' ? fragmentText(blockText(version.before, id)) : null
+    const before = version && was?.block(id)?.kind === 'text' ? fragmentText(blockText(version.before, id)) : null
     if (before !== null && before !== fragmentText(words)) {
       return (
         <div className={frame}>
@@ -1458,7 +1486,7 @@ function BlockContent({
   if (block.kind === 'tabs' || block.kind === 'stack' || block.kind === 'columns' || block.kind === 'record') {
     // A record block lays out the record it is handed, and without one has nothing to lay out.
     if (block.kind === 'record' && (!record || block.of !== record.parent?.field) && !(editing && !record)) return null
-    const held = blocksIn(doc, id)
+    const held = blocksIn(shown, id)
     const inner = { handle, record, passed: handedOn(passed, block), depth: depth + 1 }
     const heading = block.kind !== 'record' && block.heading ? <h3 className="blocks__heading">{block.heading}</h3> : null
     if (block.kind !== 'tabs') {
@@ -1549,19 +1577,18 @@ function BlockContent({
  */
 function BlockBody(props: Parameters<typeof BlockContent>[0]) {
   const editing = useContext(Editing)
-  const doc = props.handle.doc
-  useDocVersion(doc)
+  const reach = useReach(props.handle.doc)
   const [open, setOpen] = useState(false)
-  const block = editing ? getBlock(doc, props.id) : null
+  const block = editing ? reach.shown.block(props.id) : null
   if (!block) return <BlockContent {...props} />
   return (
     <div className={open ? 'edit__block is-open' : 'edit__block'}>
       <button type="button" className="edit__handle" aria-expanded={open} title="Change this block" onClick={() => setOpen(!open)}>
-        <span className="edit__kind">{KIND_NAMES[block.kind]}</span> {called(doc, block)} <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span className="edit__kind">{KIND_NAMES[block.kind]}</span> {called(reach.shown, block)} <span aria-hidden="true">{open ? '▾' : '▸'}</span>
       </button>
-      {open && <BlockSetup doc={doc} handle={props.handle} block={block} />}
+      {open && <BlockSetup reach={reach} handle={props.handle} block={block} />}
       <BlockContent {...props} />
-      {HOLDERS.includes(block.kind) && <AddBlock doc={doc} holder={block.id} />}
+      {HOLDERS.includes(block.kind) && <AddBlock reach={reach} holder={block.id} />}
     </div>
   )
 }
@@ -1588,13 +1615,12 @@ function BlockPage({
   where?: Through
   documentTitle: string
 }) {
-  const doc = handle.doc
   const shown = useShown()
   const name = useContext(PersonNames)
   const open = useContext(OpenRecord)
   const editing = useContext(Editing)
   const table = record?.parent?.field ?? null
-  const block = id !== null ? getBlock(doc, id) : table !== null ? recordBlockOf(doc, table) : null
+  const block = id !== null ? shown.block(id) : table !== null ? recordBlockOf(shown, table) : null
   if (record && block?.kind === 'record' && block.of === table) {
     return (
       <RecordFrame handle={handle} record={record} documentTitle={documentTitle}>
@@ -1622,7 +1648,7 @@ function BlockPage({
             {documentTitle}
           </button>
           <span aria-hidden="true">›</span>
-          <span aria-current="page">{called(doc, block)}</span>
+          <span aria-current="page">{called(shown, block)}</span>
         </nav>
         <BlockBody handle={handle} id={block.id} />
       </article>
@@ -1859,7 +1885,8 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
   const version = useVersion()
   const glows = useGlows(handle)
   const before = version?.before
-  const was = useMemo(() => (before && getBlock(before, block.id)?.kind === 'upcoming' ? channelOf(before) : null), [before, block.id])
+  const upcomingBefore = useWas()?.block(block.id)?.kind === 'upcoming'
+  const was = useMemo(() => (before && upcomingBefore ? channelOf(before) : null), [before, upcomingBefore])
   const days = block.days ?? UPCOMING_DAYS
   const called = data.schema().tables.find((table) => table.id === block.of)?.nameBy
   // A version forecasts from its own day, so it lists what its author had coming.

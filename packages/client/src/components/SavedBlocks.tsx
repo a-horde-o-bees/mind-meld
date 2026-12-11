@@ -1,11 +1,14 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import { getBlock, type Block } from '../collab/blocks'
-import { channelOf, type Channel } from '../collab/channel'
+import type { Block } from '../collab/blocks'
+import type { Channel } from '../collab/channel'
 import { useYValue } from '../collab/hooks'
 import { OperationError } from '../collab/operations'
-import { listTables, SchemaError } from '../collab/records'
-import { calledAs, canMake, copyOf, deleteKept, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchFields, matchSlots, exactFilling, newerFor, originOf, unfilled, type Filling, type Kept, type From, type Saver, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
+import { fieldsFor, matchFields, matchSlots, unfilled } from '../collab/outline'
+import type { Reading } from '../collab/reading'
+import { SchemaError } from '../collab/records'
+import { calledAs, canMake, copyOf, deleteKept, hasCode, keepBlock, keepOver, liftBlock, listKept, exactFilling, newerFor, originOf, type Filling, type Kept, type From, type Saver, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
+import type { Reach } from './RecordsView'
 
 /** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
 export interface ShelfSource {
@@ -59,12 +62,12 @@ const codeSaid = (shelf: ShelfSource, by: Saver | undefined) => `Contains code${
  * What a block's ⋯ menu offers for keeping it: a second copy beside it, saving
  * it to a shelf, and saving it over the saved block it came from.
  */
-export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; block: Block; /** What the block is called where it has no name of its own. */ shown: string; index: number; close: () => void }) {
+export function SaveActions({ reach, block, shown, index, close }: { reach: Reach; block: Block; /** What the block is called where it has no name of its own. */ shown: string; index: number; close: () => void }) {
   const shelves = useContext(Shelves)
+  const { doc, data } = reach
   const origin = originOf(doc, block.id)
   const home = origin ? shelves.find((shelf) => shelf.collection === origin.collection && shelf.canSave) : undefined
   const original = home?.kept.find((kept) => kept.id === origin!.block)
-  const data = useMemo(() => channelOf(doc), [doc])
   const run = (change: () => void) => {
     attempt(change)
     close()
@@ -131,10 +134,10 @@ interface Asking {
  * The saved blocks an add menu offers, under the shelf each is on. One whose
  * slots the document fills by name is placed at once, and any other asks.
  */
-export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder: string | null; close: () => void; onAsk: (asking: Asking) => void }) {
+export function SavedOffers({ reach, holder, close, onAsk }: { reach: Reach; holder: string | null; close: () => void; onAsk: (asking: Asking) => void }) {
   const shelves = useContext(Shelves)
   const [open, setOpen] = useState<string | null>(null)
-  const data = useMemo(() => channelOf(doc), [doc])
+  const { data, shown } = reach
   return (
     <>
       {shelves
@@ -151,8 +154,8 @@ export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder:
                     type="button"
                     className="menu__nested"
                     onClick={() => {
-                      const filling = matchSlots(doc, kept.saved)
-                      if (unfilled(doc, kept.saved, filling).length === 0) attempt(() => place(data, kept.saved, filling, { in: holder, from: from(shelf, kept) }))
+                      const filling = matchSlots(shown, kept.saved)
+                      if (unfilled(shown, kept.saved, filling).length === 0) attempt(() => place(data, kept.saved, filling, { in: holder, from: from(shelf, kept) }))
                       else onAsk({ shelf, kept })
                       close()
                     }}
@@ -186,15 +189,15 @@ export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder:
 }
 
 /** The asking that follows choosing a saved block the document cannot fill by name. */
-export function PlaceAsked({ doc, holder, asking, onDone }: { doc: Y.Doc; holder: string | null; asking: Asking | null; onDone: () => void }) {
-  const data = useMemo(() => channelOf(doc), [doc])
+export function PlaceAsked({ reach, holder, asking, onDone }: { reach: Reach; holder: string | null; asking: Asking | null; onDone: () => void }) {
+  const { data, shown } = reach
   if (!asking) return null
   const { shelf, kept } = asking
   return (
     <FillSlots
-      doc={doc}
+      shown={shown}
       saved={kept.saved}
-      start={matchSlots(doc, kept.saved)}
+      start={matchSlots(shown, kept.saved)}
       action="Place"
       also={hasCode(kept.saved) ? codeSaid(shelf, kept.by) : undefined}
       onCancel={onDone}
@@ -216,7 +219,7 @@ const NEW = '+'
  * each field it needs of it, or a new one.
  */
 function FillSlots({
-  doc,
+  shown,
   saved,
   start,
   action,
@@ -226,7 +229,7 @@ function FillSlots({
   onLacking,
   onCancel,
 }: {
-  doc: Y.Doc
+  shown: Reading
   saved: SavedBlock
   start: Filling
   action: string
@@ -240,12 +243,12 @@ function FillSlots({
 }) {
   const [filling, setFilling] = useState<Filling>(start)
   const [make, setMake] = useState<string[]>([])
-  const tables = listTables(doc)
+  const tables = shown.tables()
   const without = (slots: string[], of: Filling): Filling => Object.fromEntries(Object.entries(of).filter(([slot]) => !slots.includes(slot)))
   const pickTable = (slot: TableSlot, value: string) => {
     const mine = [slot.id, ...slot.fields.map((field) => field.id)]
     setMake([...make.filter((each) => !mine.includes(each)), ...(value === NEW ? [slot.id] : [])])
-    setFilling({ ...without(mine, filling), ...(value === NEW || value === '' ? {} : { [slot.id]: value, ...matchFields(doc, slot, value) }) })
+    setFilling({ ...without(mine, filling), ...(value === NEW || value === '' ? {} : { [slot.id]: value, ...matchFields(shown, slot, value) }) })
   }
   const pickField = (slot: string, value: string) => {
     setMake([...make.filter((each) => each !== slot), ...(value === NEW ? [slot] : [])])
@@ -292,7 +295,7 @@ function FillSlots({
                     <span>{field.name || 'A field'}</span>
                     <select value={make.includes(field.id) ? NEW : (filling[field.id] ?? '')} aria-label={`Field for ${field.name || 'a field'}`} onChange={(event) => pickField(field.id, event.target.value)}>
                       <option value="">Choose a field</option>
-                      {fieldsFor(doc, field, table).map((each) => (
+                      {fieldsFor(shown, field, table).map((each) => (
                         <option key={each.id} value={each.id}>
                           {each.name || 'Untitled'}
                         </option>
@@ -326,16 +329,16 @@ function FillSlots({
  * On a copy placed from a saved block that has been saved over since: the
  * offer of the newer one, which takes the copy's place wired as the copy was.
  */
-export function NewerNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
+export function NewerNotice({ reach, block }: { reach: Reach; block: Block }) {
   const shelves = useContext(Shelves)
   const [asking, setAsking] = useState(false)
-  const data = useMemo(() => channelOf(doc), [doc])
+  const { doc, data, shown } = reach
   const origin = originOf(doc, block.id)
   const shelf = origin ? shelves.find((each) => each.collection === origin.collection) : undefined
   const newer = shelf ? newerFor(origin, shelf.collection, shelf.kept) : null
   if (!origin || !shelf || !newer) return null
-  const start = { ...matchSlots(doc, newer.saved), ...origin.filling }
-  const take = (filling: Filling, make: string[] = []) => attempt(() => getBlock(doc, block.id) && place(data, newer.saved, filling, { replace: block.id, from: from(shelf, newer), make }))
+  const start = { ...matchSlots(shown, newer.saved), ...origin.filling }
+  const take = (filling: Filling, make: string[] = []) => attempt(() => shown.block(block.id) && place(data, newer.saved, filling, { replace: block.id, from: from(shelf, newer), make }))
   return (
     <p className="blocks__newer">
       Newer version available
@@ -344,7 +347,7 @@ export function NewerNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
         className="button"
         title={`“${newer.saved.name || 'Untitled'}” in ${shelf.label} was saved again after this copy was placed`}
         onClick={() => {
-          if (unfilled(doc, newer.saved, start).length > 0) setAsking(true)
+          if (unfilled(shown, newer.saved, start).length > 0) setAsking(true)
           else if (window.confirm('Replace this block with the newer version? What was changed in this copy since it was placed is lost. The records stay.')) take(start)
         }}
       >
@@ -352,7 +355,7 @@ export function NewerNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
       </button>
       {asking && (
         <FillSlots
-          doc={doc}
+          shown={shown}
           saved={newer.saved}
           start={start}
           action="Replace"
@@ -377,11 +380,11 @@ export function lackingSaid(lacking: string[]): string {
  * for a copy of a saved block the way to wire it, which places the saved
  * block again where the copy stands.
  */
-export function LackingNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
+export function LackingNotice({ reach, block }: { reach: Reach; block: Block }) {
   const shelves = useContext(Shelves)
   const [asking, setAsking] = useState(false)
-  const data = useMemo(() => channelOf(doc), [doc])
-  const lacking = lackingOf(doc, block.id)
+  const { doc, data, shown } = reach
+  const lacking = shown.lacking(block.id)
   if (lacking.length === 0) return null
   const copy = copyOf(doc, block.id)
   const shelf = copy?.origin.lacking ? shelves.find((each) => each.collection === copy.origin.collection) : undefined
@@ -398,14 +401,14 @@ export function LackingNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
       )}
       {asking && copy && shelf && kept && (
         <FillSlots
-          doc={doc}
+          shown={shown}
           saved={kept.saved}
-          start={{ ...matchSlots(doc, kept.saved), ...copy.origin.filling }}
+          start={{ ...matchSlots(shown, kept.saved), ...copy.origin.filling }}
           action="Wire"
           note="Choose the table and fields of this document that fill each place it has. The copy is placed again wired, so what was changed in it since it was placed is lost."
           onCancel={() => setAsking(false)}
           onFilled={(filling, make) => {
-            if (attempt(() => getBlock(doc, copy.root) && place(data, kept.saved, filling, { replace: copy.root, from: from(shelf, kept), make }))) setAsking(false)
+            if (attempt(() => shown.block(copy.root) && place(data, kept.saved, filling, { replace: copy.root, from: from(shelf, kept), make }))) setAsking(false)
           }}
         />
       )}
@@ -418,12 +421,12 @@ export function LackingNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
  * that it contains code and who saved it. It asks nothing, since what the
  * code can reach is already bounded.
  */
-export function CodeNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
+export function CodeNotice({ reach, block }: { reach: Reach; block: Block }) {
   const shelves = useContext(Shelves)
-  const origin = originOf(doc, block.id)
+  const origin = originOf(reach.doc, block.id)
   if (!origin?.by) return null
   const shelf = shelves.find((each) => each.collection === origin.collection)
-  if (origin.by.id === shelf?.me?.id || !origin.pieces.some((piece) => getBlock(doc, piece)?.kind === 'code')) return null
+  if (origin.by.id === shelf?.me?.id || !origin.pieces.some((piece) => reach.shown.block(piece)?.kind === 'code')) return null
   return (
     <p className="blocks__code" role="note">
       Contains code, saved{shelf ? ` to ${shelf.label}` : ''} by {origin.by.name}. It runs apart from the app and reaches only the tables it is wired to.

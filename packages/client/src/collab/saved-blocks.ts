@@ -3,7 +3,8 @@ import { parseBlock, renamed, type BlockProps } from '../lib/block'
 import { byOrder, keyBetween } from '../lib/fractional'
 import { makeId } from '../lib/id'
 import type { Filter } from '../lib/view'
-import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, listBlocks, many, type Block } from './blocks'
+import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, listBlocks, many, outlineOf, type Block } from './blocks'
+import * as outline from './outline'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, FIELD_KINDS, getField, listChoices, listFields, listTables, SchemaError, setFieldSeveral, setFieldTarget, type Field, type FieldKind } from './records'
 
@@ -159,67 +160,9 @@ export function calledAs(saved: SavedBlock, name: string): SavedBlock {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-/** Whether a field can fill a slot: it is of the kind the slot needs, and a reference holds one record or several as the slot does. */
-function fills(field: Field, slot: FieldSlot): boolean {
-  return field.kind === slot.kind && field.several === (slot.several === true)
-}
-
-/** The fields of a table that can fill a field slot. */
-export function fieldsFor(doc: Y.Doc, slot: FieldSlot, table: string): Field[] {
-  return listFields(doc, table, { includeHidden: true }).filter((field) => fills(field, slot))
-}
-
-/** A table's fields of the same name and kind as a slot's, by field slot. */
-export function matchFields(doc: Y.Doc, slot: TableSlot, table: string): Filling {
-  const filling: Filling = {}
-  for (const needed of slot.fields) {
-    const found = fieldsFor(doc, needed, table).find((field) => same(field.name, needed.name))
-    if (found) filling[needed.id] = found.id
-  }
-  return filling
-}
-
-/**
- * What a document can fill a saved block's slots with unasked: for each table
- * slot the table of the same name, or failing that the only table that has
- * every field the slot needs, and in it the fields of the same name and
- * kind. A slot left out is one to ask about.
- */
-export function matchSlots(doc: Y.Doc, saved: SavedBlock): Filling {
-  const tables = listTables(doc)
-  let filling: Filling = {}
-  for (const slot of saved.slots) {
-    const whole = tables.filter((table) => slot.fields.length > 0 && Object.keys(matchFields(doc, slot, table.id)).length === slot.fields.length)
-    const table = tables.find((each) => same(each.name, slot.name)) ?? (whole.length === 1 ? whole[0] : undefined)
-    if (table) filling = { ...filling, [slot.id]: table.id, ...matchFields(doc, slot, table.id) }
-  }
-  return filling
-}
-
-/** A slot a filling leaves a saved block without, and why, in words. */
-interface Fault {
-  slot: string
-  says: string
-}
-
-function faults(doc: Y.Doc, saved: SavedBlock, filling: Filling): Fault[] {
-  const tables = new Set(listTables(doc).map((table) => table.id))
-  const found: Fault[] = []
-  for (const slot of saved.slots) {
-    const table = filling[slot.id]
-    if (table === undefined || !tables.has(table)) {
-      found.push({ slot: slot.id, says: `${slot.name || 'A table'} needs a table` })
-      continue
-    }
-    for (const needed of slot.fields) {
-      const field = filling[needed.id] === undefined ? null : getField(doc, filling[needed.id]!)
-      if (!field || field.parent !== table) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a field of the table that fills ${slot.name || 'its table'}` })
-      else if (!fills(field, needed)) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a field of the same kind` })
-      else if (needed.target !== undefined && field.target?.level !== filling[needed.target]) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a reference to the table that fills ${saved.slots.find((each) => each.id === needed.target)?.name || 'its target'}` })
-    }
-  }
-  return found
-}
+export const fieldsFor = (doc: Y.Doc, slot: FieldSlot, table: string): Field[] => outline.fieldsFor(outlineOf(doc), slot, table)
+export const matchFields = (doc: Y.Doc, slot: TableSlot, table: string): Filling => outline.matchFields(outlineOf(doc), slot, table)
+export const matchSlots = (doc: Y.Doc, saved: SavedBlock): Filling => outline.matchSlots(outlineOf(doc), saved)
 
 /**
  * A filling that says every slot, as place_block takes it: the slots it
@@ -231,10 +174,7 @@ export function exactFilling(saved: SavedBlock, filling: Filling): Filling {
   return { ...Object.fromEntries(saved.slots.flatMap((slot) => [slot.id, ...slot.fields.map((field) => field.id)]).map((slot) => [slot, ''])), ...filling }
 }
 
-/** What keeps a saved block from being placed with a filling, in words, one line for each slot at fault. None means it can be placed wired. */
-export function unfilled(doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] {
-  return faults(doc, saved, filling).map((fault) => fault.says)
-}
+export const unfilled = (doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] => outline.unfilled(outlineOf(doc), saved, filling)
 
 /** Where a placed copy came from: the saved block and its version, what filled its slots, and the blocks that were placed. */
 export interface Origin {
@@ -390,7 +330,7 @@ export interface Placing {
  * in it, and what each stands for.
  */
 function standIns(doc: Y.Doc, saved: SavedBlock, filling: Filling, spare: Map<string, string>): { filling: Filling; lacking: Record<string, Lacked> } {
-  const at = new Set(faults(doc, saved, filling).map((fault) => fault.slot))
+  const at = new Set(outline.faults(outlineOf(doc), saved, filling).map((fault) => fault.slot))
   const stood: Filling = {}
   const lacking: Record<string, Lacked> = {}
   for (const slot of saved.slots) {

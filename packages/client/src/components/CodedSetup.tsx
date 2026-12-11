@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type * as Y from 'yjs'
-import { listFields, listTables, type Field } from '../collab/records'
+import type { Reading } from '../collab/reading'
+import type { Field } from '../collab/records'
 import { CODE_MOST, wireName, type CodeBlock, type Wire } from '../lib/block'
 import { InlineText, Menu } from './ui'
 
@@ -19,8 +19,8 @@ function wiredWhole(fields: Field[]): Record<string, string> {
  * so pointing a name at another table or field is all it takes to make the
  * same script work over it.
  */
-export function CodedWiring({ doc, block, set }: { doc: Y.Doc; block: CodeBlock; set: (patch: Record<string, unknown>) => void }) {
-  const tables = listTables(doc)
+export function CodedWiring({ shown, block, set }: { shown: Reading; block: CodeBlock; set: (patch: Record<string, unknown>) => void }) {
+  const tables = shown.tables()
   const uses = block.uses ?? {}
   const put = (next: Record<string, Wire>) => set({ uses: Object.keys(next).length > 0 ? next : undefined })
   const wire = (name: string, next: Wire) => put({ ...uses, [name]: next })
@@ -29,7 +29,7 @@ export function CodedWiring({ doc, block, set }: { doc: Y.Doc; block: CodeBlock;
       <div className="shape__label">Tables its script reaches</div>
       {Object.keys(uses).length === 0 && <p className="records__empty">None yet: its script reads and changes nothing.</p>}
       {Object.entries(uses).map(([name, wired]) => {
-        const fields = listFields(doc, wired.table, { includeHidden: true })
+        const fields = shown.fields(wired.table, { includeHidden: true })
         const named = wired.fields ?? {}
         const calledOf = (id: string) => Object.keys(named).find((called) => named[called] === id)
         const others = (but: string) => Object.keys(named).filter((called) => called !== but)
@@ -52,7 +52,7 @@ export function CodedWiring({ doc, block, set }: { doc: Y.Doc; block: CodeBlock;
                 value={wired.table}
                 onChange={(event) => {
                   // Each name goes on standing for the field people call the same thing in the table chosen.
-                  const there = listFields(doc, event.target.value, { includeHidden: true })
+                  const there = shown.fields(event.target.value, { includeHidden: true })
                   const kept: Record<string, string> = {}
                   for (const [called, id] of Object.entries(named)) {
                     const was = fields.find((field) => field.id === id)
@@ -117,7 +117,7 @@ export function CodedWiring({ doc, block, set }: { doc: Y.Doc; block: CodeBlock;
                   key={table.id}
                   type="button"
                   onClick={() => {
-                    wire(wireName(table.name, Object.keys(uses), 'table'), { table: table.id, fields: wiredWhole(listFields(doc, table.id, { includeHidden: true })) })
+                    wire(wireName(table.name, Object.keys(uses), 'table'), { table: table.id, fields: wiredWhole(shown.fields(table.id, { includeHidden: true })) })
                     close()
                   }}
                 >
