@@ -21,7 +21,7 @@ import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
 import { buildHash, useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
-import { DocumentBody } from './RecordsView'
+import { DocumentBody, useReading } from './RecordsView'
 import { ShapePanel } from './ShapePanel'
 import { ViewMenu } from './ViewMenu'
 
@@ -177,6 +177,8 @@ export function HistoryView({
     }
     return channelOf(live.doc, () => ({ past: (version) => held.get(version) }))
   }, [live.doc, history, shown, versions])
+  // The menu offers what the live document opens through.
+  const now = useReading(useMemo(() => channelOf(live.doc), [live.doc]))
 
   // Each thing the changeset on screen changed that this screen shows, in reading order.
   const [changes, setChanges] = useState<string[]>([])
@@ -289,7 +291,7 @@ export function HistoryView({
               {shape ? 'Show document' : 'Show shape'}
             </button>
           )}
-          <ViewMenu doc={live.doc} documentId={item.id} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
+          <ViewMenu shown={now} documentId={item.id} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
         </div>
         <div className="table__scroll" ref={body} inert={picking || restoring || picked !== null}>
           <ReadOnlyProvider value={true}>

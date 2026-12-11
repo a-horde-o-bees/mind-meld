@@ -16,10 +16,10 @@ import {
   type Field,
   type Table,
 } from '../collab/records'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { channelOf, type Change, type Channel } from '../collab/channel'
 import { LossRefusal, OperationError, readSchema } from '../collab/operations'
-import { KIND_LABELS, ShapeMark, shapeNote, useDocVersion } from './RecordsView'
+import { KIND_LABELS, ShapeMark, shapeNote, useReading } from './RecordsView'
 import { levelKey, tableKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { BlocksEditor } from './BlocksEditor'
@@ -53,6 +53,25 @@ function NamedBy({ doc, data, list }: { doc: Y.Doc; data: Channel; list: string 
   )
 }
 
+/** Re-render on any change to the document; the lists below are rebuilt from it. */
+function useDocVersion(doc: Y.Doc): number {
+  const [store] = useState(() => {
+    let version = 0
+    return {
+      subscribe: (onChange: () => void) => {
+        const bump = () => {
+          version += 1
+          onChange()
+        }
+        doc.on('update', bump)
+        return () => doc.off('update', bump)
+      },
+      read: () => version,
+    }
+  })
+  return useSyncExternalStore(store.subscribe, store.read, store.read)
+}
+
 /**
  * A document's whole shape: its data, which says what it holds, and its
  * blocks, which say what is shown of that.
@@ -60,6 +79,7 @@ function NamedBy({ doc, data, list }: { doc: Y.Doc; data: Channel; list: string 
 export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
   useDocVersion(doc)
   const data = useMemo(() => channelOf(doc), [doc])
+  const shown = useReading(data)
   const tables = listTables(doc)
   const version = useVersion()
   if (version) {
@@ -78,7 +98,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
           </section>
         ))}
         <h2 className="shape__part">Blocks</h2>
-        <BlocksEditor doc={doc} handle={handle} />
+        <BlocksEditor reach={{ doc, data, shown }} handle={handle} />
       </div>
     )
   }

@@ -116,50 +116,140 @@ const taken = (file: string, from = 'records'): string[] => {
 // countUnfit only reads, so of the names that start with count only countBy writes.
 const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|keep|clear|settle|flag|apply|restore)[A-Z]|^(countBy|rewire)$/.test(name))
 
-// Saved blocks are kept in a collection's index, which is not a document and has no channel.
-const INDEX_WRITES = ['keepBlock', 'keepOver', 'deleteKept']
+// What a module takes from the collab modules, `at` being how it names them: the values it imports from each, by
+// module, leaving out types. Anything that would take a module whole, load one as it runs, or name one in a way not
+// read as an import fails the reading.
+function collabIn(source: string, at = '../collab/'): Record<string, string[]> {
+  if (/\bimport\s*\(|\brequire\s*\(/.test(source)) throw new Error('it loads a module as it runs')
+  const quoted = `'${at.replace(/[./]/g, (char) => `\\${char}`)}`
+  const found: Record<string, string[]> = {}
+  let read = 0
+  for (const [, clause, from] of source.matchAll(new RegExp(`\\b(?:import|export)\\s+([\\w\\s{},*$]*?)\\s*from\\s*${quoted}([^']+)'`, 'g'))) {
+    read += 1
+    if (/^type\s/.test(clause!)) continue
+    const named = /^\{([^}]*)\}$/.exec(clause!.trim())
+    if (!named) throw new Error(`it takes all of collab/${from}: ${clause}`)
+    const values = named[1]!
+      .split(',')
+      .map((name) => name.trim())
+      .filter((name) => name !== '' && !/^type\s/.test(name))
+      .map((name) => name.split(/\s+as\s+/)[0]!)
+    if (values.length > 0) found[from!] = [...(found[from!] ?? []), ...values].sort()
+  }
+  // Every mention of a collab module is an import read above, so none is missed by its being written another way.
+  const mentioned = source.match(new RegExp(quoted, 'g'))?.length ?? 0
+  if (mentioned !== read) throw new Error(`it names a collab module ${mentioned} times and ${read} were read as imports`)
+  return found
+}
 
-describe('the views that draw blocks', () => {
-  it('change records only through the channel: they take nothing from record storage that writes', () => {
-    const names = taken('../components/RecordsView.tsx')
-    // Proof the import was found, so an empty answer is not a pass.
-    expect(names).toContain('listRecords')
-    expect(writes(names)).toEqual([])
+const collabTaken = (file: string, at?: string) => collabIn(readFileSync(new URL(file, import.meta.url), 'utf8'), at)
+
+// Where a component reaches a Yjs document's storage itself, past any module: taking a type out of it, or listening to it.
+const reachesStorage = (file: string): string[] => readFileSync(new URL(file, import.meta.url), 'utf8').match(/\.(getMap|getArray|getText|getXmlFragment|observe|observeDeep)\(|\.on\('update'|^import (?!type)[^\n]*from 'yjs'/gm) ?? []
+
+describe('the views and panels that read a document only through the channel', () => {
+  it('take nothing from the collab modules that reads or writes a document: the conflicts, the filters, a coded block\'s wiring and the view menu', () => {
+    // Each takes types alone, or what works out from what was read, so it is handed a reading and nothing else.
+    expect(collabTaken('../components/ConflictsPanel.tsx')).toEqual({})
+    expect(collabTaken('../components/Filters.tsx')).toEqual({})
+    expect(collabTaken('../components/CodedSetup.tsx')).toEqual({})
+    expect(collabTaken('../components/ViewMenu.tsx')).toEqual({ outline: ['openingBlocks', 'openingName', 'openingOn'] })
+    // Proof the reading finds imports, so an empty answer is not a pass: each of these four still takes types.
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu']) expect(readFileSync(new URL(`../components/${file}.tsx`, import.meta.url), 'utf8')).toMatch(/import type \{ Reading \} from '\.\.\/collab\/reading'/)
   })
 
-  it('read tables, fields, choices and records only through the channel', () => {
-    const names = taken('../components/RecordsView.tsx').filter((name) => /^[a-z]/.test(name))
-    // What is left either takes no document (duplicates, holds, inTable, nests) or reads what the channel does not
-    // carry: formatted text where it is typed, the name remembered for someone who left, and whether a document
-    // nobody has given a shape holds a record of its own.
-    expect(names.sort()).toEqual(['duplicates', 'holds', 'inTable', 'listRecords', 'nests', 'rememberedName', 'richText'])
+  it('take nothing from the collab modules that reads or writes a document: the blocks editor', () => {
+    expect(collabTaken('../components/BlocksEditor.tsx')).toEqual({
+      // A text block's words are typed into where they are kept.
+      blocks: ['blockText'],
+      outline: ['blocksIn', 'countInside', 'fitsIn', 'handedIn', 'holdersFor', 'many', 'offers', 'openingBlocks', 'openingName', 'outlineBlocks', 'opensTargets', 'recordBlockOf', 'rewiring', 'throughFields'].sort(),
+      operations: ['OperationError'],
+      // nests takes a field, not a document.
+      records: ['SchemaError', 'nests'],
+      'shape-diff': ['blockKey'],
+    })
+  })
+
+  it('take nothing from the collab modules that reads or writes a document: saved blocks, but for the index and where a block was placed from', () => {
+    expect(collabTaken('../components/SavedBlocks.tsx')).toEqual({
+      // Saved blocks are kept in a collection's index, which is not a document and has no channel.
+      hooks: ['useYValue'],
+      operations: ['OperationError'],
+      outline: ['fieldsFor', 'matchFields', 'matchSlots', 'unfilled'],
+      records: ['SchemaError'],
+      'saved-blocks': [
+        // Take no document.
+        'calledAs',
+        'canMake',
+        'exactFilling',
+        'hasCode',
+        'newerFor',
+        // The index's own reads and writes.
+        'deleteKept',
+        'keepBlock',
+        'keepOver',
+        'listKept',
+        // Where a block was placed from, and a text block's own words that saving one takes, are not carried by the channel.
+        'copyOf',
+        'liftBlock',
+        'originOf',
+      ].sort(),
+    })
+  })
+
+  it('take nothing from the collab modules that reads or writes a document: the frame of the document around its blocks, and the blocks', () => {
+    expect(collabTaken('../components/RecordsView.tsx')).toEqual({
+      // Formatted text is typed into where it is kept: a text block's words, a record's formatted text and what either holds.
+      blocks: ['blockText', 'hasShape'].sort(),
+      'rich-text': ['fragmentText'],
+      channel: ['channelOf'],
+      // The collection's index, which is not a document, takes the icon of a starting shape.
+      'collection-index': ['updateItem'],
+      colours: ['paint'],
+      // Who just changed what, and when the document was last edited, come with each change as it arrives, not from a read.
+      highlights: ['GLOW_MS', 'showIn'],
+      hooks: ['useGlows'],
+      'last-edit': ['useLastEdit'],
+      operations: ['LossRefusal'],
+      outline: ['blocksIn', 'openingBlocks', 'openingOn', 'recordBlockOf'],
+      'read-only': ['ReadOnlyProvider', 'useReadOnly'],
+      reading: ['readingOf'],
+      // duplicates, holds, inTable and nests take no document. The channel does not carry the rest: formatted text where it is
+      // typed, the name remembered for someone who left, and, with hasShape, whether a document nobody has given a shape
+      // holds a field or a record outside any table.
+      records: ['duplicates', 'holds', 'inTable', 'listRecords', 'nests', 'rememberedName', 'richText'],
+      templates: ['BASIC', 'iconAfter'],
+      version: ['movedAmong', 'sameValue', 'useVersion', 'withGone'],
+    })
+  })
+
+  it('reach no document past the modules: none takes a part of one or listens to it, but for the index of saved blocks', () => {
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu', 'BlocksEditor', 'RecordsView']) expect(reachesStorage(`../components/${file}.tsx`)).toEqual([])
+    expect(reachesStorage('../components/SavedBlocks.tsx')).toEqual(['.getMap(', '.getMap('])
+  })
+
+  it('work out what they show from what was read with modules that reach no document', () => {
+    expect(readFileSync(new URL('./outline.ts', import.meta.url), 'utf8')).not.toMatch(/Y\.Doc|'yjs'/)
+    expect(reachesStorage('./outline.ts')).toEqual([])
+    // A field's nesting and the error a refused block throws take no document. Proof the reading finds imports, so an empty answer is not a pass.
+    expect(collabTaken('./outline.ts', './')).toEqual({ records: ['SchemaError', 'nests'] })
+  })
+
+  it('cannot slip a read past the reading: a module taken whole, loaded as it runs or named another way is refused', () => {
+    expect(collabIn("import { type Field, listFields } from '../collab/records'\nimport type { Reading } from '../collab/reading'")).toEqual({ records: ['listFields'] })
+    expect(() => collabIn("import * as records from '../collab/records'")).toThrow('takes all of collab/records')
+    expect(() => collabIn("import records from '../collab/records'")).toThrow('takes all of collab/records')
+    expect(() => collabIn("import { getField } from '../collab/outline'\nconst records = await import('../collab/records')")).toThrow('loads a module as it runs')
+    expect(() => collabIn("import { getField } from '../collab/outline'\nimport {\n  // the one that reads\n  listFields,\n} from '../collab/records'")).toThrow('names a collab module 2 times and 1 were read')
   })
 })
 
-describe('the panels that change a document\'s shape and settle its conflicts', () => {
-  it('change it only through the channel: they take nothing that writes from record storage or the conflicts it flags', () => {
+describe('the panels that change a document\'s shape', () => {
+  it('change it only through the channel: they take nothing that writes from record storage', () => {
     const shape = taken('../components/ShapePanel.tsx')
-    const conflicts = taken('../components/ConflictsPanel.tsx')
-    const collisions = taken('../components/ConflictsPanel.tsx', 'collisions')
-    // Proof each import was found, so an empty answer is not a pass.
+    // Proof the import was found, so an empty answer is not a pass.
     expect(shape).toContain('listFields')
-    expect(conflicts).toContain('listConflicts')
-    expect(collisions).toContain('listCollisions')
-    expect([...writes(shape), ...writes(conflicts), ...writes(collisions)]).toEqual([])
-  })
-})
-
-describe('the editors of blocks and of saved blocks', () => {
-  it('change a document only through the channel: they take nothing that writes one from blocks or saved blocks', () => {
-    const editor = taken('../components/BlocksEditor.tsx', 'blocks')
-    const shelf = taken('../components/SavedBlocks.tsx', 'saved-blocks')
-    const shelfBlocks = taken('../components/SavedBlocks.tsx', 'blocks')
-    // Proof each import was found, so an empty answer is not a pass.
-    expect(editor).toContain('listBlocks')
-    expect(shelf).toContain('originOf')
-    expect(shelfBlocks).toContain('getBlock')
-    expect(writes(shelf).sort()).toEqual([...INDEX_WRITES].sort())
-    expect([...writes(editor), ...writes(shelfBlocks)]).toEqual([])
+    expect(writes(shape)).toEqual([])
   })
 })
 

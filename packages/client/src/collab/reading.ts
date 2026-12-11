@@ -1,26 +1,36 @@
 import { formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
+import type { Block } from '../lib/block'
 import type { Channel } from './channel'
+import type { Collision } from './collisions'
 import type { FieldShape, ReadRecord } from './operations'
-import { inTable, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
+import type { Outline } from './outline'
+import { inTable, type Candidate, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
 import { frameIn, titleIn, type PersonName, type RowFrame } from './rows'
 
+/** A field of a record that people set without seeing each other's value, with every value they set. */
+export interface CellConflict {
+  record: RecordItem
+  field: Field
+  candidates: Candidate[]
+}
+
 /**
- * What a block reads of a document: its tables, fields, choices and records,
- * got through the block's channel and nothing else, and handed over in the
- * form the blocks' code holds them in. It keeps what it has read, so it
- * stands for the document at one moment and a new one is made after a change.
+ * What a view reads of a document: its tables, fields, choices, records,
+ * blocks and conflicts, got through the channel and nothing else, and handed
+ * over in the form the views' code holds them in. It keeps what it has read,
+ * so it stands for the document at one moment and a new one is made after a
+ * change.
  */
-export interface Reading {
-  tables(): Table[]
-  /** A table's fields in order, without the hidden ones unless asked for. */
-  fields(table: string | null, options?: { includeHidden?: boolean }): Field[]
-  field(id: string): Field | null
+export interface Reading extends Outline {
   /** Every record of a table, in order. */
   records(table: string | null): RecordItem[]
   record(id: string): RecordItem | null
-  choices(field: string): Choice[]
-  /** The text field a table's records are called by. */
-  nameField(table: string | null): Field | undefined
+  /** What a block is wired to that the document does not hold, in words, or nothing when it lacks nothing. */
+  lacking(block: string): string[]
+  /** Every field of a record in conflict, in every table. */
+  conflicts(): CellConflict[]
+  /** The names, settings and places in conflict. */
+  collisions(): Collision[]
   /** What a record is called. */
   title(record: RecordItem): string
   /** What one field of a record has to say on a row, or null when it is empty. */
@@ -93,16 +103,21 @@ interface Shape {
   byId: Map<string, Field>
   choices: Map<string, Choice[]>
   nameBy: Map<string, string>
+  blocks: Block[]
+  blockById: Map<string, Block>
+  lacking: Map<string, string[]>
+  collisions: Collision[]
 }
 
 const NO_OUTCOMES: Outcome[] = []
+const NOTHING: string[] = []
 
 export function readingOf(data: Channel): Reading {
   let shape: Shape | undefined
   const schema = (): Shape => {
     if (shape) return shape
     const read = data.schema()
-    const made: Shape = { tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map() }
+    const made: Shape = { tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), collisions: read.conflicts ?? [] }
     read.tables.forEach((table, at) => {
       made.tables.push({ id: table.id, name: table.name, order: placeKey(at) })
       const fields = table.fields.map((field, index) => fieldOf(table.id, field, index))
@@ -110,6 +125,13 @@ export function readingOf(data: Channel): Reading {
       for (const field of fields) made.byId.set(field.id, field)
       for (const field of table.fields) if (field.choices) made.choices.set(field.id, field.choices.map((choice, index) => ({ id: choice.id, field: field.id, name: choice.name, order: placeKey(index) })))
       if (table.nameBy !== undefined) made.nameBy.set(table.id, table.nameBy)
+    })
+    // The blocks come each straight before what it holds, so where each stands among them orders those in one holder.
+    read.blocks.forEach(({ lacks, opensMissing: _missing, ...block }, at) => {
+      const held = { ...block, order: placeKey(at) } as Block
+      made.blocks.push(held)
+      made.blockById.set(held.id, held)
+      if (lacks) made.lacking.set(held.id, lacks)
     })
     shape = made
     return made
@@ -131,6 +153,7 @@ export function readingOf(data: Channel): Reading {
     return read
   }
 
+  let conflicts: CellConflict[] | undefined
   const reading: Reading = {
     tables: () => schema().tables,
     fields: (table, options = {}) => (table === null ? [] : (schema().fields.get(table) ?? [])).filter((field) => options.includeHidden || !field.hidden),
@@ -147,6 +170,21 @@ export function readingOf(data: Channel): Reading {
       return null
     },
     choices: (field) => schema().choices.get(field) ?? [],
+    blocks: () => [...schema().blocks],
+    block: (id) => schema().blockById.get(id) ?? null,
+    lacking: (block) => schema().lacking.get(block) ?? NOTHING,
+    conflicts: () => {
+      conflicts ??= schema().tables.flatMap((table) =>
+        reading.records(table.id).flatMap((record) =>
+          Object.entries(record.conflicts ?? {}).flatMap(([id, candidates]) => {
+            const field = schema().byId.get(id)
+            return field ? [{ record, field, candidates }] : []
+          }),
+        ),
+      )
+      return conflicts
+    },
+    collisions: () => schema().collisions,
     nameField: (table) => (table === null ? undefined : (schema().fields.get(table) ?? []).find((field) => field.id === schema().nameBy.get(table))),
     title: (record) => titleIn(reading, record),
     frame: (field, record, personName) => frameIn(reading, field, record, personName),
