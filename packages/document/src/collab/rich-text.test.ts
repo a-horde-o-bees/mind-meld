@@ -61,6 +61,14 @@ describe('the plain text of formatted content', () => {
     expect(fragmentText(stored('> first\n>\n> second'))).toBe('first second')
   })
 
+  it('puts one space between the lines of a paragraph', () => {
+    expect(fragmentText(stored('one\\\ntwo'))).toBe('one two')
+  })
+
+  it('puts one space between blocks that have one holding no words between them', () => {
+    expect(fragmentText(stored('one\n\n---\n\ntwo'))).toBe('one two')
+  })
+
   it('gives nothing for an embed', () => {
     const fragment = fragmentOf(element('paragraph', ['before']))
     const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText
