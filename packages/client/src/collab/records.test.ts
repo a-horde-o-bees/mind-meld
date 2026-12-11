@@ -10,7 +10,6 @@ import {
   referrers,
   referringFields,
   setFieldListed,
-  calculationSources,
   getField,
   setFieldOwned,
   renameTable,
@@ -26,7 +25,6 @@ import {
   setFieldUnique,
   setFieldKind,
   setFieldRules,
-  countUnfit,
   flagConflict,
   deleteChoice,
   deleteField,
@@ -780,7 +778,6 @@ describe("changing a field's kind", () => {
     setFieldKind(doc, field.id, 'number')
     expect(held(doc, field.id)).toEqual([null, 4])
     expect(listRecords(doc).map((record) => record.unfit)).toEqual([{ [field.id]: 'about a dozen' }, undefined])
-    expect(countUnfit(doc, field.id)).toBe(1)
     setFieldKind(doc, field.id, 'text')
     expect(held(doc, field.id)).toEqual(['about a dozen', '4'])
   })
@@ -793,8 +790,8 @@ describe("changing a field's kind", () => {
     setFieldKind(doc, field.id, 'number')
     setValue(doc, one.id, field.id, 12)
     setValue(doc, two.id, field.id, null)
-    expect(countUnfit(doc, field.id)).toBe(0)
     expect(held(doc, field.id)).toEqual([12, null])
+    expect(listRecords(doc).map((record) => record.unfit)).toEqual([undefined, undefined])
   })
 
   it('holds every value of a field in conflict and none as the record’s, until one is written', () => {
@@ -964,7 +961,6 @@ describe('calculated fields', () => {
 
     const read = () => Object.fromEntries(listRecords(doc, inTable(customers.id)).map((record) => [record.id, [record.values[count.id], record.values[total.id]]]))
     expect(read()).toEqual({ [ada.id]: [2, 25.5], [bo.id]: [0, 0] })
-    expect(calculationSources(doc, customers.id).map((field) => field.id)).toEqual([to.id])
 
     setValue(doc, second.id, to.id, bo.id)
     expect(read()).toEqual({ [ada.id]: [1, 20], [bo.id]: [1, 5.5] })

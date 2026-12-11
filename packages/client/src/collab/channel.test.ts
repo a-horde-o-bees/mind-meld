@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { channelOf } from './channel'
+import { channelOf, type Change, type Channel } from './channel'
 import { LossRefusal, OperationError } from './operations'
 import { addField, addTable, setFieldOwned, setFieldTarget } from './records'
 
@@ -83,6 +83,37 @@ describe('the channel a block reaches a document through', () => {
     people.u1 = 'Ana'
     data.change([{ op: 'add_record', table: 'tasks', values: { who: 'u1' } }])
     expect(data.read({ table: 'tasks' }).map((record) => record.values.who)).toEqual(['u1'])
+  })
+})
+
+describe('what a removal of a table or a field would lose, as the channel counts it', () => {
+  function held(): Channel {
+    const doc = tasks()
+    const data = channelOf(doc)
+    data.change([
+      { op: 'add_record', table: 'tasks', values: { title: 'Water plants' } },
+      { op: 'add_record', table: 'tasks', values: { title: 'Sow seeds' } },
+    ])
+    return data
+  }
+  const refusal = (data: Channel, changes: Change[]): unknown => {
+    try {
+      data.change(changes)
+    } catch (error) {
+      return error
+    }
+    return undefined
+  }
+
+  it('refuses to delete a table or a field that holds filled-in records, counting them, and makes neither', () => {
+    const data = held()
+    const table = refusal(data, [{ op: 'delete_table', table: 'tasks' }])
+    expect(table).toBeInstanceOf(LossRefusal)
+    expect((table as LossRefusal).loss).toEqual({ records: 2, belonging: 0, values: 0, stopped: [] })
+    const field = refusal(data, [{ op: 'delete_field', field: 'title' }])
+    expect(field).toBeInstanceOf(LossRefusal)
+    expect((field as LossRefusal).loss).toEqual({ records: 0, belonging: 0, values: 2, stopped: [] })
+    expect(data.schema().tables.map((each) => each.fields.length)).toEqual([2])
   })
 })
 
@@ -223,8 +254,20 @@ describe('the views and panels that read a document only through the channel', (
     })
   })
 
+  it('take nothing from the collab modules that reads or writes a document: the shape panel', () => {
+    expect(collabTaken('../components/ShapePanel.tsx')).toEqual({
+      channel: ['channelOf'],
+      operations: ['LossRefusal', 'OperationError'],
+      outline: ['calculationSources'],
+      // All but lossOf take no document. The question before deleting a table or a field counts what would be lost, and the
+      // channel says that only by refusing the delete, which a delete that loses nothing is not.
+      records: ['CHANGEABLE_KINDS', 'FIELD_KINDS', 'canBeUnique', 'canChangeKind', 'lossOf'],
+      'shape-diff': ['levelKey', 'tableKey'],
+    })
+  })
+
   it('reach no document past the modules: none takes a part of one or listens to it, but for the index of saved blocks', () => {
-    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu', 'BlocksEditor', 'RecordsView']) expect(reachesStorage(`../components/${file}.tsx`)).toEqual([])
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu', 'BlocksEditor', 'RecordsView', 'ShapePanel']) expect(reachesStorage(`../components/${file}.tsx`)).toEqual([])
     expect(reachesStorage('../components/SavedBlocks.tsx')).toEqual(['.getMap(', '.getMap('])
   })
 
@@ -241,15 +284,6 @@ describe('the views and panels that read a document only through the channel', (
     expect(() => collabIn("import records from '../collab/records'")).toThrow('takes all of collab/records')
     expect(() => collabIn("import { getField } from '../collab/outline'\nconst records = await import('../collab/records')")).toThrow('loads a module as it runs')
     expect(() => collabIn("import { getField } from '../collab/outline'\nimport {\n  // the one that reads\n  listFields,\n} from '../collab/records'")).toThrow('names a collab module 2 times and 1 were read')
-  })
-})
-
-describe('the panels that change a document\'s shape', () => {
-  it('change it only through the channel: they take nothing that writes from record storage', () => {
-    const shape = taken('../components/ShapePanel.tsx')
-    // Proof the import was found, so an empty answer is not a pass.
-    expect(shape).toContain('listFields')
-    expect(writes(shape)).toEqual([])
   })
 })
 

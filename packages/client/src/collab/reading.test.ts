@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { channelOf, type Channel } from './channel'
-import { applyChanges } from './operations'
+import { applyChanges, readSchema } from './operations'
 import { readingOf } from './reading'
 import { flagConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, nameField, valuesOf, type RecordItem } from './records'
 import { frameOf, recordTitle } from './rows'
@@ -155,6 +155,48 @@ describe('what a block reads through its channel', () => {
   })
 })
 
+describe('what the shape panel reads through the channel', () => {
+  it('counts the records holding a value that does not fit a field, until it is written or cleared', () => {
+    const doc = kitchen()
+    const orders = tableNamed(doc, 'Orders')
+    const wrong = fieldNamed(doc, orders, 'Wrong kind')
+    const data = channelOf(doc)
+    const counts = (reading: ReturnType<typeof readingOf>) => Object.fromEntries(listFields(doc, orders, { includeHidden: true }).map((field) => [field.name, reading.unfit(field.id)]).filter(([, count]) => count !== 0))
+    expect(counts(readingOf(data))).toEqual({ 'Wrong kind': 1 })
+    expect(readingOf(data).unfit('nothing')).toBe(0)
+    const [soup, plain] = listRecords(doc, inTable(orders))
+    data.change([
+      { op: 'change_field', field: wrong, kind: 'text' },
+      { op: 'set_values', record: plain!.id, values: { [wrong]: 'eight' } },
+      { op: 'change_field', field: wrong, kind: 'number' },
+    ])
+    expect(readingOf(data).unfit(wrong)).toBe(2)
+    data.change([{ op: 'set_values', record: soup!.id, values: { [wrong]: 7 } }, { op: 'set_values', record: plain!.id, values: { [wrong]: null } }])
+    expect(readingOf(data).unfit(wrong)).toBe(0)
+  })
+
+  it('offers a calculated field every reference, hidden or not, that points at its table, and none that points elsewhere or nowhere', () => {
+    const doc = kitchen()
+    const places = tableNamed(doc, 'Restaurants')
+    const orders = tableNamed(doc, 'Orders')
+    applyChanges(doc, [
+      { op: 'add_field', table: orders, name: 'Secret place', kind: 'reference', target: places, hidden: true },
+      { op: 'add_field', table: orders, name: 'Nowhere', kind: 'reference' },
+      { op: 'add_field', table: places, name: 'Orders too', kind: 'reference', target: orders },
+    ])
+    const reading = readingOf(channelOf(doc))
+    const names = (table: string) => outline.calculationSources(reading, table).map((field) => field.name)
+    expect(names(places)).toEqual(['Restaurant', 'Also from', 'Secret place'])
+    expect(names(orders)).toEqual(['Orders too'])
+    expect(names('nothing')).toEqual([])
+  })
+
+  it('gives the shape as the channel gave it, which is what an agent reads', () => {
+    const doc = kitchen()
+    expect(readingOf(channelOf(doc)).schema()).toEqual(readSchema(doc))
+  })
+})
+
 describe('a reading and the channel under it', () => {
   /** A channel that counts what is asked of it. */
   function counted(doc: Y.Doc): { data: Channel; asked: { schema: number; read: string[] } } {
@@ -185,6 +227,8 @@ describe('a reading and the channel under it', () => {
     reading.records(orders)
     reading.fields(orders)
     reading.record(reading.records(orders)[0]!.id)
+    reading.unfit(fieldNamed(doc, orders, 'Wrong kind'))
+    reading.schema()
     expect(asked).toEqual({ schema: 1, read: [JSON.stringify({ table: orders })] })
   })
 

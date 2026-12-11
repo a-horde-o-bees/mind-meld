@@ -1,27 +1,12 @@
 import type * as Y from 'yjs'
-import {
-  FIELD_KINDS,
-  calculationSources,
-  getField,
-  listFields,
-  listTables,
-  canBeUnique,
-  canChangeKind,
-  CHANGEABLE_KINDS,
-  countUnfit,
-  listChoices,
-  type Value,
-  lossOf,
-  nameField,
-  type Field,
-  type Table,
-} from '../collab/records'
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { FIELD_KINDS, canBeUnique, canChangeKind, CHANGEABLE_KINDS, lossOf, type Value, type Field, type Table } from '../collab/records'
+import { useMemo, useState } from 'react'
 import { channelOf, type Change, type Channel } from '../collab/channel'
-import { LossRefusal, OperationError, readSchema } from '../collab/operations'
-import { KIND_LABELS, ShapeMark, shapeNote, useReading } from './RecordsView'
+import { LossRefusal, OperationError } from '../collab/operations'
+import { calculationSources } from '../collab/outline'
+import type { Reading } from '../collab/reading'
+import { KIND_LABELS, ShapeMark, shapeNote, useReading, useWas } from './RecordsView'
 import { levelKey, tableKey } from '../collab/shape-diff'
-import { useVersion } from '../collab/version'
 import { BlocksEditor } from './BlocksEditor'
 import type { DocHandle } from '../collab/docs'
 import { DragDropProvider } from '@dnd-kit/react'
@@ -34,14 +19,15 @@ import { Expandable, InlineText, Menu, RenameInput } from './ui'
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
 
 /** The text field a level's records are called by, wherever one of them is named. */
-function NamedBy({ doc, data, list }: { doc: Y.Doc; data: Channel; list: string }) {
-  const named = nameField(doc, list)
+function NamedBy({ shown, data, list }: { shown: Reading; data: Channel; list: string }) {
+  const named = shown.nameField(list)
   return (
     <label>
       Name records by
       <select value={named?.id ?? ''} onChange={(event) => event.target.value && data.change([{ op: 'name_records_by', of: list, field: event.target.value }])}>
         {!named && <option value="">No text field</option>}
-        {listFields(doc, list, { includeHidden: true })
+        {shown
+          .fields(list, { includeHidden: true })
           .filter((field) => field.kind === 'text')
           .map((field) => (
             <option key={field.id} value={field.id}>
@@ -53,43 +39,23 @@ function NamedBy({ doc, data, list }: { doc: Y.Doc; data: Channel; list: string 
   )
 }
 
-/** Re-render on any change to the document; the lists below are rebuilt from it. */
-function useDocVersion(doc: Y.Doc): number {
-  const [store] = useState(() => {
-    let version = 0
-    return {
-      subscribe: (onChange: () => void) => {
-        const bump = () => {
-          version += 1
-          onChange()
-        }
-        doc.on('update', bump)
-        return () => doc.off('update', bump)
-      },
-      read: () => version,
-    }
-  })
-  return useSyncExternalStore(store.subscribe, store.read, store.read)
-}
-
 /**
  * A document's whole shape: its data, which says what it holds, and its
  * blocks, which say what is shown of that.
  */
 export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
-  useDocVersion(doc)
   const data = useMemo(() => channelOf(doc), [doc])
   const shown = useReading(data)
-  const tables = listTables(doc)
-  const version = useVersion()
-  if (version) {
+  const tables = shown.tables()
+  const was = useWas()
+  if (was) {
     // A version shows every part at once, so each change to the shape is on the one page.
-    const removed = listTables(version.before).filter((table) => !tables.some((each) => each.id === table.id))
+    const removed = was.tables().filter((table) => !tables.some((each) => each.id === table.id))
     return (
       <div className="shape shape--version">
         <h2 className="shape__part">Data model</h2>
         {tables.map((table) => (
-          <ShapeLevel key={table.id} doc={doc} data={data} table={table} />
+          <ShapeLevel key={table.id} doc={doc} shown={shown} data={data} table={table} />
         ))}
         {removed.map((table) => (
           <section key={table.id} className="shape__level is-lit is-gone">
@@ -106,7 +72,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
     <div className="shape">
       <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
       {tables.map((table) => (
-        <ShapeLevel key={table.id} doc={doc} data={data} table={table} />
+        <ShapeLevel key={table.id} doc={doc} shown={shown} data={data} table={table} />
       ))}
       <button type="button" className="records__new" onClick={() => data.change([{ op: 'add_table', name: 'New table' }])}>
         + Table
@@ -115,16 +81,16 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
   )
 }
 
-function ShapeLevel({ doc, data, table }: { doc: Y.Doc; data: Channel; table: Table }) {
+function ShapeLevel({ doc, shown, data, table }: { doc: Y.Doc; shown: Reading; data: Channel; table: Table }) {
   const list = table.id
-  const fields = listFields(doc, list, { includeHidden: true })
-  const version = useVersion()
-  const removed = version ? listFields(version.before, list, { includeHidden: true }).filter((field) => getField(doc, field.id) === null) : []
+  const fields = shown.fields(list, { includeHidden: true })
+  const was = useWas()
+  const removed = was ? was.fields(list, { includeHidden: true }).filter((field) => shown.field(field.id) === null) : []
   const [renaming, setRenaming] = useState(false)
   return (
     <section className="shape__level">
         <h3 className="shape__field is-lit">
-          <ShapeMark at={tableKey(table.id)} note={version && !listTables(version.before).some((each) => each.id === table.id) ? 'added' : 'renamed'} />
+          <ShapeMark at={tableKey(table.id)} note={was && !was.tables().some((each) => each.id === table.id) ? 'added' : 'renamed'} />
           {renaming ? (
             <RenameInput
               value={table.name}
@@ -167,7 +133,7 @@ function ShapeLevel({ doc, data, table }: { doc: Y.Doc; data: Channel; table: Ta
         <ShapeMark at={levelKey(list)} />
         <div className="shape__label">Properties</div>
         <div className="level">
-          <NamedBy doc={doc} data={data} list={list} />
+          <NamedBy shown={shown} data={data} list={list} />
         </div>
       </div>
       <div>
@@ -193,7 +159,7 @@ function ShapeLevel({ doc, data, table }: { doc: Y.Doc; data: Channel; table: Ta
                   </tr>
                 </thead>
                 {fields.map((field, index) => (
-                  <ShapeField key={field.id} doc={doc} data={data} field={field} index={index} />
+                  <ShapeField key={field.id} doc={doc} shown={shown} data={data} field={field} index={index} />
                 ))}
                 {removed.map((field) => (
                   <tbody key={field.id} className="shape__item is-gone">
@@ -240,23 +206,18 @@ function ShapeLevel({ doc, data, table }: { doc: Y.Doc; data: Channel; table: Ta
         </div>
       <details className="views__stored">
         <summary>As stored</summary>
-        <pre>{JSON.stringify(stored(doc, table), null, 2)}</pre>
+        <pre>{JSON.stringify(shown.schema().tables.find((each) => each.id === table.id), null, 2)}</pre>
       </details>
     </section>
   )
 }
 
-/** A table as the document holds it: what an agent reads, and what a change to the shape is written against. */
-function stored(doc: Y.Doc, table: Table): unknown {
-  return readSchema(doc).tables.find((each) => each.id === table.id)
-}
-
 // What a field's kind needs said before it does anything, in a few words for its row.
-function setup(doc: Y.Doc, field: Field): string[] {
+function setup(shown: Reading, field: Field): string[] {
   if (field.kind === 'reference') {
     if (!field.target) return ['Points nowhere yet']
     const level = field.target.level
-    return [`Points at ${listTables(doc).find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.several ? ['Holds several'] : []), ...(field.owned ? ['Deleted with what it points at'] : [])]
+    return [`Points at ${shown.tables().find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.several ? ['Holds several'] : []), ...(field.owned ? ['Deleted with what it points at'] : [])]
   }
   if (field.kind === 'calculated') {
     if (!field.calc) return ['Not set up yet']
@@ -289,14 +250,14 @@ function remove(data: Channel, change: Extract<Change, { op: 'delete_choice' }> 
 const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw))
 
 /** What a field is set up with, then the conditions its values are flagged against, gathered under one heading because none of them is ever enforced on a write. */
-function FieldProperties({ doc, data, field }: { doc: Y.Doc; data: Channel; field: Field }) {
+function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
   const limits = field.limits ?? {}
   const set = (settings: Omit<Extract<Change, { op: 'change_field'; several?: true }>, 'op' | 'field'>) => data.change([{ op: 'change_field', field: field.id, ...settings }])
   const limit = (patch: Limits) => attempt(() => set({ limits: { ...limits, ...patch } }))
   const preset = (value: Value) => attempt(() => set({ default: value }))
   const held = field.defaultValue
   const validated = REQUIRABLE.includes(field.kind) || canBeUnique(field) || field.kind === 'number' || field.kind === 'text'
-  const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
+  const unfit = canChangeKind(field) ? shown.unfit(field.id) : 0
   return (
     <div className="level shape__props-panel">
       <label>
@@ -331,7 +292,7 @@ function FieldProperties({ doc, data, field }: { doc: Y.Doc; data: Channel; fiel
             {field.kind === 'choice' ? (
               <select value={typeof held === 'string' ? held : ''} onChange={(event) => preset(event.target.value || null)}>
                 <option value="">None</option>
-                {listChoices(doc, field.id).map((choice) => (
+                {shown.choices(field.id).map((choice) => (
                   <option key={choice.id} value={choice.id}>
                     {choice.name || 'Untitled'}
                   </option>
@@ -359,12 +320,12 @@ function FieldProperties({ doc, data, field }: { doc: Y.Doc; data: Channel; fiel
           Points at
           <select value={field.target?.level ?? ''} onChange={(event) => event.target.value && set({ target: event.target.value })}>
             {!field.target?.level && <option value="">Choose a table</option>}
-            {listTables(doc).map((table) => (
+            {shown.tables().map((table) => (
               <option key={table.id} value={table.id}>
                 {table.name || 'Untitled'}
               </option>
             ))}
-            {field.target?.level && !listTables(doc).some((table) => table.id === field.target!.level) && <option value={field.target.level}>A deleted table</option>}
+            {field.target?.level && !shown.tables().some((table) => table.id === field.target!.level) && <option value={field.target.level}>A deleted table</option>}
           </select>
         </label>
       )}
@@ -395,7 +356,7 @@ function FieldProperties({ doc, data, field }: { doc: Y.Doc; data: Channel; fiel
       {field.kind === 'calculated' && (
         <label>
           Works out
-          <CalculationEditor doc={doc} data={data} field={field} />
+          <CalculationEditor shown={shown} data={data} field={field} />
         </label>
       )}
       {validated && (
@@ -453,14 +414,14 @@ function FieldProperties({ doc, data, field }: { doc: Y.Doc; data: Channel; fiel
 }
 
 /** One field as a row of the fields table, dragged to a new place by its grip: its name, then everything set on it, type first, summed up and opened in place to change. Whatever more its kind holds sits on a row beneath. */
-function ShapeField({ doc, data, field, index }: { doc: Y.Doc; data: Channel; field: Field; index: number }) {
+function ShapeField({ doc, shown, data, field, index }: { doc: Y.Doc; shown: Reading; data: Channel; field: Field; index: number }) {
   const name = field.name || 'Untitled'
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
-  const unfit = canChangeKind(field) ? countUnfit(doc, field.id) : 0
+  const unfit = canChangeKind(field) ? shown.unfit(field.id) : 0
   const detailed = field.kind === 'choice'
-  const version = useVersion()
-  const was = version ? getField(version.before, field.id) : null
-  const note = version ? shapeNote(was, field) : undefined
+  const earlier = useWas()
+  const was = earlier ? earlier.field(field.id) : null
+  const note = earlier ? shapeNote(was, field) : undefined
   return (
     <tbody ref={ref} className={`shape__item${field.hidden ? ' is-hidden' : ''}${isDragSource ? ' is-dragging' : ''}`}>
       <tr className="shape__row">
@@ -483,11 +444,11 @@ function ShapeField({ doc, data, field, index }: { doc: Y.Doc; data: Channel; fi
             summary={[
               KIND_LABELS[field.kind],
               ...(unfit > 0 ? [unfit === 1 ? '⚠ 1 value does not fit' : `⚠ ${unfit} values do not fit`] : []),
-              ...setup(doc, field),
+              ...setup(shown, field),
               ...summarise({ ...field, unique: field.unique && canBeUnique(field) }),
             ]}
           >
-            {() => <FieldProperties doc={doc} data={data} field={field} />}
+            {() => <FieldProperties shown={shown} data={data} field={field} />}
           </Expandable>
         </td>
         <td className="shape__tools is-lit">
@@ -513,7 +474,7 @@ function ShapeField({ doc, data, field, index }: { doc: Y.Doc; data: Channel; fi
         <tr>
           <td />
           <td colSpan={3} className="shape__detail">
-            <ChoiceEditor doc={doc} data={data} field={field} />
+            <ChoiceEditor shown={shown} data={data} field={field} />
           </td>
         </tr>
       )}
@@ -521,10 +482,9 @@ function ShapeField({ doc, data, field, index }: { doc: Y.Doc; data: Channel; fi
   )
 }
 
-function ChoiceEditor({ doc, data, field }: { doc: Y.Doc; data: Channel; field: Field }) {
-  useDocVersion(doc)
+function ChoiceEditor({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
   const [draft, setDraft] = useState('')
-  const choices = listChoices(doc, field.id)
+  const choices = shown.choices(field.id)
   const add = () => {
     const name = draft.trim()
     if (name === '') return
@@ -561,11 +521,11 @@ function ChoiceEditor({ doc, data, field }: { doc: Y.Doc; data: Channel; field: 
 }
 
 /** Which records a calculated field reads, and whether it counts them or adds up one of their numbers. */
-function CalculationEditor({ doc, data, field }: { doc: Y.Doc; data: Channel; field: Field }) {
-  const sources = calculationSources(doc, field.parent)
+function CalculationEditor({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
+  const sources = calculationSources(shown, field.parent)
   const over = sources.find((source) => source.id === field.calc?.over)
-  const numbers = over ? listFields(doc, over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
-  const label = (source: Field) => `${listTables(doc).find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
+  const numbers = over ? shown.fields(over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
+  const label = (source: Field) => `${shown.tables().find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
   if (sources.length === 0) return <p className="records__hint">Nothing points at these records yet. Add a reference field to another table that points here; this field counts or adds up the records that do.</p>
   return (
     <div className="records__calculation">

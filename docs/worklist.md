@@ -12,7 +12,7 @@ Everything else reads, changes or describes data through these.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). A test holds that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel. Another holds that the conflicts panel, the filters, a coded block's wiring, the view menu, saved blocks, the blocks editor and `RecordsView` read a document only through the channel, by way of `collab/reading.ts`, and names what each still takes that the channel does not carry. Left: the reads of `ShapePanel` and `HistoryView`, below. Typing is entry 36. |
+| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). A test holds that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel. Another holds that the conflicts panel, the filters, a coded block's wiring, the view menu, saved blocks, the blocks editor, `RecordsView` and `ShapePanel` read a document only through the channel, by way of `collab/reading.ts`, and names what each still takes that the channel does not carry. `ShapePanel` still reads storage for what deleting a table or a field would lose, asked before the delete is made, which entry 7 settles. Left: the reads of `HistoryView`, below. Typing is entry 36. |
 | 2 | Move the typed layer into a shared package | 8 | 1 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
 | 3 | Decide which basic kinds the system makes visible | 5 |  | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
 | 4 | Decide how a field's kind changes | 9, 10 | 3 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
@@ -22,16 +22,14 @@ Everything else reads, changes or describes data through these.
 
 ### Entry 1: the reads that are left
 
-Two pieces of work, each its own pull request, in this order. Each ends with the guard test in `collab/channel.test.ts` holding that its component reads a document only through the channel. The entry leaves this file after the second.
+One piece of work is left, its own pull request. It ends with the guard test in `collab/channel.test.ts` holding that its component reads a document only through the channel, and the entry then leaves this file.
 
-1. `ShapePanel`. It reads what a change would cost before making it: how many values a change of kind leaves unfit, and what a delete loses. The channel gains a call that rehearses a list of changes on the draft copy and answers what they would lose, without making them. Entry 7 builds on the same call.
-2. `HistoryView`. It reads past versions of the document, two of them from raw storage, and why a restore is blocked. A read-only channel onto a past version, so `collab/reading.ts` reads it as it reads the live one, with the blocked restores answered by the first piece's call.
+- `HistoryView`. It reads past versions of the document, two of them from raw storage, and why a restore is blocked. Proposed: a read-only channel onto a past version, so `collab/reading.ts` reads it as it reads the live one.
 
 Open:
 
-- Whether agents get the rehearsing call. Recommended yes, by rule 16; the other choice keeps it inside the client and leaves an agent to try a change and read the refusal.
-- The guard tests of `ShapePanel` and `HistoryView` see only names imported with `import { … }` from a collab module, so a module taken whole or loaded as it runs would pass them. Those of the other components refuse both.
-- What the channel does not carry, which the guard test names as each component's exceptions: where a block was placed from and a text block's own words, which saving and re-placing a saved block read; whether a document holds a field or a record outside any table; the name remembered for someone who left; and when the document was last edited. Whether each gets a read, or stays outside the channel.
+- The guard test of `HistoryView` sees only names imported with `import { … }` from a collab module, so a module taken whole or loaded as it runs would pass it. Those of the other components refuse both.
+- What the channel does not carry, which the guard test names as each component's exceptions: where a block was placed from and a text block's own words, which saving and re-placing a saved block read; whether a document holds a field or a record outside any table; the name remembered for someone who left; when the document was last edited; and what deleting a table or a field would lose, which the shape panel asks about before the delete is made, and which entry 7 settles. Whether each of the others gets a read, or stays outside the channel.
 
 ## What a change tells its user
 
@@ -39,7 +37,7 @@ Needs only the channel.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 7 | Show the side effects of any change before it is made, not only of a removal | 10 | 1 | Today removals count what they take. Changes that would invalidate content or create conflicts, such as adding a limit or making a field unique, need the same. |
+| 7 | Show the side effects of any change before it is made, not only of a removal | 10 | 1 | Today removals count what they take. Changes that would invalidate content or create conflicts, such as adding a limit or making a field unique, need the same. Decided: the channel has no call that rehearses a change for now. Its refusal is how a change's cost is learnt, by a person's app and an agent alike, and a rehearsal is added only when something distinctly needs it. |
 | 8 | Give a thing in conflict no value, and have whatever reads it say so | 12 | 1 | Decided: nothing in conflict holds a value until a user settles it. That includes a name, a setting, a kind and a place, where what the merge kept stands today. A read of it answers that it is unsettled, worked out on each read from the stored candidates, and whatever reads that shows a placeholder or passes it on. It spreads to what reads the thing and no wider. Totals, filters and anything else derived from data are among what reads it. Known gaps where a winner is picked today are recorded as todo tests. Open: a user who may only read sees what is unsettled and cannot settle it. |
 | 30 | Show both names where a name is in conflict | 12 | 8 | Nothing reads a name, so nothing else is unsettled by it. |
 | 31 | Show a record whose place or nesting is in conflict in a group of its own | 12 | 8 | Above the rest, as not yet placed, with the rows nested under it. A block that sorts by a field does not read the order, and shows the record where the sort puts it. |
