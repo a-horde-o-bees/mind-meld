@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Carries out a set of instructions from the session agent. Use for every change to this repo's code.
+description: Carries out a set of instructions from the session agent. Use for every change to this repo's code that the session agent does not make itself under CLAUDE.md's Workflow.
 model: opus
 ---
 
