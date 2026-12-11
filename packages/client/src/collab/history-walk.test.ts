@@ -14,7 +14,7 @@ const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 function recorded(options: { base?: (doc: Y.Doc) => void } = {}) {
   const doc = new Y.Doc()
   options.base?.(doc)
-  const download: Download = { base: options.base ? base64(Y.encodeStateAsUpdate(doc)) : '', steps: [], flags: [], people: {} }
+  const download: Download = { oldest: 0, base: options.base ? base64(Y.encodeStateAsUpdate(doc)) : '', steps: [], flags: [], people: {} }
   let at = 1_000_000
   const edit = (change: () => void, step: { by?: string[]; after?: number } = {}) => {
     const before = Y.encodeStateVector(doc)
@@ -138,7 +138,7 @@ describe('walking a history', () => {
   it.todo('says a change to the words of a text block touched that block, so history can mark it')
 
   it('refuses a version the history does not hold', () => {
-    expect(() => openWalk({ base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
+    expect(() => openWalk({ oldest: 0, base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
   })
 
   it('keeps what the author of a changeset had on screen, where the room was told', () => {

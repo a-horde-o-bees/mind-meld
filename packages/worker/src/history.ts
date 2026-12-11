@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { changesShape, lateValues, mergeLosses, traceWhere, type Found, type Where } from './history-flags'
 import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
-import { SESSION_GAP_MS, sameSeen, spotsOf, type Seen } from './typed-layer'
+import { SESSION_GAP_MS, sameSeen, spotsOf, type Past, type Seen } from './typed-layer'
 
 export { SESSION_GAP_MS }
 
@@ -440,13 +440,19 @@ export class History {
   }
 
   /** The document as it stood after `version`, to read from. */
-  at(version: number): Promise<Y.Doc> {
+  async at(version: number): Promise<Y.Doc> {
+    return (await this.past(version)).doc
+  }
+
+  /** The document as it stood after `version`, with when that version was made: null for the oldest state kept, which no entry made. */
+  past(version: number): Promise<Past> {
     return this.inTurn(async () => {
       await this.write()
-      if (version !== this.meta.base && !(version > this.meta.base && (await this.storage.get<StoredEntry>(entryKey(version))))) {
+      const entry = version > this.meta.base ? await this.storage.get<StoredEntry>(entryKey(version)) : undefined
+      if (version !== this.meta.base && !entry) {
         throw new HistoryError(`There is no version ${version}. Versions are listed by read_history, and the oldest state still kept is version ${this.meta.base}.`)
       }
-      return this.build(version, true)
+      return { doc: await this.build(version, true), at: entry?.to ?? null }
     })
   }
 

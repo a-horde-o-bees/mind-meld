@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, versionsNamed, MOST_VERSIONS, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { missingBlocks } from './blocks'
 import { flagCollision } from './collisions'
 import { addField, addTable, flagConflict, listConflicts, setValue } from './records'
-import { applyTemplate, type Template } from './templates'
+import { applyTemplate, readShape, TEMPLATES, type Template } from './templates'
+import { RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
 
 const T = 't-tasks'
 
@@ -712,5 +713,181 @@ describe('blocks through operations', () => {
     applyChanges(doc, [{ op: 'edit_text', block: 'text', find: 'milk', replace: 'oat milk' }])
     expect(readPaged(doc, { block: 'text' })).toEqual({ text: '# Plan\n\nBuy oat milk.' })
     expect(() => applyChanges(doc, [{ op: 'write_text', block: 'nowhere', markdown: 'x' }])).toThrow('no block nowhere')
+  })
+})
+
+const copy = (doc: Y.Doc) => {
+  const made = new Y.Doc()
+  Y.applyUpdate(made, Y.encodeStateAsUpdate(doc))
+  return made
+}
+
+/** Why a list of changes was refused, as the agent is told it and as a person is. */
+const refusal = (run: () => unknown): { message: string; reason: string } => {
+  try {
+    run()
+  } catch (error) {
+    if (error instanceof OperationError) return { message: error.message, reason: error.reason }
+    throw error
+  }
+  throw new Error('not refused')
+}
+
+describe('applying a starting shape through a change', () => {
+  it.each(TEMPLATES)('gives a document what applying $label straight to it gives', (template) => {
+    const direct = new Y.Doc()
+    applyTemplate(direct, template)
+    const changed = new Y.Doc()
+    expect(applyChanges(changed, [{ op: 'apply_template', template: template.key }])).toEqual([])
+    expect(readShape(changed)).toEqual(readShape(direct))
+  })
+
+  it('refuses a key that names no starting shape', () => {
+    const doc = new Y.Doc()
+    expect(refusal(() => applyChanges(doc, [{ op: 'apply_template', template: 'nope' }]))).toEqual({ message: 'change 0 (apply_template): no template "nope"', reason: 'no template "nope"' })
+    expect(readShape(doc)).toEqual(readShape(new Y.Doc()))
+  })
+
+  it('refuses a document that already has a shape, changing nothing', () => {
+    for (const shaped of [tasks(), (() => {
+      const doc = new Y.Doc()
+      applyChanges(doc, [{ op: 'add_block', block: { kind: 'text' } }])
+      return doc
+    })()]) {
+      const before = Y.encodeStateAsUpdate(shaped)
+      expect(refusal(() => applyChanges(shaped, [{ op: 'apply_template', template: 'tasks' }])).reason).toBe('a template is applied only to a document that has no tables, fields or blocks yet')
+      expect(Y.encodeStateAsUpdate(shaped)).toEqual(before)
+    }
+  })
+
+  it('merges into one shape when two copies of one document each take the same template', () => {
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    applyChanges(a, [{ op: 'apply_template', template: 'tasks' }])
+    applyChanges(b, [{ op: 'apply_template', template: 'tasks' }])
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    const one = new Y.Doc()
+    applyTemplate(one, TEMPLATES.find((each) => each.key === 'tasks')!)
+    expect(readSchema(a)).toEqual(readSchema(one))
+    expect(readSchema(b)).toEqual(readSchema(one))
+  })
+})
+
+describe('restoring from history through changes', () => {
+  /** A document, a version of it, and since then a value changed, a record deleted and a field removed. */
+  const since = () => {
+    const live = tasks()
+    const [kept, gone] = applyChanges(live, [
+      { op: 'add_record', table: T, values: { 't-title': 'one', 't-status': 't-status-1', 't-notes': 'as it was' } },
+      { op: 'add_record', table: T, values: { 't-title': 'two' } },
+    ])
+    const then = copy(live)
+    applyChanges(live, [
+      { op: 'set_values', record: kept!.id, values: { 't-title': 'changed', 't-notes': 'rewritten' } },
+      { op: 'delete_record', record: gone!.id },
+      { op: 'delete_field', field: 't-status', confirm: true },
+    ])
+    const past = (version: number): Past | undefined => (version === 7 ? { doc: then, at: 1700 } : undefined)
+    return { live, then, kept: kept!.id, gone: gone!.id, past }
+  }
+  const held = (doc: Y.Doc) => ({ shape: readSchema(doc), records: readRecords(doc, { table: T }) })
+
+  it('restores a whole version as restoring it straight does, leaving the mark of when that version was made', () => {
+    const { live, then, past } = since()
+    const direct = copy(live)
+    restoreInto(direct, then, { id: 'direct', of: 1700 })
+    applyChanges(live, [{ op: 'restore_version', version: 7 }], { past })
+    expect(held(live)).toEqual(held(direct))
+    expect(held(live)).toEqual(held(then))
+    expect([...live.getMap(RESTORES).values()]).toEqual([{ of: 1700 }])
+  })
+
+  it('restores a record, a value and a removed field as restoring each straight does', () => {
+    for (const [change, straight] of [
+      [{ op: 'restore_record', record: 'gone' }, (doc: Y.Doc, then: Y.Doc, ids: Record<string, string>) => restoreRecord(doc, then, ids.gone!)],
+      [{ op: 'restore_field', record: 'kept', field: 't-title' }, (doc: Y.Doc, then: Y.Doc, ids: Record<string, string>) => restoreField(doc, then, ids.kept!, 't-title')],
+      [{ op: 'restore_field', record: 'kept', field: 't-notes' }, (doc: Y.Doc, then: Y.Doc, ids: Record<string, string>) => restoreField(doc, then, ids.kept!, 't-notes')],
+      [{ op: 'restore_removed_field', field: 't-status' }, (doc: Y.Doc, then: Y.Doc) => restoreRemovedField(doc, then, 't-status')],
+    ] as const) {
+      const { live, then, kept, gone, past } = since()
+      const ids: Record<string, string> = { kept, gone }
+      const direct = copy(live)
+      expect(straight(direct, then, ids), change.op).toBe(true)
+      const named = Object.fromEntries(Object.entries(change).map(([key, value]) => [key, key === 'record' ? ids[value]! : value]))
+      applyChanges(live, [{ ...named, version: 7 }], { past })
+      expect(held(live), JSON.stringify(change)).toEqual(held(direct))
+      expect(held(live), JSON.stringify(change)).not.toEqual(held(copy(since().live)))
+    }
+  })
+
+  it('refuses a restore that cannot be made with the sentence a person is shown', () => {
+    const { live, kept, gone, past } = since()
+    expect(refusal(() => applyChanges(live, [{ op: 'restore_record', version: 7, record: kept }], { past }))).toEqual({
+      message: 'change 0 (restore_record): This record is in the document already.',
+      reason: 'This record is in the document already.',
+    })
+    expect(refusal(() => applyChanges(live, [{ op: 'restore_field', version: 7, record: gone, field: 't-title' }], { past })).reason).toBe('This record has since been deleted.')
+    expect(refusal(() => applyChanges(live, [{ op: 'restore_field', version: 7, record: kept, field: 't-status' }], { past })).reason).toBe('This field has since been removed.')
+    expect(refusal(() => applyChanges(live, [{ op: 'restore_removed_field', version: 7, field: 't-title' }], { past })).reason).toBe('This field is in the document already.')
+  })
+
+  it('refuses a restore where no version can be looked up, or not the one it names', () => {
+    const { live, gone, past } = since()
+    const before = held(live)
+    for (const op of ['restore_version', 'restore_record', 'restore_field', 'restore_removed_field']) {
+      const change = { op, version: 7, record: gone, field: 't-status' }
+      expect(refusal(() => applyChanges(live, [change])).reason, op).toBe('no version of this document can be restored from here')
+      expect(refusal(() => applyChanges(live, [{ ...change, version: 8 }], { past })).reason, op).toBe('there is no version 8 to restore from')
+      expect(refusal(() => applyChanges(live, [{ ...change, version: '7' }], { past })).reason, op).toBe('"version" must be the number of a version in history')
+    }
+    expect(held(live)).toEqual(before)
+  })
+
+  it('restores no whole version from the oldest state history keeps, which no change made', () => {
+    const { live, then } = since()
+    expect(refusal(() => applyChanges(live, [{ op: 'restore_version', version: 0 }], { past: () => ({ doc: then, at: null }) })).reason).toMatch(/^version 0 is the oldest state history keeps/)
+  })
+
+  it('makes a restore with the rest of its list or not at all', () => {
+    const { live, gone, past } = since()
+    const before = Y.encodeStateAsUpdate(live)
+    expect(() => applyChanges(live, [{ op: 'restore_record', version: 7, record: gone }, { op: 'set_values', record: 'nobody', values: { 't-title': 'x' } }], { past })).toThrow(OperationError)
+    expect(Y.encodeStateAsUpdate(live)).toEqual(before)
+  })
+
+  it('changes nothing and leaves no mark where there is nothing to restore, counting only what the restore itself would change', () => {
+    const live = tasks()
+    const [one] = applyChanges(live, [{ op: 'add_record', table: T, values: { 't-title': 'one' } }])
+    const then = copy(live)
+    const past = () => ({ doc: then, at: 1700 })
+    let updates = 0
+    live.on('update', () => (updates += 1))
+    applyChanges(live, [{ op: 'restore_version', version: 1 }], { past })
+    applyChanges(live, [{ op: 'restore_field', version: 1, record: one!.id, field: 't-title' }], { past })
+    expect(updates).toBe(0)
+    applyChanges(live, [{ op: 'set_values', record: one!.id, values: { 't-title': 'changed' } }])
+    // Set back by the change before it in the same list, so the restore finds nothing left to put back.
+    applyChanges(live, [{ op: 'set_values', record: one!.id, values: { 't-title': 'one' } }, { op: 'restore_version', version: 1 }], { past })
+    expect(live.getMap(RESTORES).size).toBe(0)
+  })
+
+  it('refuses a list that restores from more versions than the cap, and names none of them to find', () => {
+    const { live, gone } = since()
+    const many = Array.from({ length: MOST_VERSIONS + 1 }, (_, version) => ({ op: 'restore_record', version, record: gone }))
+    let looked = 0
+    const past = (): Past | undefined => {
+      looked += 1
+      return undefined
+    }
+    expect(refusal(() => applyChanges(live, many, { past })).reason).toBe(`a list of changes restores from at most ${MOST_VERSIONS} versions`)
+    expect(looked).toBe(0)
+    expect(versionsNamed(many)).toEqual([])
+    expect(versionsNamed(many.slice(0, MOST_VERSIONS))).toHaveLength(MOST_VERSIONS)
+  })
+
+  it('names the versions a list restores from, for whoever holds the history to find first', () => {
+    expect(versionsNamed([{ op: 'restore_record', version: 4, record: 'r' }, { op: 'restore_version', version: 4 }, { op: 'restore_field', version: 2 }, { op: 'set_values', version: 9 }, { op: 'restore_removed_field', version: 'x' }])).toEqual([4, 2])
+    expect(versionsNamed('none')).toEqual([])
   })
 })

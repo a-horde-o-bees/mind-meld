@@ -4,17 +4,20 @@
 export {
   applyChanges,
   OperationError,
+  versionsNamed,
+  MOST_VERSIONS,
   readOutline,
   readPaged,
   readSchema,
   type PageQuery,
+  type Past,
 } from '@mind-meld/client/src/collab/operations'
 export { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, touchItem, updateItem } from '@mind-meld/client/src/collab/collection-index'
 export { flagConflict } from '@mind-meld/client/src/collab/records'
 export { flagCollision } from '@mind-meld/client/src/collab/collisions'
 export { makeId } from '@mind-meld/client/src/lib/id'
 export type { Base } from '@mind-meld/client/src/lib/types'
-export { applyTemplate, TEMPLATES } from '@mind-meld/client/src/collab/templates'
+export { TEMPLATES } from '@mind-meld/client/src/collab/templates'
 export { spotsOf } from '@mind-meld/client/src/collab/spots'
 export { SESSION_GAP_MS } from '@mind-meld/client/src/collab/history-walk'
 export { readSeenMessage, sameSeen, type Seen } from '@mind-meld/client/src/lib/seen'

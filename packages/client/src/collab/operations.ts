@@ -9,6 +9,9 @@ import { lossSummary, type Loss } from '../lib/delete-prompt'
 import * as records from './records'
 import * as blocks from './blocks'
 import * as saving from './saved-blocks'
+import * as restoring from './restore'
+import { applyTemplate, TEMPLATES } from './templates'
+import { makeId } from '../lib/id'
 import { recordTitle } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
@@ -358,9 +361,18 @@ export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecor
   return paged(readRecords(doc, which), { limit, cursor })
 }
 
+/** The document as it stood at a version of its history: after the step of that number, or the oldest state history keeps. */
+export interface Past {
+  doc: Y.Doc
+  /** When the step was made. Null for the oldest state history keeps, which no step made. */
+  at: number | null
+}
+
 export interface ChangeContext {
   /** The people a person field may name, by account id, with the name to remember them by. */
   people?: Record<string, string>
+  /** The versions a restore may read from, by number. A document cannot travel inside a change, so the caller holds them. */
+  past?: (version: number) => Past | undefined
 }
 
 export interface Created {
@@ -421,6 +433,19 @@ function wordsOf(doc: Y.Doc, args: Args): Y.XmlFragment {
 function holderOf(args: Args): { in?: string | null } {
   if (args.in === null) return { in: null }
   return optionalText(args, 'in') === undefined ? {} : { in: text(args, 'in') }
+}
+
+function pastOf(args: Args, context: Making): Past {
+  const version = args.version
+  if (typeof version !== 'number' || !Number.isSafeInteger(version)) throw new OperationError('"version" must be the number of a version in history')
+  if (!context.past) throw new OperationError('no version of this document can be restored from here')
+  const found = context.past(version)
+  if (!found) throw new OperationError(`there is no version ${version} to restore from`)
+  return found
+}
+
+function unblocked(why: string | null): void {
+  if (why !== null) throw new OperationError(why)
 }
 
 // Every field and record belongs to a table, so a change that makes one says which.
@@ -670,6 +695,41 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       writeMarkdown(fragment, current.replace(find, () => text(args, 'replace')), current)
       return null
     }
+    case 'apply_template': {
+      const key = text(args, 'template')
+      const template = TEMPLATES.find((each) => each.key === key)
+      if (!template) throw new OperationError(`no template "${key}"`)
+      if (blocks.hasShape(doc)) throw new OperationError('a template is applied only to a document that has no tables, fields or blocks yet')
+      applyTemplate(doc, template)
+      return null
+    }
+    case 'restore_version': {
+      const past = pastOf(args, context)
+      if (past.at === null) throw new OperationError(`version ${String(args.version)} is the oldest state history keeps, which no change made: only the version a change made can be restored whole`)
+      restoring.restoreInto(doc, past.doc, { id: makeId(), of: past.at })
+      return null
+    }
+    case 'restore_record': {
+      const past = pastOf(args, context)
+      const record = text(args, 'record')
+      unblocked(restoring.recordBlocked(doc, past.doc, record))
+      restoring.restoreRecord(doc, past.doc, record)
+      return null
+    }
+    case 'restore_field': {
+      const past = pastOf(args, context)
+      const [record, field] = [text(args, 'record'), text(args, 'field')]
+      unblocked(restoring.fieldBlocked(doc, past.doc, record, field))
+      restoring.restoreField(doc, past.doc, record, field)
+      return null
+    }
+    case 'restore_removed_field': {
+      const past = pastOf(args, context)
+      const field = text(args, 'field')
+      unblocked(restoring.removedFieldBlocked(doc, past.doc, field))
+      restoring.restoreRemovedField(doc, past.doc, field)
+      return null
+    }
     default:
       throw new OperationError(`unknown operation "${op}"`)
   }
@@ -738,6 +798,26 @@ function resolve(value: unknown, named: Map<string, string>): unknown {
 
 const MOST_CHANGES = 500
 
+const RESTORES = new Set(['restore_version', 'restore_record', 'restore_field', 'restore_removed_field'])
+
+/** Each version restored from is rebuilt from history before the list is made. */
+export const MOST_VERSIONS = 10
+
+function restoredFrom(changes: unknown[]): number[] {
+  const named = changes.flatMap((raw) => {
+    const change = typeof raw === 'object' && raw !== null ? (raw as Args) : {}
+    return RESTORES.has(change.op as string) && Number.isSafeInteger(change.version) ? [change.version as number] : []
+  })
+  return [...new Set(named)]
+}
+
+/** The versions a list of changes restores from, for whoever holds the history to find before the list is made. None for a list that will be refused for its length or for naming too many. */
+export function versionsNamed(changes: unknown): number[] {
+  if (!Array.isArray(changes) || changes.length > MOST_CHANGES) return []
+  const named = restoredFrom(changes)
+  return named.length > MOST_VERSIONS ? [] : named
+}
+
 /**
  * Make a list of changes to a document, all of them or none. Each is checked
  * as the app's own edits are; the first that cannot be made stops the list and
@@ -747,6 +827,7 @@ const MOST_CHANGES = 500
 export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}): Created[] {
   if (!Array.isArray(changes) || changes.length === 0) throw new OperationError('give at least one change')
   if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
+  if (restoredFrom(changes).length > MOST_VERSIONS) throw new OperationError(`a list of changes restores from at most ${MOST_VERSIONS} versions`)
 
   const run = (into: Y.Doc): Created[] => {
     const dangling = new Set(blocks.missingBlocks(into))

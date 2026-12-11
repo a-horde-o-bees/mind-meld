@@ -113,7 +113,7 @@ const taken = (file: string, from = 'records'): string[] => {
 }
 
 // countUnfit only reads, so of the names that start with count only countBy writes.
-const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|keep|clear|settle|flag)[A-Z]|^(countBy|rewire)$/.test(name))
+const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|keep|clear|settle|flag|apply|restore)[A-Z]|^(countBy|rewire)$/.test(name))
 
 // Saved blocks are kept in a collection's index, which is not a document and has no channel.
 const INDEX_WRITES = ['keepBlock', 'keepOver', 'deleteKept']
@@ -159,6 +159,17 @@ describe('the editors of blocks and of saved blocks', () => {
     expect(shelfBlocks).toContain('getBlock')
     expect(writes(shelf).sort()).toEqual([...INDEX_WRITES].sort())
     expect([...writes(editor), ...writes(shelfBlocks)]).toEqual([])
+  })
+})
+
+describe('the history and the choice of a starting shape', () => {
+  it('change a document only through the channel: history takes no restore, and the starter chooser no template, that writes', () => {
+    const history = taken('../components/HistoryView.tsx', 'restore')
+    const starters = taken('../components/RecordsView.tsx', 'templates')
+    // Proof each import was found, so an empty answer is not a pass. Why a restore cannot be made is a read, which disables its button.
+    expect(history).toContain('fieldBlocked')
+    expect(starters).toContain('BASIC')
+    expect([...writes(history), ...writes(starters)]).toEqual([])
   })
 })
 
