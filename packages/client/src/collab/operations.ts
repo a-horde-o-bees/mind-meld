@@ -68,7 +68,12 @@ export interface DocumentShape {
   /** The tables the document keeps its records in, each with the text field its records are named by. */
   tables: { id: string; name: string; nameBy?: string; fields: FieldShape[] }[]
   /** The document's blocks, which are everything it shows, each straight before what it holds and the blocks in one holder in their order. */
-  blocks: (BlockProps & { id: string; in: string | null })[]
+  blocks: (BlockProps & {
+    id: string
+    in: string | null
+    /** On a block whose rows open a block the document does not hold, as merging people's changes can leave it. */
+    opensMissing?: true
+  })[]
   /** Names, settings and places that people set without seeing each other's change. `standing` is what holds until one is settled. */
   conflicts?: Collision[]
 }
@@ -108,11 +113,16 @@ function shapesUnder(doc: Y.Doc, table: string): FieldShape[] {
 }
 
 export function readSchema(doc: Y.Doc): DocumentShape {
+  const held = new Set(blocks.listBlocks(doc).map((block) => block.id))
   return {
     tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
     blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => {
       const lacking = saving.lackingOf(doc, block.id)
-      return lacking.length > 0 ? { ...block, lacks: lacking } : block
+      return {
+        ...block,
+        ...(lacking.length > 0 ? { lacks: lacking } : {}),
+        ...(blocks.many(block) && block.opens && !held.has(block.opens) ? { opensMissing: true as const } : {}),
+      }
     }),
     ...conflictsOf(doc),
   }
