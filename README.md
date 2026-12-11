@@ -127,11 +127,24 @@ Connecting a Worker to the repository requires the Cloudflare Workers and Pages 
 
 ### Releases
 
-A pull request into `dev` is squash-merged with its title and description as the commit message, so each becomes one commit on `dev` that carries its description. The repository allows auto-merge, and a ruleset on `dev` requires the CI check and nothing else, so a pull request with auto-merge turned on merges itself when the check passes. Neither setting can be changed through the GitHub access a Claude Code cloud session has; both are set in the dashboard.
+A pull request into `dev` is squash-merged with its title and description as the commit message, so each becomes one commit on `dev` that carries its description. Auto-merge is turned on for each as it is opened, so GitHub merges it when the CI check passes.
 
 A release is a pull request from `dev` into `main`, merged with a merge commit so `dev` stays an ancestor of `main` and nothing is rebased. Its description says in a few lines what changes for the people using prod, then lists every pull request it carries, which `git log --first-parent --format=%s origin/main..origin/dev` prints. The description is passed as the merge commit's message, since the repository's merge-commit setting keeps only the title. A hotfix merged straight to `main` is merged back into `dev` at once.
 
-`main` is protected by a GitHub ruleset that targets the branch by name rather than "default branch" (the default is `dev`): a pull request is required, the CI check must pass, only merge commits are allowed, and required approvals are zero.
+### Repository settings
+
+The workflow in `CLAUDE.md` relies on these GitHub settings, which exist only in the dashboard. `scripts/check-repo-settings.sh` reads them and warns about any that differ; it runs at the start of every Claude Code session and can be run by hand, with `owner/name` to check another repository. A Claude Code cloud session can read the settings and cannot change them.
+
+| Where | Setting |
+|---|---|
+| General → Default branch | `dev` |
+| General → Pull Requests | squash merging allowed, with the pull request title and description as the default commit message |
+| General → Pull Requests | "Allow auto-merge" on |
+| General → Pull Requests | "Automatically delete head branches" on |
+| Rules → Rulesets, `auto-merge` | targets `dev` by name, active: restrict deletions, block force pushes, and require the status check "Typecheck, test and build". No pull request is required, so nothing else holds a merge back |
+| Rules → Rulesets, `protect-main` | targets `main` by name, active: restrict deletions, block force pushes, require a pull request with zero approvals and only merge commits allowed, and require the same status check |
+
+Auto-merge needs both the setting and a required check on `dev`: with nothing required, GitHub has nothing to wait for and will not hold a pull request. The rulesets target each branch by name rather than "default branch", since the default is `dev`.
 
 ### CI
 

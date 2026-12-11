@@ -1,8 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
-[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
 cd "${CLAUDE_PROJECT_DIR:-.}"
+
+# Only its warnings, which reach the session through stdout.
+scripts/check-repo-settings.sh 2>&1 >/dev/null || true
+
+[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
 
 hashes=node_modules/.session-start.sha256
 if ! sha256sum --check --status "$hashes" 2>/dev/null; then

@@ -38,7 +38,7 @@ To check a change in the running app, follow the README's "Getting started" once
 
 - **Every wrangler command names `--env`.** Wrangler names each Worker `mind-meld-<env>`. The config's top level has no entry point, so a deploy without the flag fails.
 - **Each `env.<name>` block repeats every binding.** Both blocks live in the one `wrangler.jsonc` on every branch, and Wrangler does not inherit bindings, vars or secrets, so one is added to every block. CI dry-runs each block for that reason.
-- **The README documents how the environments are set up.** A change to configuration, environment variables, provisioning, secrets or the pipeline updates it in the same change. The Workers Builds settings and the `main` ruleset exist only as dashboard state, and the README is their single written home.
+- **The README documents how the environments are set up.** A change to configuration, environment variables, provisioning, secrets or the pipeline updates it in the same change. The Workers Builds settings and the GitHub repository settings exist only as dashboard state, which an agent can read and cannot change. The README is their single written home, and `scripts/check-repo-settings.sh` warns at session start when GitHub's differ from it.
 - **An undocumented `Env` field fails the worker suite.** Document the field in `wrangler.jsonc` or `.env.example`; never relax the test.
 - **Order is a fractional key, never an array position.** Records, fields, links and sidebar items sort by their `order` string (`lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
 - **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
