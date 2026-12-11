@@ -67,7 +67,9 @@ This repo uses no spec framework or planning tool, even when one is installed on
    - pushes the branch and opens a pull request into `dev` under the template's two headings. The Summary says why the change was made, what was settled with the user and what was ruled out, and names each design rule changed;
    - turns on auto-merge for it, by squash, and moves on: GitHub merges it once its check passes, without waiting for review. The session agent does not subscribe to the pull request or wait for it, and confirms it merged before starting the next piece of work. The user reviews changes live on the dev site, and `main` is where their approval is required.
 
-The one planning file the repo may hold is a plan for work that spans several pull requests, in `docs/plans/`. It lists decisions and open questions only, loses each decision once a test or the code carries it, and is deleted when the work lands. Read the plan before working on its area. An edit to the plan lands in the pull request of the code it belongs to. Decisions that change no code are gathered into one pull request, not one each.
+When a piece of work has landed, the session agent tells the user what comes next and asks whether to start it: the next entry of the worklist, or whatever else the conversation left open.
+
+The one planning file the repo may hold is the worklist, `docs/worklist.md`: the work that is planned and not yet built, in the order it is to be done. It lists decisions and open questions only, loses each one once a test or the code carries it, and is deleted when nothing is left in it. Read it before working on anything it lists. An edit to it lands in the pull request of the code it belongs to. Decisions that change no code are gathered into one pull request, not one each.
 
 ## Clarify before building
 
