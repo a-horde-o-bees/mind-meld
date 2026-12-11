@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { deleteField, deleteRecord, setValue } from '@mind-meld/client/src/collab/records'
+import { applyChanges, readRecords, readSchema, type Past } from '@mind-meld/client/src/collab/operations'
+import { deleteField, deleteRecord, flagConflict, setValue } from '@mind-meld/client/src/collab/records'
 import { addField, addRecord, listRecords } from '@mind-meld/client/src/collab/things'
 import { answerRoomCall } from '../src/agent'
 import { DEFAULT_RETENTION, History, HistoryError, SESSION_GAP_MS, type Retention } from '../src/history'
@@ -614,5 +615,115 @@ describe('reading the history as stretches of work', () => {
     expect(sessions[1]!.from).toBe(sessions[1]!.steps[1]!.from)
     expect(sessions[1]!.to).toBe(sessions[1]!.steps[0]!.to)
     expect(values(await world.history.at(2))).toEqual([{ [name.id]: 'b' }])
+  })
+})
+
+describe('building several versions in one pass', () => {
+  /** A history that starts from a stored state and has four steps, each by someone else, over formatted text, links, outcomes, counts and a conflict. */
+  async function changed() {
+    const seed = new Y.Doc()
+    const [table, title, notes, done] = applyChanges(seed, [
+      { op: 'add_table', name: 'Tasks', as: 't' },
+      { op: 'add_field', table: '@t', name: 'Title', kind: 'text', as: 'title' },
+      { op: 'add_field', table: '@t', name: 'Notes', kind: 'richtext', as: 'notes' },
+      { op: 'add_field', table: '@t', name: 'Done', kind: 'counter', as: 'done' },
+      { op: 'add_field', table: '@t', name: 'When', kind: 'schedule', as: 'when' },
+      { op: 'add_field', table: '@t', name: 'Blocks', kind: 'reference', target: '@t', several: true, as: 'blocks' },
+      { op: 'add_record', table: '@t', as: 'a', values: { '@title': 'Water plants', '@notes': 'Use the **small** can.', '@when': { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } } } },
+      { op: 'add_record', table: '@t', as: 'b', values: { '@title': 'Buy a can' } },
+      { op: 'add_link', field: '@blocks', from: '@b', to: '@a' },
+      { op: 'set_outcome', record: '@a', field: '@when', scheduled: '2026-01-05', state: 'done', on: '2026-01-05' },
+      { op: 'count', record: '@a', field: '@done', by: 2 },
+    ]).map((made) => made.id)
+    const [a, b] = readRecords(seed, { table }).map((record) => record.id)
+
+    const store = storage()
+    const history = new History(store)
+    await history.open(Y.encodeStateAsUpdate(seed), 1_000_000_000_000)
+    const server = new Y.Doc()
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(seed))
+    history.watch(server, (origin) => (typeof origin === 'string' ? origin : 'unknown'))
+    const send = async (by: string, change: (doc: Y.Doc) => void) => {
+      const doc = new Y.Doc()
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(server))
+      change(doc)
+      Y.applyUpdate(server, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server)), by)
+      await history.flush()
+    }
+    await send('ana', (doc) => flagConflict(doc, b!, title!, [{ value: 'Buy a can', by: 'ana' }, { value: 'Buy a jug', by: 'ben' }]))
+    await send('ben', (doc) => applyChanges(doc, [{ op: 'set_values', record: a!, values: { [title!]: 'Water ferns', [notes!]: 'Use the *big* can.' } }, { op: 'count', record: a!, field: done!, by: 1 }]))
+    await send('cy', (doc) => applyChanges(doc, [{ op: 'delete_record', record: b!, confirm: true }, { op: 'change_field', field: title!, name: 'Task' }]))
+    await send('dee', (doc) => applyChanges(doc, [{ op: 'add_field', table: table!, name: 'Extra', kind: 'number' }]))
+    const read = (doc: Y.Doc) => ({ schema: readSchema(doc), records: readRecords(doc, { table }) })
+    return { store, history, server, read, table: table!, a: a!, b: b!, notes: notes! }
+  }
+
+  it('gives each version asked for as past gives it one at a time', async () => {
+    const { history, read } = await changed()
+    expect((await history.versions()).sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([4, 3, 2, 1])
+    const found = await history.pasts([0, 1, 2, 3, 4])
+    expect([...found.keys()].sort()).toEqual([0, 1, 2, 3, 4])
+    const reads = new Set<string>()
+    for (const version of [0, 1, 2, 3, 4]) {
+      const one = await history.past(version)
+      expect(found.get(version)!.at).toBe(one.at)
+      expect(read(found.get(version)!.doc)).toEqual(read(one.doc))
+      reads.add(JSON.stringify(read(one.doc)))
+    }
+    expect(reads.size).toBe(5)
+  })
+
+  it('reads the stored state and each step’s changes once, however many versions are asked for', async () => {
+    const { store, history } = await changed()
+    const got = vi.spyOn(store, 'get')
+    const listed = vi.spyOn(store, 'list')
+    await history.pasts([0, 1, 2, 3, 4])
+    const keys = got.mock.calls.flatMap(([keys]) => (Array.isArray(keys) ? keys : [keys]))
+    expect(keys.some((key) => key.startsWith('history:base:'))).toBe(true)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(listed).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an early version as it was while the pass goes on to a later one', async () => {
+    const { history, read } = await changed()
+    const found = await history.pasts([4, 1])
+    const early = read(found.get(1)!.doc)
+    expect(early.records.map((record) => record.values)).toHaveLength(2)
+    expect(early.records[1]!.conflicts).toBeDefined()
+    expect(early.schema.tables[0]!.fields.map((field) => field.name)).not.toContain('Extra')
+    expect(read(found.get(4)!.doc).schema.tables[0]!.fields.map((field) => field.name)).toContain('Extra')
+    expect(early).toEqual(read((await history.past(1)).doc))
+  })
+
+  it('leaves out a version it does not keep and answers the rest, the oldest state with no time', async () => {
+    const { history } = await changed()
+    const found = await history.pasts([-1, 0, 2, 9, 99])
+    expect([...found.keys()].sort()).toEqual([0, 2])
+    expect(found.get(0)!.at).toBeNull()
+    expect(found.get(2)!.at).toBe((await history.past(2)).at)
+    expect((await history.pasts([7, 99])).size).toBe(0)
+  })
+
+  it('restores the same from a version kept in the pass as from one built alone', async () => {
+    const { history, server, read, a, b, notes } = await changed()
+    const found = await history.pasts([1, 2, 3])
+    for (const version of [1, 2]) {
+      for (const changes of [
+        [{ op: 'restore_version', version }],
+        [{ op: 'restore_record', version, record: b }],
+        [{ op: 'restore_field', version, record: a, field: notes }],
+      ]) {
+        const alone = await history.past(version)
+        const made = (past: Past) => {
+          const live = new Y.Doc()
+          Y.applyUpdate(live, Y.encodeStateAsUpdate(server))
+          applyChanges(live, changes, { past: () => past })
+          return read(live)
+        }
+        const restored = made(found.get(version)!)
+        expect(restored).toEqual(made(alone))
+        if (version === 1) expect(restored).not.toEqual(read(server))
+      }
+    }
   })
 })

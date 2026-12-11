@@ -448,12 +448,40 @@ export class History {
   past(version: number): Promise<Past> {
     return this.inTurn(async () => {
       await this.write()
-      const entry = version > this.meta.base ? await this.storage.get<StoredEntry>(entryKey(version)) : undefined
-      if (version !== this.meta.base && !entry) {
-        throw new HistoryError(`There is no version ${version}. Versions are listed by read_history, and the oldest state still kept is version ${this.meta.base}.`)
-      }
-      return { doc: await this.build(version, true), at: entry?.to ?? null }
+      const found = (await this.replay([version])).get(version)
+      if (!found) throw new HistoryError(`There is no version ${version}. Versions are listed by read_history, and the oldest state still kept is version ${this.meta.base}.`)
+      return found
     })
+  }
+
+  /** Each of `versions` that history keeps, as `past` gives it, all built in one pass. One not kept is left out. */
+  pasts(versions: number[]): Promise<Map<number, Past>> {
+    return this.inTurn(async () => {
+      await this.write()
+      return this.replay(versions)
+    })
+  }
+
+  private async replay(versions: number[]): Promise<Map<number, Past>> {
+    const found = new Map<number, Past>()
+    const wanted = new Set(versions)
+    const newest = Math.min(Math.max(this.meta.base, ...versions), this.meta.next - 1)
+    const entries = newest > this.meta.base ? await this.stored(this.meta.base + 1, newest) : []
+    const last = entries.filter((entry) => wanted.has(entry.version)).pop()?.version ?? (wanted.has(this.meta.base) ? this.meta.base : null)
+    if (last === null) return found
+
+    const doc = new Y.Doc({ gc: true })
+    // The replay carries on in this one document, so every state kept before the last is a copy.
+    const keep = (version: number, at: number | null) => found.set(version, { doc: version === last ? doc : copyOf(doc), at })
+    const base = await this.readBase()
+    if (base.byteLength > 0) Y.applyUpdate(doc, base)
+    if (wanted.has(this.meta.base)) keep(this.meta.base, null)
+    for (const entry of entries) {
+      if (entry.version > last) break
+      Y.applyUpdate(doc, await this.readUpdate(entry))
+      if (wanted.has(entry.version)) keep(entry.version, entry.to)
+    }
+    return found
   }
 
   /**
@@ -623,6 +651,12 @@ function pageSize(limit: number | undefined): number {
 function placeOf(tr: Y.Transaction): string | null {
   const places = new Set(spotsOf(tr).map(([record, field]) => `${record ?? ''}|${field ?? ''}`))
   return places.size === 1 ? [...places][0]! : null
+}
+
+function copyOf(doc: Y.Doc): Y.Doc {
+  const copy = new Y.Doc({ gc: true })
+  Y.applyUpdateV2(copy, Y.encodeStateAsUpdateV2(doc))
+  return copy
 }
 
 function dayOf(time: number): number {

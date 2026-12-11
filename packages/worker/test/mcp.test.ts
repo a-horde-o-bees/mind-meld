@@ -4,7 +4,7 @@ import { openWalk, type Download } from '@mind-meld/client/src/collab/history-wa
 import { FRAME_EVENTS } from '@mind-meld/client/src/lib/coded-markup'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { readFileSync } from 'node:fs'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { answerRoomCall, OperationError, type RoomCall } from '../src/agent'
 import { createCollection } from '../src/collections'
@@ -412,13 +412,24 @@ describe('putting the past back', () => {
     expect((await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_version', version: oldest }] })).error).toMatch(/^change 0 \(restore_version\): version 0 is the oldest state history keeps/)
   })
 
-  it('refuses a list that restores from too many versions without rebuilding any of them', async () => {
+  it('restores from more than ten different versions in one list, and refuses a change naming a version not kept', async () => {
     const id = await newTasks()
-    const built = vi.spyOn(History.prototype, 'past')
-    const changes = Array.from({ length: 11 }, (_, version) => ({ op: 'restore_record', version, record: 'r' }))
-    expect((await call('ana', 'change_document', { document: id, changes })).error).toBe('a list of changes restores from at most 10 versions')
-    expect(built).not.toHaveBeenCalled()
-    built.mockRestore()
+    const made: { id: string; version: number }[] = []
+    for (let each = 0; each < 12; each++) {
+      const [{ id: record }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks', values: { 't-title': `task ${each}` } }] })).result as unknown as [{ id: string }]
+      made.push({ id: record, version: (await latest(id)).version })
+    }
+    expect(new Set(made.map((each) => each.version)).size).toBe(12)
+    await call('ana', 'change_document', { document: id, changes: made.map((each) => ({ op: 'delete_record', record: each.id })) })
+    const titles = async () => ((await call('ana', 'read_records', { document: id, table: 't-tasks' })).result as unknown as { records: { values: Record<string, unknown> }[] }).records.map((record) => record.values['t-title'])
+    expect(await titles()).toEqual([])
+
+    const restores = made.map((each) => ({ op: 'restore_record', version: each.version, record: each.id }))
+    const refused = await call('ana', 'change_document', { document: id, changes: [restores[0], { op: 'restore_record', version: 9999, record: made[1]!.id }] })
+    expect(refused.error).toBe('change 1 (restore_record): there is no version 9999 to restore from')
+    expect(await titles()).toEqual([])
+    expect((await call('ana', 'change_document', { document: id, changes: restores })).result).toEqual([])
+    expect(await titles()).toEqual(made.map((_, each) => `task ${each}`))
   })
 
   it('tells an agent asking for a template that does not exist just that, with no place in a list of changes', async () => {
