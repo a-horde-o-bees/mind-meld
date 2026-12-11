@@ -4,7 +4,7 @@ The design rules in `CLAUDE.md` state intent, and the app falls short of several
 
 ## How an entry is worked
 
-One entry at a time. The repo owner has picked what comes first: entries 8, 37, 39, 38 and 25, in that order. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
+One entry at a time. The repo owner has picked what comes first: entries 8, 37, 39 and 38, in that order. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
 
 ## The channel and the kinds of data
 
@@ -77,7 +77,6 @@ Nothing here waits on anything above.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 25 | Settle the per-account caps and rate limits | none |  | Proposed values are live in `packages/worker/src/limits.ts`, awaiting the repo owner's word. |
 | 26 | Tell a user their account is out of storage | none |  | `GET /api/usage` reports what an account has used; the client says nothing yet. |
 | 27 | Decide what happens to data that only grows | 2 |  | Logs, and counters that keep one subtotal per editing session. Out of scope so far beyond the account storage limit. |
 | 28 | Review the whole app against accessibility practice | none |  | Followed as general good practice; needs a fuller check than one rule could hold. |

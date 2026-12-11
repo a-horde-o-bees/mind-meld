@@ -97,7 +97,7 @@ describe('an agent asking a room whose creator is out of storage', () => {
     const collection = await createCollection(db, ana, 'Household')
     await resolveRoomAccess(db, ana, 'doc_first', collection.id)
     await resolveRoomAccess(db, ana, 'doc_second', collection.id)
-    if (full) await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerAccount)
+    if (full) await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerAccount + 1)
     const ctx = { id: { name: 'doc_second' }, storage: memoryStorage(), blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
     const docRoom = new DocRoom(ctx as never, { DB: db } as never)
     return async (call: unknown) => {
