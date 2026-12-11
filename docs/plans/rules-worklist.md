@@ -12,13 +12,27 @@ Everything else reads, changes or describes data through these.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). A test holds that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel. Left: the reads. Typing is entry 36. |
+| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). A test holds that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel. Left: the reads, below. Typing is entry 36. |
 | 2 | Move the typed layer into a shared package | 8 | 1 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
 | 3 | Decide which basic kinds the system makes visible | 5 |  | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
 | 4 | Decide how a field's kind changes | 9, 10 | 3 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
 | 5 | Let users define new kinds by combining system kinds | 5 | 3 | For example an address made of several basic fields. |
 | 6 | Rework recurrence as a combination of basic kinds | 5 | 5 | Today the schedule behaviour is one kind the system defines whole. |
 | 36 | Hold a person's typing in the paragraph they are in, and make it one change when they leave it | 8, 12 | 1, 8 | Decided: the paragraph is the smallest thing typing changes. The editor works on its own copy while a paragraph has focus, and on leaving it sends one change through the channel, the way an agent's text edit is made: only the paragraphs changed are touched, and one that someone else changed meanwhile is a conflict kept for a user to settle. The editor is bound to the live text today, so each keystroke is a direct write and two people's edits to one paragraph are run together. Open: what others see while someone is in a paragraph; edits that span paragraphs, such as a paste or joining two; how a paragraph in conflict is shown, since it cannot be blank. |
+
+### Entry 1: the reads that are left
+
+The blocks in `RecordsView` read tables, fields, choices and records through the channel, by way of `collab/reading.ts`, and a test holds that. Every other component still reads storage directly. The order below is proposed and the repo owner has not signed it off; nothing is built until they do. Each step is one pull request and ends with the guard test in `collab/channel.test.ts` holding that its components take nothing from storage. The entry leaves this file after step 4.
+
+1. `ConflictsPanel`, `CodedSetup`, `Filters`, `ViewMenu` and `SavedBlocks`. What they read is already in the channel's `schema()` and `read()`.
+2. `BlocksEditor` and the frame of `RecordsView` around its blocks. `collab/reading.ts` hands out the block tree as it does tables and fields; the channel needs no new call.
+3. `ShapePanel`. It reads what a change would cost before making it: how many values a change of kind leaves unfit, and what a delete loses. Proposed: the channel gains a call that rehearses a list of changes on the draft copy and answers what they would lose, without making them. Entry 7 would build on the same call.
+4. `HistoryView`. It reads past versions of the document, two of them from raw storage, and why a restore is blocked. Proposed: a read-only channel onto a past version, so `collab/reading.ts` reads it as it reads the live one, with the blocked restores answered by the rehearsing call.
+
+Open:
+
+- Whether agents get the rehearsing call. Recommended yes, by rule 16; the other choice keeps it inside the client and leaves an agent to try a change and read the refusal.
+- The guard tests find static imports only, so a dynamic `import()` of a storage module would pass them.
 
 ## What a change tells its user
 
