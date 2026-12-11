@@ -12,12 +12,13 @@ Everything else reads, changes or describes data through these.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). Left, in order: making a new document from the new-document menu and copying a document, which fill the new document directly (`collab/transfer.ts`); typing in formatted text, which is bound to the live document; then the reads. |
+| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). Left, in order: a test that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel; then the reads. Typing is entry 36. |
 | 2 | Move the typed layer into a shared package | 8 | 1 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
 | 3 | Decide which basic kinds the system makes visible | 5 |  | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
 | 4 | Decide how a field's kind changes | 9, 10 | 3 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
 | 5 | Let users define new kinds by combining system kinds | 5 | 3 | For example an address made of several basic fields. |
 | 6 | Rework recurrence as a combination of basic kinds | 5 | 5 | Today the schedule behaviour is one kind the system defines whole. |
+| 36 | Hold a person's typing in the paragraph they are in, and make it one change when they leave it | 8, 12 | 1, 8 | Decided: the paragraph is the smallest thing typing changes. The editor works on its own copy while a paragraph has focus, and on leaving it sends one change through the channel, the way an agent's text edit is made: only the paragraphs changed are touched, and one that someone else changed meanwhile is a conflict kept for a user to settle. The editor is bound to the live text today, so each keystroke is a direct write and two people's edits to one paragraph are run together. Open: what others see while someone is in a paragraph; edits that span paragraphs, such as a paste or joining two; how a paragraph in conflict is shown, since it cannot be blank. |
 
 ## What a change tells its user
 
