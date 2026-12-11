@@ -46,13 +46,15 @@ function matchText(live: Y.XmlFragment, version: Y.XmlFragment): void {
 /** Change `live` until it holds what `version` holds, in one change. Returns whether anything had to change. */
 export function restoreInto(live: Y.Doc, version: Y.Doc, mark: Restore & { id: string }): boolean {
   let changed = false
-  live.transact((transaction) => {
+  live.transact(() => {
+    // Measured against the document as the restore finds it: a list of changes may already have changed it in the same transaction.
+    const found = Y.snapshot(live)
     for (const name of new Set([...live.share.keys(), ...version.share.keys()])) {
       if (name === RESTORES) continue
       if (name.startsWith(RICH_PREFIX) || name.startsWith(BLOCK_TEXT_PREFIX)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))
       else matchMap(live.getMap(name), version.getMap(name))
     }
-    changed = transaction.changed.size > 0
+    changed = !Y.equalSnapshots(found, Y.snapshot(live))
     // In the same change as the restore, so history shows the two as one.
     if (changed) live.getMap<Restore>(RESTORES).set(mark.id, { of: mark.of })
   })

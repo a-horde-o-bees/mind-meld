@@ -1,9 +1,8 @@
 import type * as Y from 'yjs'
-import type { History } from './history'
+import { HistoryError, type History } from './history'
 import {
   adoptItem,
   applyChanges,
-  applyTemplate,
   calledAs,
   DEFAULT_ICONS,
   deleteKept,
@@ -27,9 +26,11 @@ import {
   TEMPLATES,
   touchItem,
   updateItem,
+  versionsNamed,
   type Base,
   type Origin,
   type PageQuery,
+  type Past,
 } from './typed-layer'
 
 /**
@@ -82,6 +83,18 @@ export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: Histor
     case 'schema':
     case 'records':
       return answerNow(call.version === undefined ? doc : await history.at(call.version), call)
+    case 'change': {
+      // A list of changes is made at once, so the versions it restores from are found first. One not kept is left out, and the change naming it refuses.
+      const found = new Map<number, Past>()
+      for (const version of versionsNamed(call.changes)) {
+        try {
+          found.set(version, await history.past(version))
+        } catch (err) {
+          if (!(err instanceof HistoryError)) throw err
+        }
+      }
+      return answerNow(doc, call, (version) => found.get(version))
+    }
     default:
       return answerNow(doc, call)
   }
@@ -94,20 +107,23 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' | 'history' }>): unknown {
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' | 'history' }>, past?: (version: number) => Past | undefined): unknown {
   switch (call.call) {
     case 'schema':
       return call.full ? readSchema(doc) : readOutline(doc)
     case 'records':
       return readPaged(doc, call.query)
     case 'change':
-      return applyChanges(doc, call.changes, { people: call.people })
-    case 'template': {
-      const template = TEMPLATES.find((each) => each.key === call.key)
-      if (!template) throw new OperationError(`no template "${call.key}"`)
-      applyTemplate(doc, template)
+      return applyChanges(doc, call.changes, { people: call.people, ...(past ? { past } : {}) })
+    case 'template':
+      try {
+        applyChanges(doc, [{ op: 'apply_template', template: call.key }])
+      } catch (err) {
+        // The agent asked for a template, not a list of changes, so it is told the reason without a place in a list.
+        if (err instanceof OperationError) throw new OperationError(err.reason)
+        throw err
+      }
       return null
-    }
     case 'items': {
       const folders = new Map(listFolders(doc).map((folder) => [folder.id, folder]))
       // `listFolders` has already broken any loop, so this walk ends.

@@ -22,6 +22,8 @@ export const SESSION_GAP_MS = 60 * 60_000
 const POINT_EVERY = 50
 
 export interface Download {
+  /** The number of the version `base` is: the oldest still kept. */
+  oldest: number
   /** The state history starts from, base64; empty while it starts from an empty document. */
   base: string
   steps: { version: number; from: number; to: number; by: string[]; shape: boolean; seen?: Seen; update: string }[]
@@ -60,6 +62,8 @@ export interface Session {
 export type Spot = [record: string | null, field: string | null]
 
 export interface Walk {
+  /** The version of the state history starts from, which comes before every changeset. */
+  oldest: number
   /** Oldest first. */
   changesets: Changeset[]
   sessions: Session[]
@@ -169,6 +173,7 @@ export function openWalk(download: Download): Walk {
   if (changesets.length > 0) after.stand(changesets.length - 1)
 
   return {
+    oldest: download.oldest,
     changesets,
     sessions,
     at(index) {

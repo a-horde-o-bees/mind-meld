@@ -38,7 +38,7 @@ import { isSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf, type Numbering } from '../lib/numbering'
 import { broken } from '../lib/rules'
-import { BASIC, applyTemplate, iconAfter, type Template } from '../collab/templates'
+import { BASIC, iconAfter, type Template } from '../collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { readSeen, type Seen } from '../lib/seen'
@@ -292,7 +292,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
 }
 
 /** What a document that holds nothing yet shows: the starting shapes to choose from, once this device knows it has the whole document. */
-function StartChooser({ doc, synced, onTemplate }: { doc: Y.Doc; synced: boolean; onTemplate: (template: Template) => void }) {
+function StartChooser({ data, synced, onTemplate }: { data: Channel; synced: boolean; onTemplate: (template: Template) => void }) {
   if (!synced) return <div className="records__start">Checking for the latest version…</div>
   return (
     <div className="records__start">
@@ -303,7 +303,7 @@ function StartChooser({ doc, synced, onTemplate }: { doc: Y.Doc; synced: boolean
             key={template.key}
             type="button"
             onClick={() => {
-              applyTemplate(doc, template)
+              data.change([{ op: 'apply_template', template: template.key }])
               onTemplate(template)
             }}
           >
@@ -397,7 +397,7 @@ export function DocumentBody({
         <OpenRecord.Provider value={open}>
           <OpenBlock.Provider value={openBlock}>
             {blank ? (
-              <StartChooser doc={doc} synced={first.synced} onTemplate={first.onTemplate} />
+              <StartChooser data={data} synced={first.synced} onTemplate={first.onTemplate} />
             ) : page ? (
               <BlockPage handle={handle} id={page.block} record={named} where={page.where} documentTitle={documentTitle} />
             ) : opening ? (

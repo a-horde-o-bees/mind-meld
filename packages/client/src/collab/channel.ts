@@ -67,6 +67,13 @@ export type Change =
   /** What the document fills by name, then with `replace` what filled that copy, then `filling`, fill the slots. */
   | { op: 'place_block'; saved: SavedBlock; filling?: Filling; from?: From; make?: string[]; unwired?: boolean; in?: string | null; index?: number; replace?: string }
   | { op: 'set_origin'; block: string; origin: Origin }
+  /** `template` is the key of one of the app's starting shapes. */
+  | { op: 'apply_template'; template: string }
+  /** `version` is a version of the document's history, which the channel's context looks up. */
+  | { op: 'restore_version'; version: number }
+  | { op: 'restore_record'; version: number; record: string }
+  | { op: 'restore_field'; version: number; record: string; field: string }
+  | { op: 'restore_removed_field'; version: number; field: string }
 
 /**
  * What a block reaches a document through: the reads and the changes of the

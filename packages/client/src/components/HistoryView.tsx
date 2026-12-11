@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
+import { channelOf, type Change, type Channel } from '../collab/channel'
 import { touchItem } from '../collab/collection-index'
 import { roomFor } from '../collab/docs'
 import type { DocHandle } from '../collab/docs'
@@ -10,14 +11,14 @@ import { hasShape } from '../collab/blocks'
 import { standingHandle } from '../collab/standing'
 import { fragmentText } from '../collab/rich-text'
 import { getField, getRecord, listFields, richText } from '../collab/records'
-import { fieldBlocked, recordBlocked, removedFieldBlocked, restoreField, restoreInto, restoreRecord, restoreRemovedField } from '../collab/restore'
+import { OperationError, type Past } from '../collab/operations'
+import { fieldBlocked, recordBlocked, removedFieldBlocked } from '../collab/restore'
 import { frameOf, recordTitle } from '../collab/rows'
 import { diffWords } from '../lib/text-diff'
 import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
-import { makeId } from '../lib/id'
 import { buildHash, useRoute } from '../lib/router'
 import type { CollectionItem } from '../lib/types'
 import { DocumentBody } from './RecordsView'
@@ -43,6 +44,12 @@ interface Picked {
   record: string | null
   field: string | null
   top: number
+}
+
+/** The versions a restore reads from, by number: the one on screen and the one before it. */
+interface Versions {
+  after: number
+  before: number
 }
 
 /** The version on screen: a copy of the document standing at it. */
@@ -155,6 +162,22 @@ export function HistoryView({
 
   useReadOnlyGuard(shown?.doc ?? null, true)
 
+  // Every restore is made in the live document through its channel, from the versions this screen already holds.
+  const versions = useMemo<Versions | null>(() => {
+    if (!history || !shown) return null
+    const { changesets, oldest } = history.walk
+    return { after: changesets[shown.index]!.version, before: changesets[shown.index - 1]?.version ?? oldest }
+  }, [history, shown])
+  const data = useMemo(() => {
+    const held = new Map<number, Past>()
+    if (history && shown && versions) {
+      const { changesets } = history.walk
+      held.set(versions.after, { doc: shown.doc, at: changesets[shown.index]!.to })
+      held.set(versions.before, { doc: shown.version.before, at: changesets[shown.index - 1]?.to ?? null })
+    }
+    return channelOf(live.doc, () => ({ past: (version) => held.get(version) }))
+  }, [live.doc, history, shown, versions])
+
   // Each thing the changeset on screen changed that this screen shows, in reading order.
   const [changes, setChanges] = useState<string[]>([])
   const [change, setChange] = useState(0)
@@ -212,7 +235,7 @@ export function HistoryView({
     if (ready) root.current?.focus({ preventScroll: true })
   }, [ready])
 
-  if (failed !== null || !history || !shown) {
+  if (failed !== null || !history || !shown || !versions) {
     const empty = history !== null && history.walk.changesets.length === 0
     return (
       <div className="doc history">
@@ -292,6 +315,8 @@ export function HistoryView({
             before={shown.version.before}
             after={shown.doc}
             live={live.doc}
+            data={data}
+            versions={versions}
             hue={shown.version.hue}
             who={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
             onCancel={() => setPicked(null)}
@@ -312,7 +337,7 @@ export function HistoryView({
                 className="button button--primary"
                 autoFocus
                 onClick={() => {
-                  if (restoreInto(live.doc, shown.doc, { id: makeId(), of: changeset.to })) touchItem(indexDoc, item.id)
+                  if (restored(data, { op: 'restore_version', version: versions.after })) touchItem(indexDoc, item.id)
                   close()
                 }}
               >
@@ -591,6 +616,20 @@ function ConflictMark() {
   )
 }
 
+/** Make one restore through the channel, answering whether the document took anything from it. One refused, or that finds nothing to change, leaves everything as it was. */
+function restored(data: Channel, change: Change): boolean {
+  let took = false
+  const stop = data.watch(() => (took = true))
+  try {
+    data.change([change])
+  } catch (error) {
+    if (!(error instanceof OperationError)) throw error
+  } finally {
+    stop()
+  }
+  return took
+}
+
 /** What a field of a record says in one copy of the document, as words; null where that copy has no such record or field. */
 function said(doc: Y.Doc, record: string, field: string): string | null {
   const held = getRecord(doc, record)
@@ -624,6 +663,8 @@ function RestoreChange({
   before,
   after,
   live,
+  data,
+  versions,
   hue,
   who,
   onCancel,
@@ -633,6 +674,9 @@ function RestoreChange({
   before: Y.Doc
   after: Y.Doc
   live: Y.Doc
+  /** The channel onto the live document, which knows the two versions by number. */
+  data: Channel
+  versions: Versions
   hue: number
   who: string
   onCancel: () => void
@@ -673,7 +717,7 @@ function RestoreChange({
             className="button button--primary"
             disabled={blocked !== null}
             onClick={() => {
-              if (restoreRemovedField(live, before, field)) onDone()
+              if (restored(data, { op: 'restore_removed_field', version: versions.before, field })) onDone()
             }}
           >
             Restore field
@@ -713,7 +757,7 @@ function RestoreChange({
             className="button button--primary"
             disabled={blocked !== null}
             onClick={() => {
-              if (restoreRecord(live, before, record)) onDone()
+              if (restored(data, { op: 'restore_record', version: versions.before, record })) onDone()
             }}
           >
             Restore record
@@ -769,7 +813,7 @@ function RestoreChange({
           className="button button--primary"
           disabled={blocked !== null}
           onClick={() => {
-            if (restoreField(live, source, record, field)) onDone()
+            if (restored(data, { op: 'restore_field', version: versions[chosen], record, field })) onDone()
           }}
         >
           Restore change

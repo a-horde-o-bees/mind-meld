@@ -1,9 +1,10 @@
 import { createFolder, moveItem } from '@mind-meld/client/src/collab/collection-index'
 import { originOf } from '@mind-meld/client/src/collab/saved-blocks'
+import { openWalk, type Download } from '@mind-meld/client/src/collab/history-walk'
 import { FRAME_EVENTS } from '@mind-meld/client/src/lib/coded-markup'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { readFileSync } from 'node:fs'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { answerRoomCall, OperationError, type RoomCall } from '../src/agent'
 import { createCollection } from '../src/collections'
@@ -374,6 +375,54 @@ describe('reading the past', () => {
     const rest = (await call('ben', 'read_history', { document: id, limit: 2, cursor: paged.next })).result as unknown as { sessions: { steps: { version: number }[] }[]; next?: string }
     expect(rest.sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([history.versions[2]!.version])
     expect(rest.next).toBeUndefined()
+  })
+})
+
+describe('putting the past back', () => {
+  type Read = { sessions: { steps: { version: number; to: number }[] }[]; oldest: number }
+  const latest = async (document: string) => ((await call('ana', 'read_history', { document })).result as unknown as Read).sessions[0]!.steps[0]!
+
+  it('restores a deleted record and then a whole version from a version read_history gives, each one change history shows as the agent\'s', async () => {
+    const id = await newTasks()
+    const [{ id: kept }, { id: gone }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks', values: { 't-title': 'Kept' } }, { op: 'add_record', table: 't-tasks', values: { 't-title': 'Gone' } }] })).result as unknown as [{ id: string }, { id: string }]
+    const then = await latest(id)
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_record', record: gone }] })
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'set_values', record: kept, values: { 't-title': 'Changed' } }] })
+    const titles = async () => ((await call('ana', 'read_records', { document: id, table: 't-tasks' })).result as unknown as { records: { values: Record<string, unknown> }[] }).records.map((record) => record.values['t-title'])
+
+    expect((await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_record', version: then.version, record: gone }] })).result).toEqual([])
+    expect(await titles()).toEqual(['Changed', 'Gone'])
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_version', version: then.version }] })
+    expect(await titles()).toEqual(['Kept', 'Gone'])
+
+    const whole = (await world.ask(`doc_${id}`, { call: 'history' })) as Omit<Download, 'people'>
+    const walk = openWalk({ ...whole, people: {} })
+    const [record, version] = walk.changesets.slice(-2)
+    expect(record).toMatchObject({ by: ['agent:ana'] })
+    expect(record!.restored).toBeUndefined()
+    expect(version).toMatchObject({ by: ['agent:ana'], restored: then.to })
+    walk.destroy()
+  })
+
+  it('refuses a version history does not keep, and the oldest state as a whole version, saying why', async () => {
+    const id = await newTasks()
+    const refused = await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_record', version: 9999, record: 'r' }] })
+    expect(refused.error).toBe('change 0 (restore_record): there is no version 9999 to restore from')
+    const { oldest } = (await call('ana', 'read_history', { document: id })).result as unknown as Read
+    expect((await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_version', version: oldest }] })).error).toMatch(/^change 0 \(restore_version\): version 0 is the oldest state history keeps/)
+  })
+
+  it('refuses a list that restores from too many versions without rebuilding any of them', async () => {
+    const id = await newTasks()
+    const built = vi.spyOn(History.prototype, 'past')
+    const changes = Array.from({ length: 11 }, (_, version) => ({ op: 'restore_record', version, record: 'r' }))
+    expect((await call('ana', 'change_document', { document: id, changes })).error).toBe('a list of changes restores from at most 10 versions')
+    expect(built).not.toHaveBeenCalled()
+    built.mockRestore()
+  })
+
+  it('tells an agent asking for a template that does not exist just that, with no place in a list of changes', async () => {
+    await expect(world.ask('doc_none', { call: 'template', key: 'nope' })).rejects.toThrow(/^no template "nope"$/)
   })
 })
 
