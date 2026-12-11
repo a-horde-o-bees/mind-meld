@@ -221,6 +221,16 @@ function faults(doc: Y.Doc, saved: SavedBlock, filling: Filling): Fault[] {
   return found
 }
 
+/**
+ * A filling that says every slot, as place_block takes it: the slots it
+ * leaves out are given as "", which names nothing and so fills nothing.
+ * place_block would otherwise fill them with what the document has of the
+ * same name.
+ */
+export function exactFilling(saved: SavedBlock, filling: Filling): Filling {
+  return { ...Object.fromEntries(saved.slots.flatMap((slot) => [slot.id, ...slot.fields.map((field) => field.id)]).map((slot) => [slot, ''])), ...filling }
+}
+
 /** What keeps a saved block from being placed with a filling, in words, one line for each slot at fault. None means it can be placed wired. */
 export function unfilled(doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] {
   return faults(doc, saved, filling).map((fault) => fault.says)
@@ -258,13 +268,18 @@ export function originOf(doc: Y.Doc, id: string): Origin | null {
   const raw = origins(doc).get(id)
   if (typeof raw !== 'string' || !getBlock(doc, id)) return null
   try {
-    const read = JSON.parse(raw) as Partial<Origin>
-    const texts = [read.collection, read.block, read.version]
-    if (!texts.every((each) => typeof each === 'string') || typeof read.filling !== 'object' || read.filling === null || !Array.isArray(read.pieces)) return null
-    return read as Origin
+    return readOrigin(JSON.parse(raw))
   } catch {
     return null
   }
+}
+
+/** Where a block came from, read from what was given, or null when it is not something `originOf` could read back. */
+export function readOrigin(raw: unknown): Origin | null {
+  if (!isObject(raw)) return null
+  const texts = [raw.collection, raw.block, raw.version]
+  if (!texts.every((each) => typeof each === 'string') || typeof raw.filling !== 'object' || raw.filling === null || !Array.isArray(raw.pieces)) return null
+  return raw as unknown as Origin
 }
 
 /** Say where a block came from: the saved block it was placed from, or the one it was itself saved as. */

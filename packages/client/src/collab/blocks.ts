@@ -466,23 +466,23 @@ export function countInside(doc: Y.Doc, id: string): number {
 }
 
 /**
- * Point a table, list or record block at another table. Everything it said in
- * terms of the old table's fields goes, since none of them is a field of the
- * new one, and so does the block its rows opened. A record block that holds
- * blocks keeps its table: they are wired to its fields.
+ * What to change to point a table, list or record block at another table, or
+ * null when it already shows that one. Everything it said in terms of the old
+ * table's fields goes, since none of them is a field of the new one, and so
+ * does the block its rows opened. A record block that holds blocks keeps its
+ * table: they are wired to its fields.
  */
-export function rewire(doc: Y.Doc, id: string, of: string): void {
+export function rewiring(doc: Y.Doc, id: string, of: string): Record<string, unknown> | null {
   const block = requireBlock(doc, id)
   if (block.kind === 'upcoming') throw new SchemaError('an upcoming block is wired to a schedule field: change its "of" and "field" together')
   if (block.kind !== 'table' && block.kind !== 'list' && block.kind !== 'record') throw new SchemaError(`${a(block.kind)} block is of no table`)
-  if (block.of === of) return
+  if (block.of === of) return null
   if (block.kind === 'record') {
     if (countInside(doc, id) > 0) throw new SchemaError('a record block that holds blocks keeps its table: they are wired to its fields')
-    changeBlock(doc, id, { of, filters: null, sort: null, groupBy: null })
-    return
+    return { of, filters: null, sort: null, groupBy: null }
   }
   const cleared = Object.fromEntries(BLOCK_PROPS[block.kind].filter((key) => !['of', 'fields', 'search', 'readOnly', 'children', 'numbering'].includes(key)).map((key) => [key, null]))
-  changeBlock(doc, id, { ...cleared, of, fields: 'all' })
+  return { ...cleared, of, fields: 'all' }
 }
 
 export type { Block, BlockKind, BlockProps }

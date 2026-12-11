@@ -3,7 +3,8 @@ import * as Y from 'yjs'
 import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, lacks, listBlocks, moveBlock } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, deleteTable, getField, listChoices, listFields, listTables, setFieldTarget, SchemaError } from './records'
-import { calledAs, canMake, copyOf, deleteKept, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled } from './saved-blocks'
+import { applyChanges } from './operations'
+import { calledAs, canMake, copyOf, deleteKept, exactFilling, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, replaceCopy, unfilled, type Filling } from './saved-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -348,6 +349,23 @@ describe('a saved block placed without everything it needs', () => {
     expect(listTables(doc).find((table) => table.id === waiting.of)!.name).toBe('Orders')
   })
 
+  it('is placed by place_block with an exact filling just as it is placed with that filling, leaving a slot the document would fill by name unfilled', () => {
+    const saved = lifted()
+    const direct = eatery('b')
+    const changed = eatery('b')
+    // Orders, and every field of it, left with nothing, as a person who unpicked the table the document matched.
+    const orders = saved.slots.find((slot) => slot.name === 'Orders')!
+    const left = new Set([orders.id, ...orders.fields.map((field) => field.id)])
+    const filling: Filling = Object.fromEntries(Object.entries(matchSlots(direct, saved)).filter(([slot]) => !left.has(slot)))
+    const ids = placeBlock(direct, saved, filling, { from, unwired: true })
+    applyChanges(changed, [{ op: 'place_block', saved, filling: exactFilling(saved, filling), from, unwired: true }])
+    const [copy] = listBlocks(changed).filter((block) => block.in === null)
+    const lacked = (doc: Y.Doc, id: string) => Object.values(originOf(doc, id)!.lacking ?? {}).map((each) => `${each.table}/${each.field ?? ''}`).sort()
+    expect(originOf(changed, copy!.id)!.filling).toEqual(originOf(direct, ids[0]!)!.filling)
+    expect(lacked(changed, copy!.id)).toEqual(lacked(direct, ids[0]!))
+    expect(lacked(changed, copy!.id)).toContain('Orders/')
+  })
+
   it('says a block lacks a table that was deleted after it was made', () => {
     const doc = eatery('b')
     const list = addBlock(doc, { kind: 'list', of: 'b-orders', fields: ['b-order'] })
@@ -548,6 +566,30 @@ describe('a copy placed from a saved block', () => {
     expect(ids.every((id) => getBlock(doc, id) !== null)).toBe(true)
     expect(originOf(doc, ids[0]!)).toMatchObject({ version: 'v1' })
     expect(() => replaceCopy(doc, ids[1]!, saved, {}, from)).toThrow('was not placed')
+  })
+})
+
+describe('saying where a block came from, as a change', () => {
+  const origin = { collection: 'c1', block: 'k1', version: 'v1', filling: { t1: 'b-restaurants' }, pieces: ['x'] }
+
+  it('sets what is read back as the block\'s origin', () => {
+    const doc = eatery('b')
+    const list = addBlock(doc, { kind: 'list', of: 'b-orders', fields: ['b-order'] })
+    applyChanges(doc, [{ op: 'set_origin', block: list.id, origin: { ...origin, pieces: [list.id] } }])
+    expect(originOf(doc, list.id)).toEqual({ ...origin, pieces: [list.id] })
+  })
+
+  it('refuses a block that is not there', () => {
+    expect(() => applyChanges(eatery('b'), [{ op: 'set_origin', block: 'nowhere', origin }])).toThrow('no block nowhere')
+  })
+
+  it('refuses an origin that could not be read back, and sets nothing', () => {
+    const doc = eatery('b')
+    const list = addBlock(doc, { kind: 'list', of: 'b-orders', fields: ['b-order'] })
+    for (const wrong of [undefined, 'k1', { ...origin, version: 2 }, { ...origin, filling: null }, { ...origin, pieces: 'x' }]) {
+      expect(() => applyChanges(doc, [{ op: 'set_origin', block: list.id, origin: wrong }])).toThrow('"origin" must be')
+    }
+    expect(originOf(doc, list.id)).toBeNull()
   })
 })
 

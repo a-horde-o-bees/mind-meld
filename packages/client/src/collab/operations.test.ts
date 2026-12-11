@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { missingBlocks } from './blocks'
 import { flagCollision } from './collisions'
 import { addField, addTable, flagConflict, listConflicts, setValue } from './records'
 import { applyTemplate, type Template } from './templates'
@@ -630,6 +631,42 @@ describe('blocks through operations', () => {
     expect(() => applyChanges(doc, [{ op: 'add_block', block: { kind: 'grid' } }])).toThrow('a block needs a kind')
     expect(() => applyChanges(doc, [{ op: 'add_block', block: { kind: 'field', field: ids.name } }])).toThrow('hands it a record')
     expect(readSchema(doc).blocks).toEqual([])
+  })
+
+  // A row opening a block someone deleted meanwhile, as merging their changes leaves it.
+  const dangling = () => {
+    const { doc, ids } = shaped()
+    applyChanges(doc, [
+      { op: 'add_block', id: 'place', block: { kind: 'record', of: ids.places } },
+      { op: 'add_block', id: 'places', block: { kind: 'list', of: ids.places, fields: 'all', opens: 'place' } },
+      { op: 'add_block', id: 'other', block: { kind: 'stack', name: 'Other' } },
+      { op: 'add_block', id: 'spare', block: { kind: 'text', name: 'Spare' } },
+    ])
+    doc.getMap('blocks').delete('place')
+    return { doc, ids }
+  }
+
+  it('leaves a row that already opens a block that is not there for someone to settle, and makes changes that do not touch it', () => {
+    const { doc, ids } = dangling()
+    applyChanges(doc, [{ op: 'change_block', block: 'other', set: { name: 'Renamed' } }])
+    applyChanges(doc, [{ op: 'add_block', id: 'more', block: { kind: 'table', of: ids.orders, fields: 'all' } }])
+    applyChanges(doc, [{ op: 'delete_block', block: 'spare' }])
+    expect(readSchema(doc).blocks.map((block) => block.id)).toEqual(['places', 'other', 'more'])
+    expect(readSchema(doc).blocks[1]).toMatchObject({ name: 'Renamed' })
+    expect(missingBlocks(doc)).toEqual(['places → place'])
+  })
+
+  it('still refuses a list that makes another row open a block that is not there, naming only that one', () => {
+    const { doc, ids } = dangling()
+    let refused: unknown
+    try {
+      applyChanges(doc, [{ op: 'add_block', id: 'orders', block: { kind: 'list', of: ids.orders, fields: 'all', opens: 'nowhere' } }])
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(OperationError)
+    expect((refused as OperationError).message).toBe("a block's rows open one that does not exist: orders → nowhere")
+    expect(readSchema(doc).blocks.map((block) => block.id)).toEqual(['places', 'other', 'spare'])
   })
 
   it('reads what a block shows: its records narrowed, filtered and ordered as it and the blocks around it say, with its fields', () => {

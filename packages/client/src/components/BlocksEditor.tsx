@@ -1,32 +1,30 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import {
-  addBlock,
   blockText,
   blocksIn,
-  changeBlock,
   countInside,
-  deleteBlock,
   fitsIn,
   handedIn,
   holdersFor,
   listBlocks,
   many,
-  moveBlock,
   offers,
   openingBlocks,
   openingName,
   outlineBlocks,
   opensTargets,
   recordBlockOf,
-  rewire,
+  rewiring,
   throughFields,
   type Block,
   type BlockKind,
   type BlockProps,
   type Offer,
 } from '../collab/blocks'
+import { channelOf } from '../collab/channel'
 import type { DocHandle } from '../collab/docs'
+import { OperationError } from '../collab/operations'
 import { blockKey } from '../collab/shape-diff'
 import { useVersion } from '../collab/version'
 import { SchemaError, getField, listChoices, listFields, listTables, nests, type Field } from '../collab/records'
@@ -78,8 +76,9 @@ function attempt(change: () => void): void {
   try {
     change()
   } catch (err) {
-    if (!(err instanceof SchemaError)) throw err
-    window.alert(`That cannot be done: ${err.message}.`)
+    if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
+    else if (err instanceof SchemaError) window.alert(`That cannot be done: ${err.message}.`)
+    else throw err
   }
 }
 
@@ -99,10 +98,11 @@ function tablesInside(doc: Y.Doc, id: string): string[] {
 export function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null }) {
   const [expanded, setExpanded] = useState<BlockKind | null>(null)
   const [asking, setAsking] = useState<Parameters<typeof PlaceAsked>[0]['asking']>(null)
+  const data = useMemo(() => channelOf(doc), [doc])
   const offered = offers(doc, holder)
   const kinds = [...new Set(offered.map((offer) => offer.kind))]
   const add = (offer: Offer, close: () => void) => {
-    attempt(() => addBlock(doc, offer.block, { in: holder }))
+    attempt(() => data.change([{ op: 'add_block', block: offer.block, in: holder }]))
     setExpanded(null)
     close()
   }
@@ -146,6 +146,7 @@ export function AddBlock({ doc, holder }: { doc: Y.Doc; holder: string | null })
 /** A block's name and kind, where it stands in the document, and under its ⋯ what can be done to it as a whole. */
 function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: Block; index: number; count: number; standing: string | null }) {
   const [moving, setMoving] = useState(false)
+  const data = useMemo(() => channelOf(doc), [doc])
   const { id: _id, in: _in, order: _order, ...props } = block
   const into = holdersFor(doc, block.id)
   const shown = called(doc, block)
@@ -154,7 +155,7 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
   return (
     <h3 className="shape__field is-lit">
       <ShapeMark at={blockKey(block.id)} note={version && !listBlocks(version.before).some((each) => each.id === block.id) ? 'added' : 'changed'} />
-      <InlineText value={block.name} onChange={(name) => attempt(() => changeBlock(doc, block.id, { name }))} placeholder={shown} ariaLabel="Block name" />
+      <InlineText value={block.name} onChange={(name) => attempt(() => data.change([{ op: 'change_block', block: block.id, set: { name } }]))} placeholder={shown} ariaLabel="Block name" />
       <span className="shape__kind" title={KIND_HINTS[block.kind]}>
         {KIND_NAMES[block.kind]}
       </span>
@@ -177,19 +178,19 @@ function BlockHead({ doc, block, index, count, standing }: { doc: Y.Doc; block: 
           )
           return (
             <>
-              {act('Move up', () => moveBlock(doc, block.id, { index: index - 1 }), { disabled: index === 0 })}
-              {act('Move down', () => moveBlock(doc, block.id, { index: index + 1 }), { disabled: index === count - 1 })}
+              {act('Move up', () => data.change([{ op: 'move_block', block: block.id, index: index - 1 }]), { disabled: index === 0 })}
+              {act('Move down', () => data.change([{ op: 'move_block', block: block.id, index: index + 1 }]), { disabled: index === count - 1 })}
               <button type="button" aria-expanded={moving} disabled={into.length === 0 && (block.in === null || !fitsIn(doc, props as BlockProps, null))} onClick={() => setMoving(!moving)}>
                 Move into <span aria-hidden="true">{moving ? '▾' : '▸'}</span>
               </button>
-              {moving && block.in !== null && fitsIn(doc, props as BlockProps, null) && act('The top of the document', () => moveBlock(doc, block.id, { in: null }), { nested: true })}
-              {moving && into.map((holder) => <span key={holder.id} className="menu__group">{act(called(doc, holder), () => moveBlock(doc, block.id, { in: holder.id }), { nested: true })}</span>)}
+              {moving && block.in !== null && fitsIn(doc, props as BlockProps, null) && act('The top of the document', () => data.change([{ op: 'move_block', block: block.id, in: null }]), { nested: true })}
+              {moving && into.map((holder) => <span key={holder.id} className="menu__group">{act(called(doc, holder), () => data.change([{ op: 'move_block', block: block.id, in: holder.id }]), { nested: true })}</span>)}
               <SaveActions doc={doc} block={block} shown={shown} index={index} close={close} />
               {act(
                 'Delete',
                 () => {
                   const more = inside === 0 ? '' : inside === 1 ? ' and the block inside it' : ` and the ${inside} blocks inside it`
-                  if (window.confirm(`Delete the block “${shown}”${more}? The records stay.`)) deleteBlock(doc, block.id)
+                  if (window.confirm(`Delete the block “${shown}”${more}? The records stay.`)) data.change([{ op: 'delete_block', block: block.id }])
                 },
                 { danger: true },
               )}
@@ -398,8 +399,9 @@ function BlockProperties({ doc, block, set }: { doc: Y.Doc; block: Exclude<Block
 
 /** One block: what it is wired to, how it is set up, and the blocks inside it, each a card of its own within this one. */
 function BlockCard({ doc, handle, block, index, count, standing, alone = false }: { doc: Y.Doc; handle?: DocHandle; block: Block; index: number; count: number; standing: string | null; /** Without the blocks inside it, which are set up where they stand. */ alone?: boolean }) {
+  const data = useMemo(() => channelOf(doc), [doc])
   // Leaving a key out where it is cleared: a property given as null is removed from what is stored.
-  const set = (patch: Record<string, unknown>) => attempt(() => changeBlock(doc, block.id, Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value]))))
+  const set = (patch: Record<string, unknown>) => attempt(() => data.change([{ op: 'change_block', block: block.id, set: Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value])) }]))
   const tables = listTables(doc)
   const held = HOLDERS.includes(block.kind) ? blocksIn(doc, block.id) : null
   const check = (checked: boolean, onChange: (next: boolean) => void, label: string, hint: string) => (
@@ -473,7 +475,12 @@ function BlockCard({ doc, handle, block, index, count, standing, alone = false }
       <>
         <label>
           Of
-          <select value={block.of} disabled={fixed} title={fixed ? 'The blocks inside it are wired to this table’s fields' : undefined} onChange={(event) => attempt(() => rewire(doc, block.id, event.target.value))}>
+          <select value={block.of} disabled={fixed} title={fixed ? 'The blocks inside it are wired to this table’s fields' : undefined} onChange={(event) =>
+              attempt(() => {
+                const patch = rewiring(doc, block.id, event.target.value)
+                if (patch) data.change([{ op: 'change_block', block: block.id, set: patch }])
+              })
+            }>
             {!tables.some((table) => table.id === block.of) && <option value={block.of}>Missing table</option>}
             {tables.map((table) => (
               <option key={table.id} value={table.id}>

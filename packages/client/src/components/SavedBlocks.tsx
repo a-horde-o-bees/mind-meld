@@ -1,9 +1,11 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { getBlock, type Block } from '../collab/blocks'
+import { channelOf, type Channel } from '../collab/channel'
 import { useYValue } from '../collab/hooks'
+import { OperationError } from '../collab/operations'
 import { listTables, SchemaError } from '../collab/records'
-import { calledAs, canMake, copyOf, deleteKept, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchFields, matchSlots, newerFor, originOf, placeBlock, replaceCopy, setOrigin, unfilled, type Filling, type Kept, type From, type Saver, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
+import { calledAs, canMake, copyOf, deleteKept, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchFields, matchSlots, exactFilling, newerFor, originOf, unfilled, type Filling, type Kept, type From, type Saver, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
 
 /** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
 export interface ShelfSource {
@@ -36,10 +38,16 @@ function attempt(change: () => void): boolean {
     change()
     return true
   } catch (err) {
-    if (!(err instanceof SchemaError)) throw err
-    window.alert(`That cannot be done: ${err.message}.`)
+    if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
+    else if (err instanceof SchemaError) window.alert(`That cannot be done: ${err.message}.`)
+    else throw err
     return false
   }
+}
+
+/** Place a copy of a saved block with exactly the filling given. */
+function place(data: Channel, saved: SavedBlock, filling: Filling, at: { in?: string | null; from: From; make?: string[]; unwired?: true; replace?: string }): void {
+  data.change([{ op: 'place_block', saved, filling: exactFilling(saved, filling), ...at }])
 }
 
 const from = (shelf: ShelfSource, kept: Kept): From => ({ collection: shelf.collection, block: kept.id, version: kept.version, ...(kept.by ? { by: kept.by } : {}) })
@@ -56,6 +64,7 @@ export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; b
   const origin = originOf(doc, block.id)
   const home = origin ? shelves.find((shelf) => shelf.collection === origin.collection && shelf.canSave) : undefined
   const original = home?.kept.find((kept) => kept.id === origin!.block)
+  const data = useMemo(() => channelOf(doc), [doc])
   const run = (change: () => void) => {
     attempt(change)
     close()
@@ -67,8 +76,7 @@ export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; b
         title="A second copy beside this one, wired to the same tables and fields"
         onClick={() =>
           run(() => {
-            const { saved, wired } = liftBlock(doc, block.id)
-            placeBlock(doc, saved, wired, { in: block.in, index: index + 1 })
+            data.change([{ op: 'duplicate_block', block: block.id }])
           })
         }
       >
@@ -86,7 +94,7 @@ export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; b
                 const { saved, wired, pieces } = liftBlock(doc, block.id)
                 const kept = keepBlock(shelf.index, calledAs(saved, shown), shelf.me)
                 // This block is the first copy of what was just saved, so it can be saved over it later.
-                setOrigin(doc, block.id, { ...from(shelf, kept), filling: wired, pieces })
+                data.change([{ op: 'set_origin', block: block.id, origin: { ...from(shelf, kept), filling: wired, pieces } }])
               })
             }
           >
@@ -102,7 +110,7 @@ export function SaveActions({ doc, block, shown, index, close }: { doc: Y.Doc; b
               if (!window.confirm(`Save this over “${original.saved.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
               const { saved, wired, pieces } = liftBlock(doc, block.id, origin.filling)
               const kept = keepOver(home.index, original.id, calledAs(saved, original.saved.name || shown), home.me)
-              setOrigin(doc, block.id, { ...from(home, kept), filling: wired, pieces })
+              data.change([{ op: 'set_origin', block: block.id, origin: { ...from(home, kept), filling: wired, pieces } }])
             })
           }
         >
@@ -126,6 +134,7 @@ interface Asking {
 export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder: string | null; close: () => void; onAsk: (asking: Asking) => void }) {
   const shelves = useContext(Shelves)
   const [open, setOpen] = useState<string | null>(null)
+  const data = useMemo(() => channelOf(doc), [doc])
   return (
     <>
       {shelves
@@ -143,7 +152,7 @@ export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder:
                     className="menu__nested"
                     onClick={() => {
                       const filling = matchSlots(doc, kept.saved)
-                      if (unfilled(doc, kept.saved, filling).length === 0) attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept) }))
+                      if (unfilled(doc, kept.saved, filling).length === 0) attempt(() => place(data, kept.saved, filling, { in: holder, from: from(shelf, kept) }))
                       else onAsk({ shelf, kept })
                       close()
                     }}
@@ -178,6 +187,7 @@ export function SavedOffers({ doc, holder, close, onAsk }: { doc: Y.Doc; holder:
 
 /** The asking that follows choosing a saved block the document cannot fill by name. */
 export function PlaceAsked({ doc, holder, asking, onDone }: { doc: Y.Doc; holder: string | null; asking: Asking | null; onDone: () => void }) {
+  const data = useMemo(() => channelOf(doc), [doc])
   if (!asking) return null
   const { shelf, kept } = asking
   return (
@@ -189,10 +199,10 @@ export function PlaceAsked({ doc, holder, asking, onDone }: { doc: Y.Doc; holder
       also={hasCode(kept.saved) ? codeSaid(shelf, kept.by) : undefined}
       onCancel={onDone}
       onFilled={(filling, make) => {
-        if (attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept), make }))) onDone()
+        if (attempt(() => place(data, kept.saved, filling, { in: holder, from: from(shelf, kept), make }))) onDone()
       }}
       onLacking={(filling, make) => {
-        if (attempt(() => placeBlock(doc, kept.saved, filling, { in: holder, from: from(shelf, kept), make, unwired: true }))) onDone()
+        if (attempt(() => place(data, kept.saved, filling, { in: holder, from: from(shelf, kept), make, unwired: true }))) onDone()
       }}
     />
   )
@@ -319,12 +329,13 @@ function FillSlots({
 export function NewerNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
   const shelves = useContext(Shelves)
   const [asking, setAsking] = useState(false)
+  const data = useMemo(() => channelOf(doc), [doc])
   const origin = originOf(doc, block.id)
   const shelf = origin ? shelves.find((each) => each.collection === origin.collection) : undefined
   const newer = shelf ? newerFor(origin, shelf.collection, shelf.kept) : null
   if (!origin || !shelf || !newer) return null
   const start = { ...matchSlots(doc, newer.saved), ...origin.filling }
-  const take = (filling: Filling, make: string[] = []) => attempt(() => getBlock(doc, block.id) && replaceCopy(doc, block.id, newer.saved, filling, from(shelf, newer), make))
+  const take = (filling: Filling, make: string[] = []) => attempt(() => getBlock(doc, block.id) && place(data, newer.saved, filling, { replace: block.id, from: from(shelf, newer), make }))
   return (
     <p className="blocks__newer">
       Newer version available
@@ -369,6 +380,7 @@ export function lackingSaid(lacking: string[]): string {
 export function LackingNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
   const shelves = useContext(Shelves)
   const [asking, setAsking] = useState(false)
+  const data = useMemo(() => channelOf(doc), [doc])
   const lacking = lackingOf(doc, block.id)
   if (lacking.length === 0) return null
   const copy = copyOf(doc, block.id)
@@ -393,7 +405,7 @@ export function LackingNotice({ doc, block }: { doc: Y.Doc; block: Block }) {
           note="Choose the table and fields of this document that fill each place it has. The copy is placed again wired, so what was changed in it since it was placed is lost."
           onCancel={() => setAsking(false)}
           onFilled={(filling, make) => {
-            if (attempt(() => getBlock(doc, copy.root) && replaceCopy(doc, copy.root, kept.saved, filling, from(shelf, kept), make))) setAsking(false)
+            if (attempt(() => getBlock(doc, copy.root) && place(data, kept.saved, filling, { replace: copy.root, from: from(shelf, kept), make }))) setAsking(false)
           }}
         />
       )}
