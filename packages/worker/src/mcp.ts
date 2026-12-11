@@ -35,6 +35,8 @@ export class ToolError extends Error {
 
 const TITLE_MAX = 200
 
+const READ_ONLY_DOCUMENT = 'This account can only read that document.'
+
 function documentRoom(id: string): string {
   const room = `doc_${id}`
   // A document nobody may open answers exactly like one that does not exist.
@@ -46,8 +48,28 @@ async function documentAccess(access: AgentAccess, id: string, write: boolean): 
   const room = documentRoom(id)
   const granted = await resolveRoomAccess(access.db, access.userId, room, null)
   if (!granted) throw new ToolError('No such document.')
-  if (write && !canWrite(granted.role)) throw new ToolError('This account can only read that document.')
+  if (write && !canWrite(granted.role)) throw new ToolError(READ_ONLY_DOCUMENT)
   return { room, ...granted }
+}
+
+/**
+ * A list of changes as a room takes it, with the people a person field may
+ * name. A saved block is kept by a collection, so a change that places one is
+ * handed what the collection holds.
+ */
+async function prepared(access: AgentAccess, collectionId: string, given: Record<string, unknown>[]): Promise<{ changes: Record<string, unknown>[]; people: Record<string, string> }> {
+  const { members } = await listPeople(access.db, access.userId, collectionId)
+  const people = Object.fromEntries(members.map((member) => [member.userId, member.name]))
+  const changes = await Promise.all(
+    given.map(async (change) => {
+      if (change.op !== 'place_block' || typeof change.saved !== 'string') return change
+      const from = typeof change.collection === 'string' ? change.collection : collectionId
+      await collectionRole(access, from, false)
+      const kept = (await access.rooms(indexRoomOf(from), { call: 'kept', id: change.saved })) as { id: string; version: string; saved: unknown; by?: unknown }
+      return { ...change, saved: kept.saved, from: { collection: from, block: kept.id, version: kept.version, ...(kept.by ? { by: kept.by } : {}) } }
+    }),
+  )
+  return { changes, people }
 }
 
 async function collectionRole(access: AgentAccess, id: string, write: boolean): Promise<void> {
@@ -71,7 +93,7 @@ const CHANGES =
   'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call describe_changes for the operations and their fields before the first change of a kind you have not made yet.'
 
 const HOW_CHANGES_WORK =
-  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A call whose changes do more than they name makes nothing and answers with every such consequence under "consequences", each with "change", its position in the list from 0, and counts of what it would do: deleting a table, field, choice or block, always; deleting a record that takes records belonging to it or empties references to it; changing a field so that values no longer fit its kind, references keep only their first record or point into a table it no longer points at, or its rules flag values they did not; stopping a calculated field or leaving a block lacking what it uses; replacing a placed copy, losing what was changed in it. Each is measured after the changes before it in the list. Repeat the same call with "confirm": true once all of it is meant.'
+  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A call whose changes do more than they name makes nothing and answers with every such consequence under "consequences", each with "change", its position in the list from 0, and counts of what it would do: deleting a table, field, choice or block, always; deleting a record that takes records belonging to it or empties references to it; changing a field so that values no longer fit its kind, references keep only their first record or point into a table it no longer points at, or its rules flag values they did not; stopping a calculated field or leaving a block lacking what it uses; replacing a placed copy, losing what was changed in it. Each is measured after the changes before it in the list. Repeat the same call with "confirm": true once all of it is meant. To test a list without making it, send it to what_if, which takes the same changes, makes nothing and answers whether change_document would refuse it and why, what it would do beyond what it names, that it would change nothing, or what it would create; send it to change_document to make it.'
 
 /** What each kind of change takes, given to an agent when it asks and not before. */
 const CHANGE_REFERENCE = {
@@ -266,7 +288,7 @@ export const TOOLS = [
     name: 'describe_changes',
     title: 'Describe changes',
     description:
-      'The reference for one part of the app, read before the first change of that kind: the operations change_document takes there and the fields of each. shape: tables, fields and choices. blocks: what a document shows. saved: copying a block and placing saved ones. code: a block with markup and a script of its own. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. reading: what read_schema and read_records answer. history: read_history, and restoring what it holds.',
+      'The reference for one part of the app, read before the first change of that kind: the operations change_document and what_if take there and the fields of each. shape: tables, fields and choices. blocks: what a document shows. saved: copying a block and placing saved ones. code: a block with markup and a script of its own. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. reading: what read_schema and read_records answer. history: read_history, and restoring what it holds.',
     input: z.object({ group: z.enum(CHANGE_GROUPS) }),
     readOnly: true,
     run: async (_access, args) => ({ how: HOW_CHANGES_WORK, operations: CHANGE_REFERENCE[args.group] }),
@@ -274,7 +296,7 @@ export const TOOLS = [
   tool({
     name: 'change_document',
     title: 'Change document',
-    description: "Change a document's fields, blocks, records and text. Returns the id of everything the changes created.",
+    description: "Change a document's fields, blocks, records and text. Returns the id of everything the changes created. To test a list without making it, use what_if.",
     input: z.object({
       document,
       changes: z.array(z.looseObject({ op: z.string() })).min(1).describe(CHANGES),
@@ -283,22 +305,26 @@ export const TOOLS = [
     readOnly: false,
     run: async (access, args) => {
       const { room, collectionId } = await documentAccess(access, args.document, true)
-      const { members } = await listPeople(access.db, access.userId, collectionId)
-      const people = Object.fromEntries(members.map((member) => [member.userId, member.name]))
-      // A saved block is kept by a collection, so a change that places one is handed what the collection holds.
-      const changes = await Promise.all(
-        args.changes.map(async (change) => {
-          if (change.op !== 'place_block' || typeof change.saved !== 'string') return change
-          const from = typeof change.collection === 'string' ? change.collection : collectionId
-          await collectionRole(access, from, false)
-          const kept = (await access.rooms(indexRoomOf(from), { call: 'kept', id: change.saved })) as { id: string; version: string; saved: unknown; by?: unknown }
-          return { ...change, saved: kept.saved, from: { collection: from, block: kept.id, version: kept.version, ...(kept.by ? { by: kept.by } : {}) } }
-        }),
-      )
+      const { changes, people } = await prepared(access, collectionId, args.changes)
       const result = await access.rooms(room, { call: 'change', changes, people, ...(args.confirm ? { confirm: true } : {}) })
       // The collection's list is where the app reads when a document last changed.
       await access.rooms(indexRoomOf(collectionId), { call: 'touch_item', id: args.document })
       return result
+    },
+  }),
+  tool({
+    name: 'what_if',
+    title: 'What if',
+    description:
+      'Test a list of changes without making it: answers what change_document would do with the same list, and changes nothing. Its "would" is "refuse", with message and reason saying why; "need_accepting", with the consequences change_document would answer and need confirmed; "change_nothing", where the list is valid and leaves the document as it is; or "go_through", with what it would create, whose ids change_document makes afresh.',
+    input: z.object({ document, changes: z.array(z.looseObject({ op: z.string() })).min(1).describe(CHANGES) }),
+    readOnly: true,
+    run: async (access, args) => {
+      const { room, collectionId, role } = await documentAccess(access, args.document, false)
+      // Open to whoever may read the document, and answering for them what change_document would.
+      if (!canWrite(role)) return { would: 'refuse', message: READ_ONLY_DOCUMENT, reason: READ_ONLY_DOCUMENT }
+      const { changes, people } = await prepared(access, collectionId, args.changes)
+      return access.rooms(room, { call: 'what_if', changes, people })
     },
   }),
   tool({

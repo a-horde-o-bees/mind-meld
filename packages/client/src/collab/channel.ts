@@ -2,7 +2,7 @@ import type * as Y from 'yjs'
 import type { Limits } from '../lib/rules'
 import type { Outcome } from '../lib/schedule'
 import type { Consequence } from './consequences'
-import { applyChanges, NeedsAccepting, readRecords, readSchema, type Accepting, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery } from './operations'
+import { applyChanges, NeedsAccepting, readRecords, readSchema, whatIf, type Accepting, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery, type WhatIf } from './operations'
 import type { BlockProps } from './blocks'
 import type { FieldKind, Value } from './records'
 import type { Filling, From, Origin, SavedBlock } from './saved-blocks'
@@ -85,20 +85,28 @@ export interface Channel {
    * Make a list of changes, all of them or none. Answers with what they
    * created. Where any change does more than it names, nothing is made and a
    * `NeedsAccepting` carries every such consequence, until the same list is
-   * sent with `confirm`. That refusal is the only way to learn what a list
-   * would cost: no call rehearses one.
+   * sent with `confirm`. To learn what a list would do without making it, ask
+   * `whatIf`.
    */
   change(changes: Change[], accepting?: Accepting): Created[]
+  /**
+   * What `change` would do with the same list, with nothing made: refused and
+   * why, needing its consequences accepted, changing nothing, or creating
+   * what it answers with. A call of its own, not an option of `change`, so no
+   * slip turns a test into a write.
+   */
+  whatIf(changes: Change[]): WhatIf
   /** Be told after every change to the document, whoever made it, until the answer is called. What was read before may no longer hold. */
   watch(changed: () => void): () => void
 }
 
-/** The channel onto a document. `context` is asked at each change, so it can say who is in the collection now. */
+/** The channel onto a document. `context` is asked at each change and each what-if, so it can say who is in the collection now. */
 export function channelOf(doc: Y.Doc, context: () => ChangeContext = () => ({})): Channel {
   return {
     schema: () => readSchema(doc),
     read: (query) => readRecords(doc, query),
     change: (changes, accepting) => applyChanges(doc, changes, context(), accepting),
+    whatIf: (changes) => whatIf(doc, changes, context()),
     watch: (changed) => {
       const heard = () => changed()
       doc.on('update', heard)

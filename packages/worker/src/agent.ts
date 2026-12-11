@@ -27,6 +27,7 @@ import {
   touchItem,
   updateItem,
   versionsNamed,
+  whatIf,
   type Base,
   type Origin,
   type PageQuery,
@@ -49,6 +50,8 @@ export type RoomCall =
   | { call: 'history' }
   /** `confirm` accepts everything the changes do beyond what they name. */
   | { call: 'change'; changes: unknown; people: Record<string, string>; confirm?: boolean }
+  /** What the same `change` would do, with nothing made. */
+  | { call: 'what_if'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
   | { call: 'items' }
   | { call: 'create_item'; id: string; title: string; author: string; icon?: string; base?: Base }
@@ -84,7 +87,8 @@ export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: Histor
     case 'schema':
     case 'records':
       return answerNow(call.version === undefined ? doc : await history.at(call.version), call)
-    case 'change': {
+    case 'change':
+    case 'what_if': {
       // A list of changes is made at once, so the versions it restores from are found first. One not kept is left out, and the change naming it refuses.
       const found = await history.pasts(versionsNamed(call.changes))
       return answerNow(doc, call, (version) => found.get(version))
@@ -109,6 +113,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       return readPaged(doc, call.query)
     case 'change':
       return applyChanges(doc, call.changes, { people: call.people, ...(past ? { past } : {}) }, { confirm: call.confirm === true })
+    case 'what_if':
+      return whatIf(doc, call.changes, { people: call.people, ...(past ? { past } : {}) })
     case 'template':
       applyOne(doc, { op: 'apply_template', template: call.key })
       return null
