@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
+import { prosemirrorToYXmlFragment } from 'y-prosemirror'
+import { fromMarkdown } from './markdown'
 import { fragmentText } from './rich-text'
 
 type Run = string | [string, Record<string, unknown>]
@@ -47,7 +49,17 @@ describe('the plain text of formatted content', () => {
     expect(fragmentText(fragmentOf(quote))).toBe('Quoted loudly')
   })
 
-  it.todo('separates blocks nested in another, such as the items of a list')
+  /** A text as the editor stores it, from its Markdown. */
+  const stored = (markdown: string) => {
+    const fragment = new Y.Doc().getXmlFragment('text')
+    prosemirrorToYXmlFragment(fromMarkdown(markdown), fragment)
+    return fragment
+  }
+
+  it('separates blocks nested in another, such as the items of a list', () => {
+    expect(fragmentText(stored('- one\n- **two**\n  - three\n\nafter'))).toBe('one two three after')
+    expect(fragmentText(stored('> first\n>\n> second'))).toBe('first second')
+  })
 
   it('gives nothing for an embed', () => {
     const fragment = fragmentOf(element('paragraph', ['before']))
