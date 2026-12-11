@@ -141,14 +141,14 @@ export async function copyDocument(
 }
 
 /** What a new document starts from: one of the app's starting shapes, or one saved in its collection. */
-export type Starter = { title: string; icon: string; base: Base; fill: (doc: Y.Doc) => void }
+export type Starter = { title: string; icon: string; base: Base; from: { template: Template } | { shape: string } }
 
 export function starterOf(template: Template): Starter {
-  return { title: template.title, icon: template.icon, base: template.base, fill: (doc) => applyTemplate(doc, template) }
+  return { title: template.title, icon: template.icon, base: template.base, from: { template } }
 }
 
 export function starterOfSaved(template: SavedTemplate): Starter {
-  return { title: template.title, icon: template.icon, base: template.base, fill: (doc) => applyShape(doc, JSON.parse(template.shape) as Shape) }
+  return { title: template.title, icon: template.icon, base: template.base, from: { shape: template.shape } }
 }
 
 /**
@@ -165,7 +165,9 @@ export function createDocument(
 ): CollectionItem {
   const created = createItem(index, 'doc', starter.title, authorId, folder, starter.icon, starter.base)
   const room = roomFor(created.type, created.id)
-  starter.fill(acquireDoc(room, collectionId).doc)
+  const doc = acquireDoc(room, collectionId).doc
+  if ('template' in starter.from) applyTemplate(doc, starter.from.template)
+  else applyShape(doc, JSON.parse(starter.from.shape) as Shape)
   releaseDoc(room)
   return created
 }

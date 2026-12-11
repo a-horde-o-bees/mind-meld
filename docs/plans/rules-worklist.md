@@ -12,7 +12,7 @@ Everything else reads, changes or describes data through these.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). Left, in order: a test that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel; then the reads. Typing is entry 36. |
+| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). A test holds that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel. Left: the reads. Typing is entry 36. |
 | 2 | Move the typed layer into a shared package | 8 | 1 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
 | 3 | Decide which basic kinds the system makes visible | 5 |  | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
 | 4 | Decide how a field's kind changes | 9, 10 | 3 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
