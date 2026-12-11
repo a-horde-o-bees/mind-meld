@@ -2,7 +2,7 @@ import { formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
 import type { Block } from '../lib/block'
 import type { Channel } from './channel'
 import type { Collision } from './collisions'
-import type { FieldShape, ReadRecord } from './operations'
+import type { DocumentShape, FieldShape, ReadRecord } from './operations'
 import type { Outline } from './outline'
 import { inTable, type Candidate, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
 import { frameIn, titleIn, type PersonName, type RowFrame } from './rows'
@@ -39,6 +39,10 @@ export interface Reading extends Outline {
   outcomes(field: string, record: string): Outcome[]
   /** What records already hold in a text field, each once, for offering as it is typed again. */
   typed(field: string): string[]
+  /** How many records hold something under a field that its kind cannot read. */
+  unfit(field: string): number
+  /** The document's shape as the channel gave it, which is what an agent reads. */
+  schema(): DocumentShape
 }
 
 /**
@@ -98,6 +102,7 @@ interface Held {
 }
 
 interface Shape {
+  read: DocumentShape
   tables: Table[]
   fields: Map<string, Field[]>
   byId: Map<string, Field>
@@ -117,7 +122,7 @@ export function readingOf(data: Channel): Reading {
   const schema = (): Shape => {
     if (shape) return shape
     const read = data.schema()
-    const made: Shape = { tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), collisions: read.conflicts ?? [] }
+    const made: Shape = { read, tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), collisions: read.conflicts ?? [] }
     read.tables.forEach((table, at) => {
       made.tables.push({ id: table.id, name: table.name, order: placeKey(at) })
       const fields = table.fields.map((field, index) => fieldOf(table.id, field, index))
@@ -154,6 +159,7 @@ export function readingOf(data: Channel): Reading {
   }
 
   let conflicts: CellConflict[] | undefined
+  const unfit = new Map<string, number>()
   const reading: Reading = {
     tables: () => schema().tables,
     fields: (table, options = {}) => (table === null ? [] : (schema().fields.get(table) ?? [])).filter((field) => options.includeHidden || !field.hidden),
@@ -202,6 +208,15 @@ export function readingOf(data: Channel): Reading {
       }
       return [...found].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
     },
+    unfit: (id) => {
+      let count = unfit.get(id)
+      if (count === undefined) {
+        count = (holding(schema().byId.get(id)?.parent ?? null)?.records ?? []).filter((record) => record.unfit?.[id] !== undefined).length
+        unfit.set(id, count)
+      }
+      return count
+    },
+    schema: () => schema().read,
   }
   return reading
 }

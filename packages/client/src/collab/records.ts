@@ -543,11 +543,6 @@ function readsFrom(fields: Map<string, Field>, field: Field, calc: Calculation):
   return sum?.parent === from && (sum.kind === 'number' || sum.kind === 'counter') ? from : undefined
 }
 
-/** What a calculated field of `level` can count or add up: each reference field, in any table, that points at `level`. */
-export function calculationSources(doc: Y.Doc, level: string | null): Field[] {
-  return [...allFields(doc).values()].filter((field) => field.kind === 'reference' && field.target !== null && field.target.level === level).sort(byOrder)
-}
-
 /** The values flagged against each field of each record, by `field|record`. */
 function flaggedValues(doc: Y.Doc): Map<string, Candidate[]> {
   const flagged = new Map<string, Candidate[]>()
@@ -692,16 +687,6 @@ export function addRecord(
     for (const [fieldId, to] of pointed) linksMap(doc).set(linkKey(fieldId, id, to as string), FIRST_KEY)
   })
   return { id, order, parent, values: { ...values }, ...(pointed.length > 0 ? { links: Object.fromEntries(pointed.map(([fieldId, to]) => [fieldId, [to as string]])) } : {}) }
-}
-
-/** How many records hold something under this field that its kind cannot read. */
-export function countUnfit(doc: Y.Doc, fieldId: string): number {
-  const fields = allFields(doc)
-  const field = fields.get(fieldId)
-  if (!field) return 0
-  let count = 0
-  for (const [id, entry] of recordsMap(doc)) if (entry.has(fieldId) && readRecord(doc, new Map([[fieldId, field]]), () => undefined, new Map(), NO_LINKS, id, entry)?.unfit) count += 1
-  return count
 }
 
 export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: Value): void {

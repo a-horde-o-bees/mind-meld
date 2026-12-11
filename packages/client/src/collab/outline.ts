@@ -23,6 +23,11 @@ export interface Outline {
   block(id: string): Block | null
 }
 
+/** What a calculated field of `table` can count or add up: each reference field, in any table, that points at `table`, the tables in their order. */
+export function calculationSources(at: Outline, table: string | null): Field[] {
+  return at.tables().flatMap((each) => at.fields(each.id, { includeHidden: true }).filter((field) => field.kind === 'reference' && field.target !== null && field.target.level === table))
+}
+
 /** Whether a block shows many records of a table, a row for each, and so can narrow through a reference and open a block from a row. */
 export const many = <T extends { kind: BlockKind }>(block: T): block is Extract<T, { kind: 'table' | 'list' | 'upcoming' }> => block.kind === 'table' || block.kind === 'list' || block.kind === 'upcoming'
 
