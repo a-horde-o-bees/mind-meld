@@ -16,7 +16,6 @@ import {
   originOf,
   readSaved,
   SchemaError,
-  setOrigin,
   listFolders,
   listItems,
   OperationError,
@@ -109,13 +108,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
     case 'change':
       return applyChanges(doc, call.changes, { people: call.people, ...(past ? { past } : {}) })
     case 'template':
-      try {
-        applyChanges(doc, [{ op: 'apply_template', template: call.key }])
-      } catch (err) {
-        // The agent asked for a template, not a list of changes, so it is told the reason without a place in a list.
-        if (err instanceof OperationError) throw new OperationError(err.reason)
-        throw err
-      }
+      applyOne(doc, { op: 'apply_template', template: call.key })
       return null
     case 'items': {
       const folders = new Map(listFolders(doc).map((folder) => [folder.id, folder]))
@@ -168,10 +161,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
         return { saved: calledAs(saved, call.name || getBlock(doc, call.block)?.name || 'Saved block'), wired, pieces }
       })
     case 'adopt':
-      return shaped(() => {
-        setOrigin(doc, call.block, call.origin)
-        return null
-      })
+      applyOne(doc, { op: 'set_origin', block: call.block, origin: call.origin })
+      return null
     case 'rename_item':
       if (!getItem(doc, call.id)) throw new OperationError('That document is not listed in its collection.')
       updateItem(doc, call.id, { title: call.title })
@@ -187,6 +178,16 @@ export function templateIcon(key: string): string | undefined {
 
 export function templateBase(key: string): Base | undefined {
   return TEMPLATES.find((template) => template.key === key)?.base
+}
+
+/** Make one change that the agent asked for as a call of its own, not in a list of changes, so a refusal says why without a place in a list. */
+function applyOne(doc: Y.Doc, change: Record<string, unknown>): void {
+  try {
+    applyChanges(doc, [change])
+  } catch (err) {
+    if (err instanceof OperationError) throw new OperationError(err.reason)
+    throw err
+  }
 }
 
 /** Answer with what a change to the shape gives, and say in words why when the shape refuses it. */
