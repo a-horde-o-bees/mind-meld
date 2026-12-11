@@ -1,8 +1,8 @@
 import * as Y from 'yjs'
-import type { CollectionItem } from '../lib/types'
-import type { Base } from '../lib/types'
-import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, saveTemplate, updateItem, type SavedTemplate } from './collection-index'
-import { applyShape, applyTemplate, inferBase, readShape, type Shape, type Template } from './templates'
+import type { CollectionItem } from '@mind-meld/document/lib/types'
+import type { Base } from '@mind-meld/document/lib/types'
+import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, saveTemplate, updateItem, type SavedTemplate } from '@mind-meld/document/collab/collection-index'
+import { applyShape, applyTemplate, inferBase, readShape, type Shape, type Template } from '@mind-meld/document/collab/templates'
 import { acquireDoc, indexRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
 
 const SYNC_WAIT_MS = 10_000

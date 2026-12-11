@@ -1,4 +1,4 @@
-import { NUMBER_PRESETS, NUMBER_STYLES, type LevelNumber, type NumberStyle, type Numbering } from '../lib/numbering'
+import { NUMBER_PRESETS, NUMBER_STYLES, type LevelNumber, type NumberStyle, type Numbering } from '@mind-meld/document/lib/numbering'
 
 const STYLE_NAMES: Record<NumberStyle, string> = { '1': '1, 2, 3', A: 'A, B, C', a: 'a, b, c', I: 'I, II, III', i: 'i, ii, iii', none: 'No number' }
 

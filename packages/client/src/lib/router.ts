@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import type { ItemType } from './types'
+import type { ItemType } from '@mind-meld/document/lib/types'
 
 /**
  * Hash routing. A hash keeps deep links working from a static host with no

@@ -1,6 +1,6 @@
-import type { Reading } from '../collab/reading'
-import type { Field, FieldKind } from '../collab/records'
-import type { Filter, FilterTest } from '../lib/view'
+import type { Reading } from '@mind-meld/document/collab/reading'
+import type { Field, FieldKind } from '@mind-meld/document/collab/records'
+import type { Filter, FilterTest } from '@mind-meld/document/lib/view'
 
 /** Kinds whose values a view can test, order and gather by. */
 export const FILTERABLE: FieldKind[] = ['text', 'number', 'counter', 'calculated', 'checkbox', 'date', 'choice', 'link', 'person']

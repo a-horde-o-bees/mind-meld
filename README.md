@@ -165,7 +165,7 @@ SQLite-backed Durable Objects run on the Workers Free plan, and websocket messag
 ## Development
 
 ```bash
-npm test         # unit tests for both packages
+npm test         # unit tests for every package
 npm run typecheck
 npm run build
 ```

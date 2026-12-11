@@ -1,8 +1,8 @@
-import type { Wire } from '../lib/block'
-import { question } from '../lib/delete-prompt'
-import { changeAsking, type Change, type Channel } from './channel'
-import { OperationError, type Created, type FieldShape, type ReadRecord } from './operations'
-import type { FieldKind } from './records'
+import type { Wire } from '@mind-meld/document/lib/block'
+import { question } from '@mind-meld/document/lib/delete-prompt'
+import { changeAsking, type Change, type Channel } from '@mind-meld/document/collab/channel'
+import { OperationError, type Created, type FieldShape, type ReadRecord } from '@mind-meld/document/collab/operations'
+import type { FieldKind } from '@mind-meld/document/collab/records'
 
 /**
  * What a coded block's script reaches a document through. The script names

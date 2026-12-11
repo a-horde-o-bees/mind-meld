@@ -6,6 +6,23 @@ import * as Y from 'yjs'
  * change the same way.
  */
 
+export interface Author {
+  id: string
+  name: string
+}
+
+export interface Glow {
+  /** The record changed, or null when the change is to a field itself. */
+  record: string | null
+  /** The field changed, or null when the change is to a record as a whole. */
+  field: string | null
+  /** Null when the change came from an editor nobody has been named for. */
+  author: Author | null
+  /** The colour it shows in. */
+  hue: number
+  at: number
+}
+
 const RICH_PREFIX = 'rt|'
 
 /** The spots a transaction changed, as [record, field] pairs. */

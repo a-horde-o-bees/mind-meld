@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GLOW_MS } from '../collab/highlights'
 import { changedRange, nextGlows } from './editor-glow'
-import { schema } from './editor-schema'
+import { schema } from '@mind-meld/document/collab/editor-schema'
 
 const text = (...paragraphs: string[]) =>
   schema.node('doc', null, paragraphs.map((each) => schema.node('paragraph', null, each ? [schema.text(each)] : [])))

@@ -12,3 +12,11 @@ describe('the stylesheet', () => {
     }
   })
 })
+
+describe('typing a new line', () => {
+  // With it the browser answers Enter on a phone by putting a newline character into the paragraph, which reads back as a space,
+  // where the editor waits for a new block to know Enter was pressed.
+  it('leaves the editor a rich text box, so Enter on a phone keyboard starts a new paragraph', () => {
+    expect(sheet).not.toContain('plaintext-only')
+  })
+})

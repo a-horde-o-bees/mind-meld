@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Channel } from '../collab/channel'
+import type { Channel } from '@mind-meld/document/collab/channel'
 import { codedChannel } from '../collab/coded'
-import type { CodeBlock } from '../lib/block'
+import type { CodeBlock } from '@mind-meld/document/lib/block'
 import { frameDocument, workerSource, type FrameStart } from '../lib/coded-frame'
-import { makeId } from '../lib/id'
+import { makeId } from '@mind-meld/document/lib/id'
 
 // A script that asks this much this fast is stuck in a loop, and every change it makes is one everybody receives.
 const MOST_CHANGES = 60

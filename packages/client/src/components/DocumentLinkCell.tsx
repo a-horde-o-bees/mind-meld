@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getItem, itemsMap } from '../collab/collection-index'
+import { getItem, itemsMap } from '@mind-meld/document/collab/collection-index'
 import { indexRoomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { documentLinkFromAddress, linkedDocument, locateDocument } from '../lib/document-link'

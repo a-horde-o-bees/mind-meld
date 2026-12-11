@@ -12,7 +12,7 @@ import { retentionOf } from './retention'
 import type { Env } from './env'
 import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { SavedDocument } from './saved-document'
-import { readSeenMessage, type Seen } from './typed-layer'
+import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
 import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, recheckDue, type Author, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {

@@ -1,7 +1,10 @@
 import * as Y from 'yjs'
 import { changesShape, lateValues, mergeLosses, traceWhere, type Found, type Where } from './history-flags'
 import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
-import { SESSION_GAP_MS, sameSeen, spotsOf, type Past, type Seen } from './typed-layer'
+import { SESSION_GAP_MS } from '@mind-meld/document/collab/history-walk'
+import { sameSeen, type Seen } from '@mind-meld/document/lib/seen'
+import { spotsOf } from '@mind-meld/document/collab/spots'
+import type { Past } from '@mind-meld/document/collab/operations'
 
 export { SESSION_GAP_MS }
 

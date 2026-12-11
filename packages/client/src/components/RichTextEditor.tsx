@@ -12,7 +12,7 @@ import type * as Y from 'yjs'
 import type { DocHandle } from '../collab/docs'
 import { useReadOnly } from '../collab/read-only'
 import { glowPlugin } from './editor-glow'
-import { editorKeymap, markdownInputRules, marks, nodes, plainKeymap, schema } from './editor-schema'
+import { editorKeymap, markdownInputRules, marks, nodes, plainKeymap, schema } from '@mind-meld/document/collab/editor-schema'
 
 interface Props {
   fragment: Y.XmlFragment

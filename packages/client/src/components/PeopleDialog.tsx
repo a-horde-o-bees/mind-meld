@@ -12,7 +12,7 @@ import {
   type Role,
 } from '../lib/collections'
 import { readCollectionRetention, resetCollectionRetention, saveCollectionRetention, type Retention } from '../lib/retention'
-import type { Person } from '../lib/types'
+import type { Person } from '@mind-meld/document/lib/types'
 import { RetentionForm } from './RetentionForm'
 import { Avatar } from './ui'
 

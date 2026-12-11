@@ -12,7 +12,7 @@ import {
   type Repeat,
   type Schedule,
   type Unit,
-} from '../lib/schedule'
+} from '@mind-meld/document/lib/schedule'
 import { Menu } from './ui'
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']

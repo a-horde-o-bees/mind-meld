@@ -11,7 +11,7 @@ import { phonePane, usePhone } from './lib/phone'
 import { useRoute } from './lib/router'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
 import type { Tab } from './lib/workbench'
-import type { Person, CollectionItem } from './lib/types'
+import type { Person, CollectionItem } from '@mind-meld/document/lib/types'
 
 export function App() {
   const originStatus = useOriginStatus()
