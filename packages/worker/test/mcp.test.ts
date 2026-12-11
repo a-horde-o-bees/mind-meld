@@ -547,6 +547,23 @@ describe('blocks saved to place again', () => {
     expect(shape.blocks.find((block) => block.id === newer)).toMatchObject({ name: 'Places', search: true })
   })
 
+  it('records on the block just saved which saved block it is now a copy of', async () => {
+    const food = await newFood()
+    const top = opening(await shapeOf(food)).id
+    const saved = await save('ana', { document: food, block: top })
+    const origin = originOf(world.docs.get(`doc_${food}`)!, top)!
+    expect(origin).toMatchObject({ collection: shared, block: saved.id, version: saved.version })
+    expect(origin.pieces[0]).toBe(top)
+    expect(Object.keys(origin.filling).sort()).toEqual(saved.needs.flatMap((slot) => [slot.id, ...slot.fields.map((field) => field.id)]).sort())
+  })
+
+  it('says there is no such block when asked to save one, or record where one came from, that the document lacks', async () => {
+    const food = await newFood()
+    expect((await call('ana', 'saved_blocks', { collection: shared, save: { document: food, block: 'nowhere' } })).error).toBe('no block nowhere')
+    const origin = { collection: shared, block: 'saved', version: 'v', filling: {}, pieces: ['nowhere'] }
+    await expect(world.ask(`doc_${food}`, { call: 'adopt', block: 'nowhere', origin })).rejects.toThrow(new ToolError('no block nowhere'))
+  })
+
   it('duplicates a block beside it', async () => {
     const food = await newFood()
     const shape = await shapeOf(food)
