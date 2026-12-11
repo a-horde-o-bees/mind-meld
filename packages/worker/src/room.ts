@@ -36,6 +36,8 @@ export const COLLECTIONS_PATH = '/collections'
 
 /** The first byte of a message that carries document state, as opposed to presence. */
 const SYNC_MESSAGE = 0
+/** The kind of sync message that asks a copy for what the room lacks. */
+const SYNC_STEP_1 = 0
 /** The kinds of sync message that carry changes: a reply with what the room lacks, and a change as it is made. */
 const SYNC_STEP_2 = 1
 const SYNC_UPDATE = 2
@@ -91,6 +93,11 @@ export class DocRoom extends YServer<Env> {
   private collided: Found[] = []
   /** Set while the room writes those flags, which are nobody's change. */
   private flagging = false
+  /**
+   * Whether a change has been turned away since the room last asked its copies
+   * for what it lacks. Forgotten in sleep: a room asks every copy as it wakes.
+   */
+  private heldBack = false
 
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<void> {
@@ -139,6 +146,7 @@ export class DocRoom extends YServer<Env> {
     ) {
       await this.accountForStorage()
     }
+    this.askAgainIfTaking()
   }
 
   /**
@@ -250,7 +258,8 @@ export class DocRoom extends YServer<Env> {
       // over their storage; an agent's write is held to that like anyone's,
       // and a what-if answers that the write would be refused.
       await this.accountForStorage()
-      if (this.ledger.overStorage || documentFull(this.saved.bytes, this.receivedSinceSave)) {
+      this.askAgainIfTaking()
+      if (!this.takesChanges()) {
         if (call.call === 'what_if') return Response.json({ result: { would: 'refuse', message: CANNOT_TAKE_CHANGES, reason: CANNOT_TAKE_CHANGES } })
         return Response.json({ error: CANNOT_TAKE_CHANGES }, { status: 400 })
       }
@@ -308,6 +317,8 @@ export class DocRoom extends YServer<Env> {
     // Nothing is saved while a room is closed for storage, so a save cannot be
     // what reopens it after its creator deletes something elsewhere.
     await this.accountForStorage()
+    // The library asks the joining copy itself.
+    this.askAgainIfTaking(connection)
     await super.onConnect(connection, ctx)
     this.announceCopies()
     this.announceAuthors()
@@ -357,7 +368,28 @@ export class DocRoom extends YServer<Env> {
    */
   override isReadOnly(connection: Connection<ConnState>): boolean {
     const role = connection.state?.role
-    return !role || !canWrite(role) || this.ledger.overStorage || documentFull(this.saved.bytes, this.receivedSinceSave)
+    if (!role || !canWrite(role)) return true
+    if (this.takesChanges()) return false
+    this.heldBack = true
+    return true
+  }
+
+  private takesChanges(): boolean {
+    return !this.ledger.overStorage && !documentFull(this.saved.bytes, this.receivedSinceSave)
+  }
+
+  /**
+   * Once the room takes changes again, ask every open copy for what the room
+   * lacks. A copy sends each change once, so one turned away would otherwise
+   * wait for that copy to reconnect, and every later change from it with it.
+   */
+  private askAgainIfTaking(except?: Connection<ConnState>): void {
+    if (!this.heldBack || !this.takesChanges()) return
+    this.heldBack = false
+    const ask = syncStep1(this.document)
+    for (const connection of this.getConnections()) {
+      if (connection.id !== except?.id) connection.send(ask)
+    }
   }
 
   /**
@@ -422,6 +454,23 @@ function firstByte(message: ArrayBuffer | ArrayBufferView): number | undefined {
   return message instanceof ArrayBuffer
     ? new Uint8Array(message, 0, Math.min(1, message.byteLength))[0]
     : new Uint8Array(message.buffer, message.byteOffset, Math.min(1, message.byteLength))[0]
+}
+
+/** A sync message asking a copy for what `doc` lacks: everything it holds past `doc`'s state vector. */
+function syncStep1(doc: Y.Doc): Uint8Array {
+  const vector = Y.encodeStateVector(doc)
+  const head: number[] = [SYNC_MESSAGE, SYNC_STEP_1]
+  for (let length = vector.byteLength; ; length = Math.floor(length / 128)) {
+    if (length < 0x80) {
+      head.push(length)
+      break
+    }
+    head.push((length & 0x7f) | 0x80)
+  }
+  const message = new Uint8Array(head.length + vector.byteLength)
+  message.set(head)
+  message.set(vector, head.length)
+  return message
 }
 
 /** The document changes a sync message carries, if it carries any. */
