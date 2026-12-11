@@ -64,7 +64,7 @@ This repo uses no spec framework or planning tool, even when one is installed on
    - a change unrelated to the task
    - anything that contradicts a design rule, or a change to a rule that the repo owner has not confirmed (see Design rules)
 6. **Land.** Only when the review has nothing left to send back, the session agent:
-   - runs the checks once more on the final diff and stops on a failure;
+   - brings the branch up to the latest `dev`, since another session may have landed work on it meanwhile, then runs the checks once more on the final diff and stops on a failure;
    - stages the files that belong to the change by name and commits them, with a title of at most 72 characters in the imperative;
    - pushes the branch and opens a pull request into `dev` under the template's two headings. The Summary says why the change was made, what was settled with the user and what was ruled out, and names each design rule changed;
    - turns on auto-merge for it, by squash, and moves on: GitHub merges it once its check passes, without waiting for review. The session agent does not subscribe to the pull request or wait for it, and confirms it merged before starting the next piece of work. The user reviews changes live on the dev site, and `main` is where their approval is required.
