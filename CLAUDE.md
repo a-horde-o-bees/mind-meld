@@ -47,7 +47,7 @@ To check a change in the running app, follow the README's "Getting started" once
 
 ## Workflow
 
-This repo uses no spec framework or planning tool, even when one is installed on the machine, and keeps no per-change spec, design or proposal files. Every change follows the same loop, built only from this file, the `implementer` agent and the pull request template. The session agent is the one the user talks to. It plans and reviews, and `implementer` does the building.
+This repo uses no spec framework or planning tool, even when one is installed on the machine, and keeps no per-change spec, design or proposal files. Every change follows the same loop, built only from this file, the `implementer` agent and the pull request template. The session agent is the one the user talks to. It plans and reviews, and `implementer` does the building. One `implementer` builds one piece of work: changes that depend on each other and are reviewed together. It is resumed for what review sends back on that piece, and a different piece of work starts a fresh one, so no agent carries context the work in hand does not need.
 
 1. **Clarify** what the request leaves open (below).
 2. **Plan.** The session agent describes what is planned and builds only after the user signs off. The plan is thrown away once the work lands.
@@ -65,9 +65,9 @@ This repo uses no spec framework or planning tool, even when one is installed on
    - runs the checks once more on the final diff and stops on a failure;
    - stages the files that belong to the change by name and commits them, with a title of at most 72 characters in the imperative;
    - pushes the branch and opens a pull request into `dev` under the template's two headings. The Summary says why the change was made, what was settled with the user and what was ruled out, and names each design rule changed;
-   - squash-merges it once its checks pass, without waiting for review. The user reviews changes live on the dev site, and `main` is where their approval is required.
+   - turns on auto-merge for it, by squash, and moves on: GitHub merges it once its check passes, without waiting for review. The session agent does not subscribe to the pull request or wait for it, and confirms it merged before starting the next piece of work. The user reviews changes live on the dev site, and `main` is where their approval is required.
 
-The one planning file the repo may hold is a plan for work that spans several pull requests, in `docs/plans/`. It lists decisions and open questions only, loses each decision once a test or the code carries it, and is deleted when the work lands. Read the plan before working on its area.
+The one planning file the repo may hold is a plan for work that spans several pull requests, in `docs/plans/`. It lists decisions and open questions only, loses each decision once a test or the code carries it, and is deleted when the work lands. Read the plan before working on its area. An edit to the plan lands in the pull request of the code it belongs to. Decisions that change no code are gathered into one pull request, not one each.
 
 ## Clarify before building
 

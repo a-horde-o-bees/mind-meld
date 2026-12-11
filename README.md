@@ -127,7 +127,7 @@ Connecting a Worker to the repository requires the Cloudflare Workers and Pages 
 
 ### Releases
 
-A pull request into `dev` is squash-merged with its title and description as the commit message, so each becomes one commit on `dev` that carries its description.
+A pull request into `dev` is squash-merged with its title and description as the commit message, so each becomes one commit on `dev` that carries its description. The repository allows auto-merge, and a ruleset on `dev` requires the CI check and nothing else, so a pull request with auto-merge turned on merges itself when the check passes. Neither setting can be changed through the GitHub access a Claude Code cloud session has; both are set in the dashboard.
 
 A release is a pull request from `dev` into `main`, merged with a merge commit so `dev` stays an ancestor of `main` and nothing is rebased. Its description says in a few lines what changes for the people using prod, then lists every pull request it carries, which `git log --first-parent --format=%s origin/main..origin/dev` prints. The description is passed as the merge commit's message, since the repository's merge-commit setting keeps only the title. A hotfix merged straight to `main` is merged back into `dev` at once.
 
