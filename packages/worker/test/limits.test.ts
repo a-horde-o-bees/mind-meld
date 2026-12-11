@@ -213,6 +213,29 @@ describe('per-account caps', () => {
     await createCollection(db, ana, 'mine')
   })
 
+  it('stops an account creating documents past its cap, in every collection together, until one is deleted', async () => {
+    const ana = await addUser(db, 'ana')
+    const ben = await addUser(db, 'ben')
+    const first = await createCollection(db, ana, 'first')
+    const second = await createCollection(db, ana, 'second')
+    await db
+      .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'editor')`)
+      .bind(second.id, ben)
+      .run()
+    await db.batch(
+      Array.from({ length: CAPS.documentsPerAccount - 1 }, (_, index) =>
+        db.prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, ?)`).bind(`doc_${index}`, first.id, ana),
+      ),
+    )
+    expect(await resolveRoomAccess(db, ana, 'doc_last', second.id)).not.toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'doc_more', second.id)).toBeNull()
+    // Someone else's document in the same collection counts against them.
+    expect(await resolveRoomAccess(db, ben, 'doc_bens', second.id)).not.toBeNull()
+
+    await unregisterDocument(db, ana, 'doc_0')
+    expect(await resolveRoomAccess(db, ana, 'doc_more', second.id)).not.toBeNull()
+  })
+
   it('adds up what an account stores across every document it created', async () => {
     const ana = await addUser(db, 'ana')
     const ben = await addUser(db, 'ben')
@@ -227,8 +250,8 @@ describe('per-account caps', () => {
     await recordDocumentBytes(db, 'doc_a', 3_000_000)
     await recordDocumentBytes(db, 'doc_bens', 5_000_000)
 
-    // An empty document still counts at the floor.
-    expect(await storageUsed(db, ana)).toBe(3_000_000 + CAPS.documentFloorBytes)
+    // A document nothing has been saved in counts nothing.
+    expect(await storageUsed(db, ana)).toBe(3_000_000)
     expect(await storageUsed(db, ben)).toBe(5_000_000)
   })
 
@@ -244,10 +267,10 @@ describe('per-account caps', () => {
     await resolveRoomAccess(db, ana, 'doc_b', collection.id)
     await resolveRoomAccess(db, ben, 'doc_bens', collection.id)
 
-    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerAccount - CAPS.documentFloorBytes)
+    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerAccount)
     expect(await creatorOverStorage(db, 'doc_b')).toBe(false)
 
-    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerAccount)
+    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerAccount + 1)
     expect(await creatorOverStorage(db, 'doc_a')).toBe(true)
     expect(await creatorOverStorage(db, 'doc_b')).toBe(true)
     // Someone else's document in the same collection is theirs to fill.

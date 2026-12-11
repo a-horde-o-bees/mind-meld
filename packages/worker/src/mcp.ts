@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { TEMPLATE_KEYS, templateBase, templateIcon, type RoomCall } from './agent'
 import { canWrite, CollectionError, listCollections, membership, resolveRoomAccess, type RoomAccess } from './collections'
+import { CAPS } from './limits'
 import { listPeople } from './members'
 import { indexRoomOf, isValidRoom } from './routing'
 import { makeId } from '@mind-meld/document/lib/id'
@@ -221,7 +222,7 @@ export const TOOLS = [
       // and counts it against that account's storage, so it comes before the
       // document is listed: a refusal then leaves nothing behind.
       if (!(await resolveRoomAccess(access.db, access.userId, room, args.collection))) {
-        throw new ToolError('This account has no storage left for another document.')
+        throw new ToolError(`This account cannot create another document: it has created ${CAPS.documentsPerAccount} or has no storage left. Delete one to make another.`)
       }
       const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template), base: templateBase(args.template) } : {}) })
       if (args.template) await access.rooms(room, { call: 'template', key: args.template })

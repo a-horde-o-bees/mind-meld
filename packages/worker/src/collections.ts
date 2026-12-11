@@ -256,22 +256,22 @@ export async function resolveRoomAccess(
       .prepare(
         `insert or ignore into "document" ("room", "collectionId", "createdBy")
          select ?, ?, ? where (
-           select coalesce(sum(max("bytes", ?)), 0) from "document" where "createdBy" = ?
-         ) + ? <= ?`,
+           select count(*) < ? and coalesce(sum("bytes"), 0) < ? from "document" where "createdBy" = ?
+         )`,
       )
       .bind(
         room,
         claimedCollectionId,
         userId,
-        CAPS.documentFloorBytes,
-        userId,
-        CAPS.documentFloorBytes,
+        CAPS.documentsPerAccount,
         CAPS.storageBytesPerAccount,
+        userId,
       )
       .run()
     // Read back rather than trust the insert: another collection's member may
     // have registered the same room a moment earlier, or the account may have
-    // no storage left, which leaves the room unregistered and closed.
+    // created all the documents it may or have no storage left, which leaves
+    // the room unregistered and closed.
     document = await documentAccess(db, userId, room)
   }
   return document?.role ? { collectionId: document.collectionId, role: document.role } : null
