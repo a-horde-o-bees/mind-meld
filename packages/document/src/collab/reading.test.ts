@@ -4,7 +4,8 @@ import { channelOf, type Channel } from './channel'
 import { applyChanges, readSchema } from './operations'
 import { readingOf } from './reading'
 import { flagConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, lossOf, nameField, valuesOf, type RecordItem } from './records'
-import { frameOf, recordTitle } from './rows'
+import { frameOf, recordName, recordTitle } from './rows'
+import { UNSETTLED } from '../lib/unsettled'
 import { addBlock, blocksIn, countInside, fitsIn, getBlock, handedIn, holdersFor, lacks, listBlocks, offers, openingBlocks, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
 import { flagCollision, listCollisions } from './collisions'
 import * as outline from './outline'
@@ -387,4 +388,46 @@ describe('what a view reads of the conflicts through the channel', () => {
   })
 
   it.todo('holds a value in conflict on a record outside any table, which a document nobody has given a shape can hold')
+
+  it('holds what is unsettled as storage does: the fields, a calculation worked out from a conflict, and a name', () => {
+    const doc = kitchen()
+    const places = tableNamed(doc, 'Restaurants')
+    const orders = tableNamed(doc, 'Orders')
+    const [diner, cafe] = listRecords(doc, inTable(places))
+    const plain = listRecords(doc, inTable(orders))[1]!
+    flagConflict(doc, diner!.id, fieldNamed(doc, places, 'Name'), [{ value: 'Dinah', by: 'Ana' }])
+    flagConflict(doc, plain.id, fieldNamed(doc, orders, 'Restaurant'), [{ value: cafe!.id, by: 'Ben' }])
+    const reading = readingOf(channelOf(doc))
+    const count = fieldNamed(doc, places, 'Orders so far')
+    for (const record of [diner!, cafe!]) {
+      const read = reading.record(record.id)!
+      expect(read.unsettled).toEqual(getRecord(doc, record.id)!.unsettled)
+      expect(read.unsettled).toContain(count)
+      expect(read.values).not.toHaveProperty(count)
+      expect(reading.name(read)).toEqual(recordName(doc, getRecord(doc, record.id)!))
+    }
+    expect(reading.name(reading.record(diner!.id)!)).toBe(UNSETTLED)
+    expect(reading.title(reading.record(diner!.id)!)).toBe(recordTitle(doc, getRecord(doc, diner!.id)!))
+  })
+
+  it('offers none of the candidates of a text in conflict among the names already typed', () => {
+    const doc = kitchen()
+    const places = tableNamed(doc, 'Restaurants')
+    const notes = fieldNamed(doc, places, 'Notes')
+    const diner = listRecords(doc, inTable(places))[0]!
+    flagConflict(doc, diner.id, notes, [{ value: 'Shut', by: 'Ana' }])
+    const reading = readingOf(channelOf(doc))
+    expect(reading.typed(notes)).toEqual(['open late'])
+    expect(reading.typed(notes)).toEqual(valuesOf(doc, notes))
+  })
+
+  it('reads through the channel what a block could not place, as an agent reads it', () => {
+    const doc = kitchen()
+    const orders = tableNamed(doc, 'Orders')
+    const argued = fieldNamed(doc, orders, 'Argued')
+    applyChanges(doc, [{ op: 'add_block', id: 'by-argued', block: { kind: 'table', of: orders, fields: 'all', sort: [{ field: argued, descending: false }] } }])
+    const read = channelOf(doc).readBlock('by-argued')
+    expect(read.unplaced.map((record) => record.id)).toEqual([listRecords(doc, inTable(orders))[0]!.id])
+    expect(read.records).toEqual(channelOf(doc).read({ block: 'by-argued' }))
+  })
 })

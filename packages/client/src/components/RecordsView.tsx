@@ -47,7 +47,8 @@ import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '@mind-meld/document/lib/types'
 import { forecast, parseSchedule, withTaken, type Schedule } from '@mind-meld/document/lib/schedule'
-import { aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Sort } from '@mind-meld/document/lib/view'
+import { aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Nest, type Sort } from '@mind-meld/document/lib/view'
+import { isUnsettled, type Placing } from '@mind-meld/document/lib/unsettled'
 import { toWebAddress } from '../lib/web-address'
 import { CodedBlock } from './CodedBlock'
 import { ConflictsBadge } from './ConflictsPanel'
@@ -664,7 +665,18 @@ function sortOf(shown: Reading, fields: Field[], sort: Sort[] | undefined): ((a:
 }
 
 const pointing = (records: RecordItem[], through?: Through) =>
-  through ? records.filter((record) => Object.entries(through).every(([field, value]) => holds(record, field, value))) : records
+  through ? records.filter((record) => Object.entries(through).every(([field, value]) => holds(record, field, value) === true)) : records
+// A row a filter cannot place, for a value in conflict, is shown where it stands among the rest.
+const inPlace = <T extends { id: string }>(among: T[], placing: Placing<T>): T[] => {
+  const kept = new Set([...placing.placed, ...placing.unplaced].map((record) => record.id))
+  return among.filter((record) => kept.has(record.id))
+}
+// A row that cannot be gathered, for a value in conflict, is gathered with the rows that have no value.
+const gatheredAll = <T,>({ nests, unplaced }: { nests: Nest<T>[]; unplaced: T[] }, depth: number): Nest<T>[] => {
+  if (unplaced.length === 0) return nests
+  const empty = nests.find((each) => each.values.every((value) => value === null))
+  return empty ? nests.map((each) => (each === empty ? { ...each, records: [...each.records, ...unplaced] } : each)) : [...nests, { values: Array<null>(depth).fill(null), records: unplaced }]
+}
 const pointed = (through?: Through): Record<string, Value> => through ?? {}
 const fixed = (through: Through | undefined, field: string | null) => field !== null && through !== undefined && field in through
 
@@ -736,7 +748,10 @@ function RecordsTable({
   const totals = (rows: OutlineRow<RecordItem>[]) =>
     totalled
       .map((field) => {
-        const worked = (aggregates ?? []).filter((each) => each.field === field.id).map((each) => `${AGGREGATE_LABELS[each.kind].toLowerCase()} ${aggregate(rows.map((row) => row.record), field.id, each.kind) ?? '—'}`)
+        const worked = (aggregates ?? []).filter((each) => each.field === field.id).map((each) => {
+          const value = aggregate(rows.map((row) => row.record), field.id, each.kind)
+          return `${AGGREGATE_LABELS[each.kind].toLowerCase()} ${isUnsettled(value) ? '—' : (value ?? '—')}`
+        })
         return `${field.name || 'Untitled'}: ${worked.join(', ')}`
       })
       .join(' · ')
@@ -754,7 +769,7 @@ function RecordsTable({
   const actions = rowActions({ kind: 'table', nests: nestField !== undefined, children: heading ?? undefined, opens })
   const span = fields.length + removed.length + (heading ? 2 : 1)
   // Filters, the order and what is worked out all apply to the level on show, and so does what a row counts under it.
-  const meets = (among: typeof tree) => filtered(among, filters ?? [], every)
+  const meets = (among: typeof tree) => inPlace(among, filtered(among, filters ?? [], every))
   const passing = meets(here.rows)
   const under = (id: string) => meets(tree.filter((record) => record.under === id)).length + tree.filter((record) => record.closes === id).length
   const placed = { ...pointed(through), ...(here.at && nestField ? { [nestField.id]: here.at.id } : {}) }
@@ -762,7 +777,7 @@ function RecordsTable({
   const compare = sort && sort.length > 0 ? sorter(sort, choiceOrder) : undefined
   const sections: { label: string | null; values: Value[]; rows: OutlineRow<RecordItem>[] }[] =
     groupFields.length > 0
-      ? nested(found, groupFields.map((field) => field.id), choiceOrder).map((group) => ({
+      ? gatheredAll(nested(found, groupFields.map((field) => field.id), choiceOrder), groupFields.length).map((group) => ({
           label: group.values.map((value, at) => groupLabel(shown, groupFields[at]!, value, name)).join(' › '),
           values: group.values,
           rows: outline(group.records, compare),
@@ -1226,7 +1241,8 @@ function GroupedList({ list, parent, through }: ListProps) {
   const open = useContext(OpenBlock)
   const fields = shown.fields(parent.field, { includeHidden: true })
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
-  const live = filtered(pointing(shown.records(parent.field), through), list.filters, fields)
+  const here = pointing(shown.records(parent.field), through)
+  const live = inPlace(here, filtered(here, list.filters, fields))
   // At a version, a record its changeset deleted still counts towards the group it was in.
   const records = before ? withGone(live, pointing(before.records(parent.field), through), (id) => shown.record(id) !== null).records : live
   // Under what every record here already holds, a row for each of its values would be one row.
@@ -1249,7 +1265,7 @@ function GroupedList({ list, parent, through }: ListProps) {
   // Kept empty, a group is there for every record the page could show, and the filters say only which of them its row shows.
   const passing = new Set(records.map((record) => record.id))
   const among = list.emptyGroups ? pointing(shown.records(parent.field), through) : records
-  const groups = nested(order ? [...among].sort(order) : among, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(shown, field)])))
+  const groups = gatheredAll(nested(order ? [...among].sort(order) : among, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(shown, field)]))), groupFields.length)
     .map((group) => (list.emptyGroups ? { ...group, records: group.records.filter((record) => passing.has(record.id)) } : group))
     .filter(
     (group) => !list.search || rowMatches([...labels(group.values), ...group.records.flatMap(said)], typed),
@@ -1722,7 +1738,8 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const searching = list.search === true && sought.trim() !== ''
   const said = (record: RecordItem) => [title, ...rest].flatMap((field) => (field ? (shown.frame(field, record, name)?.parts ?? []) : []))
   // A line that passes keeps the lines it stands under, so what is left is still a tree.
-  const passing = filtered(nest(listed.records, nestField?.id), list.filters, fields)
+  const tree = nest(listed.records, nestField?.id)
+  const passing = inPlace(tree, filtered(tree, list.filters, fields))
   const compare = sortOf(shown, fields, list.sort)
   const rows = outline(searching ? passing.filter((record) => rowMatches(said(record), sought)) : passing, compare)
   const shownIds = rows.map((row) => row.record.id)

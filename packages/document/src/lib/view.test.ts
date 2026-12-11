@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { aggregate, filtered, grouped, matches, nested, sorter, total, type ViewField, type ViewRecord } from './view'
+import { aggregate, aggregateOver, filtered, grouped, matches, nested, sorted, sorter, total, type ViewField, type ViewRecord } from './view'
+import { UNSETTLED } from './unsettled'
 
 const fields: ViewField[] = [
   { id: 'title', kind: 'text' },
@@ -57,7 +58,7 @@ describe('filters', () => {
     const other = record({ title: 'Hotel' }, top.id)
     const unrelated = record({ title: 'Garden' })
     const shown = filtered([top, middle, match, other, unrelated], [{ field: 'title', test: 'contains', value: 'flight' }], fields)
-    expect(ids(shown)).toEqual([top.id, middle.id, match.id])
+    expect(ids(shown.placed)).toEqual([top.id, middle.id, match.id])
   })
 
   it('tests one level of a table on its own: a record there that fails is not kept for what is under it', () => {
@@ -65,8 +66,8 @@ describe('filters', () => {
     const match = record({ title: 'Flights' }, top.id)
     const other = record({ title: 'Hotel' }, top.id)
     const flights = [{ field: 'title', test: 'contains' as const, value: 'flight' }]
-    expect(ids(filtered([top], flights, fields))).toEqual([])
-    expect(ids(filtered([match, other], flights, fields))).toEqual([match.id])
+    expect(ids(filtered([top], flights, fields).placed)).toEqual([])
+    expect(ids(filtered([match, other], flights, fields).placed)).toEqual([match.id])
   })
 })
 
@@ -110,7 +111,7 @@ describe('grouping', () => {
     const done = record({ status: 'done' })
     const none = record({})
     const groups = grouped([open, child, done, none], 'status', ['open', 'done'])
-    expect(groups.map((group) => [group.value, ids(group.records)])).toEqual([
+    expect(groups.groups.map((group) => [group.value, ids(group.records)])).toEqual([
       ['open', [open.id, child.id]],
       ['done', [done.id]],
       [null, [none.id]],
@@ -123,13 +124,13 @@ describe('grouping', () => {
     const c = record({ status: 'open', title: 'Alex' })
     const d = record({ status: 'open', title: 'Sam' })
     const e = record({ status: 'open' })
-    expect(nested([a, b, c, d, e], ['status', 'title'], { status: ['open', 'done'] }).map((group) => [group.values, ids(group.records)])).toEqual([
+    expect(nested([a, b, c, d, e], ['status', 'title'], { status: ['open', 'done'] }).nests.map((group) => [group.values, ids(group.records)])).toEqual([
       [['open', 'Alex'], [c.id]],
       [['open', 'Sam'], [a.id, d.id]],
       [['open', null], [e.id]],
       [['done', 'Sam'], [b.id]],
     ])
-    expect(nested([a, b], [])).toEqual([{ values: [], records: [a, b] }])
+    expect(nested([a, b], [])).toEqual({ nests: [{ values: [], records: [a, b] }], unplaced: [] })
   })
 })
 
@@ -162,5 +163,101 @@ describe('a field worked out over records', () => {
     expect(aggregate(none, 'cost', 'max')).toBeNull()
     expect(aggregate(none, 'cost', 'sum')).toBe(0)
     expect(aggregate([], 'cost', 'count')).toBe(0)
+  })
+})
+
+// A record whose value in each field named is in conflict between the candidates given, as a read answers it: in none of its values.
+const disputed = (values: ViewRecord['values'], conflicts: Record<string, ViewRecord['values'][string][]>, under: string | null = null): ViewRecord => ({
+  ...record(values, under),
+  conflicts: Object.fromEntries(Object.entries(conflicts).map(([field, candidates]) => [field, candidates.map((value) => ({ value }))])),
+  unsettled: Object.keys(conflicts),
+})
+
+describe('a value in conflict, read by a view', () => {
+  it('passes a filter that every candidate passes, fails one that none does, and is unsettled where they disagree', () => {
+    const both = disputed({}, { cost: [5, 8] })
+    expect(matches(both, [{ field: 'cost', test: 'above', value: 1 }], fields)).toBe(true)
+    expect(matches(both, [{ field: 'cost', test: 'above', value: 10 }], fields)).toBe(false)
+    expect(matches(both, [{ field: 'cost', test: 'above', value: 6 }], fields)).toBe(UNSETTLED)
+  })
+
+  it('tries a clearing as a candidate like any other', () => {
+    const cleared = disputed({}, { title: ['Flights', null] })
+    expect(matches(cleared, [{ field: 'title', test: 'empty' }], fields)).toBe(UNSETTLED)
+    expect(matches(cleared, [{ field: 'title', test: 'contains', value: 'hotel' }], fields)).toBe(false)
+  })
+
+  it('fails a record that any filter fails, and is otherwise unsettled where any filter is', () => {
+    const item = disputed({ title: 'Flights' }, { cost: [5, 8] })
+    const unsure = { field: 'cost', test: 'above' as const, value: 6 }
+    expect(matches(item, [unsure, { field: 'title', test: 'contains', value: 'hotel' }], fields)).toBe(false)
+    expect(matches(item, [unsure, { field: 'title', test: 'contains', value: 'flight' }], fields)).toBe(UNSETTLED)
+  })
+
+  it('leaves a filter on another field as settled as ever', () => {
+    const item = disputed({ title: 'Flights' }, { cost: [5, 8] })
+    expect(matches(item, [{ field: 'title', test: 'contains', value: 'flight' }], fields)).toBe(true)
+  })
+
+  it('is unsettled for any filter on a value that is unsettled with no candidates known, as one worked out from a conflict', () => {
+    const item: ViewRecord = { ...record({}), unsettled: ['cost'] }
+    expect(matches(item, [{ field: 'cost', test: 'empty' }], fields)).toBe(UNSETTLED)
+  })
+
+  it('sets apart the records whose filters are unsettled, unless they are shown above a match', () => {
+    const unsure = disputed({}, { cost: [5, 8] })
+    const above = disputed({}, { cost: [5, 8] })
+    const match = record({ cost: 9 }, above.id)
+    const out = record({ cost: 1 })
+    const shown = filtered([unsure, above, match, out], [{ field: 'cost', test: 'above', value: 6 }], fields)
+    expect(ids(shown.placed)).toEqual([above.id, match.id])
+    expect(ids(shown.unplaced)).toEqual([unsure.id])
+  })
+
+  it('sorts apart the records whose value in a field sorted by is unsettled, neither first nor last among the rest', () => {
+    const a = record({ cost: 3 })
+    const unsure = disputed({}, { cost: [1, 9] })
+    const b = record({ cost: 1 })
+    const empty = record({})
+    const order = sorted([a, unsure, b, empty], [{ field: 'cost', descending: false }])
+    expect(ids(order.placed)).toEqual([b.id, a.id, empty.id])
+    expect(ids(order.unplaced)).toEqual([unsure.id])
+    expect(ids(sorted([a, unsure], [{ field: 'title', descending: false }]).placed)).toEqual([a.id, unsure.id])
+  })
+
+  it('gathers a record whose value is unsettled into no group, the empty one included, with what is under it', () => {
+    const open = record({ status: 'open' })
+    const unsure = disputed({}, { status: ['open', 'done'] })
+    const child = record({ status: 'open' }, unsure.id)
+    const none = record({})
+    const { groups, unplaced } = grouped([open, unsure, child, none], 'status', ['open', 'done'])
+    expect(groups.map((group) => [group.value, ids(group.records)])).toEqual([
+      ['open', [open.id]],
+      [null, [none.id]],
+    ])
+    expect(ids(unplaced)).toEqual([unsure.id, child.id])
+  })
+
+  it('sets apart a record whose value in any field it is gathered by is unsettled', () => {
+    const a = record({ status: 'open', title: 'Sam' })
+    const deep = disputed({ status: 'open' }, { title: ['Sam', 'Alex'] })
+    const { nests, unplaced } = nested([a, deep], ['status', 'title'], { status: ['open', 'done'] })
+    expect(nests.map((group) => [group.values, ids(group.records)])).toEqual([[['open', 'Sam'], [a.id]]])
+    expect(ids(unplaced)).toEqual([deep.id])
+  })
+
+  it('answers a total unsettled where the field is unsettled on any record it covers, and a number where it is not', () => {
+    const rows = [record({ cost: 2 }), disputed({}, { cost: [5, 8] })]
+    for (const kind of ['sum', 'count', 'average', 'min', 'max'] as const) expect(aggregate(rows, 'cost', kind)).toBe(UNSETTLED)
+    expect(total(rows, 'cost')).toBe(UNSETTLED)
+    expect(aggregate(rows, 'title', 'count')).toBe(0)
+    expect(aggregate([rows[0]!], 'cost', 'sum')).toBe(2)
+  })
+
+  it('answers a total over what filters let through unsettled while whether a record passes them is', () => {
+    const rows = [record({ cost: 2 }), disputed({ title: 'x' }, { cost: [5, 8] })]
+    const shown = filtered(rows, [{ field: 'cost', test: 'above', value: 6 }], fields)
+    expect(aggregateOver(shown, 'title', 'count')).toBe(UNSETTLED)
+    expect(aggregateOver(filtered(rows, [{ field: 'cost', test: 'above', value: 10 }], fields), 'cost', 'sum')).toBe(0)
   })
 })

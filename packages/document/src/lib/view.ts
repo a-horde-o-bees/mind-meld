@@ -6,6 +6,8 @@
  * matches, and sorting reorders records among those under the same one.
  */
 
+import { UNSETTLED, overPossible, unsettledIn, type Placing, type Unsettled, type Verdict } from './unsettled'
+
 export type ViewValue = string | number | boolean | null
 
 export interface ViewRecord {
@@ -14,6 +16,10 @@ export interface ViewRecord {
   /** The record this one is drawn under, where the block showing it nests its records. */
   under?: string | null
   values: Record<string, ViewValue>
+  /** By field id: the values a field in conflict could settle to. It has none of them as its value. */
+  conflicts?: Record<string, { value: ViewValue }[]>
+  /** The fields whose value is unsettled. */
+  unsettled?: string[]
 }
 
 export interface ViewField {
@@ -63,27 +69,51 @@ function passes(value: ViewValue | undefined, filter: FilterTest): boolean {
   }
 }
 
-/** Whether a record passes every filter. A filter on a field that is gone passes everything. */
-export function matches(record: ViewRecord, filters: Filter[], fields: ViewField[]): boolean {
+/**
+ * Whether a record passes every filter. A filter on a field that is gone
+ * passes everything. A value in conflict is tried as each of its candidates:
+ * it passes when all do, fails when none does, and is unsettled when they
+ * disagree. The record fails when any filter fails, and is otherwise
+ * unsettled when any filter is.
+ */
+export function matches(record: ViewRecord, filters: Filter[], fields: ViewField[]): Verdict {
   const known = new Set(fields.map((field) => field.id))
-  return filters.every((filter) => !known.has(filter.field) || passes(record.values[filter.field], filter))
+  let unsure = false
+  for (const filter of filters) {
+    if (!known.has(filter.field)) continue
+    const verdict = overPossible(record, filter.field, (value) => passes(value as ViewValue | undefined, filter))
+    if (verdict === false) return false
+    if (verdict === UNSETTLED) unsure = true
+  }
+  return unsure ? UNSETTLED : true
 }
 
 /**
  * The records to show: those that match, and the records above them so a match
- * deep in a tree is still shown in its place.
+ * deep in a tree is still shown in its place. Apart, those whether they match
+ * is unsettled, unless they are already shown above a match.
  */
-export function filtered<T extends ViewRecord>(records: T[], filters: Filter[], fields: ViewField[]): T[] {
-  if (filters.length === 0) return records
+export function filtered<T extends ViewRecord>(records: T[], filters: Filter[], fields: ViewField[]): Placing<T> {
+  if (filters.length === 0) return { placed: records, unplaced: [] }
   const byId = new Map(records.map((record) => [record.id, record]))
   const kept = new Set<string>()
+  const unsure = new Set<string>()
   for (const record of records) {
-    if (!matches(record, filters, fields)) continue
+    const verdict = matches(record, filters, fields)
+    if (verdict === UNSETTLED) unsure.add(record.id)
+    if (verdict !== true) continue
     for (let at: T | undefined = record; at && !kept.has(at.id); at = at.under == null ? undefined : byId.get(at.under)) {
       kept.add(at.id)
     }
   }
-  return records.filter((record) => kept.has(record.id))
+  return { placed: records.filter((record) => kept.has(record.id)), unplaced: records.filter((record) => unsure.has(record.id) && !kept.has(record.id)) }
+}
+
+/** The records whose value in none of these fields is unsettled, and apart those whose value in one of them is, each in the order given. */
+export function apart<T extends ViewRecord>(records: T[], fields: string[]): Placing<T> {
+  const placing: Placing<T> = { placed: [], unplaced: [] }
+  for (const record of records) (fields.some((field) => unsettledIn(record, field)) ? placing.unplaced : placing.placed).push(record)
+  return placing
 }
 
 function compare(a: ViewValue | undefined, b: ViewValue | undefined, rank?: Map<string, number>): number {
@@ -101,7 +131,8 @@ function compare(a: ViewValue | undefined, b: ViewValue | undefined, rank?: Map<
 /**
  * A comparison for records under the same one. Choices sort in the order the
  * field lists them, given as `choiceOrder`, not alphabetically. Ties fall back
- * to the hand-set order, so a sort never shuffles equal records.
+ * to the hand-set order, so a sort never shuffles equal records. A value that
+ * is unsettled is no value here: `sorted` sets such records apart first.
  */
 export function sorter(sorts: Sort[], choiceOrder: Record<string, string[]> = {}): (a: ViewRecord, b: ViewRecord) => number {
   const ranks = new Map(Object.entries(choiceOrder).map(([field, ids]) => [field, new Map(ids.map((id, index) => [id, index]))]))
@@ -116,18 +147,31 @@ export function sorter(sorts: Sort[], choiceOrder: Record<string, string[]> = {}
   }
 }
 
+/** Records in the order the sorts put them, and apart those whose value in a field sorted by is unsettled, in the order given. */
+export function sorted<T extends ViewRecord>(records: T[], sorts: Sort[], choiceOrder: Record<string, string[]> = {}): Placing<T> {
+  const { placed, unplaced } = apart(records, sorts.map((sort) => sort.field))
+  return { placed: sorts.length > 0 ? [...placed].sort(sorter(sorts, choiceOrder)) : placed, unplaced }
+}
+
 export interface Group<T> {
   /** The shared value, or null for records with none. */
   value: ViewValue
   records: T[]
 }
 
+/** Groups, and apart the records no group can hold because the value they would be gathered by is unsettled. */
+export interface Grouping<T> {
+  groups: Group<T>[]
+  unplaced: T[]
+}
+
 /**
  * Top-level records gathered by a field's value, each with everything under
  * it. Groups follow `valueOrder` when given (a choice field's own order) and
- * otherwise the order their values sort in, with the empty group last.
+ * otherwise the order their values sort in, with the empty group last. A
+ * record whose top-level record's value is unsettled is in no group.
  */
-export function grouped<T extends ViewRecord>(records: T[], field: string, valueOrder?: string[]): Group<T>[] {
+export function grouped<T extends ViewRecord>(records: T[], field: string, valueOrder?: string[]): Grouping<T> {
   const byId = new Map(records.map((record) => [record.id, record]))
   const top = (record: T): T => {
     let at = record
@@ -139,15 +183,22 @@ export function grouped<T extends ViewRecord>(records: T[], field: string, value
     return at
   }
   const groups = new Map<ViewValue, T[]>()
+  const unplaced: T[] = []
   for (const record of records) {
-    const value = top(record).values[field]
+    const at = top(record)
+    if (unsettledIn(at, field)) {
+      unplaced.push(record)
+      continue
+    }
+    const value = at.values[field]
     const key = isEmpty(value) ? null : value!
     groups.set(key, [...(groups.get(key) ?? []), record])
   }
   const rank = valueOrder && new Map(valueOrder.map((id, index) => [id, index]))
-  return [...groups.entries()]
-    .map(([value, members]) => ({ value, records: members }))
-    .sort((a, b) => compare(a.value, b.value, rank))
+  return {
+    groups: [...groups.entries()].map(([value, members]) => ({ value, records: members })).sort((a, b) => compare(a.value, b.value, rank)),
+    unplaced,
+  }
 }
 
 export interface Nest<T> {
@@ -156,11 +207,24 @@ export interface Nest<T> {
   records: T[]
 }
 
-/** Records gathered by one field, then within each group by the next, and so on: one entry for each innermost group, in the order the groups stand. */
-export function nested<T extends ViewRecord>(records: T[], fields: string[], valueOrders: Record<string, string[] | undefined> = {}): Nest<T>[] {
+/**
+ * Records gathered by one field, then within each group by the next, and so
+ * on: one entry for each innermost group, in the order the groups stand. Apart,
+ * the records whose value in any of the fields is unsettled, in the order given.
+ */
+export function nested<T extends ViewRecord>(records: T[], fields: string[], valueOrders: Record<string, string[] | undefined> = {}): { nests: Nest<T>[]; unplaced: T[] } {
   const [field, ...rest] = fields
-  if (field === undefined) return [{ values: [], records }]
-  return grouped(records, field, valueOrders[field]).flatMap((group) => nested(group.records, rest, valueOrders).map((inner) => ({ values: [group.value, ...inner.values], records: inner.records })))
+  if (field === undefined) return { nests: [{ values: [], records }], unplaced: [] }
+  const { groups, unplaced } = grouped(records, field, valueOrders[field])
+  const nests: Nest<T>[] = []
+  const deeper = new Set<string>()
+  for (const group of groups) {
+    const inner = nested(group.records, rest, valueOrders)
+    for (const each of inner.unplaced) deeper.add(each.id)
+    nests.push(...inner.nests.map((each) => ({ values: [group.value, ...each.values], records: each.records })))
+  }
+  const left = new Set([...unplaced.map((record) => record.id), ...deeper])
+  return { nests, unplaced: records.filter((record) => left.has(record.id)) }
 }
 
 const TESTS = ['empty', 'filled', 'contains', 'is', 'isNot', 'below', 'above']
@@ -196,8 +260,10 @@ const tidy = (value: number) => Math.round(value * 1e9) / 1e9
  * A field worked out over some records. A count is of the records that hold
  * anything in the field. The rest read numbers only, and with no number among
  * the records an average, a lowest and a highest are null: there is none to give.
+ * Unsettled when the field is unsettled on any of the records.
  */
-export function aggregate(records: ViewRecord[], field: string, kind: AggregateKind): number | null {
+export function aggregate(records: ViewRecord[], field: string, kind: AggregateKind): number | null | Unsettled {
+  if (records.some((record) => unsettledIn(record, field))) return UNSETTLED
   if (kind === 'count') return records.filter((record) => !isEmpty(record.values[field])).length
   const numbers = records.flatMap((record) => {
     const value = record.values[field]
@@ -209,8 +275,18 @@ export function aggregate(records: ViewRecord[], field: string, kind: AggregateK
   return kind === 'min' ? Math.min(...numbers) : Math.max(...numbers)
 }
 
-/** The sum of a field over some records. Records with no number in it add nothing. */
-export function total(records: ViewRecord[], field: string): number {
+/**
+ * A field worked out over the records a block's filters let through.
+ * Unsettled while whether any record passes them is, since it may or may not
+ * count.
+ */
+export function aggregateOver(sifted: Placing<ViewRecord>, field: string, kind: AggregateKind): number | null | Unsettled {
+  return sifted.unplaced.length > 0 ? UNSETTLED : aggregate(sifted.placed, field, kind)
+}
+
+/** The sum of a field over some records. Records with no number in it add nothing. Unsettled when the field is unsettled on any of them. */
+export function total(records: ViewRecord[], field: string): number | Unsettled {
+  if (records.some((record) => unsettledIn(record, field))) return UNSETTLED
   let sum = 0
   for (const record of records) {
     const value = record.values[field]

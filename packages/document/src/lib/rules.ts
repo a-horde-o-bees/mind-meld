@@ -5,6 +5,8 @@
  * beside it until someone puts it right.
  */
 
+import { isUnsettled } from './unsettled'
+
 export interface Limits {
   /** The least and most a number may be. */
   min?: number
@@ -63,8 +65,9 @@ export function parseLimits(input: unknown, kind: string): Limits | null {
 
 const blank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
 
-/** What is wrong with a value by its field's rules, in words for whoever is to fix it, or null when nothing is. */
+/** What is wrong with a value by its field's rules, in words for whoever is to fix it, or null when nothing is. An unsettled value is held to no rule until it is settled. */
 export function broken(field: { kind: string; required: boolean; limits: Limits | null }, value: unknown): string | null {
+  if (isUnsettled(value)) return null
   if (blank(value)) return field.required && REQUIRABLE.includes(field.kind) ? 'Needs a value' : null
   const limits = field.limits
   if (!limits) return null
