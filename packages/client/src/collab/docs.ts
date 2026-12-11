@@ -4,8 +4,8 @@ import { clearDocument, IndexeddbPersistence } from 'y-indexeddb'
 import YProvider from 'y-partyserver/provider'
 import { writeUpdate } from 'y-protocols/sync'
 import * as Y from 'yjs'
-import { createTeller, type Seen } from '../lib/seen'
-import type { ItemType } from '../lib/types'
+import { createTeller, type Seen } from '@mind-meld/document/lib/seen'
+import type { ItemType } from '@mind-meld/document/lib/types'
 import { createHighlights, type Highlights } from './highlights'
 import { hearRoomMessage } from './notices'
 import { createOutbox, readCopies, type Outbox } from './outbox'
@@ -221,4 +221,4 @@ export function statusOf(handle: DocHandle): ConnectionStatus {
   return handle.provider.wsconnecting ? 'connecting' : 'offline'
 }
 
-export { makeId } from '../lib/id'
+export { makeId } from '@mind-meld/document/lib/id'

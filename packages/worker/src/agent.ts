@@ -1,13 +1,21 @@
 import type * as Y from 'yjs'
 import type { History } from './history'
+import { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, touchItem, updateItem } from '@mind-meld/document/collab/collection-index'
 import {
-  adoptItem,
   applyChanges,
+  NeedsAccepting,
+  OperationError,
+  readOutline,
+  readPaged,
+  readSchema,
+  versionsNamed,
+  whatIf,
+  type PageQuery,
+  type Past,
+} from '@mind-meld/document/collab/operations'
+import {
   calledAs,
-  DEFAULT_ICONS,
   deleteKept,
-  getBlock,
-  getItem,
   hasCode,
   keepBlock,
   keepOver,
@@ -15,24 +23,12 @@ import {
   listKept,
   originOf,
   readSaved,
-  SchemaError,
-  listFolders,
-  listItems,
-  NeedsAccepting,
-  OperationError,
-  readOutline,
-  readPaged,
-  readSchema,
-  TEMPLATES,
-  touchItem,
-  updateItem,
-  versionsNamed,
-  whatIf,
-  type Base,
   type Origin,
-  type PageQuery,
-  type Past,
-} from './typed-layer'
+} from '@mind-meld/document/collab/saved-blocks'
+import { getBlock } from '@mind-meld/document/collab/blocks'
+import { SchemaError } from '@mind-meld/document/collab/records'
+import { TEMPLATES } from '@mind-meld/document/collab/templates'
+import type { Base } from '@mind-meld/document/lib/types'
 
 /**
  * What an agent can ask of one room, and the answer. The Worker decides who

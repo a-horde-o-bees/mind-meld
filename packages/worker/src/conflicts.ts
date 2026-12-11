@@ -1,6 +1,7 @@
 import type * as Y from 'yjs'
 import type { Found } from './history-flags'
-import { flagCollision, flagConflict } from './typed-layer'
+import { flagCollision } from '@mind-meld/document/collab/collisions'
+import { flagConflict } from '@mind-meld/document/collab/records'
 
 /** Record entries keep their bookkeeping under keys with this prefix, which no field id has. */
 const BOOKKEEPING = '$'

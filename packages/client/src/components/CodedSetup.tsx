@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { Reading } from '../collab/reading'
-import type { Field } from '../collab/records'
-import { CODE_MOST, wireName, type CodeBlock, type Wire } from '../lib/block'
+import type { Reading } from '@mind-meld/document/collab/reading'
+import type { Field } from '@mind-meld/document/collab/records'
+import { CODE_MOST, wireName, type CodeBlock, type Wire } from '@mind-meld/document/lib/block'
 import { InlineText, Menu } from './ui'
 
 const nameOf = (named: { name: string } | undefined) => named?.name || 'Untitled'

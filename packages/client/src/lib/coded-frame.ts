@@ -13,7 +13,7 @@
  * declared outside itself.
  */
 
-import { FRAME_EVENTS, FRAME_TAGS, keepAttribute } from './coded-markup'
+import { FRAME_EVENTS, FRAME_TAGS, keepAttribute } from '@mind-meld/document/lib/coded-markup'
 
 export { FRAME_EVENTS, FRAME_TAGS, keepAttribute }
 

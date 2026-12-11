@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { onCollectionsChanged } from '../collab/notices'
-import { keyBetween, keysBetween } from './fractional'
+import { keyBetween, keysBetween } from '@mind-meld/document/lib/fractional'
 
 export type Role = 'owner' | 'editor' | 'reader'
 

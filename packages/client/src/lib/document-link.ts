@@ -1,7 +1,7 @@
 import { parseHash } from './router'
-import { isDocumentLink } from './document-ref'
+import { isDocumentLink } from '@mind-meld/document/lib/document-ref'
 
-export { isDocumentLink, linkedDocument } from './document-ref'
+export { isDocumentLink, linkedDocument } from '@mind-meld/document/lib/document-ref'
 
 /** The link for a document's address as copied from the browser, or null. */
 export function documentLinkFromAddress(address: string): string | null {

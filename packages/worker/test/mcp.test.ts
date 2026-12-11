@@ -1,7 +1,7 @@
-import { createFolder, moveItem } from '@mind-meld/client/src/collab/collection-index'
-import { originOf } from '@mind-meld/client/src/collab/saved-blocks'
-import { openWalk, type Download } from '@mind-meld/client/src/collab/history-walk'
-import { FRAME_EVENTS } from '@mind-meld/client/src/lib/coded-markup'
+import { createFolder, moveItem } from '@mind-meld/document/collab/collection-index'
+import { originOf } from '@mind-meld/document/collab/saved-blocks'
+import { openWalk, type Download } from '@mind-meld/document/collab/history-walk'
+import { FRAME_EVENTS } from '@mind-meld/document/lib/coded-markup'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -99,7 +99,7 @@ describe('the tools an agent has', () => {
   // Every agent pays for the tool list in every conversation, whether or not it uses this app, so the list says what
   // each tool is for and the reference is read a part at a time, by an agent that needs that part.
   describe('what an agent is told up front, and what only when it asks', () => {
-    const operations = [...readFileSync(new URL('../../client/src/collab/operations.ts', import.meta.url), 'utf8').split('function make(')[1]!.matchAll(/^ {4}case '([a-z_]+)':/gm)].map((found) => found[1]!)
+    const operations = [...readFileSync(new URL('../../document/src/collab/operations.ts', import.meta.url), 'utf8').split('function make(')[1]!.matchAll(/^ {4}case '([a-z_]+)':/gm)].map((found) => found[1]!)
     const reference = async (group: string) => ((await call('ana', 'describe_changes', { group })).result as unknown as { operations: string }).operations
     const listed = async () => {
       const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask }))

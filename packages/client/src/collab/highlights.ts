@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { createColours, type Colours } from './colours'
-import { spotsOf } from './spots'
+import { spotsOf, type Author, type Glow } from '@mind-meld/document/collab/spots'
 
 /**
  * Which parts of a document someone else just changed, and who it was.
@@ -13,22 +13,7 @@ import { spotsOf } from './spots'
 /** How long a highlight takes to fade once changes to its spot stop. */
 export const GLOW_MS = 10_000
 
-export interface Author {
-  id: string
-  name: string
-}
-
-export interface Glow {
-  /** The record changed, or null when the change is to a field itself. */
-  record: string | null
-  /** The field changed, or null when the change is to a record as a whole. */
-  field: string | null
-  /** Null when the change came from an editor nobody has been named for. */
-  author: Author | null
-  /** The colour it shows in. */
-  hue: number
-  at: number
-}
+export type { Author, Glow }
 
 export interface Highlights {
   /** Every live highlight; a new map each time one starts, moves or ends. */

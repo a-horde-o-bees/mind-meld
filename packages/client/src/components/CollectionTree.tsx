@@ -17,9 +17,9 @@ import {
   updateItem,
   type Child,
   type Folder,
-} from '../collab/collection-index'
+} from '@mind-meld/document/collab/collection-index'
 import { setTreeDrag } from '../lib/document-drag'
-import type { CollectionItem } from '../lib/types'
+import type { CollectionItem } from '@mind-meld/document/lib/types'
 
 const ROOT = 'root'
 const INDENT = 16

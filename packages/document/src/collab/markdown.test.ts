@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { prosemirrorToYXmlFragment } from 'y-prosemirror'
 import * as Y from 'yjs'
-import { schema } from '../components/editor-schema'
+import { schema } from './editor-schema'
 import { fromMarkdown, readMarkdown, TextConflict, toMarkdown, writeMarkdown } from './markdown'
 
 const sample = `# Trip plan

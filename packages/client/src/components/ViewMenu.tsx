@@ -1,5 +1,5 @@
-import { openingBlocks, openingName, openingOn } from '../collab/outline'
-import type { Reading } from '../collab/reading'
+import { openingBlocks, openingName, openingOn } from '@mind-meld/document/collab/outline'
+import type { Reading } from '@mind-meld/document/collab/reading'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
 import { Menu } from './ui'

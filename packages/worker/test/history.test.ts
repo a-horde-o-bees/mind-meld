@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, readRecords, readSchema, type Past } from '@mind-meld/client/src/collab/operations'
-import { deleteField, deleteRecord, flagConflict, setValue } from '@mind-meld/client/src/collab/records'
-import { addField, addRecord, listRecords } from '@mind-meld/client/src/collab/things'
+import { applyChanges, readRecords, readSchema, type Past } from '@mind-meld/document/collab/operations'
+import { deleteField, deleteRecord, flagConflict, setValue } from '@mind-meld/document/collab/records'
+import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { answerRoomCall } from '../src/agent'
 import { DEFAULT_RETENTION, History, HistoryError, SESSION_GAP_MS, type Retention } from '../src/history'
 import { memoryStorage as storage } from './history-storage'
-import type { Seen } from '../src/typed-layer'
+import type { Seen } from '@mind-meld/document/lib/seen'
 
 const DAY = 24 * 60 * 60 * 1000
 

@@ -18,7 +18,7 @@ import { readAccountRetention, resetAccountRetention, saveAccountRetention, type
 import { DIFF_MARKS, readAppearance, saveAppearance, type Appearance } from '../lib/appearance'
 import { PALETTES, hueAt, shadeOf } from '../collab/colours'
 import { RetentionForm } from './RetentionForm'
-import type { Person } from '../lib/types'
+import type { Person } from '@mind-meld/document/lib/types'
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 

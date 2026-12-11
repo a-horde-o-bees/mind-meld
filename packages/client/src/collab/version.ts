@@ -1,9 +1,9 @@
 import { createContext, useContext } from 'react'
 import type * as Y from 'yjs'
-import type { Outcome } from '../lib/schedule'
+import type { Outcome } from '@mind-meld/document/lib/schedule'
 import type { Author } from './highlights'
-import { placeKey } from './reading'
-import type { Field, RecordItem } from './records'
+import { placeKey } from '@mind-meld/document/collab/reading'
+import type { Field, RecordItem } from '@mind-meld/document/collab/records'
 
 /**
  * The changeset a document is being shown at. What it changed is told apart by

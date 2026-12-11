@@ -3,9 +3,7 @@ import * as Y from 'yjs'
 import { authorOf, authorsOf, barHeight, glowsOf, madeOn, openWalk, changedValues, wholeFields, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
 import { addBlock, deleteBlock } from './blocks'
 import { channelOf } from './channel'
-import { createColours } from './colours'
 import { restoreInto } from './restore'
-import { standingHandle } from './standing'
 import { readingOf } from './reading'
 import { getRecord, setValue } from './records'
 import { THINGS, addField, addRecord, listRecords } from './things'
@@ -303,19 +301,6 @@ describe('drawing a changeset', () => {
       ['r1|f1', { record: 'r1', field: 'f1', author: ada, hue: 215, at: 5 }],
       ['|f2', { record: null, field: 'f2', author: ada, hue: 215, at: 5 }],
     ])
-  })
-
-  it('hands a standing copy its highlights, and tells whoever draws them when they change', () => {
-    const standing = standingHandle('records_x', new Y.Doc(), createColours())
-    let told = 0
-    const stop = standing.handle.highlights.subscribe(() => (told += 1))
-    const glows = glowsOf([['r1', 'f1']], null, 0, 1)
-    standing.show(glows)
-    expect(standing.handle.highlights.glows()).toBe(glows)
-    expect(told).toBe(1)
-    stop()
-    standing.show(new Map())
-    expect(told).toBe(1)
   })
 
   it('stands taller the more it changed, and never too short to see', () => {

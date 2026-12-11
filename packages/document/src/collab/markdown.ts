@@ -3,7 +3,7 @@ import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkd
 import type { Node } from 'prosemirror-model'
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror'
 import type * as Y from 'yjs'
-import { schema } from '../components/editor-schema'
+import { schema } from './editor-schema'
 
 /**
  * Text is stored as structure and spoken as Markdown. The schema holds exactly

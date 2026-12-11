@@ -9,7 +9,7 @@ import {
   itemsMap,
   listItems,
   TYPE_LABELS,
-} from '../collab/collection-index'
+} from '@mind-meld/document/collab/collection-index'
 import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { createDocument } from '../collab/transfer'
@@ -28,7 +28,7 @@ import {
 import { dropVerdict, getTreeDrag, useTreeDrag, type TreeDrag } from '../lib/document-drag'
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
-import type { CollectionItem, Person } from '../lib/types'
+import type { CollectionItem, Person } from '@mind-meld/document/lib/types'
 import { CollectionTree } from './CollectionTree'
 import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
 import { PeopleDialog } from './PeopleDialog'

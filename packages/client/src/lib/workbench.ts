@@ -1,4 +1,4 @@
-import type { ItemType } from './types'
+import type { ItemType } from '@mind-meld/document/lib/types'
 
 /** An open document. Its title and icon live in its collection's index. */
 export interface Tab {

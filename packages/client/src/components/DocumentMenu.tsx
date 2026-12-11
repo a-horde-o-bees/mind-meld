@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type * as Y from 'yjs'
-import { deleteItem, updateItem, type Folder } from '../collab/collection-index'
+import { deleteItem, updateItem, type Folder } from '@mind-meld/document/collab/collection-index'
 import { forgetDoc, roomFor } from '../collab/docs'
 import { copyDocument, moveDocument, saveAsTemplate, transferFolder } from '../collab/transfer'
 import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { useRoute } from '../lib/router'
-import type { CollectionItem } from '../lib/types'
+import type { CollectionItem } from '@mind-meld/document/lib/types'
 import { Menu } from './ui'
 
 export async function reporting(action: () => Promise<void>): Promise<void> {

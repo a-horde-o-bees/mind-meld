@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type * as Y from 'yjs'
-import { deleteTemplate, listTemplates } from '../collab/collection-index'
+import { deleteTemplate, listTemplates } from '@mind-meld/document/collab/collection-index'
 import { useYValue } from '../collab/hooks'
-import { BASIC, groupTemplates } from '../collab/templates'
+import { BASIC, groupTemplates } from '@mind-meld/document/collab/templates'
 import { starterOf, starterOfSaved, type Starter } from '../collab/transfer'
 
 /**

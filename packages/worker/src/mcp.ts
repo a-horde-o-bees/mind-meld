@@ -4,7 +4,7 @@ import { TEMPLATE_KEYS, templateBase, templateIcon, type RoomCall } from './agen
 import { canWrite, CollectionError, listCollections, membership, resolveRoomAccess, type RoomAccess } from './collections'
 import { listPeople } from './members'
 import { indexRoomOf, isValidRoom } from './routing'
-import { makeId } from './typed-layer'
+import { makeId } from '@mind-meld/document/lib/id'
 
 /**
  * The tools an agent has, each acting as the account that authorised it. An

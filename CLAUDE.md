@@ -4,7 +4,8 @@ One repo running two live Cloudflare Workers: an always-current dev environment 
 
 ## Layout
 
-- `packages/client` — Vite + React PWA. `src/collab/` holds the Yjs documents, `src/lib/` the pure helpers with their tests beside them, `src/components/` the views.
+- `packages/client` — Vite + React PWA. `src/collab/` holds the Yjs documents as the browser opens them, `src/lib/` the app's helpers with their tests beside them, `src/components/` the views.
+- `packages/document` — the document layer: what a document holds and the channel that reads and changes it, with tests beside the code; no React or browser.
 - `packages/worker` — the Worker: router (`index.ts`), auth, and one Durable Object per document (`room.ts`). Tests live in `test/`.
 - `packaging/android-twa` — Play Store wrapper, no app code.
 
@@ -14,7 +15,7 @@ Run from the repo root. There is no linter.
 
 ```bash
 npm ci
-npm run typecheck      # both sides; add -w @mind-meld/worker or -w @mind-meld/client for one
+npm run typecheck      # every package; add -w @mind-meld/worker, -w @mind-meld/client or -w @mind-meld/document for one
 npm test
 npm run build          # client
 npm run dev            # the real Worker on :8787 via wrangler dev --env dev
@@ -26,8 +27,9 @@ Run only the checks for the paths a change touches, found with `git status --sho
 |---|---|
 | `packages/worker/**` | `npm run typecheck -w @mind-meld/worker`, then `npm test -w @mind-meld/worker` |
 | `packages/client/**` | `npm run typecheck -w @mind-meld/client`, `npm test -w @mind-meld/client`, then `npm run build` |
+| `packages/document/**` | `npm run typecheck`, `npm test`, then `npm run build` |
 | `packages/worker/wrangler.jsonc` | also, from `packages/worker`, `npx wrangler deploy --dry-run --outdir /tmp/dry-run-dev --env dev` and the same with `prod` |
-| `package.json`, `package-lock.json`, `tsconfig.base.json` | both sides |
+| `package.json`, `package-lock.json`, `tsconfig.base.json` | every package: `npm run typecheck`, `npm test`, then `npm run build` |
 | Only Markdown or `.claude/**` | nothing |
 
 After a failure, fix it and re-run only the command that failed. Report each command as pass or fail, quoting the output of a failure, and never report a command that was not run.
@@ -40,7 +42,7 @@ To check a change in the running app, follow the README's "Getting started" once
 - **Each `env.<name>` block repeats every binding.** Both blocks live in the one `wrangler.jsonc` on every branch, and Wrangler does not inherit bindings, vars or secrets, so one is added to every block. CI dry-runs each block for that reason.
 - **The README documents how the environments are set up.** A change to configuration, environment variables, provisioning, secrets or the pipeline updates it in the same change. The Workers Builds settings and the GitHub repository settings exist only as dashboard state, which an agent can read and cannot change. The README is their single written home, and `scripts/check-repo-settings.sh` warns at session start when GitHub's differ from it.
 - **An undocumented `Env` field fails the worker suite.** Document the field in `wrangler.jsonc` or `.env.example`; never relax the test.
-- **Order is a fractional key, never an array position.** Records, fields, links and sidebar items sort by their `order` string (`lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
+- **Order is a fractional key, never an array position.** Records, fields, links and sidebar items sort by their `order` string (`packages/document/src/lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
 - **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
 - **No personal values in committed files.** The repo is public and nothing checks this automatically; an address or key the Worker needs is a per-Worker secret.
 - **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push, and are squash-merged as soon as their checks pass, each becoming one commit that carries its description. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A release's description says in a few lines what changes for the people using prod, then lists every pull request it carries, and is the merge commit's message. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { hueAt } from './colours'
 import { createHighlights, GLOW_MS, readAuthors, showIn, type Glow } from './highlights'
-import { deleteRecord, renameField, richText, setValue } from './records'
-import { addField, addRecord } from './things'
+import { deleteRecord, renameField, richText, setValue } from '@mind-meld/document/collab/records'
+import { addField, addRecord } from '@mind-meld/document/collab/things'
 
 const REMOTE = 'remote'
 const ADA = { id: 'u-ada', name: 'Ada' }

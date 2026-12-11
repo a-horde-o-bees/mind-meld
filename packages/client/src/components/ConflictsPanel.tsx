@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import type { Channel } from '../collab/channel'
-import type { Collision } from '../collab/collisions'
-import type { Reading } from '../collab/reading'
-import type { Candidate, Field, FieldKind } from '../collab/records'
+import type { Channel } from '@mind-meld/document/collab/channel'
+import type { Collision } from '@mind-meld/document/collab/collisions'
+import type { Reading } from '@mind-meld/document/collab/reading'
+import type { Candidate, Field, FieldKind } from '@mind-meld/document/collab/records'
 import { KIND_LABELS } from './RecordsView'
 
 const quoted = (name: string | undefined) => `“${name || 'Untitled'}”`

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { EditorState, TextSelection } from 'prosemirror-state'
-import { toMarkdown } from '../collab/markdown'
+import { toMarkdown } from './markdown'
 import { lineBreak, schema } from './editor-schema'
 
 describe('text schema', () => {
@@ -26,12 +25,6 @@ describe('text schema', () => {
 })
 
 describe('typing a new line', () => {
-  // With it the browser answers Enter on a phone by putting a newline character into the paragraph, which reads back as a space,
-  // where the editor waits for a new block to know Enter was pressed.
-  it('leaves the editor a rich text box, so Enter on a phone keyboard starts a new paragraph', () => {
-    expect(readFileSync(new URL('../styles.css', import.meta.url), 'utf8')).not.toContain('plaintext-only')
-  })
-
   it('breaks the line inside the paragraph on Shift+Enter, kept as a Markdown hard break', () => {
     const doc = schema.node('doc', null, [schema.node('paragraph', null, [schema.text('onetwo')])])
     let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, 4) })
