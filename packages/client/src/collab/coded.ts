@@ -1,7 +1,7 @@
 import type { Wire } from '../lib/block'
-import { deletePrompt } from '../lib/delete-prompt'
-import type { Change, Channel } from './channel'
-import { LossRefusal, OperationError, type Created, type FieldShape, type ReadRecord } from './operations'
+import { question } from '../lib/delete-prompt'
+import { changeAsking, type Change, type Channel } from './channel'
+import { OperationError, type Created, type FieldShape, type ReadRecord } from './operations'
 import type { FieldKind } from './records'
 
 /**
@@ -181,7 +181,6 @@ export function codedChannel(data: Channel, uses: Record<string, Wire>, context:
           case 'move_record':
             return { op: raw.op, record: raw.record, index: raw.index, ...(raw.among === undefined ? {} : { among: raw.among }), ...(raw.nestBy === undefined ? {} : { nestBy: fieldCalled(table, raw.nestBy).id }) }
           case 'delete_record':
-            // Whether what goes with it is meant is for the person in front of the block to say, never the script.
             return { op: raw.op, record: raw.record }
           case 'count':
             return { op: raw.op, record: raw.record, field: fieldCalled(table, raw.field).id, by: raw.by }
@@ -196,19 +195,10 @@ export function codedChannel(data: Channel, uses: Record<string, Wire>, context:
       }
     })
 
-    const meant = new Set<number>()
-    for (;;) {
-      try {
-        return data.change(list.map((each, at) => (meant.has(at) ? { ...each, confirm: true } : each)) as unknown as Change[])
-      } catch (refused) {
-        if (!(refused instanceof LossRefusal) || meant.has(refused.change)) throw refused
-        const { table, record } = holding(list[refused.change]!.record)
-        const called = table.nameBy === undefined ? undefined : record?.values[table.nameBy]
-        const question = deletePrompt(typeof called === 'string' && called !== '' ? called : 'Untitled', refused.loss)
-        if (question !== null && !(context.ask?.(question) ?? false)) throw new OperationError('it was not deleted: it would take with it something people filled in, and the person asked chose to keep it')
-        meant.add(refused.change)
-      }
-    }
+    // Whether what the changes do beyond themselves is meant is for the person in front of the block to say, never the script.
+    const created = changeAsking(data, list as unknown as Change[], (consequences) => context.ask?.(question(consequences)) ?? false)
+    if (created === null) throw new OperationError('nothing was changed: it would take with it something people filled in, and the person asked chose to keep it')
+    return created
   }
 
   return {

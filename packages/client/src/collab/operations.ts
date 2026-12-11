@@ -5,7 +5,8 @@ import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
 import type { Limits } from '../lib/rules'
-import { lossSummary, type Loss } from '../lib/delete-prompt'
+import { consequenceSaid } from '../lib/delete-prompt'
+import { foresee, type Consequence } from './consequences'
 import * as records from './records'
 import * as blocks from './blocks'
 import * as saving from './saved-blocks'
@@ -32,16 +33,16 @@ export class OperationError extends Error {
   }
 }
 
-/** A removal refused because it would lose what people filled in, with what it would lose, for whoever asked to put to a person in words of its own. */
-export class LossRefusal extends OperationError {
-  constructor(
-    message: string,
-    readonly loss: Loss,
-    /** Which change of the list was refused, counted from 0. */
-    readonly change = 0,
-    reason = message,
-  ) {
-    super(message, reason)
+/**
+ * A list of changes refused, with nothing made, because some of them do more
+ * than what they name: every such consequence of the whole list, for whoever
+ * asked to put to a person in words of its own, or to read as data. The same
+ * list sent again with `confirm` is made.
+ */
+export class NeedsAccepting extends OperationError {
+  constructor(readonly consequences: Consequence[]) {
+    const said = consequences.map((each) => `change ${each.change} (${each.op}), ${consequenceSaid(each)}`).join('. ')
+    super(`nothing was changed, because these changes do more than they name. ${said}. Repeat the call with "confirm": true to make them all`, consequences.map(consequenceSaid).join('. '))
   }
 }
 
@@ -516,7 +517,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       records.renameTable(doc, text(args, 'table'), text(args, 'name'))
       return null
     case 'delete_table':
-      confirmed(doc, args, { table: text(args, 'table') })
       records.deleteTable(doc, text(args, 'table'))
       return null
     case 'name_records_by':
@@ -543,7 +543,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_field': {
       const id = text(args, 'field')
       if (!records.getField(doc, id)) throw new OperationError(`no field ${id}`)
-      confirmed(doc, args, { field: id })
       records.deleteField(doc, id)
       return null
     }
@@ -553,7 +552,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       records.renameChoice(doc, text(args, 'choice'), text(args, 'name'))
       return null
     case 'delete_choice':
-      confirmed(doc, args, { choice: text(args, 'choice') })
       records.deleteChoice(doc, text(args, 'choice'))
       return null
     case 'settle_conflict': {
@@ -646,7 +644,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'delete_record': {
       const id = text(args, 'record')
       if (!records.getRecord(doc, id)) throw new OperationError(`no record ${id}`)
-      confirmed(doc, args, { record: id })
       records.deleteRecord(doc, id)
       return null
     }
@@ -737,14 +734,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
   }
 }
 
-// A removal that takes what someone filled in is made only when the change says it knows, as a person is asked
-// before theirs. The record a delete names is its own to lose and is not counted.
-function confirmed(doc: Y.Doc, args: Args, removal: records.Removal): void {
-  const loss = records.lossOf(doc, removal)
-  const lost = 'trim' in removal ? (loss.values === 0 ? null : `records that keep only the first they point at: ${loss.values}`) : lossSummary(loss)
-  if (lost !== null && optionalFlag(args, 'confirm') !== true) throw new LossRefusal(`it would lose what people filled in (${lost}); repeat it with "confirm": true to go ahead`, loss)
-}
-
 function changeField(doc: Y.Doc, id: string, args: Args): void {
   const kind = optionalText(args, 'kind')
   if (kind !== undefined && kind !== records.getField(doc, id)?.kind) records.setFieldKind(doc, id, kind as FieldKind)
@@ -767,7 +756,6 @@ function changeField(doc: Y.Doc, id: string, args: Args): void {
   const target = optionalText(args, 'target')
   if (target !== undefined) records.setFieldTarget(doc, id, target)
   const several = optionalFlag(args, 'several')
-  if (several === false) confirmed(doc, args, { trim: id })
   if (several !== undefined) records.setFieldSeveral(doc, id, several)
   if (args.calc !== undefined) {
     const calc = object(args.calc, '"calc"')
@@ -816,17 +804,24 @@ export function versionsNamed(changes: unknown): number[] {
   return restoredFrom(changes)
 }
 
+/** Whether the call accepts every consequence its changes have. */
+export interface Accepting {
+  confirm?: boolean
+}
+
 /**
  * Make a list of changes to a document, all of them or none. Each is checked
  * as the app's own edits are; the first that cannot be made stops the list and
  * leaves the document as it was. A change that creates something may name it
- * with `as`, and later changes in the list refer to it as `@name`.
+ * with `as`, and later changes in the list refer to it as `@name`. A list in
+ * which any change has a consequence is refused with all of them, each
+ * measured after the changes before it, unless the call carries `confirm`.
  */
-export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}): Created[] {
+export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}, accepting: Accepting = {}): Created[] {
   if (!Array.isArray(changes) || changes.length === 0) throw new OperationError('give at least one change')
   if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
 
-  const run = (into: Y.Doc): Created[] => {
+  const run = (into: Y.Doc, found?: Consequence[]): Created[] => {
     const dangling = new Set(blocks.missingBlocks(into))
     const named = new Map<string, string>()
     const created: Created[] = []
@@ -836,11 +831,13 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
         const args = resolve(object(raw, 'a change'), named) as Args
         op = text(args, 'op')
         const as = optionalText(args, 'as')
+        const measured = found ? foresee(into, op, args) : null
         const id = make(into, op, args, { ...context, named })
+        const consequence = measured?.()
+        if (consequence) found!.push({ change, op, ...consequence })
         if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
         if (id !== null && as !== undefined) named.set(as, id)
       } catch (err) {
-        if (err instanceof LossRefusal) throw new LossRefusal(`change ${change} (${op}): ${err.message}`, err.loss, change, err.reason)
         if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
           throw new OperationError(`change ${change} (${op}): ${err.message}`, err instanceof OperationError ? err.reason : err.message)
         }
@@ -860,11 +857,13 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
   // it can be. It is made there afresh, not carried over from the copy: a change is known as its writer's by the
   // number of the copy it was written in, and each copy that ever wrote stays in what every device exchanges to sync.
   const draft = new Y.Doc()
+  const found: Consequence[] = []
   try {
     Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
-    draft.transact(() => run(draft))
+    draft.transact(() => run(draft, found))
   } finally {
     draft.destroy()
   }
+  if (found.length > 0 && accepting.confirm !== true) throw new NeedsAccepting(found)
   return doc.transact(() => run(doc))
 }

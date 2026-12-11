@@ -6,7 +6,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server'
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { answerRoomCall, OperationError, type RoomCall } from '../src/agent'
+import { answerRoomCall, NeedsAccepting, OperationError, type RoomCall } from '../src/agent'
 import { createCollection } from '../src/collections'
 import { History, HistoryError } from '../src/history'
 import { memoryStorage } from './history-storage'
@@ -29,6 +29,7 @@ function rooms() {
     try {
       return await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
     } catch (err) {
+      if (err instanceof NeedsAccepting) throw new ToolError(err.message, err.consequences)
       if (err instanceof OperationError || err instanceof HistoryError) throw new ToolError(err.message)
       throw err
     }
@@ -349,8 +350,8 @@ describe('reading the past', () => {
     await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table, values: { [dish!]: 'Soup' } }] })
     // An agent is told what a removal loses before it is made, as a person is.
     const refused = await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }] })
-    expect(refused.error).toContain('it would lose what people filled in (1 value emptied in records that stay); repeat it with "confirm": true to go ahead')
-    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish, confirm: true }, { op: 'add_field', table, name: 'Meal', kind: 'text' }] })
+    expect(JSON.parse(refused.error!)).toMatchObject({ consequences: [{ change: 0, op: 'delete_field', emptied: 1 }] })
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }, { op: 'add_field', table, name: 'Meal', kind: 'text' }], confirm: true })
 
     const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[]; shape: boolean; steps: { version: number; shape: boolean; by: string[] }[] }[]; oldest: number }
     expect(read.sessions).toHaveLength(1)
@@ -375,6 +376,54 @@ describe('reading the past', () => {
     const rest = (await call('ben', 'read_history', { document: id, limit: 2, cursor: paged.next })).result as unknown as { sessions: { steps: { version: number }[] }[]; next?: string }
     expect(rest.sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([history.versions[2]!.version])
     expect(rest.next).toBeUndefined()
+  })
+})
+
+describe('what an agent is told a change would do, before it is made', () => {
+  async function kitchen() {
+    const { result: made } = await call('ana', 'create_document', { collection: shared, title: 'Orders' })
+    const id = (made as unknown as { id: string }).id
+    const ids = Object.fromEntries(
+      ((await call('ana', 'change_document', {
+        document: id,
+        changes: [
+          { op: 'add_table', name: 'Dishes', as: 'dishes' },
+          { op: 'add_field', table: '@dishes', name: 'Dish', kind: 'text', as: 'dish' },
+          { op: 'add_field', table: '@dishes', name: 'Spare', kind: 'text', as: 'spare' },
+          { op: 'add_record', table: '@dishes', values: { '@dish': 'Soup' }, as: 'soup' },
+          { op: 'add_record', table: '@dishes', values: { '@dish': 'Soup' }, as: 'stew' },
+        ],
+      })).result as unknown as { as: string; id: string }[]).map((each) => [each.as, each.id]),
+    ) as Record<string, string>
+    return { id, ids }
+  }
+
+  it('refuses a list with consequences, answering every one as data with a sentence on how to accept, and makes it with confirm', async () => {
+    const { id, ids } = await kitchen()
+    const changes = [{ op: 'delete_field', field: ids.spare }, { op: 'change_field', field: ids.dish, name: 'Meal' }, { op: 'change_field', field: ids.dish, unique: true }]
+    const refused = await call('ana', 'change_document', { document: id, changes })
+    const answered = JSON.parse(refused.error!) as { error: string; consequences: { change: number; op: string }[] }
+    expect(answered.consequences).toEqual([
+      { change: 0, op: 'delete_field', of: { kind: 'field', id: ids.spare, name: 'Spare' }, structure: true },
+      { change: 2, op: 'change_field', of: { kind: 'field', id: ids.dish, name: 'Meal' }, flagged: { unique: 2 } },
+    ])
+    expect(answered.error).toMatch(/Repeat the call with "confirm": true to make them all$/)
+    const fields = async () => ((await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { fields: { name: string }[] }[] }).tables[0]!.fields.map((field) => field.name)
+    expect(await fields()).toEqual(['Dish', 'Spare'])
+
+    expect((await call('ana', 'change_document', { document: id, changes, confirm: true })).result).toEqual([])
+    expect(await fields()).toEqual(['Meal'])
+  })
+
+  it('makes a change with no consequence without confirm, and takes no word for it on a change itself', async () => {
+    const { id, ids } = await kitchen()
+    expect((await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_record', record: ids.stew }] })).result).toEqual([])
+    expect(JSON.parse((await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: ids.spare, confirm: true }] })).error!)).toMatchObject({ consequences: [{ op: 'delete_field' }] })
+  })
+
+  it('says in every part of the reference that confirm goes on the call', async () => {
+    const { how } = (await call('ana', 'describe_changes', { group: 'records' })).result as unknown as { how: string }
+    expect(how).toContain('Repeat the same call with "confirm": true')
   })
 })
 
@@ -519,7 +568,9 @@ describe('blocks saved to place again', () => {
     // The blocks that were there before lack nothing, and say nothing of it.
     expect(lacking.blocks.filter((block) => block.lacks === undefined).length).toBeGreaterThan(0)
 
-    const [{ id: wired }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id, replace: copy, make: needs.map((slot) => slot.id) }] })).result as unknown as [{ id: string }]
+    const wiring = [{ op: 'place_block', saved: saved.id, replace: copy, make: needs.map((slot) => slot.id) }]
+    expect(JSON.parse((await call('ana', 'change_document', { document: chores, changes: wiring })).error!)).toMatchObject({ consequences: [{ op: 'place_block', of: { id: copy }, replaced: 'again' }] })
+    const [{ id: wired }] = (await call('ana', 'change_document', { document: chores, changes: wiring, confirm: true })).result as unknown as [{ id: string }]
     const after = (await shapeOf(chores)) as unknown as { tables: { name: string }[]; blocks: { id: string; lacks?: string[] }[] }
     expect(after.tables.map((table) => table.name)).toEqual(['Tasks', 'Restaurants', 'Orders'])
     expect(after.blocks.some((block) => block.id === copy)).toBe(false)
@@ -540,7 +591,9 @@ describe('blocks saved to place again', () => {
     expect(second.version).not.toBe(first.version)
 
     const count = (await shapeOf(other)).blocks.length
-    const [{ id: newer }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: first.id, replace: copy }] })).result as unknown as [{ id: string }]
+    const replacing = [{ op: 'place_block', saved: first.id, replace: copy }]
+    expect(JSON.parse((await call('ana', 'change_document', { document: other, changes: replacing })).error!)).toMatchObject({ consequences: [{ op: 'place_block', replaced: 'newer' }] })
+    const [{ id: newer }] = (await call('ana', 'change_document', { document: other, changes: replacing, confirm: true })).result as unknown as [{ id: string }]
     const shape = await shapeOf(other)
     expect(shape.blocks).toHaveLength(count)
     expect(shape.blocks.some((block) => block.id === copy)).toBe(false)

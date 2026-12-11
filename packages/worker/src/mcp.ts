@@ -23,8 +23,15 @@ export interface AgentAccess {
   rooms: (room: string, call: RoomCall) => Promise<unknown>
 }
 
-/** A refusal the agent is told about in words, so it can correct itself. */
-export class ToolError extends Error {}
+/** A refusal the agent is told about in words, so it can correct itself, with what the changes would do where that is why. */
+export class ToolError extends Error {
+  constructor(
+    message: string,
+    readonly consequences?: unknown[],
+  ) {
+    super(message)
+  }
+}
 
 const TITLE_MAX = 200
 
@@ -64,7 +71,7 @@ const CHANGES =
   'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call describe_changes for the operations and their fields before the first change of a kind you have not made yet.'
 
 const HOW_CHANGES_WORK =
-  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A change that removes something (delete_record, delete_table, delete_field, delete_choice, or change_field with several false) is refused when it would lose what people filled in, and the refusal counts it: the filled-in records deleted with it and the values emptied in records that stay, followed to every depth. Repeat that change with "confirm": true once the loss is meant.'
+  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A call whose changes do more than they name makes nothing and answers with every such consequence under "consequences", each with "change", its position in the list from 0, and counts of what it would do: deleting a table, field, choice or block, always; deleting a record that takes records belonging to it or empties references to it; changing a field so that values no longer fit its kind, references keep only their first record or point into a table it no longer points at, or its rules flag values they did not; stopping a calculated field or leaving a block lacking what it uses; replacing a placed copy, losing what was changed in it. Each is measured after the changes before it in the list. Repeat the same call with "confirm": true once all of it is meant.'
 
 /** What each kind of change takes, given to an agent when it asks and not before. */
 const CHANGE_REFERENCE = {
@@ -95,7 +102,7 @@ const CHANGE_REFERENCE = {
 - Where it runs: apart from the app, in a worker of its own. There is no document, window, network, import or storage there, and nothing of the page around the block. The script is the body of an async function, so it may await at its top, and is handed three things: data, render and on. If it throws, the block stops and shows the message.
 - data.tables is { name: { name, fields: { name: { name, kind, choices?, target?, several? } } } } by the names in uses: the inner name is what people call the table or field, choices is [{ id, name }], and target is the name in uses of the table a reference field points at, when that table is wired too. data.record is the id of the record the block is handed inside a record block, or null. data.readOnly is true where nothing can be changed: the block is readOnly, the reader cannot change the document, or it is being edited or looked at in history.
 - await data.read(table name) answers every record of that table, each { id, values, due?, outcomes?, unfit?, conflicts? } keyed by the field names in uses, with values in the forms read_records gives them.
-- await data.change(change or [changes]) makes changes to records, all or none, and answers [{ change, as?, id }] for what they created. The changes are those of the records group with table and field names from uses in place of ids: adding, setting, moving and deleting records, counting, adding and removing a link, and schedule outcomes. A record id is still a record id. Anything else is refused, as is a record of a table that is not wired, and the promise rejects with an Error saying why. A script cannot confirm a delete that loses what people filled in: the person in front of the block is asked.
+- await data.change(change or [changes]) makes changes to records, all or none, and answers [{ change, as?, id }] for what they created. The changes are those of the records group with table and field names from uses in place of ids: adding, setting, moving and deleting records, counting, adding and removing a link, and schedule outcomes. A record id is still a record id. Anything else is refused, as is a record of a table that is not wired, and the promise rejects with an Error saying why. A script cannot accept what its changes do beyond what they name, such as a delete that takes other records with it: the person in front of the block is asked, and the promise rejects if they decline.
 - data.watch(fn) calls fn after anybody changes the document, the script included. Read again and draw again there.
 - render(html, selector?) draws markup in the block, or inside the one element the selector finds, replacing what was there. Markup keeps structure, text, tables, form controls, inline style, <style> and SVG. Scripts, frames, forms, on... attributes and anything loaded from an address are taken out: a picture is an img or SVG image with a data: address, and a link leads nowhere, so hear its click with on. The block is as wide as its place and as tall as what is drawn.
 - on(type, selector, handler) hears type on any element matching selector, drawn now or later. type is one of click, dblclick, input, change, keydown, keyup, pointerdown, pointerup, pointermove, focusin, focusout. handler gets { type, target, inputs, key?, x?, y?, shift, ctrl, alt, meta }: target is the matched element as { id, name, value?, checked?, data } with its data- attributes under data, and inputs is what every control with a name holds, by name. Put a record's id in data-id to know which row was acted on.
@@ -268,7 +275,11 @@ export const TOOLS = [
     name: 'change_document',
     title: 'Change document',
     description: "Change a document's fields, blocks, records and text. Returns the id of everything the changes created.",
-    input: z.object({ document, changes: z.array(z.looseObject({ op: z.string() })).min(1).describe(CHANGES) }),
+    input: z.object({
+      document,
+      changes: z.array(z.looseObject({ op: z.string() })).min(1).describe(CHANGES),
+      confirm: z.boolean().optional().describe('Accept everything the changes do beyond what they name, after a call without it answered with those consequences.'),
+    }),
     readOnly: false,
     run: async (access, args) => {
       const { room, collectionId } = await documentAccess(access, args.document, true)
@@ -284,7 +295,7 @@ export const TOOLS = [
           return { ...change, saved: kept.saved, from: { collection: from, block: kept.id, version: kept.version, ...(kept.by ? { by: kept.by } : {}) } }
         }),
       )
-      const result = await access.rooms(room, { call: 'change', changes, people })
+      const result = await access.rooms(room, { call: 'change', changes, people, ...(args.confirm ? { confirm: true } : {}) })
       // The collection's list is where the app reads when a document last changed.
       await access.rooms(indexRoomOf(collectionId), { call: 'touch_item', id: args.document })
       return result
@@ -337,6 +348,9 @@ export function agentServer(access: AgentAccess): McpServer {
           const result = await each.run(access, args)
           return { content: [{ type: 'text' as const, text: JSON.stringify(result ?? { ok: true }) }] }
         } catch (err) {
+          if (err instanceof ToolError && err.consequences) {
+            return { content: [{ type: 'text' as const, text: JSON.stringify({ error: err.message, consequences: err.consequences }) }], isError: true }
+          }
           if (err instanceof ToolError || err instanceof CollectionError) {
             return { content: [{ type: 'text' as const, text: err.message }], isError: true }
           }

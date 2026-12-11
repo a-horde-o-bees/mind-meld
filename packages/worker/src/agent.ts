@@ -18,6 +18,7 @@ import {
   SchemaError,
   listFolders,
   listItems,
+  NeedsAccepting,
   OperationError,
   readOutline,
   readPaged,
@@ -46,7 +47,8 @@ export type RoomCall =
   | { call: 'versions'; before?: number; limit?: number }
   | { call: 'flags'; cursor?: string; limit?: number }
   | { call: 'history' }
-  | { call: 'change'; changes: unknown; people: Record<string, string> }
+  /** `confirm` accepts everything the changes do beyond what they name. */
+  | { call: 'change'; changes: unknown; people: Record<string, string>; confirm?: boolean }
   | { call: 'template'; key: string }
   | { call: 'items' }
   | { call: 'create_item'; id: string; title: string; author: string; icon?: string; base?: Base }
@@ -66,7 +68,7 @@ export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call)
 }
 
-export { OperationError }
+export { NeedsAccepting, OperationError }
 
 /** Answer a call, reading from the document's history where the call asks for the past. */
 export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: History): Promise<unknown> {
@@ -106,7 +108,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
     case 'records':
       return readPaged(doc, call.query)
     case 'change':
-      return applyChanges(doc, call.changes, { people: call.people, ...(past ? { past } : {}) })
+      return applyChanges(doc, call.changes, { people: call.people, ...(past ? { past } : {}) }, { confirm: call.confirm === true })
     case 'template':
       applyOne(doc, { op: 'apply_template', template: call.key })
       return null

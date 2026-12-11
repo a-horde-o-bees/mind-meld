@@ -3,6 +3,7 @@
 // Worker does not depend on where it lives.
 export {
   applyChanges,
+  NeedsAccepting,
   OperationError,
   versionsNamed,
   readOutline,

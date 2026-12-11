@@ -164,7 +164,8 @@ async function askRoom(env: Env, room: string, call: RoomCall, userId: string): 
     new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: userId } }),
   )
   if (response.status === 400) {
-    throw new ToolError(((await response.json()) as { error: string }).error)
+    const { error, consequences } = (await response.json()) as { error: string; consequences?: unknown[] }
+    throw new ToolError(error, consequences)
   }
   if (!response.ok) throw new Error(`room ${room} answered ${response.status}`)
   return ((await response.json()) as { result: unknown }).result

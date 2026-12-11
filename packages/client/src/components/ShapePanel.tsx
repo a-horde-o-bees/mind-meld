@@ -1,8 +1,8 @@
 import type * as Y from 'yjs'
-import { FIELD_KINDS, canBeUnique, canChangeKind, CHANGEABLE_KINDS, lossOf, type Value, type Field, type Table } from '../collab/records'
+import { FIELD_KINDS, canBeUnique, canChangeKind, CHANGEABLE_KINDS, type Value, type Field, type Table } from '../collab/records'
 import { useMemo, useState } from 'react'
-import { channelOf, type Change, type Channel } from '../collab/channel'
-import { LossRefusal, OperationError } from '../collab/operations'
+import { changeAsking, channelOf, type Change, type Channel } from '../collab/channel'
+import { OperationError } from '../collab/operations'
 import { calculationSources } from '../collab/outline'
 import type { Reading } from '../collab/reading'
 import { KIND_LABELS, ShapeMark, shapeNote, useReading, useWas } from './RecordsView'
@@ -12,7 +12,7 @@ import type { DocHandle } from '../collab/docs'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
-import { choicePrompt, fieldPrompt, tablePrompt, trimPrompt, type Loss } from '../lib/delete-prompt'
+import { question } from '../lib/delete-prompt'
 import { DEFAULTABLE, REQUIRABLE, summarise, type Limits } from '../lib/rules'
 import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
@@ -55,7 +55,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
       <div className="shape shape--version">
         <h2 className="shape__part">Data model</h2>
         {tables.map((table) => (
-          <ShapeLevel key={table.id} doc={doc} shown={shown} data={data} table={table} />
+          <ShapeLevel key={table.id} shown={shown} data={data} table={table} />
         ))}
         {removed.map((table) => (
           <section key={table.id} className="shape__level is-lit is-gone">
@@ -72,7 +72,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
     <div className="shape">
       <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
       {tables.map((table) => (
-        <ShapeLevel key={table.id} doc={doc} shown={shown} data={data} table={table} />
+        <ShapeLevel key={table.id} shown={shown} data={data} table={table} />
       ))}
       <button type="button" className="records__new" onClick={() => data.change([{ op: 'add_table', name: 'New table' }])}>
         + Table
@@ -81,7 +81,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
   )
 }
 
-function ShapeLevel({ doc, shown, data, table }: { doc: Y.Doc; shown: Reading; data: Channel; table: Table }) {
+function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; table: Table }) {
   const list = table.id
   const fields = shown.fields(list, { includeHidden: true })
   const was = useWas()
@@ -119,7 +119,7 @@ function ShapeLevel({ doc, shown, data, table }: { doc: Y.Doc; shown: Reading; d
                   type="button"
                   className="is-danger"
                   onClick={() => {
-                    if (window.confirm(tablePrompt(table.name || 'Untitled', lossOf(doc, { table: table.id })))) data.change([{ op: 'delete_table', table: table.id, confirm: true }])
+                    asking(data, [{ op: 'delete_table', table: table.id }])
                     close()
                   }}
                 >
@@ -159,7 +159,7 @@ function ShapeLevel({ doc, shown, data, table }: { doc: Y.Doc; shown: Reading; d
                   </tr>
                 </thead>
                 {fields.map((field, index) => (
-                  <ShapeField key={field.id} doc={doc} shown={shown} data={data} field={field} index={index} />
+                  <ShapeField key={field.id} shown={shown} data={data} field={field} index={index} />
                 ))}
                 {removed.map((field) => (
                   <tbody key={field.id} className="shape__item is-gone">
@@ -226,25 +226,24 @@ function setup(shown: Reading, field: Field): string[] {
   return []
 }
 
-// A rule typed half-way is not yet one the field can take, so it is left as it was until it reads.
-function attempt(change: () => void): void {
+// A rule typed half-way is not yet one the field can take, so it is left as it was until it reads. Says whether it was made.
+function attempt(change: () => boolean): boolean {
   try {
-    change()
+    return change()
   } catch (error) {
     if (!(error instanceof OperationError)) throw error
+    return false
   }
 }
 
-/** Make a removal, and where the channel refuses it for what people filled in, ask about that loss first. */
-function remove(data: Channel, change: Extract<Change, { op: 'delete_choice' }> | { op: 'change_field'; field: string; several: false }, ask: (loss: Loss) => string | null): void {
-  try {
-    data.change([change])
-  } catch (refused) {
-    if (!(refused instanceof LossRefusal)) throw refused
-    const question = ask(refused.loss)
-    if (question !== null && !window.confirm(question)) return
-    data.change([{ ...change, confirm: true }])
-  }
+/** Make a change, and where the channel answers with what it would do beyond itself, ask about that first. Says whether it was made. */
+function asking(data: Channel, changes: Change[]): boolean {
+  return changeAsking(data, changes, (consequences) => window.confirm(question(consequences))) !== null
+}
+
+// An input typed into and then not made keeps showing what was stored.
+const kept = (made: boolean, input: HTMLInputElement, stored: unknown) => {
+  if (!made) input.value = stored === undefined || stored === null ? '' : String(stored)
 }
 
 const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw))
@@ -252,7 +251,7 @@ const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Num
 /** What a field is set up with, then the conditions its values are flagged against, gathered under one heading because none of them is ever enforced on a write. */
 function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
   const limits = field.limits ?? {}
-  const set = (settings: Omit<Extract<Change, { op: 'change_field'; several?: true }>, 'op' | 'field'>) => data.change([{ op: 'change_field', field: field.id, ...settings }])
+  const set = (settings: Omit<Extract<Change, { op: 'change_field' }>, 'op' | 'field'>) => asking(data, [{ op: 'change_field', field: field.id, ...settings }])
   const limit = (patch: Limits) => attempt(() => set({ limits: { ...limits, ...patch } }))
   const preset = (value: Value) => attempt(() => set({ default: value }))
   const held = field.defaultValue
@@ -335,8 +334,7 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
           <select
             value={field.several ? 'several' : 'one'}
             onChange={(event) => {
-              if (event.target.value === 'several') set({ several: true })
-              else remove(data, { op: 'change_field', field: field.id, several: false }, (loss) => trimPrompt(field.name || 'Untitled', loss))
+              set({ several: event.target.value === 'several' })
             }}
           >
             <option value="one">One record</option>
@@ -383,11 +381,11 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
             <>
               <label>
                 Min value
-                <input type="number" defaultValue={limits.min ?? ''} onBlur={(event) => limit({ min: numberOr(event.target.value) })} />
+                <input type="number" defaultValue={limits.min ?? ''} onBlur={(event) => kept(limit({ min: numberOr(event.target.value) }), event.target, limits.min)} />
               </label>
               <label>
                 Max value
-                <input type="number" defaultValue={limits.max ?? ''} onBlur={(event) => limit({ max: numberOr(event.target.value) })} />
+                <input type="number" defaultValue={limits.max ?? ''} onBlur={(event) => kept(limit({ max: numberOr(event.target.value) }), event.target, limits.max)} />
               </label>
             </>
           )}
@@ -395,15 +393,15 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
             <>
               <label>
                 Min length
-                <input type="number" min={0} defaultValue={limits.minLength ?? ''} placeholder="characters" onBlur={(event) => limit({ minLength: numberOr(event.target.value) })} />
+                <input type="number" min={0} defaultValue={limits.minLength ?? ''} placeholder="characters" onBlur={(event) => kept(limit({ minLength: numberOr(event.target.value) }), event.target, limits.minLength)} />
               </label>
               <label>
                 Max length
-                <input type="number" min={0} defaultValue={limits.maxLength ?? ''} placeholder="characters" onBlur={(event) => limit({ maxLength: numberOr(event.target.value) })} />
+                <input type="number" min={0} defaultValue={limits.maxLength ?? ''} placeholder="characters" onBlur={(event) => kept(limit({ maxLength: numberOr(event.target.value) }), event.target, limits.maxLength)} />
               </label>
               <label title="A regular expression the whole value must match, such as [A-Z]{2}-\d+">
                 Pattern
-                <input type="text" defaultValue={limits.pattern ?? ''} placeholder="[A-Z]{2}-\d+" onBlur={(event) => limit({ pattern: event.target.value.trim() || undefined })} />
+                <input type="text" defaultValue={limits.pattern ?? ''} placeholder="[A-Z]{2}-\d+" onBlur={(event) => kept(limit({ pattern: event.target.value.trim() || undefined }), event.target, limits.pattern)} />
               </label>
             </>
           )}
@@ -414,7 +412,7 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
 }
 
 /** One field as a row of the fields table, dragged to a new place by its grip: its name, then everything set on it, type first, summed up and opened in place to change. Whatever more its kind holds sits on a row beneath. */
-function ShapeField({ doc, shown, data, field, index }: { doc: Y.Doc; shown: Reading; data: Channel; field: Field; index: number }) {
+function ShapeField({ shown, data, field, index }: { shown: Reading; data: Channel; field: Field; index: number }) {
   const name = field.name || 'Untitled'
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
   const unfit = canChangeKind(field) ? shown.unfit(field.id) : 0
@@ -462,9 +460,7 @@ function ShapeField({ doc, shown, data, field, index }: { doc: Y.Doc; shown: Rea
           <button
             type="button"
             className="shape__tool is-danger"
-            onClick={() => {
-              if (window.confirm(fieldPrompt(name, lossOf(doc, { field: field.id })))) data.change([{ op: 'delete_field', field: field.id, confirm: true }])
-            }}
+            onClick={() => asking(data, [{ op: 'delete_field', field: field.id }])}
           >
             Delete
           </button>
@@ -499,7 +495,7 @@ function ChoiceEditor({ shown, data, field }: { shown: Reading; data: Channel; f
           <button
             type="button"
             title="Remove choice"
-            onClick={() => remove(data, { op: 'delete_choice', choice: choice.id }, (loss) => choicePrompt(choice.name || 'Untitled', loss))}
+            onClick={() => asking(data, [{ op: 'delete_choice', choice: choice.id }])}
           >
             ✕
           </button>

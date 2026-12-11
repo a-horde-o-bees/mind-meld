@@ -1,3 +1,5 @@
+import type { Consequence } from '../collab/consequences'
+
 /** What a removal takes that someone put there, counted at every depth. */
 export interface Loss {
   /** The records that are deleted and hold something, without the record that was named. */
@@ -62,12 +64,100 @@ export function trimPrompt(name: string, loss: Loss): string | null {
   return `${count(loss.values, 'record points', 'records point')} at more than one through “${name}”. Each keeps the first and loses the rest. Make it hold one record?`
 }
 
-/** What a removal would lose in one line for an agent, or null when it loses nothing anyone filled in. */
-export function lossSummary(loss: Loss): string | null {
-  const parts = [
-    ...(loss.records > 0 ? [`${count(loss.records, 'filled-in record')} deleted`] : []),
-    ...(loss.values > 0 ? [`${count(loss.values, 'value')} emptied in records that stay`] : []),
-    ...(loss.stopped.length > 0 ? [`calculated fields that stop working: ${loss.stopped.map((name) => name || 'Untitled').join(', ')}`] : []),
+const quoted = (names: string[]) => names.map((name) => `“${name || 'Untitled'}”`).join(', ')
+const be = (n: number) => (n === 1 ? 'is' : 'are')
+
+const lossIn = (said: Consequence): Loss => ({ records: said.records ?? 0, belonging: said.belonging ?? 0, values: said.emptied ?? 0, stopped: said.stopped ?? [] })
+
+function lackingSaid(said: Consequence): string[] {
+  const left = said.lacking ?? []
+  if (left.length === 0) return []
+  return [left.length === 1 ? `The block ${quoted(left)} uses it and is left lacking it.` : `The blocks ${quoted(left)} use it and are left lacking it.`]
+}
+
+// What a change to a field does to the values already in it, one sentence for each.
+function fieldSaid(said: Consequence): string[] {
+  const n = (count: number | undefined) => count ?? 0
+  const unfit = n(said.unfit)
+  const trimmed = n(said.trimmed)
+  const unpointed = n(said.unpointed)
+  const { required = 0, unique = 0, limits = 0 } = said.flagged ?? {}
+  return [
+    ...(unfit > 0 ? [`${count(unfit, 'value does', 'values do')} not fit its new type. ${unfit === 1 ? 'It is' : 'They are'} kept, and flagged in the table until someone enters a value that fits or discards ${unfit === 1 ? 'it' : 'them'}.`] : []),
+    ...(trimmed > 0 ? [`${count(trimmed, 'record points', 'records point')} at more than one through it. Each keeps the first and loses the rest.`] : []),
+    ...(unpointed > 0 ? [`${count(unpointed, 'record points', 'records point')} at a record of the table it pointed at before, and ${be(unpointed)} left empty.`] : []),
+    ...(required > 0 ? [`${count(required, 'record has', 'records have')} nothing in it and ${be(required)} flagged.`] : []),
+    ...(unique > 0 ? [`${count(unique, 'record shares', 'records share')} a value with another and ${be(unique)} flagged.`] : []),
+    ...(limits > 0 ? [`${count(limits, 'value breaks', 'values break')} its limits and ${be(limits)} flagged.`] : []),
+    ...stopped(lossIn(said)),
+    ...lackingSaid(said),
   ]
-  return parts.length === 0 ? null : parts.join('; ')
+}
+
+/** What to ask a person before one change is made, in words that say everything it does beyond itself. */
+export function consequenceQuestion(said: Consequence): string {
+  const name = said.of.name || 'Untitled'
+  switch (said.op) {
+    case 'delete_record':
+      return deletePrompt(name, lossIn(said)) ?? `Delete “${name}”?`
+    case 'delete_table':
+      return [tablePrompt(name, lossIn(said)), ...lackingSaid(said)].join(' ')
+    case 'delete_field':
+      return [fieldPrompt(name, lossIn(said)), ...lackingSaid(said)].join(' ')
+    case 'delete_choice':
+      return [choicePrompt(name, lossIn(said)) ?? `Delete the choice “${name}”? No record holds it.`, ...lackingSaid(said)].join(' ')
+    case 'delete_block': {
+      const inside = said.inside ?? 0
+      const more = inside === 0 ? '' : inside === 1 ? ' and the block inside it' : ` and the ${inside} blocks inside it`
+      const openers = said.openedBy ?? []
+      const opened = openers.length === 0 ? [] : [`The rows of ${quoted(openers)} open it, and open nothing once it is deleted.`]
+      return [`Delete the block “${name}”${more}? The records stay.`, ...opened].join(' ')
+    }
+    case 'change_field': {
+      const only = Object.keys(said).filter((key) => !['change', 'op', 'of'].includes(key))
+      if (only.length === 1 && only[0] === 'trimmed') return trimPrompt(name, lossIn({ ...said, emptied: said.trimmed })) ?? ''
+      return [`Change the field “${name}”?`, ...fieldSaid(said)].join(' ')
+    }
+    case 'place_block':
+      return said.replaced === 'again'
+        ? 'Place this copy again, wired? What was changed in it since it was placed is lost. The records stay.'
+        : 'Replace this block with the newer version? What was changed in this copy since it was placed is lost. The records stay.'
+    default:
+      return `Make this change to “${name}”?`
+  }
+}
+
+/** What to ask a person before an action is made, with everything every change of it does beyond itself. */
+export function question(consequences: Consequence[]): string {
+  return consequences.map(consequenceQuestion).join(' ')
+}
+
+/** What one change does beyond itself, in a line for an agent. */
+export function consequenceSaid(said: Consequence): string {
+  const name = `“${said.of.name || 'Untitled'}”`
+  const lead =
+    said.op === 'place_block'
+      ? said.replaced === 'again'
+        ? `placing the copy ${name} again`
+        : `replacing the copy ${name} with the newer version of its saved block`
+      : said.op === 'change_field'
+        ? `changing the field ${name}`
+        : `deleting the ${said.of.kind} ${name}`
+  const { required = 0, unique = 0, limits = 0 } = said.flagged ?? {}
+  const parts = [
+    ...(said.records ? [`${count(said.records, 'filled-in record')} deleted${said.op === 'delete_table' && said.belonging ? `, ${said.belonging} of them in other tables` : ''}`] : []),
+    ...(said.emptied ? [`${count(said.emptied, 'value')} emptied in records that stay`] : []),
+    ...(said.unfit ? [`${count(said.unfit, 'value')} no longer fitting its kind, kept and flagged`] : []),
+    ...(said.trimmed ? [`${count(said.trimmed, 'record')} keeping only the first record ${said.trimmed === 1 ? 'it points' : 'they point'} at`] : []),
+    ...(said.unpointed ? [`${count(said.unpointed, 'value')} pointing into the table it pointed at before, left empty`] : []),
+    ...(required > 0 ? [`${count(required, 'record')} flagged for having nothing in it`] : []),
+    ...(unique > 0 ? [`${count(unique, 'record')} flagged for sharing a value with another`] : []),
+    ...(limits > 0 ? [`${count(limits, 'value')} flagged for breaking its limits`] : []),
+    ...(said.stopped?.length ? [`calculated fields that stop working: ${said.stopped.map((name) => name || 'Untitled').join(', ')}`] : []),
+    ...(said.lacking?.length ? [`blocks left lacking it: ${said.lacking.join(', ')}`] : []),
+    ...(said.inside ? [`${count(said.inside, 'block')} inside it deleted too`] : []),
+    ...(said.openedBy?.length ? [`rows of ${said.openedBy.join(', ')}, which open it, left opening nothing`] : []),
+    ...(said.replaced ? ['what was changed in the copy since it was placed is lost'] : []),
+  ]
+  return `${lead}: ${parts.length > 0 ? parts.join('; ') : 'nothing anyone filled in is lost'}`
 }
