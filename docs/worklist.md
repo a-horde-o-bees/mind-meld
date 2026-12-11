@@ -4,7 +4,7 @@ The design rules in `CLAUDE.md` state intent, and the app falls short of several
 
 ## How an entry is worked
 
-One entry at a time, in the order below unless the repo owner picks another: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. When it lands, the remaining entries are updated with whatever the work changed.
+One entry at a time, in the order below unless the repo owner picks another: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
 
 ## The channel and the kinds of data
 
