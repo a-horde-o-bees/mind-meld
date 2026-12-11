@@ -3,13 +3,12 @@ import type * as Y from 'yjs'
 import { updateItem } from '../collab/collection-index'
 import { fragmentText } from '../collab/rich-text'
 import type { RowFrame } from '../collab/rows'
-import { deletePrompt } from '../lib/delete-prompt'
+import { question } from '../lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '../lib/nest'
 import { blockText, hasShape, type Block } from '../collab/blocks'
 import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '../collab/outline'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '../lib/block'
-import { channelOf, type Change, type Channel } from '../collab/channel'
-import { LossRefusal } from '../collab/operations'
+import { changeAsking, channelOf, type Change, type Channel } from '../collab/channel'
 import { readingOf, type Reading } from '../collab/reading'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -243,18 +242,8 @@ const adding = (shown: Reading, parent: NonNullable<RecordItem['parent']>, value
 })
 
 /** Delete a record, asking first when it takes with it something anyone filled in. Says whether it went. */
-function removeRecord(data: Channel, shown: Reading, record: RecordItem): boolean {
-  try {
-    data.change([{ op: 'delete_record', record: record.id }])
-    return true
-  } catch (refused) {
-    // The channel refuses a delete that loses what people filled in and counts it, which is what there is to ask about.
-    if (!(refused instanceof LossRefusal)) throw refused
-    const ask = deletePrompt(shown.title(record), refused.loss)
-    if (ask !== null && !window.confirm(ask)) return false
-    data.change([{ op: 'delete_record', record: record.id, confirm: true }])
-    return true
-  }
+function removeRecord(data: Channel, record: RecordItem): boolean {
+  return changeAsking(data, [{ op: 'delete_record', record: record.id }], (consequences) => window.confirm(question(consequences))) !== null
 }
 
 function personName(doc: Y.Doc, members: Member[], id: string): string {
@@ -1017,7 +1006,7 @@ function RecordsTable({
                             Move up a level
                           </button>
                         )}
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, shown, record) }}>
+                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, record) }}>
                           Delete
                         </button>
                       </>
@@ -1348,7 +1337,7 @@ function RecordFrame({ handle, record, documentTitle, children }: { handle: DocH
                 className="is-danger"
                 onClick={() => {
                   close()
-                  if (removeRecord(data, shown, record)) open(null)
+                  if (removeRecord(data, record)) open(null)
                 }}
               >
                 Delete
@@ -1797,7 +1786,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                   </button>
                 )}
                 {!readOnly && !nestField && (
-                  <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(data, shown, record)}>
+                  <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(data, record)}>
                     ✕
                   </button>
                 )}
@@ -1823,7 +1812,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
                         >
                           Outdent
                         </button>
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, shown, record) }}>
+                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, record) }}>
                           Delete
                         </button>
                       </>

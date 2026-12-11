@@ -390,3 +390,12 @@ export function faults(at: Outline, saved: SavedBlock, filling: Filling): Fault[
 export function unfilled(at: Outline, saved: SavedBlock, filling: Filling): string[] {
   return faults(at, saved, filling).map((fault) => fault.says)
 }
+
+export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns', code: 'Coded' }
+
+/** What a block is called where it is listed: its name, and without one what it is and what it is wired to. */
+export function called(at: Outline, block: Block): string {
+  if (block.name !== '') return block.name
+  if (block.kind === 'field') return at.field(block.field)?.name || 'Untitled'
+  return 'of' in block ? `${KIND_NAMES[block.kind]} of ${at.tables().find((each) => each.id === block.of)?.name || 'Untitled'}` : KIND_NAMES[block.kind]
+}

@@ -49,7 +49,7 @@ describe("a field's rules through changes", () => {
   it('lists what a change of kind could not convert under unfit until the field is written', () => {
     const doc = tasks()
     const [made] = applyChanges(doc, [{ op: 'add_record', table: T, values: { 't-title': 'soon' } }])
-    applyChanges(doc, [{ op: 'change_field', field: 't-title', kind: 'number' }])
+    applyChanges(doc, [{ op: 'change_field', field: 't-title', kind: 'number' }], {}, { confirm: true })
     expect(readRecords(doc, { table: T })[0]).toMatchObject({ unfit: { 't-title': 'soon' } })
     applyChanges(doc, [{ op: 'set_values', record: made!.id, values: { 't-title': 3 } }])
     expect(readRecords(doc, { table: T })[0]).not.toHaveProperty('unfit')
@@ -335,11 +335,11 @@ describe('changing a document through named operations', () => {
     expect(readRecords(doc, { table: T })[0]).not.toHaveProperty('under')
     expect(() => applyChanges(doc, [{ op: 'move_record', record: a!.id, under: b!.id }])).toThrow('"index" must be a position counted from 0')
 
-    // The record under it was filled in, and so was the field: neither goes until the change says it knows.
-    expect(() => applyChanges(doc, [{ op: 'delete_record', record: a!.id }])).toThrow('it would lose what people filled in (1 filled-in record deleted); repeat it with "confirm": true to go ahead')
+    // The record under it was filled in, and so was the field: neither goes until the call accepts it.
+    expect(() => applyChanges(doc, [{ op: 'delete_record', record: a!.id }])).toThrow('change 0 (delete_record), deleting the record “A”: 1 filled-in record deleted. Repeat the call with "confirm": true to make them all')
     expect(() => applyChanges(doc, [{ op: 'delete_field', field: 't-title' }])).toThrow('2 values emptied in records that stay')
     expect(readRecords(doc, { table: T })).toHaveLength(2)
-    applyChanges(doc, [{ op: 'delete_record', record: a!.id, confirm: true }, { op: 'delete_field', field: 't-when' }])
+    applyChanges(doc, [{ op: 'delete_record', record: a!.id }, { op: 'delete_field', field: 't-when' }], {}, { confirm: true })
     expect(readRecords(doc, { table: T })).toEqual([])
     expect(readSchema(doc).tables[0]!.fields.some((field) => field.id === 't-when')).toBe(false)
   })
@@ -500,8 +500,8 @@ describe('tables and references as data', () => {
     expect(() => applyChanges(doc, [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: ids.diner } }])).toThrow('give a list of record ids')
 
     const narrow = [{ op: 'set_values', record: ids.pancakes, values: { [also!.id]: [cafe!.id, ids.diner] } }, { op: 'change_field', field: also!.id, several: false }]
-    expect(() => applyChanges(doc, narrow)).toThrow('records that keep only the first they point at: 1')
-    applyChanges(doc, [narrow[0]!, { ...narrow[1]!, confirm: true }])
+    expect(() => applyChanges(doc, narrow)).toThrow('1 record keeping only the first record it points at')
+    applyChanges(doc, narrow, {}, { confirm: true })
     expect(readRecords(doc, { record: ids.pancakes! })[0]!.values[also!.id]).toBe(cafe!.id)
     expect(readSchema(doc).tables[1]!.fields[2]).not.toHaveProperty('several')
   })
@@ -516,7 +516,7 @@ describe('tables and references as data', () => {
   it('renames a table, and deletes one with its records', () => {
     const { doc, ids } = orders()
     expect(() => applyChanges(doc, [{ op: 'delete_table', table: ids.restaurants }])).toThrow('1 filled-in record deleted; 1 value emptied in records that stay')
-    applyChanges(doc, [{ op: 'change_table', table: ids.orders, name: 'Meals' }, { op: 'delete_table', table: ids.restaurants, confirm: true }])
+    applyChanges(doc, [{ op: 'change_table', table: ids.orders, name: 'Meals' }, { op: 'delete_table', table: ids.restaurants }], {}, { confirm: true })
     expect(readSchema(doc).tables).toMatchObject([{ name: 'Meals' }])
     expect(() => applyChanges(doc, [{ op: 'change_table', table: ids.orders }])).toThrow(OperationError)
     expect(readOutline(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
@@ -540,7 +540,7 @@ describe('tables and references as data', () => {
 
     applyChanges(doc, [{ op: 'change_field', field: ids.at, owned: true }])
     expect(readSchema(doc).tables[1]!.fields[1]).toMatchObject({ owned: true })
-    applyChanges(doc, [{ op: 'delete_record', record: ids.diner, confirm: true }])
+    applyChanges(doc, [{ op: 'delete_record', record: ids.diner }], {}, { confirm: true })
     expect(() => readPaged(doc, { record: ids.pancakes! })).toThrow(OperationError)
   })
 
@@ -622,7 +622,7 @@ describe('blocks through operations', () => {
       { id: 'c', in: 'b', kind: 'text', name: 'C' },
       { id: 'a', in: null, kind: 'table', name: 'Every place', of: ids.places, fields: [ids.name] },
     ])
-    applyChanges(doc, [{ op: 'move_block', block: 'c', in: null }, { op: 'delete_block', block: 'b' }])
+    applyChanges(doc, [{ op: 'move_block', block: 'c', in: null }, { op: 'delete_block', block: 'b' }], {}, { confirm: true })
     expect(readSchema(doc).blocks.map((block) => block.id)).toEqual(['a', 'c'])
   })
 
@@ -651,7 +651,7 @@ describe('blocks through operations', () => {
     const { doc, ids } = dangling()
     applyChanges(doc, [{ op: 'change_block', block: 'other', set: { name: 'Renamed' } }])
     applyChanges(doc, [{ op: 'add_block', id: 'more', block: { kind: 'table', of: ids.orders, fields: 'all' } }])
-    applyChanges(doc, [{ op: 'delete_block', block: 'spare' }])
+    applyChanges(doc, [{ op: 'delete_block', block: 'spare' }], {}, { confirm: true })
     expect(readSchema(doc).blocks.map((block) => block.id)).toEqual(['places', 'other', 'more'])
     expect(readSchema(doc).blocks[1]).toMatchObject({ name: 'Renamed' })
     expect(missingBlocks(doc)).toEqual(['places → place'])
@@ -775,6 +775,8 @@ describe('applying a starting shape through a change', () => {
 })
 
 describe('restoring from history through changes', () => {
+  it.todo('answers with what a restore overwrites or deletes before it is made, as any other change does')
+
   /** A document, a version of it, and since then a value changed, a record deleted and a field removed. */
   const since = () => {
     const live = tasks()
@@ -786,8 +788,8 @@ describe('restoring from history through changes', () => {
     applyChanges(live, [
       { op: 'set_values', record: kept!.id, values: { 't-title': 'changed', 't-notes': 'rewritten' } },
       { op: 'delete_record', record: gone!.id },
-      { op: 'delete_field', field: 't-status', confirm: true },
-    ])
+      { op: 'delete_field', field: 't-status' },
+    ], {}, { confirm: true })
     const past = (version: number): Past | undefined => (version === 7 ? { doc: then, at: 1700 } : undefined)
     return { live, then, kept: kept!.id, gone: gone!.id, past }
   }

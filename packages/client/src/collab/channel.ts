@@ -1,7 +1,8 @@
 import type * as Y from 'yjs'
 import type { Limits } from '../lib/rules'
 import type { Outcome } from '../lib/schedule'
-import { applyChanges, readRecords, readSchema, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery } from './operations'
+import type { Consequence } from './consequences'
+import { applyChanges, NeedsAccepting, readRecords, readSchema, type Accepting, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery } from './operations'
 import type { BlockProps } from './blocks'
 import type { FieldKind, Value } from './records'
 import type { Filling, From, Origin, SavedBlock } from './saved-blocks'
@@ -19,11 +20,8 @@ type FieldSettings = {
   owned?: boolean
   target?: string
   calc?: { over: string; sum?: string | null }
-} & (
-  | { several?: true; confirm?: never }
-  /** Back to holding one record: `confirm` says whoever asked knows each record keeps only the first it points at. */
-  | { several: false; confirm?: true }
-)
+  several?: boolean
+}
 
 /**
  * A change to a document, as the typed layer names it. A value is
@@ -36,8 +34,7 @@ export type Change =
   | { op: 'set_values'; record: string; values: Record<string, unknown> }
   /** Without `among`, `index` counts among every record of the table. With it, among the rows listed, and `nestBy` says those rows nest. */
   | { op: 'move_record'; record: string; index: number; among?: string[]; nestBy?: string }
-  /** `confirm` says whoever asked knows what the record takes with it. */
-  | { op: 'delete_record'; record: string; confirm?: true }
+  | { op: 'delete_record'; record: string }
   | { op: 'count'; record: string; field: string; by: number }
   | { op: 'add_link'; field: string; from: string; to: string; index?: number }
   | { op: 'remove_link'; field: string; from: string; to: string }
@@ -45,15 +42,15 @@ export type Change =
   | { op: 'clear_outcome'; record: string; field: string; scheduled: string }
   | { op: 'add_table'; name: string; as?: string }
   | { op: 'change_table'; table: string; name: string }
-  | { op: 'delete_table'; table: string; confirm?: true }
+  | { op: 'delete_table'; table: string }
   | { op: 'name_records_by'; of: string; field: string }
   | ({ op: 'add_field'; table: string; name: string; kind: FieldKind; choices?: string[]; as?: string } & FieldSettings)
   /** `index` is its place among the fields of its table, from 0. */
   | ({ op: 'change_field'; field: string; name?: string; index?: number } & FieldSettings)
-  | { op: 'delete_field'; field: string; confirm?: true }
+  | { op: 'delete_field'; field: string }
   | { op: 'add_choice'; field: string; name: string; as?: string }
   | { op: 'rename_choice'; choice: string; name: string }
-  | { op: 'delete_choice'; choice: string; confirm?: true }
+  | { op: 'delete_choice'; choice: string }
   /** Keep one of the candidates of a conflict: over a name, a setting or a place, or over a record's value. */
   | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
   | { op: 'settle_conflict'; record: string; field: string; value: Value }
@@ -84,8 +81,14 @@ export type Change =
 export interface Channel {
   schema(): DocumentShape
   read(query: RecordQuery): ReadRecord[]
-  /** Make a list of changes, all of them or none. Answers with what they created. A removal that would lose what people filled in throws a `LossRefusal` that counts it, until the change carries `confirm`. */
-  change(changes: Change[]): Created[]
+  /**
+   * Make a list of changes, all of them or none. Answers with what they
+   * created. Where any change does more than it names, nothing is made and a
+   * `NeedsAccepting` carries every such consequence, until the same list is
+   * sent with `confirm`. That refusal is the only way to learn what a list
+   * would cost: no call rehearses one.
+   */
+  change(changes: Change[], accepting?: Accepting): Created[]
   /** Be told after every change to the document, whoever made it, until the answer is called. What was read before may no longer hold. */
   watch(changed: () => void): () => void
 }
@@ -95,11 +98,26 @@ export function channelOf(doc: Y.Doc, context: () => ChangeContext = () => ({}))
   return {
     schema: () => readSchema(doc),
     read: (query) => readRecords(doc, query),
-    change: (changes) => applyChanges(doc, changes, context()),
+    change: (changes, accepting) => applyChanges(doc, changes, context(), accepting),
     watch: (changed) => {
       const heard = () => changed()
       doc.on('update', heard)
       return () => doc.off('update', heard)
     },
+  }
+}
+
+/**
+ * Make a list of changes the way a person makes one: sent as it is, and where
+ * the channel answers with what it would do beyond itself, put to them by
+ * `ask` and sent again accepting it only if they agree. Answers with what the
+ * changes created, or null when they were not made.
+ */
+export function changeAsking(data: Channel, changes: Change[], ask: (consequences: Consequence[]) => boolean): Created[] | null {
+  try {
+    return data.change(changes)
+  } catch (refused) {
+    if (!(refused instanceof NeedsAccepting)) throw refused
+    return ask(refused.consequences) ? data.change(changes, { confirm: true }) : null
   }
 }

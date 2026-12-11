@@ -406,6 +406,11 @@ export function renameChoice(doc: Y.Doc, id: string, name: string): void {
   entry.set('name', name)
 }
 
+export function getChoice(doc: Y.Doc, id: string): Choice | null {
+  const field = choicesMap(doc).get(id)?.get('field')
+  return typeof field === 'string' ? (listChoices(doc, field).find((choice) => choice.id === id) ?? null) : null
+}
+
 /** Records that held the choice read as empty afterwards. */
 export function deleteChoice(doc: Y.Doc, id: string): void {
   choicesMap(doc).delete(id)
@@ -527,6 +532,12 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked): Derive
     if (calculations.includes(field)) return results.get(`${field.id}|${record}`) ?? 0
     return undefined
   }
+}
+
+/** The calculated fields that read what they are set to read, by id. */
+export function workingCalculations(doc: Y.Doc): Set<string> {
+  const fields = allFields(doc)
+  return new Set([...fields.values()].filter((field) => field.kind === 'calculated' && field.calc !== null && readsFrom(fields, field, field.calc) !== undefined).map((field) => field.id))
 }
 
 /**

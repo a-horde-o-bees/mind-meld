@@ -57,6 +57,7 @@ function kitchen(): Y.Doc {
       { op: 'change_field', field: '@o-wrong', kind: 'number' },
     ],
     { people: { u1: 'Ana' } },
+    { confirm: true },
   )
   const tables = listTables(doc)
   // Tests name things by what they are called, and the ids are whatever they were given.
@@ -169,7 +170,7 @@ describe('what the shape panel reads through the channel', () => {
       { op: 'change_field', field: wrong, kind: 'text' },
       { op: 'set_values', record: plain!.id, values: { [wrong]: 'eight' } },
       { op: 'change_field', field: wrong, kind: 'number' },
-    ])
+    ], { confirm: true })
     expect(readingOf(data).unfit(wrong)).toBe(2)
     data.change([{ op: 'set_values', record: soup!.id, values: { [wrong]: 7 } }, { op: 'set_values', record: plain!.id, values: { [wrong]: null } }])
     expect(readingOf(data).unfit(wrong)).toBe(0)

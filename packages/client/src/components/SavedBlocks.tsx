@@ -1,12 +1,13 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import type { Block } from '../collab/blocks'
-import type { Channel } from '../collab/channel'
+import { changeAsking, type Channel } from '../collab/channel'
 import { useYValue } from '../collab/hooks'
 import { OperationError } from '../collab/operations'
 import { fieldsFor, matchFields, matchSlots, unfilled } from '../collab/outline'
 import type { Reading } from '../collab/reading'
 import { SchemaError } from '../collab/records'
+import { question } from '../lib/delete-prompt'
 import { calledAs, canMake, copyOf, deleteKept, hasCode, keepBlock, keepOver, liftBlock, listKept, exactFilling, newerFor, originOf, type Filling, type Kept, type From, type Saver, type SavedBlock, type TableSlot } from '../collab/saved-blocks'
 import type { Reach } from './RecordsView'
 
@@ -36,10 +37,10 @@ export function useShelves(sources: ShelfSource[]): Shelf[] {
   return [...(first ? [{ ...first, kept: one }] : []), ...(second ? [{ ...second, kept: two }] : [])]
 }
 
-function attempt(change: () => void): boolean {
+// Says whether it was made: a change the person chose not to make was not.
+function attempt(change: () => unknown): boolean {
   try {
-    change()
-    return true
+    return change() !== false
   } catch (err) {
     if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
     else if (err instanceof SchemaError) window.alert(`That cannot be done: ${err.message}.`)
@@ -48,9 +49,9 @@ function attempt(change: () => void): boolean {
   }
 }
 
-/** Place a copy of a saved block with exactly the filling given. */
-function place(data: Channel, saved: SavedBlock, filling: Filling, at: { in?: string | null; from: From; make?: string[]; unwired?: true; replace?: string }): void {
-  data.change([{ op: 'place_block', saved, filling: exactFilling(saved, filling), ...at }])
+/** Place a copy of a saved block with exactly the filling given, asking first where that loses what was changed in a copy it replaces. Says whether it was placed. */
+function place(data: Channel, saved: SavedBlock, filling: Filling, at: { in?: string | null; from: From; make?: string[]; unwired?: true; replace?: string }): boolean {
+  return changeAsking(data, [{ op: 'place_block', saved, filling: exactFilling(saved, filling), ...at }], (consequences) => window.confirm(question(consequences))) !== null
 }
 
 const from = (shelf: ShelfSource, kept: Kept): From => ({ collection: shelf.collection, block: kept.id, version: kept.version, ...(kept.by ? { by: kept.by } : {}) })
@@ -348,7 +349,7 @@ export function NewerNotice({ reach, block }: { reach: Reach; block: Block }) {
         title={`“${newer.saved.name || 'Untitled'}” in ${shelf.label} was saved again after this copy was placed`}
         onClick={() => {
           if (unfilled(shown, newer.saved, start).length > 0) setAsking(true)
-          else if (window.confirm('Replace this block with the newer version? What was changed in this copy since it was placed is lost. The records stay.')) take(start)
+          else take(start)
         }}
       >
         Take it
@@ -359,7 +360,7 @@ export function NewerNotice({ reach, block }: { reach: Reach; block: Block }) {
           saved={newer.saved}
           start={start}
           action="Replace"
-          note="The newer version needs something this copy did not. What was changed in this copy since it was placed is lost. The records stay."
+          note="The newer version needs something this copy did not."
           onCancel={() => setAsking(false)}
           onFilled={(filling, make) => {
             if (take(filling, make)) setAsking(false)
@@ -405,7 +406,7 @@ export function LackingNotice({ reach, block }: { reach: Reach; block: Block }) 
           saved={kept.saved}
           start={{ ...matchSlots(shown, kept.saved), ...copy.origin.filling }}
           action="Wire"
-          note="Choose the table and fields of this document that fill each place it has. The copy is placed again wired, so what was changed in it since it was placed is lost."
+          note="Choose the table and fields of this document that fill each place it has. The copy is placed again, wired."
           onCancel={() => setAsking(false)}
           onFilled={(filling, make) => {
             if (attempt(() => shown.block(copy.root) && place(data, kept.saved, filling, { replace: copy.root, from: from(shelf, kept), make }))) setAsking(false)

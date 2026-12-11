@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { blockText, type Block, type BlockKind, type BlockProps } from '../collab/blocks'
+import { changeAsking } from '../collab/channel'
 import type { DocHandle } from '../collab/docs'
 import { OperationError } from '../collab/operations'
-import { blocksIn, countInside, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, outlineBlocks, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type Outline } from '../collab/outline'
+import { KIND_NAMES, blocksIn, called, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, outlineBlocks, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type Outline } from '../collab/outline'
 import type { Reading } from '../collab/reading'
 import { blockKey } from '../collab/shape-diff'
 import { SchemaError, nests, type Field } from '../collab/records'
 import { HOLDERS, UPCOMING_DAYS } from '../lib/block'
+import { question } from '../lib/delete-prompt'
 import { summarisePage } from '../lib/properties'
 import { AGGREGATES, type Aggregate, type Filter, type Sort } from '../lib/view'
 import { CodedSource, CodedWiring } from './CodedSetup'
@@ -18,7 +20,7 @@ import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 import { CodeNotice, LackingNotice, NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
 
-export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns', code: 'Coded' }
+export { KIND_NAMES, called }
 
 const KIND_HINTS: Record<BlockKind, string> = {
   table: 'Records as rows of cells, edited in place',
@@ -40,14 +42,6 @@ const AHEAD = [7, 14, 30, 60, 90, 180, 365]
 const SORTABLE = ['text', 'number', 'checkbox', 'date', 'choice', 'link']
 
 const nameOf = (field: Field | undefined | null) => field?.name || 'Untitled'
-const tableName = (shown: Outline, id: string) => shown.tables().find((each) => each.id === id)?.name || 'Untitled'
-
-/** What a block is called in this list: its name, and without one what it is and what it is wired to. */
-export function called(shown: Outline, block: Block): string {
-  if (block.name !== '') return block.name
-  if (block.kind === 'field') return nameOf(shown.field(block.field))
-  return 'of' in block ? `${KIND_NAMES[block.kind]} of ${tableName(shown, block.of)}` : KIND_NAMES[block.kind]
-}
 
 // A change the rules refuse is said to whoever tried it, and nothing is changed.
 function attempt(change: () => void): void {
@@ -128,7 +122,6 @@ function BlockHead({ reach, block, index, count, standing }: { reach: Reach; blo
   const { id: _id, in: _in, order: _order, ...props } = block
   const into = holdersFor(reach.shown, block.id)
   const shown = called(reach.shown, block)
-  const inside = countInside(reach.shown, block.id)
   const was = useWas()
   return (
     <h3 className="shape__field is-lit">
@@ -166,10 +159,7 @@ function BlockHead({ reach, block, index, count, standing }: { reach: Reach; blo
               <SaveActions reach={reach} block={block} shown={shown} index={index} close={close} />
               {act(
                 'Delete',
-                () => {
-                  const more = inside === 0 ? '' : inside === 1 ? ' and the block inside it' : ` and the ${inside} blocks inside it`
-                  if (window.confirm(`Delete the block “${shown}”${more}? The records stay.`)) data.change([{ op: 'delete_block', block: block.id }])
-                },
+                () => changeAsking(data, [{ op: 'delete_block', block: block.id }], (consequences) => window.confirm(question(consequences))),
                 { danger: true },
               )}
             </>

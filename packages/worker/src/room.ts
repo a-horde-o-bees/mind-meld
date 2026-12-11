@@ -1,7 +1,7 @@
 import type { Connection, ConnectionContext, WSMessage } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
-import { answerRoomCall, OperationError, writes, type RoomCall } from './agent'
+import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall } from './agent'
 import { History, HistoryError, UNKNOWN_AUTHOR } from './history'
 import type { Found } from './history-flags'
 import { namesOf } from './history-names'
@@ -265,6 +265,8 @@ export class DocRoom extends YServer<Env> {
       if (writes(call)) await this.onSave()
       return Response.json({ result })
     } catch (err) {
+      // A refusal for what the changes would do carries each consequence as data, for the agent to weigh.
+      if (err instanceof NeedsAccepting) return Response.json({ error: err.message, consequences: err.consequences }, { status: 400 })
       if (err instanceof OperationError || err instanceof HistoryError) return Response.json({ error: err.message }, { status: 400 })
       throw err
     } finally {

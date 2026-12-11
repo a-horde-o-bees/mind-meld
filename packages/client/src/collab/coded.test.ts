@@ -58,7 +58,7 @@ describe('what a coded block is told of the document', () => {
 
   it('leaves out a table or a field that is gone, so the script finds that name not wired', () => {
     const { doc, id, uses } = orders()
-    applyChanges(doc, [{ op: 'delete_field', field: id['o-cost'], confirm: true }, { op: 'delete_table', table: id.places, confirm: true }])
+    applyChanges(doc, [{ op: 'delete_field', field: id['o-cost'] }, { op: 'delete_table', table: id.places }], {}, { confirm: true })
     const shape = codedChannel(channelOf(doc), uses).shape()
     expect(Object.keys(shape.tables)).toEqual(['orders'])
     expect(shape.tables.orders!.fields).not.toHaveProperty('cost')
@@ -150,8 +150,8 @@ describe('a coded block deleting what people filled in', () => {
         return agree
       },
     })
-    // The diner has an order that belongs to it, so deleting it takes the order too.
-    expect(() => coded.answer('change', [{ op: 'delete_record', record: id.diner, confirm: true }])).toThrow('it was not deleted')
+    // The diner has an order that belongs to it, so deleting it takes the order too. A script's own word that it is meant counts for nothing.
+    expect(() => coded.answer('change', [{ op: 'delete_record', record: id.diner, confirm: true }])).toThrow('nothing was changed')
     expect(asked).toEqual(['Delete “Diner”? 1 filled-in record that belongs to it, counted at every depth, is deleted too.'])
     expect(coded.answer('read', { table: 'places' })).toHaveLength(2)
     agree = true
@@ -161,13 +161,22 @@ describe('a coded block deleting what people filled in', () => {
     expect(coded.answer('read', { table: 'orders' })).toEqual([])
   })
 
+  it('asks once for the whole list a script sends, and makes none of it when the person says no', () => {
+    const { doc, id, uses } = orders()
+    const asked: string[] = []
+    const coded = codedChannel(channelOf(doc), uses, { ask: (question) => asked.push(question) < 0 })
+    expect(() => coded.answer('change', [{ op: 'set_values', record: id.cafe, values: { name: 'Café' } }, { op: 'delete_record', record: id.diner }])).toThrow('nothing was changed')
+    expect(asked).toEqual(['Delete “Diner”? 1 filled-in record that belongs to it, counted at every depth, is deleted too.'])
+    expect((coded.answer('read', { table: 'places' }) as CodedRecord[]).map((record) => record.values.name)).toEqual(['Diner', 'Cafe'])
+  })
+
   it('goes unasked where nothing anyone filled in goes with it, and is refused where nobody is there to ask', () => {
     const { doc, id, uses } = orders()
     const asked: string[] = []
     const coded = codedChannel(channelOf(doc), uses, { ask: (question) => asked.push(question) > 0 })
     coded.answer('change', [{ op: 'delete_record', record: id.cafe }])
     expect(asked).toEqual([])
-    expect(() => codedChannel(channelOf(doc), uses).answer('change', [{ op: 'delete_record', record: id.diner }])).toThrow('it was not deleted')
+    expect(() => codedChannel(channelOf(doc), uses).answer('change', [{ op: 'delete_record', record: id.diner }])).toThrow('nothing was changed')
     expect(codedChannel(channelOf(doc), uses).answer('read', { table: 'places' })).toHaveLength(1)
   })
 })
