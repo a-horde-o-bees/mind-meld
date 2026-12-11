@@ -800,9 +800,6 @@ const MOST_CHANGES = 500
 
 const RESTORES = new Set(['restore_version', 'restore_record', 'restore_field', 'restore_removed_field'])
 
-/** Each version restored from is rebuilt from history before the list is made. */
-export const MOST_VERSIONS = 10
-
 function restoredFrom(changes: unknown[]): number[] {
   const named = changes.flatMap((raw) => {
     const change = typeof raw === 'object' && raw !== null ? (raw as Args) : {}
@@ -811,11 +808,10 @@ function restoredFrom(changes: unknown[]): number[] {
   return [...new Set(named)]
 }
 
-/** The versions a list of changes restores from, for whoever holds the history to find before the list is made. None for a list that will be refused for its length or for naming too many. */
+/** The versions a list of changes restores from, for whoever holds the history to find before the list is made. None for a list that will be refused for its length. */
 export function versionsNamed(changes: unknown): number[] {
   if (!Array.isArray(changes) || changes.length > MOST_CHANGES) return []
-  const named = restoredFrom(changes)
-  return named.length > MOST_VERSIONS ? [] : named
+  return restoredFrom(changes)
 }
 
 /**
@@ -827,7 +823,6 @@ export function versionsNamed(changes: unknown): number[] {
 export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}): Created[] {
   if (!Array.isArray(changes) || changes.length === 0) throw new OperationError('give at least one change')
   if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
-  if (restoredFrom(changes).length > MOST_VERSIONS) throw new OperationError(`a list of changes restores from at most ${MOST_VERSIONS} versions`)
 
   const run = (into: Y.Doc): Created[] => {
     const dangling = new Set(blocks.missingBlocks(into))

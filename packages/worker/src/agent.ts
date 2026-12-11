@@ -1,5 +1,5 @@
 import type * as Y from 'yjs'
-import { HistoryError, type History } from './history'
+import type { History } from './history'
 import {
   adoptItem,
   applyChanges,
@@ -85,14 +85,7 @@ export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: Histor
       return answerNow(call.version === undefined ? doc : await history.at(call.version), call)
     case 'change': {
       // A list of changes is made at once, so the versions it restores from are found first. One not kept is left out, and the change naming it refuses.
-      const found = new Map<number, Past>()
-      for (const version of versionsNamed(call.changes)) {
-        try {
-          found.set(version, await history.past(version))
-        } catch (err) {
-          if (!(err instanceof HistoryError)) throw err
-        }
-      }
+      const found = await history.pasts(versionsNamed(call.changes))
       return answerNow(doc, call, (version) => found.get(version))
     }
     default:

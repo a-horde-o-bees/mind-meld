@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, versionsNamed, MOST_VERSIONS, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, versionsNamed, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { missingBlocks } from './blocks'
 import { flagCollision } from './collisions'
 import { addField, addTable, flagConflict, listConflicts, setValue } from './records'
@@ -870,20 +870,6 @@ describe('restoring from history through changes', () => {
     // Set back by the change before it in the same list, so the restore finds nothing left to put back.
     applyChanges(live, [{ op: 'set_values', record: one!.id, values: { 't-title': 'one' } }, { op: 'restore_version', version: 1 }], { past })
     expect(live.getMap(RESTORES).size).toBe(0)
-  })
-
-  it('refuses a list that restores from more versions than the cap, and names none of them to find', () => {
-    const { live, gone } = since()
-    const many = Array.from({ length: MOST_VERSIONS + 1 }, (_, version) => ({ op: 'restore_record', version, record: gone }))
-    let looked = 0
-    const past = (): Past | undefined => {
-      looked += 1
-      return undefined
-    }
-    expect(refusal(() => applyChanges(live, many, { past })).reason).toBe(`a list of changes restores from at most ${MOST_VERSIONS} versions`)
-    expect(looked).toBe(0)
-    expect(versionsNamed(many)).toEqual([])
-    expect(versionsNamed(many.slice(0, MOST_VERSIONS))).toHaveLength(MOST_VERSIONS)
   })
 
   it('names the versions a list restores from, for whoever holds the history to find first', () => {

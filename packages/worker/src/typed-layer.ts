@@ -5,7 +5,6 @@ export {
   applyChanges,
   OperationError,
   versionsNamed,
-  MOST_VERSIONS,
   readOutline,
   readPaged,
   readSchema,
