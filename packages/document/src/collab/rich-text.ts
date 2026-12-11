@@ -7,10 +7,10 @@ export function fragmentText(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.
   }
   if (node instanceof Y.XmlHook) return ''
 
-  const parts: string[] = []
-  for (const child of node.toArray()) {
-    parts.push(fragmentText(child as Y.XmlElement | Y.XmlText | Y.XmlHook))
-  }
-  // Block boundaries should read as separate sentences in a one-line preview.
-  return parts.join(node instanceof Y.XmlFragment ? ' ' : '')
+  // Whatever holds other things holds blocks or the lines of one, which read as separate sentences when run together.
+  return node
+    .toArray()
+    .map((child) => fragmentText(child as Y.XmlElement | Y.XmlText | Y.XmlHook))
+    .filter((words) => words !== '')
+    .join(' ')
 }
