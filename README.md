@@ -141,10 +141,10 @@ The workflow in `CLAUDE.md` relies on these GitHub settings, which exist only in
 | General → Pull Requests | squash merging allowed, with the pull request title and description as the default commit message |
 | General → Pull Requests | "Allow auto-merge" on |
 | General → Pull Requests | "Automatically delete head branches" on |
-| Rules → Rulesets, `auto-merge` | targets `dev` by name, active: restrict deletions, block force pushes, and require the status check "Typecheck, test and build". No pull request is required, so nothing else holds a merge back |
+| Rules → Rulesets, `auto-merge` | targets `dev` by name, active: restrict deletions, block force pushes, and require the status check "Typecheck, test and build" with "Require branches to be up to date before merging" on, so the check ran on what will be merged. No pull request is required, so nothing else holds a merge back |
 | Rules → Rulesets, `protect-main` | targets `main` by name, active: restrict deletions, block force pushes, require a pull request with zero approvals and only merge commits allowed, and require the same status check |
 
-Auto-merge needs both the setting and a required check on `dev`: with nothing required, GitHub has nothing to wait for and will not hold a pull request. The rulesets target each branch by name rather than "default branch", since the default is `dev`.
+Auto-merge needs both the setting and a required check on `dev`: with nothing required, GitHub has nothing to wait for and will not hold a pull request. A pull request that `dev` has moved past waits until its branch is updated and the check has passed again. The rulesets target each branch by name rather than "default branch", since the default is `dev`.
 
 ### CI
 

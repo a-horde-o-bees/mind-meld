@@ -28,6 +28,7 @@ repo_has '.allow_squash_merge' 'squash merging is off'
 repo_has '.squash_merge_commit_title == "PR_TITLE" and .squash_merge_commit_message == "PR_BODY"' 'a squash commit does not take the pull request title and description as its message'
 repo_has '.delete_branch_on_merge' 'head branches are not deleted on merge'
 branch_has dev "$requires_check" "no active ruleset on dev requires the check $check, so auto-merge has nothing to wait for"
+branch_has dev 'any(.rules[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy)' 'dev does not require a branch to be up to date before merging, so a pull request can merge unchecked against what landed meanwhile'
 branch_has main "$requires_check" "no active ruleset on main requires the check $check"
 branch_has main 'any(.rules[]; .type == "pull_request" and .parameters.allowed_merge_methods == ["merge"])' 'no active ruleset on main requires a pull request merged with a merge commit'
 
