@@ -7,13 +7,10 @@ import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Download, type Session, type Walk } from '../collab/history-walk'
 import { createColours, paint, type Colours } from '../collab/colours'
 import type { Author } from '../collab/highlights'
-import { hasShape } from '../collab/blocks'
 import { standingHandle } from '../collab/standing'
-import { fragmentText } from '../collab/rich-text'
-import { getField, getRecord, listFields, richText } from '../collab/records'
+import { readingOf, type Reading } from '../collab/reading'
+import { rememberedName } from '../collab/records'
 import { OperationError, type Past } from '../collab/operations'
-import { fieldBlocked, recordBlocked, removedFieldBlocked } from '../collab/restore'
-import { frameOf, recordTitle } from '../collab/rows'
 import { diffWords } from '../lib/text-diff'
 import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
@@ -52,10 +49,24 @@ interface Versions {
   before: number
 }
 
+/** One copy of the document as a restore reads it: what it holds, and what it calls the people it names. */
+interface Side {
+  reading: Reading
+  personName: (id: string) => string
+}
+
+const sideOf = (doc: Y.Doc, reading: Reading): Side => ({ reading, personName: (id) => rememberedName(doc, id) ?? 'Former member' })
+
+/** Whether a version has a shape to show: a table or a block. */
+const shaped = (at: Reading): boolean => at.tables().length > 0 || at.blocks().length > 0
+
 /** The version on screen: a copy of the document standing at it. */
 interface Shown {
   index: number
   doc: Y.Doc
+  /** The version on screen and the one before it, as a restore reads them. */
+  after: Side
+  before: Side
   handle: DocHandle
   version: Version
   /** What the changeset touched, as the keys its marks carry. */
@@ -117,12 +128,13 @@ export function HistoryView({
       standing.current.show(glowsOf(spots, author, hue, changeset.to))
       setPicked(null)
       const keys = spots.map(([record, field]) => `${record ?? ''}|${field ?? ''}`)
-      const made = madeOn(doc, changeset.seen)
+      const reading = readingOf(channelOf(doc))
+      const made = madeOn(reading, changeset.seen)
       const here = { collectionId, type: item.type, id: item.id }
       const place = made === null ? {} : 'open' in made ? { open: made.open, page: buildHash(here) } : { page: buildHash({ ...here, ...made.page }) }
-      setShown({ index, doc, handle: standing.current.handle, version: { before, author, hue, at: changeset.to, changed: new Set(keys), ...(canRestore ? { pick } : {}) }, spots: keys, ...place })
+      setShown({ index, doc, after: sideOf(doc, reading), before: sideOf(before, readingOf(channelOf(before))), handle: standing.current.handle, version: { before, author, hue, at: changeset.to, changed: new Set(keys), ...(canRestore ? { pick } : {}) }, spots: keys, ...place })
       // A changeset that changed only the shape is shown on the shape, where its changes are.
-      setShape(spots.length > 0 && spots.every(([record]) => record === null) && hasShape(doc))
+      setShape(spots.length > 0 && spots.every(([record]) => record === null) && shaped(reading))
     },
     [room, canRestore, pick, collectionId, item.type, item.id],
   )
@@ -177,8 +189,9 @@ export function HistoryView({
     }
     return channelOf(live.doc, () => ({ past: (version) => held.get(version) }))
   }, [live.doc, history, shown, versions])
-  // The menu offers what the live document opens through.
+  // The menu offers what the live document opens through, and a restore measures itself against it.
   const now = useReading(useMemo(() => channelOf(live.doc), [live.doc]))
+  const current = useMemo(() => sideOf(live.doc, now), [live.doc, now])
 
   // Each thing the changeset on screen changed that this screen shows, in reading order.
   const [changes, setChanges] = useState<string[]>([])
@@ -286,7 +299,7 @@ export function HistoryView({
             History
           </span>
           <span>{dayAndTime(changeset.to)}</span>
-          {hasShape(shown.doc) && (
+          {shaped(shown.after.reading) && (
             <button type="button" className="history__part" aria-pressed={shape} title={shape ? 'Show what the document held at this version' : 'Show the fields, tables and views at this version'} onClick={() => setShape(!shape)}>
               {shape ? 'Show document' : 'Show shape'}
             </button>
@@ -314,9 +327,9 @@ export function HistoryView({
         {picked && (
           <RestoreChange
             picked={picked}
-            before={shown.version.before}
-            after={shown.doc}
-            live={live.doc}
+            before={shown.before}
+            after={shown.after}
+            live={current}
             data={data}
             versions={versions}
             hue={shown.version.hue}
@@ -633,12 +646,12 @@ function restored(data: Channel, change: Change): boolean {
 }
 
 /** What a field of a record says in one copy of the document, as words; null where that copy has no such record or field. */
-function said(doc: Y.Doc, record: string, field: string): string | null {
-  const held = getRecord(doc, record)
-  const of = getField(doc, field)
+function said({ reading, personName }: Side, record: string, field: string): string | null {
+  const held = reading.record(record)
+  const of = reading.field(field)
   if (!held || !of) return null
-  if (of.kind === 'richtext') return fragmentText(richText(doc, record, field))
-  return frameOf(doc, of, held)?.parts.join('\n') ?? ''
+  if (of.kind === 'richtext') return reading.words(field, record)
+  return reading.frame(of, held, personName)?.parts.join('\n') ?? ''
 }
 
 /** A text with what changed from another marked in it, the way the document marks a change. */
@@ -673,9 +686,10 @@ function RestoreChange({
   onDone,
 }: {
   picked: Picked
-  before: Y.Doc
-  after: Y.Doc
-  live: Y.Doc
+  before: Side
+  after: Side
+  /** The live document, read afresh after every change to it. */
+  live: Side
   /** The channel onto the live document, which knows the two versions by number. */
   data: Channel
   versions: Versions
@@ -687,15 +701,20 @@ function RestoreChange({
   const [chosen, setChosen] = useState<'before' | 'after'>('before')
   const style = { top: picked.top, ...paint(hue) } as CSSProperties
   const { record, field } = picked
+  // What the live document would make of the restore offered, asked again whenever the live document changes.
+  const offered = useMemo<Change | null>(() => {
+    if (record === null) return field === null ? null : { op: 'restore_removed_field', version: versions.before, field }
+    if (field === null) return { op: 'restore_record', version: versions.before, record }
+    return { op: 'restore_field', version: versions[chosen], record, field }
+  }, [record, field, versions, chosen])
+  const would = useMemo(() => (offered ? data.whatIf([offered]) : null), [data, offered, live])
+  const blocked = would?.would === 'refuse' ? would.reason : would?.would === 'change_nothing' ? 'The document already holds this.' : null
 
+  if (offered === null) return null
   if (record === null) {
     if (field === null) return null
-    const held = getField(before, field)
-    const blocked = removedFieldBlocked(live, before, field)
-    const holding =
-      held?.kind === 'richtext'
-        ? [...before.share.keys()].filter((name) => name.startsWith(`rt|${field}|`) && before.getXmlFragment(name).length > 0).length
-        : [...before.getMap<Y.Map<unknown>>('records').values()].filter((entry) => entry.has(field)).length
+    const held = before.reading.field(field)
+    const holding = before.reading.filled(field)
     return (
       <div className="history__restore" role="dialog" aria-label="Restore field" style={style}>
         <div className="history__restore-heading">
@@ -719,7 +738,7 @@ function RestoreChange({
             className="button button--primary"
             disabled={blocked !== null}
             onClick={() => {
-              if (restored(data, { op: 'restore_removed_field', version: versions.before, field })) onDone()
+              if (restored(data, offered)) onDone()
             }}
           >
             Restore field
@@ -730,13 +749,12 @@ function RestoreChange({
   }
 
   if (field === null) {
-    const held = getRecord(before, record)
-    const blocked = recordBlocked(live, before, record)
-    const fields = held ? listFields(before, held.parent?.field ?? null, { includeHidden: true }) : []
+    const held = before.reading.record(record)
+    const fields = held ? before.reading.fields(held.parent?.field ?? null, { includeHidden: true }) : []
     return (
       <div className="history__restore" role="dialog" aria-label="Restore record" style={style}>
         <div className="history__restore-heading">
-          <b>Deleted record</b> · {held ? recordTitle(before, held) : 'Unknown'}
+          <b>Deleted record</b> · {held ? before.reading.title(held) : 'Unknown'}
         </div>
         <div className="history__restore-label">
           <b>Before this change</b> deleted by {who}
@@ -745,7 +763,7 @@ function RestoreChange({
           <span className="history__tick">✓</span>
           {held &&
             fields.flatMap((each) => {
-              const frame = frameOf(before, each, held)
+              const frame = before.reading.frame(each, held, before.personName)
               return frame ? [<div key={each.id}>{`${frame.name}: ${frame.parts.join(', ')}`}</div>] : []
             })}
         </div>
@@ -759,7 +777,7 @@ function RestoreChange({
             className="button button--primary"
             disabled={blocked !== null}
             onClick={() => {
-              if (restored(data, { op: 'restore_record', version: versions.before, record })) onDone()
+              if (restored(data, offered)) onDone()
             }}
           >
             Restore record
@@ -772,14 +790,11 @@ function RestoreChange({
   const was = said(before, record, field)
   const became = said(after, record, field) ?? ''
   const now = said(live, record, field)
-  const source = chosen === 'before' ? before : after
-  const wanted = chosen === 'before' ? (was ?? '') : became
-  const blocked = fieldBlocked(live, source, record, field) ?? (now === wanted ? 'The document already holds this.' : null)
-  const held = getRecord(after, record)
+  const held = after.reading.record(record)
   return (
     <div className="history__restore" role="dialog" aria-label="Restore change" style={style}>
       <div className="history__restore-heading">
-        <b>{getField(after, field)?.name || 'Untitled'}</b> · {held ? recordTitle(after, held) : 'Unknown'}
+        <b>{after.reading.field(field)?.name || 'Untitled'}</b> · {held ? after.reading.title(held) : 'Unknown'}
       </div>
       <div className="history__restore-label">
         <b>Before this change</b>
@@ -815,7 +830,7 @@ function RestoreChange({
           className="button button--primary"
           disabled={blocked !== null}
           onClick={() => {
-            if (restored(data, { op: 'restore_field', version: versions[chosen], record, field })) onDone()
+            if (restored(data, offered)) onDone()
           }}
         >
           Restore change

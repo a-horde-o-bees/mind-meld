@@ -2,6 +2,7 @@ import { formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
 import type { Block } from '../lib/block'
 import type { Channel } from './channel'
 import type { Collision } from './collisions'
+import { fromMarkdown } from './markdown'
 import type { DocumentShape, FieldShape, ReadRecord } from './operations'
 import type { Outline } from './outline'
 import { inTable, type Candidate, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
@@ -41,6 +42,10 @@ export interface Reading extends Outline {
   typed(field: string): string[]
   /** How many records hold something under a field that its kind cannot read. */
   unfit(field: string): number
+  /** The words a formatted-text field of a record holds, without their formatting, its paragraphs run together; empty for any other kind. */
+  words(field: string, record: string): string
+  /** How many records hold something in a field that anyone would have to put back: not blank text, an unticked box, a counter at nothing or a calculated value. */
+  filled(field: string): number
   /** The document's shape as the channel gave it, which is what an agent reads. */
   schema(): DocumentShape
 }
@@ -99,6 +104,8 @@ interface Held {
   records: RecordItem[]
   byId: Map<string, RecordItem>
   outcomes: Map<string, Outcome[]>
+  /** Formatted text as the read gave it, in Markdown, by `field|record`. */
+  formatted: Map<string, string>
 }
 
 interface Shape {
@@ -148,11 +155,13 @@ export function readingOf(data: Channel): Reading {
     let read = held.get(table)
     if (!read) {
       const outcomes = new Map<string, Outcome[]>()
+      const formatted = new Map<string, string>()
       const records = data.read({ table }).map((record, index) => {
         for (const [field, recorded] of Object.entries(record.outcomes ?? {})) outcomes.set(`${field}|${record.id}`, recorded)
+        for (const [field, value] of Object.entries(record.values)) if (schema().byId.get(field)?.kind === 'richtext') formatted.set(`${field}|${record.id}`, value as string)
         return recordOf(table, schema().byId, record, index)
       })
-      read = { records, byId: new Map(records.map((record) => [record.id, record])), outcomes }
+      read = { records, byId: new Map(records.map((record) => [record.id, record])), outcomes, formatted }
       held.set(table, read)
     }
     return read
@@ -215,6 +224,23 @@ export function readingOf(data: Channel): Reading {
         unfit.set(id, count)
       }
       return count
+    },
+    words: (field, record) => {
+      const markdown = holding(schema().byId.get(field)?.parent ?? null)?.formatted.get(`${field}|${record}`)
+      if (markdown === undefined) return ''
+      const paragraphs: string[] = []
+      fromMarkdown(markdown).forEach((node) => paragraphs.push(node.textContent))
+      return paragraphs.join(' ')
+    },
+    filled: (id) => {
+      const field = schema().byId.get(id)
+      if (!field || field.kind === 'calculated') return 0
+      return (holding(field.parent)?.records ?? []).filter((record) => {
+        if (record.links?.[id] || record.unfit?.[id] !== undefined || record.conflicts?.[id]) return true
+        if (field.kind === 'richtext') return reading.words(id, record.id).trim() !== ''
+        const value = record.values[id]
+        return value !== undefined && value !== null && value !== false && !(typeof value === 'string' && value.trim() === '') && !(field.kind === 'counter' && value === 0)
+      }).length
     },
     schema: () => schema().read,
   }

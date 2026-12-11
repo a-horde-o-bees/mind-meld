@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { authorOf, authorsOf, barHeight, glowsOf, madeOn, openWalk, changedValues, wholeFields, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
 import { addBlock, deleteBlock } from './blocks'
+import { channelOf } from './channel'
 import { createColours } from './colours'
 import { restoreInto } from './restore'
 import { standingHandle } from './standing'
+import { readingOf } from './reading'
 import { getRecord, setValue } from './records'
 import { THINGS, addField, addRecord, listRecords } from './things'
 
@@ -160,27 +162,29 @@ describe('where a change was made', () => {
     const table = addBlock(doc, { kind: 'table', of: THINGS }).id
     return { doc, record, page, list, table }
   }
+  const read = (doc: Y.Doc) => readingOf(channelOf(doc))
 
   it('opens the document on a block it opens through', () => {
     const { doc, table } = shaped()
-    expect(madeOn(doc, { block: table })).toEqual({ open: table })
+    expect(madeOn(read(doc), { block: table })).toEqual({ open: table })
   })
 
   it('opens a page for a record, for narrowed records and for a block only a row opens', () => {
     const { doc, record, page, list } = shaped()
-    expect(madeOn(doc, { block: page, record })).toEqual({ page: { block: page, record } })
-    expect(madeOn(doc, { record })).toEqual({ page: { record } })
-    expect(madeOn(doc, { block: list, where: { 'f-day': 'Monday' } })).toEqual({ page: { block: list, where: { 'f-day': 'Monday' } } })
-    expect(madeOn(doc, { block: page })).toEqual({ page: { block: page } })
+    expect(madeOn(read(doc), { block: page, record })).toEqual({ page: { block: page, record } })
+    expect(madeOn(read(doc), { record })).toEqual({ page: { record } })
+    expect(madeOn(read(doc), { block: list, where: { 'f-day': 'Monday' } })).toEqual({ page: { block: list, where: { 'f-day': 'Monday' } } })
+    expect(madeOn(read(doc), { block: page })).toEqual({ page: { block: page } })
   })
 
   it('is nowhere when the room was told nothing, or the version no longer holds the block or the record', () => {
     const { doc, record, table } = shaped()
-    expect(madeOn(doc, undefined)).toBeNull()
-    expect(madeOn(doc, { block: table, record: 'gone' })).toBeNull()
+    expect(madeOn(read(doc), undefined)).toBeNull()
+    expect(madeOn(read(doc), { block: table, record: 'gone' })).toBeNull()
+    expect(madeOn(read(doc), { record: 'gone' })).toBeNull()
     deleteBlock(doc, table)
-    expect(madeOn(doc, { block: table })).toBeNull()
-    expect(madeOn(doc, { record })).toEqual({ page: { record } })
+    expect(madeOn(read(doc), { block: table })).toBeNull()
+    expect(madeOn(read(doc), { record })).toEqual({ page: { record } })
   })
 })
 

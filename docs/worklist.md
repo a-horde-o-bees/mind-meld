@@ -4,7 +4,7 @@ The design rules in `CLAUDE.md` state intent, and the app falls short of several
 
 ## How an entry is worked
 
-One entry at a time. The repo owner has picked what comes first: entries 1, 2, 8, 37, 39, 38 and 25, in that order. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
+One entry at a time. The repo owner has picked what comes first: entries 2, 8, 37, 39, 38 and 25, in that order. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
 
 ## The channel and the kinds of data
 
@@ -12,24 +12,12 @@ Everything else reads, changes or describes data through these.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, its starting shapes included, `ShapePanel`, `ConflictsPanel`, `BlocksEditor`, `SavedBlocks` and `HistoryView`'s restores, and another guards the Worker's room calls (`agent.ts`). A test holds that a document is filled directly only as it is made, new, from a template or as a copy (`collab/transfer.ts`), which rule 8 leaves outside the channel. Another holds that the conflicts panel, the filters, a coded block's wiring, the view menu, saved blocks, the blocks editor, `RecordsView` and `ShapePanel` read a document only through the channel, by way of `collab/reading.ts`, and names what each still takes that the channel does not carry. Left: the reads of `HistoryView`, below. Typing is entry 36. |
-| 2 | Move the typed layer into a shared package | 8 | 1 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
+| 2 | Move the typed layer into a shared package | 8 |  | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
 | 3 | Decide which basic kinds the system makes visible | 5 |  | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
 | 4 | Decide how a field's kind changes | 9, 10 | 3 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |
 | 5 | Let users define new kinds by combining system kinds | 5 | 3 | For example an address made of several basic fields. |
 | 6 | Rework recurrence as a combination of basic kinds | 5 | 5 | Today the schedule behaviour is one kind the system defines whole. |
-| 36 | Hold a person's typing in the paragraph they are in, and make it one change when they leave it | 8, 12 | 1, 8 | Decided: the paragraph is the smallest thing typing changes. The editor works on its own copy while a paragraph has focus, and on leaving it sends one change through the channel, the way an agent's text edit is made: only the paragraphs changed are touched, and one that someone else changed meanwhile is a conflict kept for a user to settle. The editor is bound to the live text today, so each keystroke is a direct write and two people's edits to one paragraph are run together. Open: what others see while someone is in a paragraph; edits that span paragraphs, such as a paste or joining two; how a paragraph in conflict is shown, since it cannot be blank. |
-
-### Entry 1: the reads that are left
-
-One piece of work is left, its own pull request. It ends with the guard test in `collab/channel.test.ts` holding that its component reads a document only through the channel, and the entry then leaves this file.
-
-- `HistoryView`. It reads past versions of the document, two of them from raw storage, and why a restore is blocked. Proposed: a read-only channel onto a past version, so `collab/reading.ts` reads it as it reads the live one. Restores are made without asking about what they overwrite; what that is, and how a restore answers with it as any other change does, is settled with this piece.
-
-Open:
-
-- The guard test of `HistoryView` sees only names imported with `import { … }` from a collab module, so a module taken whole or loaded as it runs would pass it. Those of the other components refuse both.
-- What the channel does not carry, which the guard test names as each component's exceptions: where a block was placed from and a text block's own words, which saving and re-placing a saved block read; whether a document holds a field or a record outside any table; the name remembered for someone who left; and when the document was last edited. Whether each gets a read, or stays outside the channel.
+| 36 | Hold a person's typing in the paragraph they are in, and make it one change when they leave it | 8, 12 | 8 | Decided: the paragraph is the smallest thing typing changes. The editor works on its own copy while a paragraph has focus, and on leaving it sends one change through the channel, the way an agent's text edit is made: only the paragraphs changed are touched, and one that someone else changed meanwhile is a conflict kept for a user to settle. The editor is bound to the live text today, so each keystroke is a direct write and two people's edits to one paragraph are run together. Open: what others see while someone is in a paragraph; edits that span paragraphs, such as a paste or joining two; how a paragraph in conflict is shown, since it cannot be blank. |
 
 ## What a change tells its user
 
@@ -37,7 +25,7 @@ Needs only the channel.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 8 | Give a thing in conflict no value, and have whatever reads it say so | 12 | 1 | Decided: nothing in conflict holds a value until a user settles it. That includes a name, a setting, a kind and a place, where what the merge kept stands today. A read of it answers that it is unsettled, worked out on each read from the stored candidates, and whatever reads that shows a placeholder or passes it on. It spreads to what reads the thing and no wider. Totals, filters and anything else derived from data are among what reads it. Known gaps where a winner is picked today are recorded as todo tests. Open: a user who may only read sees what is unsettled and cannot settle it. |
+| 8 | Give a thing in conflict no value, and have whatever reads it say so | 12 |  | Decided: nothing in conflict holds a value until a user settles it. That includes a name, a setting, a kind and a place, where what the merge kept stands today. A read of it answers that it is unsettled, worked out on each read from the stored candidates, and whatever reads that shows a placeholder or passes it on. It spreads to what reads the thing and no wider. Totals, filters and anything else derived from data are among what reads it. Known gaps where a winner is picked today are recorded as todo tests. Open: a user who may only read sees what is unsettled and cannot settle it. |
 | 30 | Show both names where a name is in conflict | 12 | 8 | Nothing reads a name, so nothing else is unsettled by it. |
 | 31 | Show a record whose place or nesting is in conflict in a group of its own | 12 | 8 | Above the rest, as not yet placed, with the rows nested under it. A block that sorts by a field does not read the order, and shows the record where the sort puts it. |
 | 32 | Show a field whose kind is in conflict as an empty column | 12 | 8 | The values stay stored. A filter, sort, group or calculation that reads the field is unsettled too, and so is a block that filters by it. Which table a reference points at, and whether it holds one or several, behave as kind does. Required, unique and limits only flag values, so only the flagging is unsettled. |
