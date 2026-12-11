@@ -9,6 +9,7 @@ import { blockText, hasShape, type Block } from '@mind-meld/document/collab/bloc
 import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '@mind-meld/document/collab/outline'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '@mind-meld/document/lib/block'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
+import type { ReadRecord } from '@mind-meld/document/collab/operations'
 import { readingOf, type Reading } from '@mind-meld/document/collab/reading'
 import { paint } from '../collab/colours'
 import type { DocHandle } from '../collab/docs'
@@ -37,7 +38,7 @@ import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf, type Numbering } from '@mind-meld/document/lib/numbering'
-import { broken } from '@mind-meld/document/lib/rules'
+import { broken, ruled } from '@mind-meld/document/lib/rules'
 import { BASIC, iconAfter, type Template } from '@mind-meld/document/collab/templates'
 import { listPeople, type Member } from '../lib/collections'
 import { chooseView, useChosenView } from '../lib/chosen-view'
@@ -47,11 +48,11 @@ import { useRoute } from '../lib/router'
 import { useShaping } from '../lib/shaping'
 import type { CollectionItem } from '@mind-meld/document/lib/types'
 import { forecast, parseSchedule, withTaken, type Schedule } from '@mind-meld/document/lib/schedule'
-import { aggregate, filtered, nested, sorter, type Aggregate, type AggregateKind, type Filter, type Nest, type Sort } from '@mind-meld/document/lib/view'
-import { isUnsettled, type Placing } from '@mind-meld/document/lib/unsettled'
+import { aggregate, aggregateOver, arrange, counted, nested, sorter, type Aggregate, type AggregateKind, type Arranged, type Filter, type Sort } from '@mind-meld/document/lib/view'
+import { UNSETTLED, UNSETTLED_WORDS, isUnsettled, unsettledIn, type Unsettled, type Verdict } from '@mind-meld/document/lib/unsettled'
 import { toWebAddress } from '../lib/web-address'
 import { CodedBlock } from './CodedBlock'
-import { ConflictsBadge } from './ConflictsPanel'
+import { ConflictsBadge, OpenConflicts, type ConflictsOpen } from './ConflictsPanel'
 import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
 import { RichTextEditor } from './RichTextEditor'
@@ -278,6 +279,8 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   const shaping = useShaping(item.id) && canShape
   // What edit mode has on screen: the document itself, every block it holds, or its data model.
   const [part, setPart] = useState<'page' | 'blocks' | 'model'>('page')
+  const [conflicts, setConflicts] = useState<ConflictsOpen | null>(null)
+  const openConflicts = useCallback((records: string[] = []) => setConflicts({ records }), [])
   const home = () => navigate({ collectionId, type: item.type, id: item.id })
   const body = (
     <DocumentPage
@@ -302,7 +305,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
       <div className="doc">
         <div className="doc__body doc__body--table">
           <DocMeta editedAt={editedAt} handle={handle}>
-            <ConflictsBadge data={data} shown={shown} readOnly={readOnly} />
+            <ConflictsBadge data={data} shown={shown} readOnly={readOnly} open={conflicts} onOpen={setConflicts} />
             {canShape && (
               <button
                 type="button"
@@ -342,7 +345,9 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
             </div>
           )}
           <div className="table__scroll">
-            <Shelves.Provider value={saved}>{!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks reach={{ doc, data, shown }} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</Shelves.Provider>
+            <OpenConflicts.Provider value={openConflicts}>
+              <Shelves.Provider value={saved}>{!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks reach={{ doc, data, shown }} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</Shelves.Provider>
+            </OpenConflicts.Provider>
           </div>
         </div>
       </div>
@@ -579,7 +584,7 @@ function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading
   const data = useData()
   return (
     <div className="records__conflict" role="group" aria-label={`${field.name}: edits in conflict`}>
-      <span className="records__conflict-note" title="These were entered at the same time, each without seeing the other. Neither counts until one is kept.">
+      <span className="records__conflict-note" title={CONFLICT_NOTE}>
         ⚠ Edited at the same time{readOnly ? '' : '. Keep one:'}
       </span>
       {rivals.map((each, at) => (
@@ -596,6 +601,75 @@ function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading
         </div>
       ))}
     </div>
+  )
+}
+
+const CONFLICT_NOTE = 'These were entered at the same time, each without seeing the other. Neither counts until one is kept.'
+
+/**
+ * What stands for a value that is unsettled because something it is worked out
+ * from is in conflict: the word, marked as a value in conflict is, opening the
+ * list of conflicts at those of `records` where the list is on screen.
+ */
+function UnsettledMark({ records }: { records?: string[] }) {
+  const openConflicts = useContext(OpenConflicts)
+  const words = (
+    <>
+      <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
+    </>
+  )
+  return openConflicts ? (
+    <button type="button" className="records__unsettled" title={CONFLICT_NOTE} aria-haspopup="dialog" onClick={() => openConflicts(records)}>
+      {words}
+    </button>
+  ) : (
+    <span className="records__unsettled" title={CONFLICT_NOTE}>
+      {words}
+    </span>
+  )
+}
+
+/**
+ * A checklist's box on a line whose tick is in conflict: neither ticked nor
+ * unticked, and opening the list of conflicts at the line's rather than
+ * ticking it, for anyone, a reader included. Where the list is not on screen
+ * it only shows.
+ */
+function UnsettledTick({ label, record }: { label: string; record: string }) {
+  const openConflicts = useContext(OpenConflicts)
+  const box = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    if (box.current) box.current.indeterminate = true
+  })
+  return (
+    <input
+      ref={box}
+      type="checkbox"
+      className="checklist__unsettled"
+      checked={false}
+      disabled={!openConflicts}
+      aria-label={`${label}: ${UNSETTLED_WORDS}`}
+      title={CONFLICT_NOTE}
+      aria-haspopup="dialog"
+      onChange={() => {}}
+      onClick={(event) => {
+        event.preventDefault()
+        openConflicts?.([record])
+      }}
+    />
+  )
+}
+
+/** What a record is called, with what stands for its name while that is unsettled drawn as a placeholder. */
+function Title({ from, record }: { from: Reading; record: RecordItem }) {
+  return from.name(record) === UNSETTLED ? <UnsettledName /> : <>{from.title(record)}</>
+}
+
+function UnsettledName() {
+  return (
+    <span className="records__placeholder records__placeholder--unsettled" title={CONFLICT_NOTE}>
+      <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
+    </span>
   )
 }
 
@@ -664,18 +738,30 @@ function sortOf(shown: Reading, fields: Field[], sort: Sort[] | undefined): ((a:
   return sorter(sort, Object.fromEntries(fields.flatMap((field) => (valueOrder(shown, field) ? [[field.id, valueOrder(shown, field)!]] : []))))
 }
 
-const pointing = (records: RecordItem[], through?: Through) =>
-  through ? records.filter((record) => Object.entries(through).every(([field, value]) => holds(record, field, value) === true)) : records
-// A row a filter cannot place, for a value in conflict, is shown where it stands among the rest.
-const inPlace = <T extends { id: string }>(among: T[], placing: Placing<T>): T[] => {
-  const kept = new Set([...placing.placed, ...placing.unplaced].map((record) => record.id))
-  return among.filter((record) => kept.has(record.id))
+/** Whether a record holds every value a level is narrowed to: yes, no, or unsettled while one it would be told apart by is. */
+const pointer = (through?: Through): ((record: RecordItem) => Verdict) | undefined =>
+  through &&
+  ((record) => {
+    const verdicts = Object.entries(through).map(([field, value]) => holds(record, field, value))
+    return verdicts.includes(false) ? false : verdicts.includes(UNSETTLED) ? UNSETTLED : true
+  })
+/** The records that hold, or may hold, every value a level is narrowed to: those a block places, or sets apart. */
+const pointing = (records: RecordItem[], through?: Through) => {
+  const points = pointer(through)
+  return points ? records.filter((record) => points(record) !== false) : records
 }
-// A row that cannot be gathered, for a value in conflict, is gathered with the rows that have no value.
-const gatheredAll = <T,>({ nests, unplaced }: { nests: Nest<T>[]; unplaced: T[] }, depth: number): Nest<T>[] => {
-  if (unplaced.length === 0) return nests
-  const empty = nests.find((each) => each.values.every((value) => value === null))
-  return empty ? nests.map((each) => (each === empty ? { ...each, records: [...each.records, ...unplaced] } : each)) : [...nests, { values: Array<null>(depth).fill(null), records: unplaced }]
+/** The fields a block reads to place its records: what narrows them, filters, sorts, gathers or nests them. */
+const placedBy = (through: Through | undefined, setup: { filters?: Filter[]; sort?: Sort[]; groupBy?: string[]; nestBy?: string }) => [
+  ...Object.keys(through ?? {}),
+  ...(setup.filters ?? []).map((each) => each.field),
+  ...(setup.sort ?? []).map((each) => each.field),
+  ...(setup.groupBy ?? []),
+  ...(setup.nestBy ? [setup.nestBy] : []),
+]
+/** Whether a record set apart needs a mark of its own: what set it apart is no field drawn on its row, where its conflict is shown. */
+const markedApart = (record: RecordItem, reads: string[], drawn: string[]) => {
+  const why = reads.filter((field) => unsettledIn(record, field))
+  return why.length > 0 && !why.some((field) => drawn.includes(field))
 }
 const pointed = (through?: Through): Record<string, Value> => through ?? {}
 const fixed = (through: Through | undefined, field: string | null) => field !== null && through !== undefined && field in through
@@ -745,16 +831,24 @@ function RecordsTable({
   const removed = before ? before.fields(fieldParent).filter((field) => shown.field(field.id) === null && !fixed(through, field.id)) : []
   // Each field once, with everything worked out from it: "Cost: total 12, average 4".
   const totalled = every.filter((field) => (aggregates ?? []).some((each) => each.field === field.id))
-  const totals = (rows: OutlineRow<RecordItem>[]) =>
-    totalled
-      .map((field) => {
-        const worked = (aggregates ?? []).filter((each) => each.field === field.id).map((each) => {
-          const value = aggregate(rows.map((row) => row.record), field.id, each.kind)
-          return `${AGGREGATE_LABELS[each.kind].toLowerCase()} ${isUnsettled(value) ? '—' : (value ?? '—')}`
-        })
-        return `${field.name || 'Untitled'}: ${worked.join(', ')}`
-      })
-      .join(' · ')
+  const totals = (work: (field: string, kind: AggregateKind) => number | null | Unsettled) =>
+    totalled.map((field, at) => (
+      <Fragment key={field.id}>
+        {at > 0 && ' · '}
+        {field.name || 'Untitled'}:{' '}
+        {(aggregates ?? [])
+          .filter((each) => each.field === field.id)
+          .map((each, count) => {
+            const value = work(field.id, each.kind)
+            return (
+              <Fragment key={count}>
+                {count > 0 && ', '}
+                {AGGREGATE_LABELS[each.kind].toLowerCase()} {isUnsettled(value) ? <UnsettledMark /> : (value ?? '—')}
+              </Fragment>
+            )
+          })}
+      </Fragment>
+    ))
   const choiceOrder = Object.fromEntries(every.flatMap((field) => (valueOrder(shown, field) ? [[field.id, valueOrder(shown, field)!]] : [])))
   const nestField = every.find((field) => field.id === nestBy && nests(field) && !fixed(through, field.id))
   const tree = nest(listed.records, nestField?.id)
@@ -769,15 +863,22 @@ function RecordsTable({
   const actions = rowActions({ kind: 'table', nests: nestField !== undefined, children: heading ?? undefined, opens })
   const span = fields.length + removed.length + (heading ? 2 : 1)
   // Filters, the order and what is worked out all apply to the level on show, and so does what a row counts under it.
-  const meets = (among: typeof tree) => inPlace(among, filtered(among, filters ?? [], every))
-  const passing = meets(here.rows)
-  const under = (id: string) => meets(tree.filter((record) => record.under === id)).length + tree.filter((record) => record.closes === id).length
+  const how = { through: pointer(through), filters: filters ?? [], fields: every, sort, groupBy: groupFields.map((field) => field.id), nestBy: nestField?.id }
+  const arranged = arrange(here.rows, how)
+  const under = (id: string) => {
+    const there = arrange(tree.filter((record) => record.under === id), how)
+    return there.placed.length + there.unplaced.length + tree.filter((record) => record.closes === id).length
+  }
   const placed = { ...pointed(through), ...(here.at && nestField ? { [nestField.id]: here.at.id } : {}) }
-  const found = search && typed.trim() !== '' ? passing.filter((record) => rowMatches(fields.flatMap((field) => shown.frame(field, record, name)?.parts ?? []), typed)) : passing
+  const sought = <T extends RecordItem>(among: T[]) => (search && typed.trim() !== '' ? among.filter((record) => rowMatches(fields.flatMap((field) => shown.frame(field, record, name)?.parts ?? []), typed)) : among)
+  const found = sought(arranged.placed)
+  const apart = sought(arranged.unplaced)
+  const counting: Arranged<RecordItem> = { placed: found, unplaced: apart, doubtful: arranged.doubtful.filter((record) => apart.includes(record)) }
+  const reads = placedBy(through, { filters, sort, groupBy: groupFields.map((field) => field.id), nestBy: nestField?.id })
   const compare = sort && sort.length > 0 ? sorter(sort, choiceOrder) : undefined
   const sections: { label: string | null; values: Value[]; rows: OutlineRow<RecordItem>[] }[] =
     groupFields.length > 0
-      ? gatheredAll(nested(found, groupFields.map((field) => field.id), choiceOrder), groupFields.length).map((group) => ({
+      ? nested(found, groupFields.map((field) => field.id), choiceOrder).nests.map((group) => ({
           label: group.values.map((value, at) => groupLabel(shown, groupFields[at]!, value, name)).join(' › '),
           values: group.values,
           rows: outline(group.records, compare),
@@ -789,6 +890,7 @@ function RecordsTable({
   const named = groupFields.find((field) => field.kind === 'text')
   const suggested = named ? { field: named.id, values: shown.typed(named.id) } : null
   const rows = sections.flatMap((section) => section.rows)
+  const apartRows = outline(apart)
   const repeated = new Map(fields.filter((field) => field.unique).map((field) => [field.id, duplicates(records, field.id)]))
   const glows = useGlows(handle)
   const lit = showIn(glows, {
@@ -820,6 +922,165 @@ function RecordsTable({
       return next
     })
 
+  const drawRow = ({ record, index, siblings }: OutlineRow<RecordItem>, setApart = false) => {
+    // A record the changeset deleted is drawn from the copy that still holds it.
+    const gone = version && listed.gone.has(record.id) ? version : null
+    const source = gone && before ? before : shown
+    const rowGlow = gone ? { record: record.id, field: null, author: gone.author, hue: gone.hue, at: gone.at } : lit.rows.get(record.id)
+    const rowExact = rowGlow?.record === record.id && rowGlow.field === null
+    const moved = before && !gone && rowExact && movedAmong(record.id, before.records(fieldParent), shown.records(fieldParent)) ? 'moved' : undefined
+    return (
+    <Fragment key={record.id}>
+      <SortableTr id={record.id} index={rows.findIndex((row) => row.record.id === record.id)} fixed={!draggable || setApart} className={gone ? 'table__row is-gone' : 'table__row'}>
+        {fields.map((field, column) => {
+          const cellGlow = lit.cells.get(`${record.id}:${field.id}`)
+          const wrong = gone ? null : broken(field, ruled(record, field.id))
+          const unfit = gone ? undefined : record.unfit?.[field.id]
+          return (
+          <td
+            key={field.id}
+            className={
+              [
+                repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined || (!gone && record.conflicts?.[field.id]) ? 'is-duplicate' : '',
+                rowGlow || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
+              ]
+                .join(' ')
+                .trim() || undefined
+            }
+            title={wrong ?? (repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined)}
+          >
+            <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} part={column === 0 ? 'start' : 'middle'} />
+            <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
+            <div className={column === 0 ? 'records__numbered' : 'records__cell'}>
+            {column === 0 && <Grip />}
+            {field.kind === 'richtext' ? (
+              <RichChange handle={handle} record={record.id} field={field.id}>
+                <button
+                  type="button"
+                  className="records__list-toggle records__preview"
+                  aria-expanded={expanded.has(`${record.id}:${field.id}`)}
+                  onClick={() => toggle(`${record.id}:${field.id}`)}
+                >
+                  {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
+                  {preview(richText(gone ? gone.before : doc, record.id, field.id)) || 'Empty'}
+                </button>
+              </RichChange>
+            ) : (
+              <FieldValue
+                handle={handle}
+                field={field}
+                record={record}
+                readOnly={readOnly}
+                suggestions={suggested?.field === field.id ? suggested.values : undefined}
+                gone={gone !== null}
+              />
+            )}
+            </div>
+            {unfit !== undefined && (
+              <span className="records__unfit" title={`Left from before this field became ${KIND_LABELS[field.kind].toLowerCase()}. Enter a value that fits, or discard it.`}>
+                ⚠ {String(unfit)}
+                {!readOnly && (
+                  <button type="button" aria-label="Discard what does not fit" onClick={() => data.change([setting(record.id, field, null)])}>
+                    ✕
+                  </button>
+                )}
+              </span>
+            )}
+          </td>
+          )
+        })}
+        {version &&
+          before &&
+          removed.map((field) => {
+            const held = before.record(record.id)
+            return (
+              <td key={field.id} className="is-gone">
+                {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : <ValueCell from={before} field={field} record={held} readOnly />)}
+              </td>
+            )
+          })}
+        {heading && (
+          <td className={rowGlow || litUnder(record.id) ? 'records__children is-lit' : 'records__children'}>
+            <Lit glow={rowGlow} exact={rowExact} gone={gone !== null} part="middle" />
+            <Lit glow={litUnder(record.id)} exact={false} />
+            <button type="button" title={`Show what is under ${source.title(record) || 'this record'}`} onClick={() => stepTo(record.id)}>
+              {under(record.id)} <span aria-hidden="true">›</span>
+            </button>
+          </td>
+        )}
+        <td className={rowGlow || (actions.includes('under') && litUnder(record.id)) ? 'records__tools is-lit' : 'records__tools'}>
+          <Lit glow={rowGlow} exact={rowExact} part="end" />
+          {actions.includes('under') && <Lit glow={litUnder(record.id)} exact={false} />}
+          {actions.includes('under') && (
+            <button type="button" className="records__under" title={`Show what is under ${source.title(record) || 'this record'}`} onClick={() => stepTo(record.id)}>
+              <span aria-hidden="true">↳</span> {under(record.id)}
+            </button>
+          )}
+          {setApart && markedApart(record, reads, fields.map((field) => field.id)) && <UnsettledMark records={[record.id]} />}
+          {opens && actions.includes('open') && !gone && (
+            <button type="button" className="records__open" title="Open" aria-label={`Open ${source.title(record) || 'this record'}`} onClick={() => openBlock(opens, { record: record.id })}>
+              ›
+            </button>
+          )}
+          {!readOnly && (
+            <Menu label="⋯" title="Record actions" align="right">
+              {(close) => (
+                <>
+                  <button
+                    type="button"
+                    disabled={setApart || index === 0 || compare !== undefined}
+                    onClick={() => { data.change([{ op: 'move_record', record: record.id, among: siblings.map((each) => each.id), index: index - 1 }]); close() }}
+                  >
+                    Move up
+                  </button>
+                  <button
+                    type="button"
+                    disabled={setApart || index === siblings.length - 1 || compare !== undefined}
+                    onClick={() => { data.change([{ op: 'move_record', record: record.id, among: siblings.map((each) => each.id), index: index + 1 }]); close() }}
+                  >
+                    Move down
+                  </button>
+                  {nestField && (
+                    <button type="button" disabled={setApart || index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
+                      Move under the row above
+                    </button>
+                  )}
+                  {nestField && (
+                    // A record a circle is drawn from stands at the top while pointing at another, and this takes it out of the circle.
+                    <button type="button" disabled={setApart || (here.at === null && record.closes === null)} onClick={() => { data.change([setting(record.id, nestField, here.at?.under ?? null)]); close() }}>
+                      Move up a level
+                    </button>
+                  )}
+                  <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, record) }}>
+                    Delete
+                  </button>
+                </>
+              )}
+            </Menu>
+          )}
+        </td>
+      </SortableTr>
+      {fields
+        .filter((field) => !gone && field.kind === 'richtext' && expanded.has(`${record.id}:${field.id}`))
+        .map((field) => (
+          <tr key={field.id} className="records__nested-row">
+            <td colSpan={span}>
+              <div className="records__nested-label">{field.name || 'Untitled'}</div>
+              <div className="records__rich">
+                <RichTextEditor
+                  fragment={richText(doc, record.id, field.id)}
+                  handle={handle}
+                  placeholder={field.name || 'Write here'}
+                  compact
+                />
+              </div>
+            </td>
+          </tr>
+        ))}
+    </Fragment>
+    )
+  }
+
   return (
     <>
     {search && <SearchBox value={typed} onChange={setTyped} />}
@@ -832,10 +1093,12 @@ function RecordsTable({
           <Fragment key={each.id}>
             <span aria-hidden="true">›</span>
             {each.id === here.at?.id ? (
-              <span aria-current="true">{shown.title(each) || 'Untitled'}</span>
+              <span aria-current="true">
+                <Title from={shown} record={each} />
+              </span>
             ) : (
               <button type="button" onClick={() => stepTo(each.id)}>
-                {shown.title(each) || 'Untitled'}
+                <Title from={shown} record={each} />
               </button>
             )}
           </Fragment>
@@ -873,13 +1136,21 @@ function RecordsTable({
         </tr>
       </thead>
       <tbody>
+        {apartRows.length > 0 && (
+          <tr className="table__group">
+            <th colSpan={span}>
+              <UnsettledName /> <span className="records__count">{apartRows.filter((row) => row.depth === 0).length}</span>
+            </th>
+          </tr>
+        )}
+        {apartRows.map((row) => drawRow(row, true))}
         {sections.map((section, at) => (
           <Fragment key={at}>
             {section.label !== null && (
               <tr className="table__group">
                 <th colSpan={span}>
                   {section.label} <span className="records__count">{section.rows.length}</span>
-                  {totalled.length > 0 && <span className="records__totals">{totals(section.rows)}</span>}
+                  {totalled.length > 0 && <span className="records__totals">{totals((field, kind) => aggregate(section.rows.map((row) => row.record), field, kind))}</span>}
                   {!readOnly && canAdd && startsWith(section.values) && (
                     <button
                       type="button"
@@ -893,170 +1164,14 @@ function RecordsTable({
                 </th>
               </tr>
             )}
-        {section.rows.map(({ record, index, siblings }) => {
-          // A record the changeset deleted is drawn from the copy that still holds it.
-          const gone = version && listed.gone.has(record.id) ? version : null
-          const source = gone && before ? before : shown
-          const rowGlow = gone ? { record: record.id, field: null, author: gone.author, hue: gone.hue, at: gone.at } : lit.rows.get(record.id)
-          const rowExact = rowGlow?.record === record.id && rowGlow.field === null
-          const moved = before && !gone && rowExact && movedAmong(record.id, before.records(fieldParent), shown.records(fieldParent)) ? 'moved' : undefined
-          return (
-          <Fragment key={record.id}>
-            <SortableTr id={record.id} index={rows.findIndex((row) => row.record.id === record.id)} fixed={!draggable} className={gone ? 'table__row is-gone' : 'table__row'}>
-              {fields.map((field, column) => {
-                const cellGlow = lit.cells.get(`${record.id}:${field.id}`)
-                const wrong = gone ? null : broken(field, record.links?.[field.id]?.[0] ?? record.values[field.id])
-                const unfit = gone ? undefined : record.unfit?.[field.id]
-                return (
-                <td
-                  key={field.id}
-                  className={
-                    [
-                      repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined || (!gone && record.conflicts?.[field.id]) ? 'is-duplicate' : '',
-                      rowGlow || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
-                    ]
-                      .join(' ')
-                      .trim() || undefined
-                  }
-                  title={wrong ?? (repeated.get(field.id)?.has(record.id) ? 'Another record has this value' : undefined)}
-                >
-                  <Lit glow={rowGlow} named={column === 0} exact={rowExact} note={moved} gone={gone !== null} part={column === 0 ? 'start' : 'middle'} />
-                  <Lit glow={cellGlow} named exact={cellGlow?.record === record.id && cellGlow.field === field.id} />
-                  <div className={column === 0 ? 'records__numbered' : 'records__cell'}>
-                  {column === 0 && <Grip />}
-                  {field.kind === 'richtext' ? (
-                    <RichChange handle={handle} record={record.id} field={field.id}>
-                      <button
-                        type="button"
-                        className="records__list-toggle records__preview"
-                        aria-expanded={expanded.has(`${record.id}:${field.id}`)}
-                        onClick={() => toggle(`${record.id}:${field.id}`)}
-                      >
-                        {expanded.has(`${record.id}:${field.id}`) ? '▾' : '▸'}{' '}
-                        {preview(richText(gone ? gone.before : doc, record.id, field.id)) || 'Empty'}
-                      </button>
-                    </RichChange>
-                  ) : (
-                    <FieldValue
-                      handle={handle}
-                      field={field}
-                      record={record}
-                      readOnly={readOnly}
-                      suggestions={suggested?.field === field.id ? suggested.values : undefined}
-                      gone={gone !== null}
-                    />
-                  )}
-                  </div>
-                  {unfit !== undefined && (
-                    <span className="records__unfit" title={`Left from before this field became ${KIND_LABELS[field.kind].toLowerCase()}. Enter a value that fits, or discard it.`}>
-                      ⚠ {String(unfit)}
-                      {!readOnly && (
-                        <button type="button" aria-label="Discard what does not fit" onClick={() => data.change([setting(record.id, field, null)])}>
-                          ✕
-                        </button>
-                      )}
-                    </span>
-                  )}
-                </td>
-                )
-              })}
-              {version &&
-                before &&
-                removed.map((field) => {
-                  const held = before.record(record.id)
-                  return (
-                    <td key={field.id} className="is-gone">
-                      {held && (field.kind === 'richtext' ? preview(richText(version.before, record.id, field.id)) : <ValueCell from={before} field={field} record={held} readOnly />)}
-                    </td>
-                  )
-                })}
-              {heading && (
-                <td className={rowGlow || litUnder(record.id) ? 'records__children is-lit' : 'records__children'}>
-                  <Lit glow={rowGlow} exact={rowExact} gone={gone !== null} part="middle" />
-                  <Lit glow={litUnder(record.id)} exact={false} />
-                  <button type="button" title={`Show what is under ${source.title(record) || 'this record'}`} onClick={() => stepTo(record.id)}>
-                    {under(record.id)} <span aria-hidden="true">›</span>
-                  </button>
-                </td>
-              )}
-              <td className={rowGlow || (actions.includes('under') && litUnder(record.id)) ? 'records__tools is-lit' : 'records__tools'}>
-                <Lit glow={rowGlow} exact={rowExact} part="end" />
-                {actions.includes('under') && <Lit glow={litUnder(record.id)} exact={false} />}
-                {actions.includes('under') && (
-                  <button type="button" className="records__under" title={`Show what is under ${source.title(record) || 'this record'}`} onClick={() => stepTo(record.id)}>
-                    <span aria-hidden="true">↳</span> {under(record.id)}
-                  </button>
-                )}
-                {opens && actions.includes('open') && !gone && (
-                  <button type="button" className="records__open" title="Open" aria-label={`Open ${source.title(record) || 'this record'}`} onClick={() => openBlock(opens, { record: record.id })}>
-                    ›
-                  </button>
-                )}
-                {!readOnly && (
-                  <Menu label="⋯" title="Record actions" align="right">
-                    {(close) => (
-                      <>
-                        <button
-                          type="button"
-                          disabled={index === 0 || compare !== undefined}
-                          onClick={() => { data.change([{ op: 'move_record', record: record.id, among: siblings.map((each) => each.id), index: index - 1 }]); close() }}
-                        >
-                          Move up
-                        </button>
-                        <button
-                          type="button"
-                          disabled={index === siblings.length - 1 || compare !== undefined}
-                          onClick={() => { data.change([{ op: 'move_record', record: record.id, among: siblings.map((each) => each.id), index: index + 1 }]); close() }}
-                        >
-                          Move down
-                        </button>
-                        {nestField && (
-                          <button type="button" disabled={index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
-                            Move under the row above
-                          </button>
-                        )}
-                        {nestField && (
-                          // A record a circle is drawn from stands at the top while pointing at another, and this takes it out of the circle.
-                          <button type="button" disabled={here.at === null && record.closes === null} onClick={() => { data.change([setting(record.id, nestField, here.at?.under ?? null)]); close() }}>
-                            Move up a level
-                          </button>
-                        )}
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, record) }}>
-                          Delete
-                        </button>
-                      </>
-                    )}
-                  </Menu>
-                )}
-              </td>
-            </SortableTr>
-            {fields
-              .filter((field) => !gone && field.kind === 'richtext' && expanded.has(`${record.id}:${field.id}`))
-              .map((field) => (
-                <tr key={field.id} className="records__nested-row">
-                  <td colSpan={span}>
-                    <div className="records__nested-label">{field.name || 'Untitled'}</div>
-                    <div className="records__rich">
-                      <RichTextEditor
-                        fragment={richText(doc, record.id, field.id)}
-                        handle={handle}
-                        placeholder={field.name || 'Write here'}
-                        compact
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-          </Fragment>
-          )
-        })}
+        {section.rows.map((row) => drawRow(row))}
           </Fragment>
         ))}
         {here.back.map((back) => (
           <tr key={`back:${back.id}`} className="records__back">
             <td colSpan={span} title={BACK_TITLE}>
               <button type="button" className="records__list-toggle" onClick={() => stepTo(back.id)}>
-                ↩ {shown.title(back) || 'Untitled'}
+                ↩ <Title from={shown} record={back} />
               </button>
             </td>
           </tr>
@@ -1064,7 +1179,7 @@ function RecordsTable({
         {totalled.length > 0 && (
           <tr className="table__group">
             <th colSpan={span}>
-              All <span className="records__totals">{totals(rows)}</span>
+              All <span className="records__totals">{totals((field, kind) => aggregateOver(counted(counting), field, kind))}</span>
             </th>
           </tr>
         )}
@@ -1077,7 +1192,7 @@ function RecordsTable({
             </td>
           </tr>
         )}
-        {(readOnly || !canAdd) && rows.length === 0 && (
+        {(readOnly || !canAdd) && rows.length === 0 && apartRows.length === 0 && (
           <tr>
             <td colSpan={span} className="records__empty">
               {typed.trim() === '' ? 'Nothing here yet.' : 'Nothing matches.'}
@@ -1159,6 +1274,7 @@ function ValueCell({
         />
       )
     case 'calculated':
+      if (unsettledIn(record, field.id)) return <UnsettledMark />
       return <span className="records__calculated">{field.id in record.values ? String(record.values[field.id]) : 'Not set up'}</span>
     default:
       return (
@@ -1201,6 +1317,15 @@ function RowPart({ frame, title, gathered = false }: { frame: RowFrame | null; t
   return frame ? <Frame name={frame.name} parts={frame.parts} gathered={gathered} /> : null
 }
 
+/** The heading over the records a list could not place, above the rest. */
+function ApartHeading({ count }: { count: number }) {
+  return (
+    <h4 className="pages__group">
+      <UnsettledName /> <span className="records__count">{count}</span>
+    </h4>
+  )
+}
+
 /** What a list shows and how, once the blocks around it have had their say. */
 interface ListSetup extends Required<Passed> {
   row: string[]
@@ -1233,7 +1358,7 @@ function RecordList(props: ListProps) {
  * it is called. A line opens the block the list names, narrowed to its group,
  * and so does a new name for a group, which exists once it holds a record.
  */
-function GroupedList({ list, parent, through }: ListProps) {
+function GroupedList({ handle, list, parent, through }: ListProps) {
   const shown = useShown()
   const before = useWas()
   const readOnly = useReadOnly()
@@ -1242,11 +1367,12 @@ function GroupedList({ list, parent, through }: ListProps) {
   const fields = shown.fields(parent.field, { includeHidden: true })
   const fieldOf = (id: string) => fields.find((field) => field.id === id)
   const here = pointing(shown.records(parent.field), through)
-  const live = inPlace(here, filtered(here, list.filters, fields))
-  // At a version, a record its changeset deleted still counts towards the group it was in.
-  const records = before ? withGone(live, pointing(before.records(parent.field), through), (id) => shown.record(id) !== null).records : live
   // Under what every record here already holds, a row for each of its values would be one row.
   const groupFields = list.groupBy.flatMap((id) => fields.filter((field) => field.id === id && !fixed(through, id)))
+  const arranged = arrange(here, { through: pointer(through), filters: list.filters, fields, sort: list.sort, groupBy: groupFields.map((field) => field.id) })
+  const live = arranged.placed
+  // At a version, a record its changeset deleted still counts towards the group it was in.
+  const records = before ? withGone(live, pointing(before.records(parent.field), through), (id) => shown.record(id) !== null).records : live
   const [draft, setDraft] = useState('')
   const target = list.opens
   const canAdd = !readOnly && target !== undefined
@@ -1264,9 +1390,10 @@ function GroupedList({ list, parent, through }: ListProps) {
   const order = sortOf(shown, fields, list.sort)
   // Kept empty, a group is there for every record the page could show, and the filters say only which of them its row shows.
   const passing = new Set(records.map((record) => record.id))
-  const among = list.emptyGroups ? pointing(shown.records(parent.field), through) : records
-  const groups = gatheredAll(nested(order ? [...among].sort(order) : among, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(shown, field)]))), groupFields.length)
-    .map((group) => (list.emptyGroups ? { ...group, records: group.records.filter((record) => passing.has(record.id)) } : group))
+  const among = list.emptyGroups ? here.filter((record) => !arranged.unplaced.includes(record)) : records
+  const apart = arranged.unplaced.filter((record) => !list.search || rowMatches(said(record), typed))
+  const groups = nested(order ? [...among].sort(order) : among, groupFields.map((field) => field.id), Object.fromEntries(groupFields.map((field) => [field.id, valueOrder(shown, field)])))
+    .nests.map((group) => (list.emptyGroups ? { ...group, records: group.records.filter((record) => passing.has(record.id)) } : group))
     .filter(
     (group) => !list.search || rowMatches([...labels(group.values), ...group.records.flatMap(said)], typed),
   )
@@ -1282,6 +1409,22 @@ function GroupedList({ list, parent, through }: ListProps) {
   return (
     <div className="pages">
       {search}
+      {apart.length > 0 && (
+        <ApartHeading count={apart.length} />
+      )}
+      {apart.map((record) => {
+        const marked = markedApart(record, placedBy(through, { ...list, groupBy: groupFields.map((field) => field.id) }), list.row.filter((item) => record.conflicts?.[item] !== undefined))
+        return (
+          <div key={record.id} className="pages__row">
+            {list.row.map((item, at) => {
+              const field = fieldOf(item)
+              if (field && record.conflicts?.[item]) return <FieldValue key={at} handle={handle} field={field} record={record} readOnly={readOnly} />
+              return <RowPart key={at} title={at === 0} frame={field ? shown.frame(field, record, name) : null} />
+            })}
+            {marked && <UnsettledMark records={[record.id]} />}
+          </div>
+        )
+      })}
       {groups.map((group) => {
         const parts = list.row.map((item, at) => {
           const level = groupFields.findIndex((field) => field.id === item)
@@ -1307,7 +1450,7 @@ function GroupedList({ list, parent, through }: ListProps) {
           </div>
         )
       })}
-      {groups.length === 0 && (typed.trim() !== '' || !startable) && <p className="records__empty pages__empty">{nothing}</p>}
+      {groups.length === 0 && apart.length === 0 && (typed.trim() !== '' || !startable) && <p className="records__empty pages__empty">{nothing}</p>}
       {startable && (
         <input
           className="table__input pages__start"
@@ -1344,7 +1487,9 @@ function RecordFrame({ handle, record, documentTitle, children }: { handle: DocH
           {documentTitle}
         </button>
         <span aria-hidden="true">›</span>
-        <span aria-current="page">{shown.title(record)}</span>
+        <span aria-current="page">
+          <Title from={shown} record={record} />
+        </span>
         {!readOnly && (
           <Menu label="⋯" title="Record actions" align="right" className="page__actions">
             {(close) => (
@@ -1385,7 +1530,7 @@ function FieldRow({ handle, record, field }: { handle: DocHandle; record: Record
             <RichTextEditor fragment={richText(doc, record.id, field.id)} handle={handle} placeholder={field.name || 'Write here'} compact />
           </div>
         </RichChange>
-      ) : field.id === title?.id && !version ? (
+      ) : field.id === title?.id && !version && !record.conflicts?.[field.id] ? (
         <Cell field={field} choices={[]} value={record.values[field.id] ?? null} readOnly={readOnly} naming onChange={(value) => data.change([setting(record.id, field, value)])} />
       ) : (
         <FieldValue handle={handle} field={field} record={record} readOnly={readOnly} />
@@ -1680,7 +1825,7 @@ function BlockPage({
           <Fragment key={each.id}>
             <span aria-hidden="true">›</span>
             <button type="button" onClick={() => open(each.id)}>
-              {shown.title(each)}
+              <Title from={shown} record={each} />
             </button>
           </Fragment>
         ))}
@@ -1739,11 +1884,14 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const said = (record: RecordItem) => [title, ...rest].flatMap((field) => (field ? (shown.frame(field, record, name)?.parts ?? []) : []))
   // A line that passes keeps the lines it stands under, so what is left is still a tree.
   const tree = nest(listed.records, nestField?.id)
-  const passing = inPlace(tree, filtered(tree, list.filters, fields))
+  const arranged = arrange(tree, { through: pointer(through), filters: list.filters, fields, sort: list.sort, nestBy: nestField?.id })
   const compare = sortOf(shown, fields, list.sort)
-  const rows = outline(searching ? passing.filter((record) => rowMatches(said(record), sought)) : passing, compare)
+  const found = <T extends RecordItem>(among: T[]) => (searching ? among.filter((record) => rowMatches(said(record), sought)) : among)
+  const rows = outline(found(arranged.placed), compare)
+  const apartRows = outline(found(arranged.unplaced))
   const shownIds = rows.map((row) => row.record.id)
   const drawn = new Set([title, ...rest, tick].flatMap((field) => field?.id ?? []))
+  const reads = placedBy(through, { filters: list.filters, sort: list.sort, nestBy: nestField?.id })
   const target = list.opens
   const lineActions = rowActions({ kind: 'list', nests: nestField !== undefined, opens: target })
   const [draft, setDraft] = useState('')
@@ -1758,6 +1906,86 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const still = readOnly || version !== null || compare !== undefined || searching
   const indent = (depth: number) => (depth > 0 ? { paddingLeft: 4 + depth * 24 } : undefined)
 
+  const drawLine = ({ record, depth, index, path, siblings, closing }: OutlineRow<RecordItem>, at: number, setApart = false) => {
+    const left = version && listed.gone.has(record.id) ? version : null
+    const source = left && before ? before : shown
+    const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
+    return (
+      <Fragment key={record.id}>
+        <SortableRow
+          id={record.id}
+          index={at}
+          fixed={still || setApart}
+          style={indent(depth)}
+          className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}
+        >
+          <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} gone={left !== null} />
+          {list.numbering && !setApart && <span className="records__number checklist__number">{numberOf(path, list.numbering)}</span>}
+          {tick && unsettledIn(record, tick.id) ? (
+            <UnsettledTick label={`${tick.name || 'Ticked'}: ${source.title(record)}`} record={record.id} />
+          ) : tick && (
+            <input
+              type="checkbox"
+              checked={record.values[tick.id] === true}
+              disabled={readOnly}
+              aria-label={`${tick.name || 'Ticked'}: ${source.title(record)}`}
+              onChange={(event) => data.change([setting(record.id, tick, event.target.checked ? true : null)])}
+            />
+          )}
+          {title ? <FieldValue handle={handle} field={title} record={record} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
+          {rest.map((field) => (
+            <FieldValue key={field.id} handle={handle} field={field} record={record} readOnly={readOnly} gone={left !== null} />
+          ))}
+          {setApart && markedApart(record, reads, [...drawn]) && <UnsettledMark records={[record.id]} />}
+          {target && lineActions.includes('open') && !left && (
+            <button type="button" className="checklist__open" title="Open" aria-label={`Open ${source.title(record) || 'this line'}`} onClick={() => open(target, { record: record.id })}>
+              ›
+            </button>
+          )}
+          {!readOnly && !nestField && (
+            <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(data, record)}>
+              ✕
+            </button>
+          )}
+          {!readOnly && nestField && (
+            <Menu label="⋯" title="Line actions" align="right">
+              {(close) => (
+                <>
+                  <button type="button" onClick={() => { data.change([adding(shown, parent, { ...pointed(through), [nestField.id]: record.id })]); close() }}>
+                    Add under
+                  </button>
+                  <button type="button" disabled={setApart || index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
+                    Indent
+                  </button>
+                  <button
+                    type="button"
+                    disabled={setApart || (record.under === null && record.closes === null)}
+                    onClick={() => {
+                      // A line a circle is drawn from is taken out of it; any other moves beside the one it was under.
+                      const above = rows.find((row) => row.record.id === record.under)
+                      data.change([setting(record.id, nestField, above?.record.under ?? null)])
+                      close()
+                    }}
+                  >
+                    Outdent
+                  </button>
+                  <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, record) }}>
+                    Delete
+                  </button>
+                </>
+              )}
+            </Menu>
+          )}
+        </SortableRow>
+        {closing.map((back) => (
+          <div key={`back:${back.id}`} className="checklist__row pages__back" style={indent(depth + 1)} title={BACK_TITLE}>
+            ↩ <Title from={shown} record={back} />
+          </div>
+        ))}
+      </Fragment>
+    )
+  }
+
   return (
     <DragDropProvider
       sensors={DRAG_SENSORS}
@@ -1769,83 +1997,10 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
     >
       <div className="checklist">
         {list.search && <SearchBox value={sought} onChange={setSought} />}
-        {rows.map(({ record, depth, index, path, siblings, closing }, at) => {
-          const left = version && listed.gone.has(record.id) ? version : null
-          const source = left && before ? before : shown
-          const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
-          return (
-            <Fragment key={record.id}>
-              <SortableRow
-                id={record.id}
-                index={at}
-                fixed={still}
-                style={indent(depth)}
-                className={`checklist__row${tick && record.values[tick.id] === true ? ' is-ticked' : ''}${glow ? ' is-lit' : ''}${left ? ' is-gone' : ''}`}
-              >
-                <Lit glow={glow} named exact={glow?.field === null || (glow !== undefined && glow.field !== null && drawn.has(glow.field))} gone={left !== null} />
-                {list.numbering && <span className="records__number checklist__number">{numberOf(path, list.numbering)}</span>}
-                {tick && (
-                  <input
-                    type="checkbox"
-                    checked={record.values[tick.id] === true}
-                    disabled={readOnly}
-                    aria-label={`${tick.name || 'Ticked'}: ${source.title(record)}`}
-                    onChange={(event) => data.change([setting(record.id, tick, event.target.checked ? true : null)])}
-                  />
-                )}
-                {title ? <FieldValue handle={handle} field={title} record={record} readOnly={readOnly} gone={left !== null} /> : <span className="records__empty">Untitled</span>}
-                {rest.map((field) => (
-                  <FieldValue key={field.id} handle={handle} field={field} record={record} readOnly={readOnly} gone={left !== null} />
-                ))}
-                {target && lineActions.includes('open') && !left && (
-                  <button type="button" className="checklist__open" title="Open" aria-label={`Open ${source.title(record) || 'this line'}`} onClick={() => open(target, { record: record.id })}>
-                    ›
-                  </button>
-                )}
-                {!readOnly && !nestField && (
-                  <button type="button" className="checklist__remove" title="Remove" onClick={() => removeRecord(data, record)}>
-                    ✕
-                  </button>
-                )}
-                {!readOnly && nestField && (
-                  <Menu label="⋯" title="Line actions" align="right">
-                    {(close) => (
-                      <>
-                        <button type="button" onClick={() => { data.change([adding(shown, parent, { ...pointed(through), [nestField.id]: record.id })]); close() }}>
-                          Add under
-                        </button>
-                        <button type="button" disabled={index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
-                          Indent
-                        </button>
-                        <button
-                          type="button"
-                          disabled={record.under === null && record.closes === null}
-                          onClick={() => {
-                            // A line a circle is drawn from is taken out of it; any other moves beside the one it was under.
-                            const above = rows.find((row) => row.record.id === record.under)
-                            data.change([setting(record.id, nestField, above?.record.under ?? null)])
-                            close()
-                          }}
-                        >
-                          Outdent
-                        </button>
-                        <button type="button" className="is-danger" onClick={() => { close(); removeRecord(data, record) }}>
-                          Delete
-                        </button>
-                      </>
-                    )}
-                  </Menu>
-                )}
-              </SortableRow>
-              {closing.map((back) => (
-                <div key={`back:${back.id}`} className="checklist__row pages__back" style={indent(depth + 1)} title={BACK_TITLE}>
-                  ↩ {shown.title(back) || 'Untitled'}
-                </div>
-              ))}
-            </Fragment>
-          )
-        })}
-        {rows.length === 0 && (!typed || searching) && <p className="records__empty">{searching ? 'Nothing matches.' : 'Nothing here yet.'}</p>}
+        {apartRows.length > 0 && <ApartHeading count={apartRows.filter((row) => row.depth === 0).length} />}
+        {apartRows.map((row, at) => drawLine(row, at, true))}
+        {rows.map((row, at) => drawLine(row, at))}
+        {rows.length === 0 && apartRows.length === 0 && (!typed || searching) && <p className="records__empty">{searching ? 'Nothing matches.' : 'Nothing here yet.'}</p>}
         {typed ? (
           <div className="checklist__row checklist__row--new">
             <textarea
@@ -1897,12 +2052,20 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
   const called = data.schema().tables.find((table) => table.id === block.of)?.nameBy
   // A version forecasts from its own day, so it lists what its author had coming.
   const asOf = version ? new Date(version.at) : undefined
+  const read = data.readBlock(block.id, handed)
   const coming = (from: Channel) =>
     forecast(
-      from.read({ block: block.id, ...(handed === undefined ? {} : { record: handed }) }).map((record) => ({ of: record, schedule: record.values[block.field] as Schedule, outcomes: record.outcomes?.[block.field] ?? [] })),
+      (from === data ? read : from.readBlock(block.id, handed)).records.map((record) => ({ of: record, schedule: record.values[block.field] as Schedule, outcomes: record.outcomes?.[block.field] ?? [] })),
       days,
       asOf,
     )
+  // What a record is called, with what stands for a name that is unsettled.
+  const titleOf = (record: ReadRecord): string | Unsettled => {
+    if (called === undefined) return 'Untitled'
+    if (record.unsettled?.includes(called)) return UNSETTLED
+    const name = record.values[called]
+    return typeof name === 'string' && name !== '' ? name : 'Untitled'
+  }
   const stood = () => {
     try {
       return was ? coming(was) : []
@@ -1924,19 +2087,40 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
   return (
     <div className="upcoming">
       <p className="upcoming__span">Next {days} days</p>
-      {lines.length === 0 && <p className="records__empty">Nothing scheduled.</p>}
+      {lines.length === 0 && read.unplaced.length === 0 && <p className="records__empty">Nothing scheduled.</p>}
+      {read.unplaced.length > 0 && (
+        <>
+          <ApartHeading count={read.unplaced.length} />
+          <ul>
+            {read.unplaced.map((record) => {
+              const title = titleOf(record)
+              return (
+                <li key={record.id}>
+                  <span className="upcoming__label">{isUnsettled(title) ? <UnsettledName /> : title}</span>
+                  <UnsettledMark records={[record.id]} />
+                  {block.opens && (
+                    <button type="button" className="checklist__open" title="Open" aria-label={`Open ${isUnsettled(title) ? UNSETTLED_WORDS : title}`} onClick={() => openBlock(block.opens!, { record: record.id })}>
+                      ›
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
       <ul>
         {lines.map(({ line, taken }) => {
           const record = line.of
           const glow = markOf(record.id, taken)
           const when = whenLabel(record.values[block.field] as Schedule, line.date, asOf)
-          const name = called === undefined ? undefined : record.values[called]
-          const title = typeof name === 'string' && name !== '' ? name : 'Untitled'
+          const named = titleOf(record)
+          const title = isUnsettled(named) ? UNSETTLED_WORDS : named
           return (
             <li key={`${record.id}:${line.scheduled}${taken ? ':taken' : ''}`} className={`${when.overdue ? 'is-overdue' : ''}${glow ? ' is-lit' : ''}${taken ? ' is-gone' : ''}`}>
               <Lit glow={glow} named exact={glow?.field === null || glow?.field === block.field || glow?.field === called} gone={taken && glow?.field === null} />
               <span className="upcoming__date">{when.text}</span>
-              <span className="upcoming__label">{title}</span>
+              <span className="upcoming__label">{isUnsettled(named) ? <UnsettledName /> : title}</span>
               {when.overdue && <span className="upcoming__note">overdue</span>}
               {line.projected && (
                 <span className="upcoming__note" title="Assumes the earlier ones are completed on time">
@@ -1966,8 +2150,9 @@ function LinksCell({ from, field, held, readOnly, onAdd, onRemove }: { from: Rea
   const open = useContext(OpenRecord)
   if (!field.target) return <span className="records__calculated">Not set up</span>
   const targets = from.records(field.target.level)
+  const targetOf = (id: string) => targets.find((each) => each.id === id)
   const labelOf = (id: string) => {
-    const target = targets.find((each) => each.id === id)
+    const target = targetOf(id)
     return target ? from.title(target) : 'Untitled'
   }
   return (
@@ -1975,7 +2160,7 @@ function LinksCell({ from, field, held, readOnly, onAdd, onRemove }: { from: Rea
       {held.map((to) => (
         <span key={to} className="records__chip">
           <button type="button" title="Open it" onClick={() => open(to)}>
-            {labelOf(to)}
+            {targetOf(to) ? <Title from={from} record={targetOf(to)!} /> : 'Untitled'}
           </button>
           {!readOnly && (
             <button type="button" title="Remove" aria-label={`Remove ${labelOf(to)}`} onClick={() => onRemove(to)}>
@@ -1991,7 +2176,7 @@ function LinksCell({ from, field, held, readOnly, onAdd, onRemove }: { from: Rea
             .filter((target) => !held.includes(target.id))
             .map((target) => (
               <option key={target.id} value={target.id}>
-                {from.title(target)}
+                {pickedAs(from, target)}
               </option>
             ))}
         </select>
@@ -2037,6 +2222,9 @@ function PersonCell({
   )
 }
 
+/** What a record is listed as where it is picked from, marked where its name is unsettled. */
+const pickedAs = (from: Reading, record: RecordItem) => (from.name(record) === UNSETTLED ? `⚠ ${UNSETTLED_WORDS}` : from.title(record))
+
 /** One record of another table, picked by name, with a way through to it. */
 function ReferenceCell({
   from,
@@ -2054,14 +2242,21 @@ function ReferenceCell({
   const open = useContext(OpenRecord)
   if (!field.target) return <span className="records__calculated">Not set up</span>
   const targets = from.records(field.target.level)
+  const chosen = targets.find((target) => target.id === value)
   return (
     <span className="records__reference">
-      <Sized kind="choice" text={chosenLabel(targets.map((target) => ({ value: target.id, label: from.title(target) })), value, 'None')}>
-        <select aria-label={field.name || 'Reference'} value={value ?? ''} disabled={readOnly} onChange={(event) => onChange(event.target.value || null)}>
+      <Sized kind="choice" text={chosenLabel(targets.map((target) => ({ value: target.id, label: pickedAs(from, target) })), value, 'None')}>
+        <select
+          aria-label={field.name || 'Reference'}
+          className={chosen && from.name(chosen) === UNSETTLED ? 'is-unsettled' : undefined}
+          value={value ?? ''}
+          disabled={readOnly}
+          onChange={(event) => onChange(event.target.value || null)}
+        >
           <option value="">None</option>
           {targets.map((target) => (
             <option key={target.id} value={target.id}>
-              {from.title(target)}
+              {pickedAs(from, target)}
             </option>
           ))}
         </select>

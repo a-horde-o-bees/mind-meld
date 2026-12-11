@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { below, level, nest, outline } from './nest'
+import { arrange } from './view'
 
 const records = (pointing: Record<string, string | null>) => Object.entries(pointing).map(([id, parent]) => ({ id, values: { parent } }))
 const placed = (pointing: Record<string, string | null>, field: string | null = 'parent') => Object.fromEntries(nest(records(pointing), field).map((record) => [record.id, record.closes === null ? record.under : `top, closes under ${record.closes}`]))
@@ -135,6 +136,18 @@ describe('nesting by a reference in conflict', () => {
     expect(tree.map((record) => record.unplaced ?? false)).toEqual([false, false])
   })
 
-  it.todo('draws a record it could not place apart from the top, in an outline and in a level')
+  it('draws a record it could not place apart from the top, in an outline and in a level', () => {
+    const tree = nest([{ id: 'a', order: '1', values: { parent: null } }, { ...disputed('b', ['a', null]), order: '2' }, { id: 'c', order: '3', values: { parent: 'b' } }], 'parent')
+    const how = { fields: [{ id: 'parent', kind: 'reference' }], nestBy: 'parent' }
+    const whole = arrange(tree, how)
+    expect(outline(whole.placed).map((row) => row.record.id)).toEqual(['a'])
+    expect(outline(whole.unplaced).map((row) => [row.record.id, row.depth])).toEqual([
+      ['b', 0],
+      ['c', 1],
+    ])
+    const top = arrange(level(tree, null).rows, how)
+    expect([top.placed.map((record) => record.id), top.unplaced.map((record) => record.id)]).toEqual([['a'], ['b']])
+    expect(level(tree, 'b').rows.map((record) => record.id)).toEqual(['c'])
+  })
 })
 

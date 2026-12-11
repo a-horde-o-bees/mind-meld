@@ -1,7 +1,8 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { filtered, sorted } from '../lib/view'
-import { UNSETTLED, unsettledIn } from '../lib/unsettled'
+import { arrange, sorted } from '../lib/view'
+import { nest } from '../lib/nest'
+import { UNSETTLED } from '../lib/unsettled'
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
@@ -255,37 +256,37 @@ export interface BlockRead {
 // What a block shows: its table's records narrowed to those pointing at the record it is handed, passing its filters
 // and those of every block it sits in, in its order, with the fields it shows. An upcoming block shows the records
 // that have a schedule in its field, each with what it is called and that schedule: what is due is read from it.
-// A record is unplaced where whether it points at the record handed, passes the filters, where it sorts or whether
-// it has a schedule is unsettled.
+// Apart, the records it could not place, as the app draws them apart: see `arrange`.
 export function readBlock(doc: Y.Doc, id: string, handed?: string): BlockRead {
   const all = blocks.listBlocks(doc)
   const block = all.find((each) => each.id === id)
   if (!block) throw new OperationError(`no block ${id}`)
   if (!blocks.many(block)) throw new OperationError(`block ${id} is a ${block.kind} block, which lists no records`)
   const every = records.listFields(doc, block.of, { includeHidden: true })
-  let listed = records.listRecords(doc, records.inTable(block.of))
-  const unsure = new Set<string>()
-  if (block.through) {
+  const through = block.through
+  if (through) {
     if (handed === undefined) throw new OperationError(`block ${id} shows the records that point at the record it is handed: give that record as "record"`)
     if (!records.getRecord(doc, handed)) throw new OperationError(`no record ${handed}`)
-    const through = block.through
-    for (const record of listed) if (records.holds(record, through, handed) === UNSETTLED) unsure.add(record.id)
-    listed = listed.filter((record) => records.holds(record, through, handed) !== false)
   }
   const around: Passed[] = []
   for (let at = block.in === null ? undefined : all.find((each) => each.id === block.in); at; at = at.in === null ? undefined : all.find((each) => each.id === at!.in)) {
     if (at.kind === 'record' || at.kind === 'stack' || at.kind === 'tabs' || at.kind === 'columns') around.unshift(at)
   }
-  const { filters, sort } = refined(around.reduce<Passed | undefined>((outer, own) => handedOn(outer, own), undefined), block, (field) => every.some((each) => each.id === field))
+  const { filters, sort, groupBy } = refined(around.reduce<Passed | undefined>((outer, own) => handedOn(outer, own), undefined), block, (field) => every.some((each) => each.id === field))
   const choiceOrder = Object.fromEntries(every.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]))
-  const sifted = filtered(listed, filters, every)
-  const ordered = sorted(sifted.placed, sort, choiceOrder)
-  // A record whose filters fail for every candidate is not shown, whatever else about it is unsettled.
-  const unplaced = new Set([...sifted.placed.filter((record) => unsure.has(record.id)), ...sifted.unplaced, ...ordered.unplaced].map((record) => record.id))
-  if (block.kind === 'upcoming') for (const record of ordered.placed) if (unsettledIn(record, block.field)) unplaced.add(record.id)
-  // Each record once, in the order it was listed, whatever set it apart.
-  const apart = listed.filter((record) => unplaced.has(record.id))
-  const placed = ordered.placed.filter((record) => !unplaced.has(record.id))
+  const nestBy = block.kind === 'upcoming' ? undefined : every.find((field) => field.id === block.nestBy && field.id !== through && records.nests(field))?.id
+  // Nested, a record keeps the records above one that passes, and one set apart takes those under it along.
+  const arranged = arrange(nest(records.listRecords(doc, records.inTable(block.of)), nestBy), {
+    ...(through ? { through: (record: RecordItem) => records.holds(record, through, handed!) } : {}),
+    filters,
+    fields: every,
+    sort,
+    groupBy: block.kind === 'upcoming' ? [] : groupBy.filter((field) => field !== through),
+    nestBy,
+    ...(block.kind === 'upcoming' ? { schedule: block.field } : {}),
+  })
+  const placed = sorted(arranged.placed, sort, choiceOrder).placed
+  const apart = arranged.unplaced
   if (block.kind === 'upcoming') {
     const called = records.nameField(doc, block.of)?.id
     const shows = every.filter((field) => field.id === called || field.id === block.field)

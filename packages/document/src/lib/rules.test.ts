@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { broken, parseLimits, summarise } from './rules'
+import { broken, parseLimits, ruled, summarise } from './rules'
 import { UNSETTLED } from './unsettled'
 
 const field = (kind: string, rules: Partial<{ required: boolean; limits: ReturnType<typeof parseLimits> }> = {}) => ({ kind, required: false, limits: null, ...rules })
@@ -48,6 +48,14 @@ describe('a value that breaks a rule', () => {
   it('is never a value that is unsettled, however the field is required or limited', () => {
     expect(broken(field('text', { required: true }), UNSETTLED)).toBeNull()
     expect(broken(field('number', { required: true, limits: { min: 1 } }), UNSETTLED)).toBeNull()
+  })
+
+  it('reads a required value in conflict as unsettled, not as the blank its record holds, so it never needs a value', () => {
+    const disputed = { values: {}, conflicts: { name: [{ value: 'Ann' }, { value: null }] } }
+    expect(ruled(disputed, 'name')).toBe(UNSETTLED)
+    expect(broken(field('text', { required: true }), ruled(disputed, 'name'))).toBeNull()
+    expect(broken(field('text', { required: true }), ruled({ values: {} }, 'name'))).toBe('Needs a value')
+    expect(ruled({ values: { at: null }, links: { at: ['r1', 'r2'] } }, 'at')).toBe('r1')
   })
 })
 

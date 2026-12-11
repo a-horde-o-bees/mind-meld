@@ -2794,6 +2794,7 @@ textarea.table__input {
 }
 
 .pages__group {
+  margin: 0;
   padding: 12px 8px 4px;
   font-size: 12px;
   font-weight: 650;
@@ -4443,7 +4444,7 @@ button.history__bubble {
 .conflicts__panel {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
+  left: 0;
   z-index: 30;
   display: grid;
   gap: 12px;
@@ -4458,6 +4459,18 @@ button.history__bubble {
   color: var(--text);
   font-size: 14px;
   text-align: left;
+}
+
+/* On a phone the list rises from the bottom of the screen, where it fits whichever part of the page opened it. */
+@media (max-width: 640px) {
+  .conflicts__panel {
+    position: fixed;
+    top: auto;
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    width: auto;
+  }
 }
 
 .conflicts__note {
@@ -4530,6 +4543,55 @@ button.history__bubble {
 .records__candidate-keep {
   font-size: 12px;
   padding: 2px 8px;
+}
+
+/* A value worked out from one in conflict, a name in conflict, and a record a block could not place: the word, marked as a conflict is. */
+.records__unsettled {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  color: var(--warn);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+button.records__unsettled {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.records__placeholder {
+  color: var(--text-faint);
+  font-weight: inherit;
+}
+
+.records__placeholder--unsettled > [aria-hidden] {
+  color: var(--warn);
+}
+
+.records select.is-unsettled,
+select.is-unsettled {
+  color: var(--text-faint);
+}
+
+.checklist__row > input.checklist__unsettled {
+  accent-color: var(--warn);
+  outline: 1px solid var(--warn);
+  outline-offset: 1px;
+  cursor: pointer;
+}
+
+.conflicts__item.is-pointed {
+  border-top-color: var(--warn);
+}
+
+.conflicts__item.is-pointed h3 {
+  color: var(--warn);
 }
 
 .shape__props-panel > label.shape__check {

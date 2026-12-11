@@ -1,7 +1,7 @@
 import type * as Y from 'yjs'
 import type { Loss } from '../lib/delete-prompt'
-import { broken } from '../lib/rules'
-import { UNSETTLED, unsettledIn } from '../lib/unsettled'
+import { broken, ruled } from '../lib/rules'
+import { UNSETTLED } from '../lib/unsettled'
 import type { Filter } from '../lib/view'
 import * as blocks from './blocks'
 import { called, inside, many } from './outline'
@@ -95,7 +95,7 @@ function flags(doc: Y.Doc, id: string): { required: Set<string>; unique: Set<str
   const repeated = field.unique && records.canBeUnique(field) ? records.duplicates(all, id) : new Set<string>()
   for (const record of all) {
     // An unsettled value is held to no rule until it is settled.
-    const value = unsettledIn(record, id) ? UNSETTLED : (record.links?.[id]?.[0] ?? record.values[id])
+    const value = ruled(record, id)
     if (value !== undefined && value !== null && value !== '' && value !== UNSETTLED) found.held.add(record.id)
     // A value kept unfit is stored, so it is said as unfit and not as nothing.
     if (record.unfit?.[id] === undefined && broken({ kind: field.kind, required: field.required, limits: null }, value) !== null) found.required.add(record.id)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregate, aggregateOver, filtered, grouped, matches, nested, sorted, sorter, total, type ViewField, type ViewRecord } from './view'
+import { aggregate, aggregateOver, arrange, counted, filtered, grouped, matches, nested, sorted, sorter, total, type ViewField, type ViewRecord } from './view'
 import { UNSETTLED } from './unsettled'
 
 const fields: ViewField[] = [
@@ -259,5 +259,82 @@ describe('a value in conflict, read by a view', () => {
     const shown = filtered(rows, [{ field: 'cost', test: 'above', value: 6 }], fields)
     expect(aggregateOver(shown, 'title', 'count')).toBe(UNSETTLED)
     expect(aggregateOver(filtered(rows, [{ field: 'cost', test: 'above', value: 10 }], fields), 'cost', 'sum')).toBe(0)
+  })
+})
+
+describe('what a block places, and what it sets apart', () => {
+  const placing = (records: ViewRecord[], how: Omit<Parameters<typeof arrange<ViewRecord>>[1], 'fields'>) => {
+    const { placed, unplaced, doubtful } = arrange(records, { fields, ...how })
+    return { placed: ids(placed), unplaced: ids(unplaced), doubtful: ids(doubtful) }
+  }
+  const cheap = [{ field: 'cost', test: 'below' as const, value: 10 }]
+
+  it('sets apart a record whose candidates disagree about its filters, and places or leaves out one whose candidates agree', () => {
+    const unsure = disputed({}, { cost: [4, 50] })
+    const passes = disputed({}, { cost: [4, 5] })
+    const fails = disputed({}, { cost: [40, 50] })
+    const plain = record({ cost: 1 })
+    expect(placing([unsure, passes, fails, plain], { filters: cheap })).toEqual({ placed: [passes.id, plain.id], unplaced: [unsure.id], doubtful: [unsure.id] })
+  })
+
+  it('sets apart a record whose value in a field it sorts by is unsettled, which may still count', () => {
+    const unsure = disputed({}, { cost: [4, 5] })
+    const plain = record({ cost: 1 })
+    expect(placing([unsure, plain], { filters: cheap, sort: [{ field: 'cost', descending: false }] })).toEqual({ placed: [plain.id], unplaced: [unsure.id], doubtful: [] })
+  })
+
+  it('sets apart a record whose value in a field it gathers by is unsettled', () => {
+    const unsure = disputed({}, { status: ['open', 'done'] })
+    const plain = record({ status: 'open' })
+    expect(placing([plain, unsure], { groupBy: ['status'] })).toEqual({ placed: [plain.id], unplaced: [unsure.id], doubtful: [] })
+  })
+
+  it('sets apart a record whose reference it nests by is unsettled, with what stands under it', () => {
+    const top = record({}, null, 'top')
+    const unsure = { ...disputed({}, { parent: ['top', null] }), under: null }
+    const child = record({}, unsure.id)
+    const grandchild = record({}, child.id)
+    expect(placing([top, unsure, child, grandchild], { nestBy: 'parent' })).toEqual({ placed: [top.id], unplaced: [unsure.id, child.id, grandchild.id], doubtful: [unsure.id] })
+  })
+
+  it('sets apart a record that could point at what the block is handed, and leaves out one that cannot', () => {
+    const could = record({ title: 'could' })
+    const does = record({ title: 'does' })
+    const not = record({ title: 'not' })
+    const through = (each: ViewRecord) => (each === could ? UNSETTLED : each === does)
+    expect(placing([could, does, not], { through })).toEqual({ placed: [does.id], unplaced: [could.id], doubtful: [could.id] })
+    // One that could point there and fails its filters whichever value stands is not shown at all.
+    expect(placing([{ ...could, values: { cost: 50 } }], { through: () => UNSETTLED, filters: cheap })).toEqual({ placed: [], unplaced: [], doubtful: [] })
+  })
+
+  it('sets apart a record whose schedule is unsettled, for an upcoming block', () => {
+    const unsure = disputed({}, { due: ['2026-01-01', null] })
+    const plain = record({ due: '2026-02-01' })
+    expect(placing([unsure, plain], { schedule: 'due' })).toEqual({ placed: [plain.id], unplaced: [unsure.id], doubtful: [] })
+  })
+
+  it('sets a record apart once, whatever about it is unsettled, in the order given', () => {
+    const first = disputed({}, { cost: [4, 50], status: ['open', 'done'] })
+    const plain = record({ cost: 1, status: 'open' })
+    const last = disputed({ cost: 2 }, { status: ['open', 'done'] })
+    const how = { filters: cheap, sort: [{ field: 'status', descending: false }], groupBy: ['status'] }
+    expect(placing([first, plain, last], how)).toEqual({ placed: [plain.id], unplaced: [first.id, last.id], doubtful: [first.id] })
+  })
+
+  it('sets nothing apart where nothing it reads is unsettled', () => {
+    const rows = [record({ cost: 1, status: 'open' }), disputed({ cost: 2, status: 'open' }, { title: ['a', 'b'] })]
+    expect(placing(rows, { filters: cheap, sort: [{ field: 'cost', descending: true }], groupBy: ['status'] }).unplaced).toEqual([])
+  })
+
+  it('works a group out over its placed rows, and the whole over every row that counts, unsettled while one may or may not', () => {
+    const unsure = disputed({}, { cost: [4, 50] })
+    const unordered = disputed({ cost: 3 }, { status: ['open', 'done'] })
+    const plain = record({ cost: 1, status: 'open' })
+    const arranged = arrange([unsure, unordered, plain], { fields, filters: cheap, groupBy: ['status'] })
+    expect(aggregate(arranged.placed, 'cost', 'sum')).toBe(1)
+    expect(aggregateOver(counted(arranged), 'cost', 'sum')).toBe(UNSETTLED)
+    const settled = arrange([unordered, plain], { fields, filters: cheap, groupBy: ['status'] })
+    expect(aggregateOver(counted(settled), 'cost', 'sum')).toBe(4)
+    expect(aggregateOver(counted(settled), 'status', 'count')).toBe(UNSETTLED)
   })
 })

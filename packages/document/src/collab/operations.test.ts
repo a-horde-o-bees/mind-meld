@@ -1019,6 +1019,13 @@ describe('what an agent reads of a value in conflict', () => {
     expect(readBlock(doc, 'cheap', ids.cafe!)).toMatchObject({ records: [], unplaced: [{ id: ids.pie }] })
   })
 
+  it('reads a record apart where the block gathers by a value of it that is unsettled, as the app draws it', () => {
+    const { doc, ids } = argued()
+    applyChanges(doc, [{ op: 'add_block', id: 'by-place', block: { kind: 'list', of: ids.orders!, fields: [ids.what!], groupBy: [ids.at!] } }])
+    flagConflict(doc, ids.pie!, ids.at!, [{ value: ids.diner!, by: 'Ana' }])
+    expect(readBlock(doc, 'by-place')).toMatchObject({ records: [{ id: ids.soup }, { id: ids.tea }], unplaced: [{ id: ids.pie }] })
+  })
+
   it('reads an upcoming block with a record whose schedule is unsettled apart, rather than leaving it out', () => {
     const { doc, ids } = argued()
     flagConflict(doc, ids.soup!, ids.again!, [{ value: null, by: 'Ana' }])

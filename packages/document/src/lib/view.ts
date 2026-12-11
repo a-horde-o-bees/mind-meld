@@ -227,6 +227,70 @@ export function nested<T extends ViewRecord>(records: T[], fields: string[], val
   return { nests, unplaced: records.filter((record) => left.has(record.id)) }
 }
 
+/** What a block places its records by. */
+export interface Arrangement<T> {
+  /** Whether a record points at what the block is handed, and holds what the group it was opened from shares. */
+  through?: (record: T) => Verdict
+  filters?: Filter[]
+  fields: ViewField[]
+  sort?: Sort[]
+  groupBy?: string[]
+  /** The reference field the records nest by. */
+  nestBy?: string | null
+  /** The schedule field an upcoming block lists the occurrences of. */
+  schedule?: string
+}
+
+/** The records a block shows in their place, and apart those it could not place, each once and with what stands under it. */
+export interface Arranged<T> extends Placing<T> {
+  /** Of the unplaced, those that may not be among the records at all: whether they point at what the block is handed, pass its filters or stand at the level on show is unsettled. */
+  doubtful: T[]
+}
+
+/**
+ * What a block shows of some records, and apart what it cannot place because
+ * a value it reads to place them is unsettled: whether a record points at
+ * what the block is handed, passes its filters or stands where it nests, or
+ * its value in a field the block sorts, gathers or lists the schedule of. A
+ * record every candidate takes out is not shown at all. A record set apart
+ * takes what is drawn under it with it. Each list keeps the order given.
+ */
+export function arrange<T extends ViewRecord>(records: T[], how: Arrangement<T>): Arranged<T> {
+  const doubtful = new Set<string>()
+  const pointing = how.through
+    ? records.filter((record) => {
+        const verdict = how.through!(record)
+        if (verdict === UNSETTLED) doubtful.add(record.id)
+        return verdict !== false
+      })
+    : records
+  if (how.nestBy) for (const record of pointing) if (unsettledIn(record, how.nestBy)) doubtful.add(record.id)
+  const sifted = filtered(pointing, how.filters ?? [], how.fields)
+  for (const record of sifted.unplaced) doubtful.add(record.id)
+  const apart = new Set([...sifted.unplaced, ...sifted.placed.filter((record) => doubtful.has(record.id))].map((record) => record.id))
+  for (const record of sorted(sifted.placed, how.sort ?? []).unplaced) apart.add(record.id)
+  for (const record of nested(sifted.placed, how.groupBy ?? []).unplaced) apart.add(record.id)
+  if (how.schedule) for (const record of sifted.placed) if (unsettledIn(record, how.schedule)) apart.add(record.id)
+  const shown = new Set([...sifted.placed, ...sifted.unplaced].map((record) => record.id))
+  const byId = new Map(records.map((record) => [record.id, record]))
+  const setApart = (record: T): boolean => {
+    const walked = new Set<string>()
+    for (let at: T | undefined = record; at && !walked.has(at.id); at = at.under == null ? undefined : byId.get(at.under)) {
+      if (apart.has(at.id)) return true
+      walked.add(at.id)
+    }
+    return false
+  }
+  const kept = pointing.filter((record) => shown.has(record.id))
+  return { placed: kept.filter((record) => !setApart(record)), unplaced: kept.filter(setApart), doubtful: kept.filter((record) => doubtful.has(record.id)) }
+}
+
+/** The records an arrangement counts in what is worked out over them, and apart those that may not count: as `aggregateOver` reads them. */
+export function counted<T>(arranged: Arranged<T>): Placing<T> {
+  const doubtful = new Set(arranged.doubtful)
+  return { placed: [...arranged.placed, ...arranged.unplaced.filter((record) => !doubtful.has(record))], unplaced: arranged.doubtful }
+}
+
 const TESTS = ['empty', 'filled', 'contains', 'is', 'isNot', 'below', 'above']
 
 function isFilter(raw: unknown): raw is Filter {

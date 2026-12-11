@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useEffect, useRef, type Ref } from 'react'
 import type { Channel } from '@mind-meld/document/collab/channel'
 import type { Collision } from '@mind-meld/document/collab/collisions'
 import type { Reading } from '@mind-meld/document/collab/reading'
@@ -43,28 +43,42 @@ function cellValue(shown: Reading, field: Field, value: Candidate['value']): str
   return String(value)
 }
 
+/** The list of conflicts opened, pointing at those of these records where it was opened from something that depends on them. */
+export interface ConflictsOpen {
+  records: string[]
+}
+
+/** Opens the list of conflicts, pointing at those of the records given. Null where no list is on screen to open. */
+export const OpenConflicts = createContext<((records?: string[]) => void) | null>(null)
+
 /**
  * Everything in the document that two people set without seeing each other's
  * change: a count beside the document's status that opens the list, where each
  * is settled by keeping one of its values. Draws nothing when there is none.
  */
-export function ConflictsBadge({ data, shown, readOnly }: { data: Channel; shown: Reading; readOnly: boolean }) {
-  const [open, setOpen] = useState(false)
+export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: Channel; shown: Reading; readOnly: boolean; open: ConflictsOpen | null; onOpen: (open: ConflictsOpen | null) => void }) {
   const cells = shown.conflicts()
   const places = shown.collisions()
   const count = cells.length + places.length
+  const pointed = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (open) pointed.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [open])
   if (count === 0) return null
+  const first = cells.find(({ record }) => open?.records.includes(record.id))
   return (
     <span className="conflicts">
-      <button type="button" className="conflicts__badge" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className="conflicts__badge" aria-expanded={open !== null} onClick={() => onOpen(open ? null : { records: [] })}>
         ⚠ {count} {count === 1 ? 'conflict' : 'conflicts'}
       </button>
       {open && (
         <div className="conflicts__panel" role="dialog" aria-label="Conflicts">
           <p className="conflicts__note">These were changed by different people at the same time, each without seeing the other. {readOnly ? '' : 'Keep the one that should stand.'}</p>
-          {cells.map(({ record, field, candidates }) => (
+          {cells.map(({ record, field, candidates }, at) => (
             <Conflict
               key={`${field.id}|${record.id}`}
+              pointed={open.records.includes(record.id)}
+              at={cells[at] === first ? pointed : undefined}
               title={`Row ${quoted(shown.title(record))} · ${field.name || 'Untitled'}`}
               note="Counts as empty until one is kept"
               candidates={candidates.map((each) => ({ label: cellValue(shown, field, each.value), by: each.by, keep: () => data.change([{ op: 'settle_conflict', record: record.id, field: field.id, value: each.value }]) }))}
@@ -94,9 +108,24 @@ export function ConflictsBadge({ data, shown, readOnly }: { data: Channel; shown
 }
 
 
-function Conflict({ title, note, candidates, readOnly }: { title: string; note?: string; candidates: { label: string; by: string | null; standing?: boolean; keep: () => void }[]; readOnly: boolean }) {
+function Conflict({
+  title,
+  note,
+  candidates,
+  readOnly,
+  pointed = false,
+  at,
+}: {
+  title: string
+  note?: string
+  candidates: { label: string; by: string | null; standing?: boolean; keep: () => void }[]
+  readOnly: boolean
+  /** It is one of those the list was opened to show. */
+  pointed?: boolean
+  at?: Ref<HTMLElement>
+}) {
   return (
-    <section className="conflicts__item">
+    <section ref={at} className={pointed ? 'conflicts__item is-pointed' : 'conflicts__item'}>
       <h3>{title}</h3>
       {note && <p className="conflicts__note">{note}</p>}
       {candidates.map((each, at) => (

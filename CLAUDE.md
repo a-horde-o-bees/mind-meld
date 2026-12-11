@@ -54,7 +54,7 @@ This repo uses no spec framework or planning tool, even when one is installed on
 1. **Clarify** what the request leaves open (below).
 2. **Plan.** The session agent describes what is planned, divided into its pieces of work and the order they land in, and builds only after the user signs off. The plan is thrown away once the work lands.
 3. **Instruct.** The session agent hands `implementer` a set of instructions: what to change, each behaviour that must hold, and what should be seen in the app afterwards.
-4. **Build.** `implementer` makes the change with its tests (see Testing), runs the checks for what it changed (see Commands), and checks in the running app that what was meant to change has changed. It never commits or pushes.
+4. **Build.** `implementer` makes the change with its tests (see Testing), runs the checks for what it changed (see Commands), and checks in the running app that what was meant to change has changed. Where the change can be seen, it saves a screenshot of each case and lists them in its report, and the session agent passes them on when the piece lands. It never commits or pushes.
 5. **Review.** The session agent reads the uncommitted diff, answers what `implementer` raised, and sends adjustments and fixes back to the same `implementer` until the instructions are met and nothing in the diff is one of:
    - a bug fix without a test that failed before it
    - a comment that restates code, tells history or holds a placeholder
