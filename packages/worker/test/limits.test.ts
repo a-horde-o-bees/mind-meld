@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CollectionError, createCollection, deleteCollection, resolveRoomAccess, unregisterDocument } from '../src/collections'
 import type { Env } from '../src/env'
 import {
+  accountUsage,
   CAPS,
   creatorOverStorage,
   documentFull,
@@ -253,6 +254,26 @@ describe('per-account caps', () => {
     // A document nothing has been saved in counts nothing.
     expect(await storageUsed(db, ana)).toBe(3_000_000)
     expect(await storageUsed(db, ben)).toBe(5_000_000)
+  })
+
+  it('counts the documents an account created in every collection, and not the others in them', async () => {
+    const ana = await addUser(db, 'ana')
+    const ben = await addUser(db, 'ben')
+    const first = await createCollection(db, ana, 'first')
+    const second = await createCollection(db, ana, 'second')
+    await db
+      .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'editor')`)
+      .bind(first.id, ben)
+      .run()
+    await resolveRoomAccess(db, ana, 'doc_a', first.id)
+    await resolveRoomAccess(db, ana, 'doc_b', second.id)
+    await resolveRoomAccess(db, ben, 'doc_bens', first.id)
+    await recordDocumentBytes(db, 'doc_b', 2_000)
+    await recordDocumentBytes(db, 'doc_bens', 7_000)
+
+    expect(await accountUsage(db, ana)).toEqual({ bytes: 2_000, documents: 2 })
+    expect(await accountUsage(db, ben)).toEqual({ bytes: 7_000, documents: 1 })
+    expect(await accountUsage(db, await addUser(db, 'cy'))).toEqual({ bytes: 0, documents: 0 })
   })
 
   it('closes every document an account created once it stores too much, and reopens them when one is deleted', async () => {

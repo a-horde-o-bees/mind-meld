@@ -19,7 +19,7 @@ import {
 } from './collections'
 import { listVar, type Env } from './env'
 import { readAccountRetention, readCollectionRetention, setAccountRetention, setCollectionRetention } from './retention'
-import { CAPS, storageUsed } from './limits'
+import { accountUsage, CAPS } from './limits'
 import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
 import { inviteEmail, sendMail } from './mailer'
@@ -79,7 +79,11 @@ export default {
     if (url.pathname === '/api/usage') {
       const user = await getSessionUser(env, request)
       if (!user) return json({ error: 'sign in required' }, 401)
-      return json({ storage: { used: await storageUsed(env.DB, user.id), limit: CAPS.storageBytesPerAccount } })
+      const used = await accountUsage(env.DB, user.id)
+      return json({
+        storage: { used: used.bytes, limit: CAPS.storageBytesPerAccount },
+        documents: { used: used.documents, limit: CAPS.documentsPerAccount },
+      })
     }
 
     if (url.pathname === '/api/account' || url.pathname === '/api/account/agents' || url.pathname === '/api/account/history' || url.pathname === '/api/account/appearance') {
