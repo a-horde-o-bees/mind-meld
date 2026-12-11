@@ -656,6 +656,14 @@ describe('blocks through operations', () => {
     expect(missingBlocks(doc)).toEqual(['places → place'])
   })
 
+  it('marks on read a block whose rows open one that is not there, and no other, until it is settled', () => {
+    const { doc } = dangling()
+    const marked = readSchema(doc).blocks.filter((block) => 'opensMissing' in block)
+    expect(marked).toEqual([expect.objectContaining({ id: 'places', opens: 'place', opensMissing: true })])
+    applyChanges(doc, [{ op: 'change_block', block: 'places', set: { opens: null } }])
+    expect(readSchema(doc).blocks.some((block) => 'opensMissing' in block)).toBe(false)
+  })
+
   it('still refuses a list that makes another row open a block that is not there, naming only that one', () => {
     const { doc, ids } = dangling()
     let refused: unknown
