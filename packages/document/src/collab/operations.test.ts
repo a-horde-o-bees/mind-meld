@@ -68,6 +68,43 @@ describe('conflicts over names, settings and places', () => {
     expect(readSchema(doc).tables[0]!.fields.find((field) => field.id === 't-title')!.name).toBe('Job')
     expect(readSchema(doc)).not.toHaveProperty('conflicts')
   })
+
+  it('reads a setting in conflict as unset, lists it as unsettled on its field or table, and gives it no standing value', () => {
+    const doc = tasks()
+    applyChanges(doc, [
+      { op: 'add_field', table: T, name: 'Code', kind: 'text', as: 'code' },
+      { op: 'change_field', field: 't-title', required: true, description: 'B' },
+      { op: 'name_records_by', of: T, field: 't-title' },
+    ])
+    const code = readSchema(doc).tables[0]!.fields.find((field) => field.name === 'Code')!.id
+    flagCollision(doc, { map: 'fields', id: 't-title', key: 'required' }, [{ value: false, by: 'Ana' }, { value: true, by: 'Ben' }])
+    flagCollision(doc, { map: 'fields', id: 't-title', key: 'description' }, [{ value: 'A', by: 'Ana' }, { value: 'B', by: 'Ben' }])
+    flagCollision(doc, { map: 'tables', id: T, key: 'nameBy' }, [{ value: code, by: 'Ana' }, { value: 't-title', by: 'Ben' }])
+    flagCollision(doc, { map: 'fields', id: 't-title', key: 'name' }, [{ value: 'Chore', by: 'Ana' }, { value: 'Task', by: 'Ben' }])
+    const table = readSchema(doc).tables[0]!
+    expect(table).not.toHaveProperty('nameBy')
+    expect(table.unsettled).toEqual(['nameBy'])
+    const title = table.fields.find((field) => field.id === 't-title')!
+    expect(title).not.toHaveProperty('required')
+    expect(title).not.toHaveProperty('description')
+    expect(title.name).toBe('Task')
+    expect(title.unsettled).toEqual(['required', 'description'])
+    expect(readOutline(doc).tables[0]).toMatchObject({ unsettled: ['nameBy'], fields: expect.arrayContaining([expect.objectContaining({ id: 't-title', unsettled: ['required', 'description'] })]) })
+    const conflicts = readSchema(doc).conflicts!
+    for (const key of ['required', 'description', 'nameBy']) expect(conflicts.find((each) => each.key === key)).not.toHaveProperty('standing')
+    expect(conflicts.find((each) => each.key === 'name')).toMatchObject({ standing: 'Task' })
+    expect(conflicts.find((each) => each.key === 'description')!.candidates).toEqual([{ value: 'A', by: 'Ana' }, { value: 'B', by: 'Ben' }])
+  })
+
+  it('settles a setting in conflict when the setting is written, as writing a value settles one', () => {
+    const doc = tasks()
+    flagCollision(doc, { map: 'fields', id: 't-title', key: 'description' }, [{ value: 'A', by: 'Ana' }, { value: 'B', by: 'Ben' }])
+    flagCollision(doc, { map: 'fields', id: 't-title', key: 'name' }, [{ value: 'Chore', by: 'Ana' }, { value: 'Job', by: 'Ben' }])
+    applyChanges(doc, [{ op: 'change_field', field: 't-title', description: 'C' }])
+    expect(readSchema(doc).conflicts!.map((each) => each.key)).toEqual(['name'])
+    expect(readSchema(doc).tables[0]!.fields[0]).toMatchObject({ description: 'C' })
+    expect(readSchema(doc).tables[0]!.fields[0]).not.toHaveProperty('unsettled')
+  })
 })
 
 describe("conflicts over a record's value", () => {

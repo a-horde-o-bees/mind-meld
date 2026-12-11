@@ -7,9 +7,23 @@ import { KIND_LABELS } from './RecordsView'
 
 const quoted = (name: string | undefined) => `“${name || 'Untitled'}”`
 
+const ASPECTS: Record<string, string> = {
+  hidden: 'whether it is hidden',
+  required: 'whether it is required',
+  unique: 'whether it is unique',
+  limits: 'limits',
+  default: 'default value',
+  description: 'description',
+  unlisted: 'whether it is listed where it points',
+  owned: 'whether it is deleted with what it points at',
+  over: 'what it reads',
+  sum: 'what it adds up',
+  nameBy: 'which field names its records',
+}
+
 /** What a flagged place is, in words: the thing it belongs to and which of its settings. */
 function placeOf(shown: Reading, { map, id, key }: Collision): { what: string; aspect: string } {
-  const aspect = key === 'name' ? 'name' : key === 'kind' ? 'type' : key === 'order' || key === '$order' ? 'position' : key === '$under' ? 'row it sits under' : key === 'hidden' ? 'whether it is hidden' : 'settings'
+  const aspect = key === 'name' ? 'name' : key === 'kind' ? 'type' : key === 'order' || key === '$order' ? 'position' : (ASPECTS[key] ?? 'settings')
   if (map === 'fields') return { what: `Field ${quoted(shown.field(id)?.name)}`, aspect }
   if (map === 'tables') return { what: `Table ${quoted(shown.tables().find((table) => table.id === id)?.name)}`, aspect }
   if (map === 'records') {
@@ -19,14 +33,38 @@ function placeOf(shown: Reading, { map, id, key }: Collision): { what: string; a
   return { what: 'Choice', aspect }
 }
 
+// Settings that are on or off, where nothing stored is off.
+const FLAGS = ['hidden', 'required', 'unique', 'owned']
+
+// Limits as stored, in words.
+function limitsIn(stored: string): string {
+  let limits: Record<string, unknown>
+  try {
+    limits = JSON.parse(stored) as Record<string, unknown>
+  } catch {
+    return stored
+  }
+  const said = [
+    limits.min !== undefined ? `at least ${String(limits.min)}` : null,
+    limits.max !== undefined ? `at most ${String(limits.max)}` : null,
+    limits.minLength !== undefined ? `at least ${String(limits.minLength)} characters` : null,
+    limits.maxLength !== undefined ? `at most ${String(limits.maxLength)} characters` : null,
+    limits.pattern !== undefined ? `matching ${String(limits.pattern)}` : null,
+  ].filter((each) => each !== null)
+  return said.length > 0 ? said.join(', ').replace(/^./, (first) => first.toUpperCase()) : 'None'
+}
+
 /** A candidate in words. A position is a sort key that says nothing to a reader, so it goes by whose it is. */
 function valueOf(shown: Reading, collision: Collision, value: unknown, by: string | null): string {
   if (collision.key === 'order' || collision.key === '$order') return by ? `Where ${by} put it` : 'Where it is now'
-  if (collision.key === '$under') {
-    const above = typeof value === 'string' ? shown.record(value) : null
-    return above ? `Under ${quoted(shown.title(above))}` : 'At the top level'
-  }
+  if ((collision.key === 'over' || collision.key === 'sum' || collision.key === 'nameBy') && typeof value === 'string') return shown.field(value)?.name || 'A field that is gone'
+  if (collision.key === 'over' && value === null) return 'Nothing'
+  if (collision.key === 'sum' && value === null) return 'Count them'
   if (collision.key === 'kind' && typeof value === 'string' && value in KIND_LABELS) return KIND_LABELS[value as FieldKind]
+  if (collision.key === 'unlisted') return value === true ? 'Not listed' : 'Listed'
+  if (collision.map === 'fields' && FLAGS.includes(collision.key)) return value === true ? 'Yes' : 'No'
+  if (collision.key === 'limits' && typeof value === 'string') return limitsIn(value)
+  if (collision.key === 'default' && typeof value === 'string' && shown.field(collision.id)?.kind === 'choice') return shown.choices(collision.id).find((choice) => choice.id === value)?.name || 'A choice that is gone'
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (value === null || value === '') return 'Empty'
   return typeof value === 'string' || typeof value === 'number' ? String(value) : JSON.stringify(value)
@@ -43,13 +81,16 @@ function cellValue(shown: Reading, field: Field, value: Candidate['value']): str
   return String(value)
 }
 
-/** The list of conflicts opened, pointing at those of these records where it was opened from something that depends on them. */
+/** The list of conflicts opened, pointing at those of these records, or of these names, settings and places as `map|id|key`, where it was opened from something that depends on them. */
 export interface ConflictsOpen {
   records: string[]
+  places?: string[]
 }
 
-/** Opens the list of conflicts, pointing at those of the records given. Null where no list is on screen to open. */
-export const OpenConflicts = createContext<((records?: string[]) => void) | null>(null)
+/** Opens the list of conflicts, pointing at those of the records or places given. Null where no list is on screen to open. */
+export const OpenConflicts = createContext<((records?: string[], places?: string[]) => void) | null>(null)
+
+const placeKey = ({ map, id, key }: Collision) => `${map}|${id}|${key}`
 
 /**
  * Everything in the document that two people set without seeing each other's
@@ -66,6 +107,7 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
   }, [open])
   if (count === 0) return null
   const first = cells.find(({ record }) => open?.records.includes(record.id))
+  const firstPlace = first ? undefined : places.find((collision) => open?.places?.includes(placeKey(collision)))
   return (
     <span className="conflicts">
       <button type="button" className="conflicts__badge" aria-expanded={open !== null} onClick={() => onOpen(open ? null : { records: [] })}>
@@ -87,14 +129,19 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
           ))}
           {places.map((collision) => {
             const { what, aspect } = placeOf(shown, collision)
+            // A setting in conflict takes no effect, so none of its candidates is showing; at a name, a kind or a place the one the merge kept stands.
+            const stands = 'standing' in collision
             return (
               <Conflict
-                key={`${collision.map}|${collision.id}|${collision.key}`}
+                key={placeKey(collision)}
+                pointed={open.places?.includes(placeKey(collision)) ?? false}
+                at={collision === firstPlace ? pointed : undefined}
                 title={`${what} · ${aspect}`}
+                note={stands ? undefined : 'Takes no effect until one is kept'}
                 candidates={collision.candidates.map((each) => ({
                   label: valueOf(shown, collision, each.value, each.by),
                   by: each.by,
-                  standing: JSON.stringify(each.value) === JSON.stringify(collision.standing),
+                  standing: stands && JSON.stringify(each.value) === JSON.stringify(collision.standing),
                   keep: () => data.change([{ op: 'settle_conflict', map: collision.map, id: collision.id, key: collision.key, value: each.value }]),
                 }))}
                 readOnly={readOnly}

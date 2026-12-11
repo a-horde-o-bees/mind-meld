@@ -2,7 +2,7 @@ import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
 import { arrange, sorted } from '../lib/view'
 import { nest } from '../lib/nest'
-import { UNSETTLED } from '../lib/unsettled'
+import { UNSETTLED, isUnsettled } from '../lib/unsettled'
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
@@ -68,11 +68,19 @@ export interface FieldShape {
   description?: string
   default?: records.Value
   limits?: Limits
+  /** The settings in conflict, each absent above as if it were not set, since none takes effect until one is settled: their candidates are under the document's `conflicts`. */
+  unsettled?: records.FieldSetting[]
+}
+
+/** How a table's records are named: by the text field `nameBy`, or, while which one is in conflict, by none, with `unsettled` saying so. */
+interface Naming {
+  nameBy?: string
+  unsettled?: records.TableSetting[]
 }
 
 export interface DocumentShape {
   /** The tables the document keeps its records in, each with the text field its records are named by. */
-  tables: { id: string; name: string; nameBy?: string; fields: FieldShape[] }[]
+  tables: ({ id: string; name: string; fields: FieldShape[] } & Naming)[]
   /** The document's blocks, which are everything it shows, each straight before what it holds and the blocks in one holder in their order. */
   blocks: (BlockProps & {
     id: string
@@ -82,7 +90,7 @@ export interface DocumentShape {
     /** On a block whose rows open a block the document does not hold, as merging people's changes can leave it. */
     opensMissing?: true
   })[]
-  /** Names, settings and places that people set without seeing each other's change. `standing` is what holds until one is settled. */
+  /** Names, settings and places that people set without seeing each other's change. A setting takes no effect until one is settled; at a name, a kind or a place `standing` is what holds meanwhile. */
   conflicts?: Collision[]
 }
 
@@ -108,12 +116,13 @@ function shapeOf(doc: Y.Doc, field: Field): FieldShape {
     ...(field.description !== '' ? { description: field.description } : {}),
     ...(field.defaultValue !== null ? { default: field.defaultValue } : {}),
     ...(field.limits ? { limits: field.limits } : {}),
+    ...(field.unsettled ? { unsettled: field.unsettled } : {}),
   }
 }
 
-function namedBy(doc: Y.Doc, table: string): { nameBy?: string } {
+function namedBy(doc: Y.Doc, table: string): Naming {
   const field = records.nameField(doc, table)
-  return field ? { nameBy: field.id } : {}
+  return isUnsettled(field) ? { unsettled: ['nameBy'] } : field ? { nameBy: field.id } : {}
 }
 
 function shapesUnder(doc: Y.Doc, table: string): FieldShape[] {
@@ -144,13 +153,13 @@ export interface OutlineField {
   /** How many choices a choice field has. Their ids come with the full schema. */
   choices?: number
   target?: string
+  /** The settings in conflict, which take no effect until one is settled. */
+  unsettled?: records.FieldSetting[]
 }
 
-export interface OutlineTable {
+export interface OutlineTable extends Naming {
   id: string
   name: string
-  /** The text field a record of this table is named by. */
-  nameBy?: string
   fields: OutlineField[]
 }
 
@@ -170,6 +179,7 @@ function outlineOf(doc: Y.Doc, table: string): Omit<OutlineTable, 'id' | 'name'>
       ...(field.hidden ? { hidden: true as const } : {}),
       ...(field.kind === 'choice' ? { choices: records.listChoices(doc, field.id).length } : {}),
       ...(field.target?.level ? { target: field.target.level } : {}),
+      ...(field.unsettled ? { unsettled: field.unsettled } : {}),
     })),
   }
 }
@@ -288,7 +298,8 @@ export function readBlock(doc: Y.Doc, id: string, handed?: string): BlockRead {
   const placed = sorted(arranged.placed, sort, choiceOrder).placed
   const apart = arranged.unplaced
   if (block.kind === 'upcoming') {
-    const called = records.nameField(doc, block.of)?.id
+    const named = records.nameField(doc, block.of)
+    const called = isUnsettled(named) ? undefined : named?.id
     const shows = every.filter((field) => field.id === called || field.id === block.field)
     const field = block.field
     // Read first: a schedule that cannot be read is left out of a record's values, and is nothing coming.

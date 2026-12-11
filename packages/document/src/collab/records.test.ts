@@ -1090,10 +1090,10 @@ describe('what records are named by', () => {
   it('is the first text field of the table until one is chosen', () => {
     const { doc, name, orders, who } = restaurants()
     const phone = addField(doc, { name: 'Phone', kind: 'text' })
-    expect(nameField(doc, THINGS)?.id).toBe(name)
+    expect(nameField(doc, THINGS)).toMatchObject({ id: name })
     setNameField(doc, THINGS, phone.id)
-    expect(nameField(doc, THINGS)?.id).toBe(phone.id)
-    expect(nameField(doc, orders)?.id).toBe(who)
+    expect(nameField(doc, THINGS)).toMatchObject({ id: phone.id })
+    expect(nameField(doc, orders)).toMatchObject({ id: who })
     expect(() => setNameField(doc, THINGS, who)).toThrow(SchemaError)
     expect(() => setNameField(doc, orders, phone.id)).toThrow(SchemaError)
     expect(() => setNameField(doc, name, name)).toThrow(SchemaError)
@@ -1102,7 +1102,7 @@ describe('what records are named by', () => {
     const age = addField(doc, { name: 'Age', kind: 'number', parent: orders })
     expect(() => setNameField(doc, orders, age.id)).toThrow(SchemaError)
     deleteField(doc, who)
-    expect(nameField(doc, orders)?.name).toBe('Nickname')
+    expect(nameField(doc, orders)).toMatchObject({ name: 'Nickname' })
   })
 
   it('lists the names already typed in a text field across every record of its table', () => {

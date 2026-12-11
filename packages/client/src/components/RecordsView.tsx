@@ -280,7 +280,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   // What edit mode has on screen: the document itself, every block it holds, or its data model.
   const [part, setPart] = useState<'page' | 'blocks' | 'model'>('page')
   const [conflicts, setConflicts] = useState<ConflictsOpen | null>(null)
-  const openConflicts = useCallback((records: string[] = []) => setConflicts({ records }), [])
+  const openConflicts = useCallback((records: string[] = [], places: string[] = []) => setConflicts({ records, places }), [])
   const home = () => navigate({ collectionId, type: item.type, id: item.id })
   const body = (
     <DocumentPage
@@ -605,25 +605,28 @@ function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading
 }
 
 const CONFLICT_NOTE = 'These were entered at the same time, each without seeing the other. Neither counts until one is kept.'
+const SETTING_NOTE = 'This was set at the same time by different people, each without seeing the other. It takes no effect until one is kept.'
 
 /**
- * What stands for a value that is unsettled because something it is worked out
- * from is in conflict: the word, marked as a value in conflict is, opening the
- * list of conflicts at those of `records` where the list is on screen.
+ * What stands for something unsettled because it, or something it is worked
+ * out from, is in conflict: the word, marked as a value in conflict is,
+ * opening the list of conflicts at those of `records`, or at the settings
+ * `places` names as `map|id|key`, where the list is on screen.
  */
-function UnsettledMark({ records }: { records?: string[] }) {
+export function UnsettledMark({ records, places }: { records?: string[]; places?: string[] }) {
   const openConflicts = useContext(OpenConflicts)
+  const note = places ? SETTING_NOTE : CONFLICT_NOTE
   const words = (
     <>
       <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
     </>
   )
   return openConflicts ? (
-    <button type="button" className="records__unsettled" title={CONFLICT_NOTE} aria-haspopup="dialog" onClick={() => openConflicts(records)}>
+    <button type="button" className="records__unsettled" title={note} aria-haspopup="dialog" onClick={() => openConflicts(records, places)}>
       {words}
     </button>
   ) : (
-    <span className="records__unsettled" title={CONFLICT_NOTE}>
+    <span className="records__unsettled" title={note}>
       {words}
     </span>
   )
@@ -1519,7 +1522,8 @@ function FieldRow({ handle, record, field }: { handle: DocHandle; record: Record
   const readOnly = useReadOnly()
   const version = useVersion()
   const glows = useGlows(handle)
-  const title = useShown().nameField(record.parent?.field ?? null)
+  const named = useShown().nameField(record.parent?.field ?? null)
+  const title = isUnsettled(named) ? undefined : named
   return (
     <div className={`page__field${field.id === title?.id ? ' page__field--title' : ''}${glows.has(`${record.id}|${field.id}`) ? ' is-lit' : ''}`}>
       <Lit glow={glows.get(`${record.id}|${field.id}`)} named />
@@ -2049,7 +2053,8 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
   const upcomingBefore = useWas()?.block(block.id)?.kind === 'upcoming'
   const was = useMemo(() => (before && upcomingBefore ? channelOf(before) : null), [before, upcomingBefore])
   const days = block.days ?? UPCOMING_DAYS
-  const called = data.schema().tables.find((table) => table.id === block.of)?.nameBy
+  const naming = data.schema().tables.find((table) => table.id === block.of)
+  const called = naming?.nameBy
   // A version forecasts from its own day, so it lists what its author had coming.
   const asOf = version ? new Date(version.at) : undefined
   const read = data.readBlock(block.id, handed)
@@ -2061,6 +2066,7 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
     )
   // What a record is called, with what stands for a name that is unsettled.
   const titleOf = (record: ReadRecord): string | Unsettled => {
+    if (naming?.unsettled?.includes('nameBy')) return UNSETTLED
     if (called === undefined) return 'Untitled'
     if (record.unsettled?.includes(called)) return UNSETTLED
     const name = record.values[called]

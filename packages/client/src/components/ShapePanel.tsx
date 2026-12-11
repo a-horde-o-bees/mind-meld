@@ -1,11 +1,12 @@
 import type * as Y from 'yjs'
 import { FIELD_KINDS, canBeUnique, canChangeKind, CHANGEABLE_KINDS, type Value, type Field, type Table } from '@mind-meld/document/collab/records'
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
 import { OperationError } from '@mind-meld/document/collab/operations'
 import { calculationSources } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
-import { KIND_LABELS, ShapeMark, shapeNote, useReading, useWas } from './RecordsView'
+import { KIND_LABELS, ShapeMark, UnsettledMark, shapeNote, useReading, useWas } from './RecordsView'
+import { UNSETTLED_WORDS, isUnsettled } from '@mind-meld/document/lib/unsettled'
 import { levelKey, tableKey } from '@mind-meld/document/collab/shape-diff'
 import { BlocksEditor } from './BlocksEditor'
 import type { DocHandle } from '../collab/docs'
@@ -18,14 +19,55 @@ import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
 
+// What a chooser shows while its setting is in conflict, which no option it offers can be.
+const UNSET = '\u0000unsettled'
+
+/** The choice a chooser offers nothing for while its setting is in conflict: it is shown and cannot be picked. */
+function Unset() {
+  return (
+    <option value={UNSET} disabled>
+      {UNSETTLED_WORDS}
+    </option>
+  )
+}
+
+/**
+ * The box for a setting in conflict: neither ticked nor unticked, since
+ * neither candidate takes effect. Ticking or unticking it sets it, which
+ * settles it.
+ */
+function UnsettledBox({ label, onChange }: { label: string; onChange: (on: boolean) => void }) {
+  const box = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    if (box.current) box.current.indeterminate = true
+  })
+  return <input ref={box} type="checkbox" checked={false} aria-label={`${label}: ${UNSETTLED_WORDS}`} onChange={(event) => onChange(event.target.checked)} />
+}
+
+type Setting = NonNullable<Field['unsettled']>[number]
+
+// The words for each setting that can be in conflict, where a field's row sums them up.
+const SETTING_WORDS: Record<Setting, string> = {
+  hidden: 'hidden',
+  required: 'required',
+  unique: 'unique',
+  limits: 'limits',
+  default: 'default',
+  description: 'description',
+  listed: 'listed',
+  owned: 'deleted with it',
+  calc: 'what it works out',
+}
+
 /** The text field a level's records are called by, wherever one of them is named. */
 function NamedBy({ shown, data, list }: { shown: Reading; data: Channel; list: string }) {
-  const named = shown.nameField(list)
+  const chosen = shown.nameField(list)
+  const named = isUnsettled(chosen) ? undefined : chosen
   return (
     <label>
       Name records by
-      <select value={named?.id ?? ''} onChange={(event) => event.target.value && data.change([{ op: 'name_records_by', of: list, field: event.target.value }])}>
-        {!named && <option value="">No text field</option>}
+      <select value={isUnsettled(chosen) ? UNSET : (named?.id ?? '')} onChange={(event) => event.target.value && data.change([{ op: 'name_records_by', of: list, field: event.target.value }])}>
+        {isUnsettled(chosen) ? <Unset /> : !named && <option value="">No text field</option>}
         {shown
           .fields(list, { includeHidden: true })
           .filter((field) => field.kind === 'text')
@@ -35,6 +77,7 @@ function NamedBy({ shown, data, list }: { shown: Reading; data: Channel; list: s
             </option>
           ))}
       </select>
+      {isUnsettled(chosen) && <UnsettledMark places={[`tables|${list}|nameBy`]} />}
     </label>
   )
 }
@@ -220,6 +263,7 @@ function setup(shown: Reading, field: Field): string[] {
     return [`Points at ${shown.tables().find((table) => table.id === level)?.name || 'a deleted table'}`, ...(field.several ? ['Holds several'] : []), ...(field.owned ? ['Deleted with what it points at'] : [])]
   }
   if (field.kind === 'calculated') {
+    if (field.unsettled?.includes('calc')) return []
     if (!field.calc) return ['Not set up yet']
     return [`${field.calc.sum ? 'Adds up' : 'Counts'} the records that point here`]
   }
@@ -251,6 +295,12 @@ const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Num
 /** What a field is set up with, then the conditions its values are flagged against, gathered under one heading because none of them is ever enforced on a write. */
 function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
   const limits = field.limits ?? {}
+  const unsettled = (setting: Setting) => field.unsettled?.includes(setting) ?? false
+  const mark = (...keys: string[]) => <UnsettledMark places={keys.map((key) => `fields|${field.id}|${key}`)} />
+  // An input left empty over a setting in conflict changes nothing: only something written settles it.
+  const written = (setting: Setting, raw: string) => !(unsettled(setting) && raw.trim() === '')
+  // An input not typed into is drawn afresh once its setting is settled, so it shows what was kept.
+  const drawn = (setting: Setting) => (unsettled(setting) ? 'unsettled' : 'set')
   const set = (settings: Omit<Extract<Change, { op: 'change_field' }>, 'op' | 'field'>) => asking(data, [{ op: 'change_field', field: field.id, ...settings }])
   const limit = (patch: Limits) => attempt(() => set({ limits: { ...limits, ...patch } }))
   const preset = (value: Value) => attempt(() => set({ default: value }))
@@ -279,17 +329,19 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
       {DEFAULTABLE.includes(field.kind) &&
         (field.kind === 'checkbox' ? (
           <label className="shape__check">
-            <input type="checkbox" checked={held === true} onChange={(event) => preset(event.target.checked ? true : null)} />
+            {unsettled('default') ? <UnsettledBox label="Ticked by default" onChange={(on) => preset(on ? true : null)} /> : <input type="checkbox" checked={held === true} onChange={(event) => preset(event.target.checked ? true : null)} />}
             <span>
               Ticked by default
               <small>A new record starts ticked.</small>
             </span>
+            {unsettled('default') && mark('default')}
           </label>
         ) : (
           <label>
             Default value
             {field.kind === 'choice' ? (
-              <select value={typeof held === 'string' ? held : ''} onChange={(event) => preset(event.target.value || null)}>
+              <select value={unsettled('default') ? UNSET : typeof held === 'string' ? held : ''} onChange={(event) => preset(event.target.value || null)}>
+                {unsettled('default') && <Unset />}
                 <option value="">None</option>
                 {shown.choices(field.id).map((choice) => (
                   <option key={choice.id} value={choice.id}>
@@ -299,20 +351,29 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
               </select>
             ) : (
               <input
+                key={drawn('default')}
                 type={field.kind === 'number' ? 'number' : field.kind === 'date' ? 'date' : field.kind === 'link' ? 'url' : 'text'}
                 defaultValue={held === null ? '' : String(held)}
-                placeholder="None"
+                placeholder={unsettled('default') ? UNSETTLED_WORDS : 'None'}
                 onBlur={(event) => {
                   const raw = event.target.value.trim()
-                  preset(raw === '' ? null : field.kind === 'number' ? (numberOr(raw) ?? null) : raw)
+                  if (written('default', raw)) preset(raw === '' ? null : field.kind === 'number' ? (numberOr(raw) ?? null) : raw)
                 }}
               />
             )}
+            {unsettled('default') && mark('default')}
           </label>
         ))}
       <label>
         Description
-        <input type="text" defaultValue={field.description} placeholder="What this field is for" onBlur={(event) => set({ description: event.target.value.trim() })} />
+        <input
+          key={drawn('description')}
+          type="text"
+          defaultValue={field.description}
+          placeholder={unsettled('description') ? UNSETTLED_WORDS : 'What this field is for'}
+          onBlur={(event) => written('description', event.target.value) && set({ description: event.target.value.trim() })}
+        />
+        {unsettled('description') && mark('description')}
       </label>
       {field.kind === 'reference' && (
         <label>
@@ -345,16 +406,29 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
       {field.kind === 'reference' && (
         <label>
           {field.several ? 'When those records are deleted' : 'When that record is deleted'}
-          <select value={field.owned ? 'owned' : 'related'} onChange={(event) => set({ owned: event.target.value === 'owned' })}>
+          <select value={unsettled('owned') ? UNSET : field.owned ? 'owned' : 'related'} onChange={(event) => set({ owned: event.target.value === 'owned' })}>
+            {unsettled('owned') && <Unset />}
             <option value="related">{field.several ? 'Keep this one, without them' : 'Keep this one, with the field left empty'}</option>
             <option value="owned">{field.several ? 'Delete this one too, once the last of them is gone' : 'Delete this one too, since it belongs to it'}</option>
           </select>
+          {unsettled('owned') && mark('owned')}
+        </label>
+      )}
+      {field.kind === 'reference' && unsettled('listed') && (
+        <label className="shape__check">
+          <UnsettledBox label="Listed on the page of what it points at" onChange={(listed) => set({ listed })} />
+          <span>
+            Listed on the page of what it points at
+            <small>Until one is kept, it is listed there.</small>
+          </span>
+          {mark('unlisted')}
         </label>
       )}
       {field.kind === 'calculated' && (
         <label>
           Works out
           <CalculationEditor shown={shown} data={data} field={field} />
+          {unsettled('calc') && mark('over', 'sum')}
         </label>
       )}
       {validated && (
@@ -363,29 +437,31 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
           <small>Flag values that do not meet the following conditions</small>
           {REQUIRABLE.includes(field.kind) && (
             <label className="shape__check">
-              <input type="checkbox" checked={field.required} onChange={(event) => set({ required: event.target.checked })} />
+              {unsettled('required') ? <UnsettledBox label="Required" onChange={(required) => set({ required })} /> : <input type="checkbox" checked={field.required} onChange={(event) => set({ required: event.target.checked })} />}
               <span>
                 Required <small>not blank</small>
               </span>
+              {unsettled('required') && mark('required')}
             </label>
           )}
           {canBeUnique(field) && (
             <label className="shape__check">
-              <input type="checkbox" checked={field.unique} onChange={(event) => set({ unique: event.target.checked })} />
+              {unsettled('unique') ? <UnsettledBox label="Unique" onChange={(unique) => set({ unique })} /> : <input type="checkbox" checked={field.unique} onChange={(event) => set({ unique: event.target.checked })} />}
               <span>
                 Unique <small>no duplicates</small>
               </span>
+              {unsettled('unique') && mark('unique')}
             </label>
           )}
           {field.kind === 'number' && (
             <>
               <label>
                 Min value
-                <input type="number" defaultValue={limits.min ?? ''} onBlur={(event) => kept(limit({ min: numberOr(event.target.value) }), event.target, limits.min)} />
+                <input key={drawn('limits')} type="number" defaultValue={limits.min ?? ''} placeholder={unsettled('limits') ? UNSETTLED_WORDS : undefined} onBlur={(event) => written('limits', event.target.value) && kept(limit({ min: numberOr(event.target.value) }), event.target, limits.min)} />
               </label>
               <label>
                 Max value
-                <input type="number" defaultValue={limits.max ?? ''} onBlur={(event) => kept(limit({ max: numberOr(event.target.value) }), event.target, limits.max)} />
+                <input key={drawn('limits')} type="number" defaultValue={limits.max ?? ''} placeholder={unsettled('limits') ? UNSETTLED_WORDS : undefined} onBlur={(event) => written('limits', event.target.value) && kept(limit({ max: numberOr(event.target.value) }), event.target, limits.max)} />
               </label>
             </>
           )}
@@ -393,18 +469,19 @@ function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel
             <>
               <label>
                 Min length
-                <input type="number" min={0} defaultValue={limits.minLength ?? ''} placeholder="characters" onBlur={(event) => kept(limit({ minLength: numberOr(event.target.value) }), event.target, limits.minLength)} />
+                <input key={drawn('limits')} type="number" min={0} defaultValue={limits.minLength ?? ''} placeholder={unsettled('limits') ? UNSETTLED_WORDS : 'characters'} onBlur={(event) => written('limits', event.target.value) && kept(limit({ minLength: numberOr(event.target.value) }), event.target, limits.minLength)} />
               </label>
               <label>
                 Max length
-                <input type="number" min={0} defaultValue={limits.maxLength ?? ''} placeholder="characters" onBlur={(event) => kept(limit({ maxLength: numberOr(event.target.value) }), event.target, limits.maxLength)} />
+                <input key={drawn('limits')} type="number" min={0} defaultValue={limits.maxLength ?? ''} placeholder={unsettled('limits') ? UNSETTLED_WORDS : 'characters'} onBlur={(event) => written('limits', event.target.value) && kept(limit({ maxLength: numberOr(event.target.value) }), event.target, limits.maxLength)} />
               </label>
               <label title="A regular expression the whole value must match, such as [A-Z]{2}-\d+">
                 Pattern
-                <input type="text" defaultValue={limits.pattern ?? ''} placeholder="[A-Z]{2}-\d+" onBlur={(event) => kept(limit({ pattern: event.target.value.trim() || undefined }), event.target, limits.pattern)} />
+                <input key={drawn('limits')} type="text" defaultValue={limits.pattern ?? ''} placeholder={unsettled('limits') ? UNSETTLED_WORDS : '[A-Z]{2}-\\d+'} onBlur={(event) => written('limits', event.target.value) && kept(limit({ pattern: event.target.value.trim() || undefined }), event.target, limits.pattern)} />
               </label>
             </>
           )}
+          {(field.kind === 'number' || field.kind === 'text') && unsettled('limits') && <div className="shape__check">Limits {mark('limits')}</div>}
         </fieldset>
       )}
     </div>
@@ -434,6 +511,11 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
           {was && was.name !== field.name && <span className="was">{was.name || 'Untitled'} </span>}
           <InlineText value={field.name} onChange={(next) => data.change([{ op: 'change_field', field: field.id, name: next }])} placeholder="Untitled" ariaLabel="Field name" />
           {field.description !== '' && <div className="shape__described">{field.description}</div>}
+          {field.unsettled?.includes('description') && (
+            <div className="shape__described">
+              Description <UnsettledMark places={[`fields|${field.id}|description`]} />
+            </div>
+          )}
         </td>
         <td className="shape__props is-lit">
           <ShapeMark at={field.id} part="middle" />
@@ -444,6 +526,7 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
               ...(unfit > 0 ? [unfit === 1 ? '⚠ 1 value does not fit' : `⚠ ${unfit} values do not fit`] : []),
               ...setup(shown, field),
               ...summarise({ ...field, unique: field.unique && canBeUnique(field) }),
+              ...(field.unsettled ? [`⚠ ${UNSETTLED_WORDS}: ${field.unsettled.map((setting) => SETTING_WORDS[setting]).join(', ')}`] : []),
             ]}
           >
             {() => <FieldProperties shown={shown} data={data} field={field} />}
@@ -452,10 +535,20 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
         <td className="shape__tools is-lit">
           <ShapeMark at={field.id} note={note} part="end" />
           {/* Which fields a view shows is the view's to say. This only brings back a field hidden before that was so. */}
-          {field.hidden && (
-            <button type="button" className="shape__tool" onClick={() => data.change([{ op: 'change_field', field: field.id, hidden: false }])}>
-              Show
-            </button>
+          {field.unsettled?.includes('hidden') ? (
+            <>
+              <label className="shape__check">
+                <UnsettledBox label="Hidden" onChange={(hidden) => data.change([{ op: 'change_field', field: field.id, hidden }])} />
+                <span>Hidden</span>
+              </label>
+              <UnsettledMark places={[`fields|${field.id}|hidden`]} />
+            </>
+          ) : (
+            field.hidden && (
+              <button type="button" className="shape__tool" onClick={() => data.change([{ op: 'change_field', field: field.id, hidden: false }])}>
+                Show
+              </button>
+            )
           )}
           <button
             type="button"
@@ -522,17 +615,18 @@ function CalculationEditor({ shown, data, field }: { shown: Reading; data: Chann
   const over = sources.find((source) => source.id === field.calc?.over)
   const numbers = over ? shown.fields(over.parent, { includeHidden: true }).filter((other) => other.kind === 'number' || other.kind === 'counter') : []
   const label = (source: Field) => `${shown.tables().find((table) => table.id === source.parent)?.name || 'Untitled'}, by ${source.name || 'Untitled'}`
+  const unsettled = field.unsettled?.includes('calc') ?? false
   if (sources.length === 0) return <p className="records__hint">Nothing points at these records yet. Add a reference field to another table that points here; this field counts or adds up the records that do.</p>
   return (
     <div className="records__calculation">
       <select
         aria-label="Records to read"
-        value={over?.id ?? ''}
+        value={unsettled ? UNSET : (over?.id ?? '')}
         onChange={(event) => {
           if (event.target.value !== '') data.change([{ op: 'change_field', field: field.id, calc: { over: event.target.value, sum: null } }])
         }}
       >
-        {!over && <option value="">Pick what to read</option>}
+        {unsettled ? <Unset /> : !over && <option value="">Pick what to read</option>}
         {sources.map((source) => (
           <option key={source.id} value={source.id}>
             {label(source)}

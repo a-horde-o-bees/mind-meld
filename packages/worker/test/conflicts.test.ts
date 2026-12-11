@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { listCollisions } from '@mind-meld/document/collab/collisions'
-import { moveRecord, renameField, setValue } from '@mind-meld/document/collab/records'
+import { getField, moveRecord, renameField, setFieldRules, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listFields, listRecords } from '@mind-meld/document/collab/things'
 import { flagCollisions } from '../src/conflicts'
 import { History } from '../src/history'
@@ -120,5 +120,28 @@ describe('two people setting one value without seeing each other’s', () => {
       { value: 'Title', by: 'ana' },
     ])
     expect(flagged.filter((each) => each.map === 'records').map((each) => each.key)).toEqual(['$order'])
+  })
+
+  it('flags a field’s setting with neither as standing, and gives it no effect on any copy until it is written again', async () => {
+    const { server, ana, ben, name, send, receive } = await room()
+    setFieldRules(ana, name.id, { description: 'From Ana', required: true })
+    setFieldRules(ben, name.id, { description: 'From Ben', required: false })
+    send(ana, 'ana')
+    send(ben, 'ben')
+    const flagged = listCollisions(server)
+    expect(flagged.map((each) => each.key).sort()).toEqual(['description', 'required'])
+    for (const each of flagged) expect(each).not.toHaveProperty('standing')
+    expect([...flagged.find((each) => each.key === 'description')!.candidates].sort((a, b) => String(a.value).localeCompare(String(b.value)))).toEqual([
+      { value: 'From Ana', by: 'ana' },
+      { value: 'From Ben', by: 'ben' },
+    ])
+    for (const doc of [server, ana, ben]) {
+      receive(doc)
+      expect(getField(doc, name.id)).toMatchObject({ description: '', required: false, unsettled: ['required', 'description'] })
+    }
+    setFieldRules(ben, name.id, { description: 'Agreed' })
+    send(ben, 'ben')
+    expect(listCollisions(server).map((each) => each.key)).toEqual(['required'])
+    expect(getField(server, name.id)!.description).toBe('Agreed')
   })
 })

@@ -16,7 +16,8 @@ const remembered = (doc: Y.Doc): PersonName => (id) => rememberedName(doc, id) ?
 export interface Names {
   record(id: string): RecordItem | null
   choices(field: string): Choice[]
-  nameField(table: string | null): Field | undefined
+  /** Unsettled while which field names the table's records is in conflict. */
+  nameField(table: string | null): Field | undefined | Unsettled
 }
 
 const stored = (doc: Y.Doc): Names => ({
@@ -45,7 +46,7 @@ function frameParts(names: Names, field: Field, record: RecordItem, personName: 
 /** What a record is named, by whatever can say which field names it: null when it has no name, and unsettled while the value that names it is. */
 export function nameIn(names: Names, record: RecordItem): string | null | Unsettled {
   const title = names.nameField(record.parent?.field ?? null)
-  if (title && unsettledIn(record, title.id)) return UNSETTLED
+  if (title === UNSETTLED || (title && unsettledIn(record, title.id))) return UNSETTLED
   const value = title && record.values[title.id]
   return typeof value === 'string' && value !== '' ? value : null
 }

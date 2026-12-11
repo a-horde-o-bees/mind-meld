@@ -1,5 +1,6 @@
 import { BLOCK_PROPS, CODE_MOST, HOLDERS, fieldsNamedBy, type Block, type BlockKind, type BlockProps, type Shown } from '../lib/block'
 import { byOrder } from '../lib/fractional'
+import { isUnsettled, type Unsettled } from '../lib/unsettled'
 import { nests, SchemaError, type Choice, type Field, type Table } from './records'
 import type { FieldSlot, Filling, SavedBlock, TableSlot } from './saved-blocks'
 
@@ -16,8 +17,8 @@ export interface Outline {
   fields(table: string | null, options?: { includeHidden?: boolean }): Field[]
   field(id: string): Field | null
   choices(field: string): Choice[]
-  /** The text field a table's records are called by. */
-  nameField(table: string | null): Field | undefined
+  /** The text field a table's records are called by, or unsettled while which one is in conflict. */
+  nameField(table: string | null): Field | undefined | Unsettled
   /** Every block the document holds, each where it stands. */
   blocks(): Block[]
   block(id: string): Block | null
@@ -221,7 +222,7 @@ export function offers(at: Outline, holder: string | null): Offer[] {
   // A line of a list says what its record is called; a table shows every field.
   const shown = (kind: 'table' | 'list', table: string): Shown => {
     const named = at.nameField(table)
-    return kind === 'list' && named ? [named.id] : 'all'
+    return kind === 'list' && named && !isUnsettled(named) ? [named.id] : 'all'
   }
   const over = (kind: 'table' | 'list'): Offer[] => [
     ...(handed === null

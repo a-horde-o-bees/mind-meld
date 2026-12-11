@@ -9,6 +9,9 @@ import { makeId } from '../lib/id'
 import { nest } from '../lib/nest'
 import type { Loss } from '../lib/delete-prompt'
 import { UNSETTLED, isUnsettled, type Placing, type Unsettled, type Verdict } from '../lib/unsettled'
+import { clearCollision, unsettledSettings, type FieldSetting, type TableSetting } from './collision-flags'
+
+export type { FieldSetting, TableSetting }
 
 /**
  * Schema-based document: a schema of fields and the records that fill them,
@@ -55,6 +58,12 @@ export interface Field {
   /** The value a new record starts with, or null for none. */
   defaultValue: Value
   limits: Limits | null
+  /**
+   * The settings in conflict, which take no effect until one is settled: each
+   * reads above as if it were not set, so the field is hidden by none of
+   * them, held to none of their rules and its calculation is unsettled.
+   */
+  unsettled?: FieldSetting[]
 }
 
 /** One of the things a document keeps records of, beside its own: a flat set of records with fields. */
@@ -62,6 +71,8 @@ export interface Table {
   id: string
   name: string
   order: string
+  /** The settings in conflict, which take no effect until one is settled. */
+  unsettled?: TableSetting[]
 }
 
 /** What a calculated field reads: the reference field whose records point at its record, and the number field of those records to add up, or null to count them. */
@@ -208,7 +219,8 @@ function isKind(value: unknown): value is FieldKind {
   return FIELD_KINDS.includes(value as FieldKind)
 }
 
-function readField(id: string, entry: Entry): Field | null {
+// A setting in conflict is read here as unset, so whatever reads the field is held to none of its candidates.
+function readField(id: string, entry: Entry, inConflict: readonly string[] = []): Field | null {
   const kind = entry.get('kind')
   const order = entry.get('order')
   if (!isKind(kind) || typeof order !== 'string') return null
@@ -219,30 +231,35 @@ function readField(id: string, entry: Entry): Field | null {
   const target = entry.get('target')
   const description = entry.get('description')
   const preset = entry.get('default')
+  // Only a reference is listed or owned, and only a calculation reads its sources.
+  const unsettled = inConflict.filter((setting): setting is FieldSetting => (setting === 'listed' || setting === 'owned' ? kind === 'reference' : setting === 'calc' ? kind === 'calculated' : true))
+  const off = (setting: FieldSetting) => unsettled.includes(setting)
   return {
     id,
     kind,
     order,
     name: typeof name === 'string' ? name : '',
-    hidden: entry.get('hidden') === true,
+    hidden: !off('hidden') && entry.get('hidden') === true,
     parent: typeof parent === 'string' ? parent : null,
-    unique: entry.get('unique') === true,
-    listed: entry.get('unlisted') !== true,
-    owned: kind === 'reference' && entry.get('owned') === true,
+    unique: !off('unique') && entry.get('unique') === true,
+    listed: off('listed') || entry.get('unlisted') !== true,
+    owned: kind === 'reference' && !off('owned') && entry.get('owned') === true,
     several: kind === 'reference' && entry.get('several') === true,
-    required: entry.get('required') === true,
-    description: typeof description === 'string' ? description : '',
-    defaultValue: typeof preset === 'string' || typeof preset === 'number' || typeof preset === 'boolean' ? preset : null,
-    limits: parseLimits(entry.get('limits'), kind),
-    calc: kind === 'calculated' && typeof over === 'string' ? { over, sum: typeof sum === 'string' ? sum : null } : null,
+    required: !off('required') && entry.get('required') === true,
+    description: !off('description') && typeof description === 'string' ? description : '',
+    defaultValue: !off('default') && (typeof preset === 'string' || typeof preset === 'number' || typeof preset === 'boolean') ? preset : null,
+    limits: off('limits') ? null : parseLimits(entry.get('limits'), kind),
+    calc: kind === 'calculated' && !off('calc') && typeof over === 'string' ? { over, sum: typeof sum === 'string' ? sum : null } : null,
     target: kind === 'reference' && typeof target === 'string' ? { level: target === OWN_RECORDS ? null : target } : null,
+    ...(unsettled.length > 0 ? { unsettled } : {}),
   }
 }
 
 function allFields(doc: Y.Doc): Map<string, Field> {
   const fields = new Map<string, Field>()
+  const unsettled = unsettledSettings(doc)
   for (const [id, entry] of fieldsMap(doc)) {
-    const field = readField(id, entry)
+    const field = readField(id, entry, unsettled.get(`fields|${id}`))
     if (field) fields.set(id, field)
   }
   return fields
@@ -250,7 +267,12 @@ function allFields(doc: Y.Doc): Map<string, Field> {
 
 export function getField(doc: Y.Doc, id: string): Field | null {
   const entry = fieldsMap(doc).get(id)
-  return entry ? readField(id, entry) : null
+  return entry ? readField(id, entry, unsettledSettings(doc).get(`fields|${id}`)) : null
+}
+
+// Writing a setting settles it, as writing a value does: whoever writes has seen every candidate this copy holds.
+function settles(doc: Y.Doc, map: 'fields' | 'tables', id: string, ...keys: string[]): void {
+  for (const key of keys) clearCollision(doc, { map, id, key })
 }
 
 /** The fields of the document's own records, or of one table's, in order. */
@@ -300,11 +322,13 @@ export function addField(
 
 export function listTables(doc: Y.Doc): Table[] {
   const tables: Table[] = []
+  const unsettled = unsettledSettings(doc)
   for (const [id, entry] of tablesMap(doc)) {
     const order = entry.get('order')
     if (typeof order !== 'string') continue
     const name = entry.get('name')
-    tables.push({ id, order, name: typeof name === 'string' ? name : '' })
+    const inConflict = unsettled.get(`tables|${id}`) as TableSetting[] | undefined
+    tables.push({ id, order, name: typeof name === 'string' ? name : '', ...(inConflict ? { unsettled: inConflict } : {}) })
   }
   return tables.sort(byOrder)
 }
@@ -352,7 +376,10 @@ export function renameField(doc: Y.Doc, id: string, name: string): void {
 /** Hiding keeps every stored value; it only takes the field out of view. */
 export function setFieldHidden(doc: Y.Doc, id: string, hidden: boolean): void {
   requireField(doc, id)
-  fieldsMap(doc).get(id)!.set('hidden', hidden)
+  doc.transact(() => {
+    fieldsMap(doc).get(id)!.set('hidden', hidden)
+    settles(doc, 'fields', id, 'hidden')
+  })
 }
 
 /** Move a field to `index` among its siblings, hidden ones included. */
@@ -569,6 +596,8 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged
   }
   return (field, record) => {
     if (field.kind === 'counter') return tallies.get(`${field.id}|${record}`)
+    // What it reads is in conflict, so it has no value on any record until that is settled.
+    if (field.unsettled?.includes('calc')) return UNSETTLED
     if (!calculations.includes(field)) return undefined
     return unsure.has(`${field.id}|${record}`) ? UNSETTLED : (results.get(`${field.id}|${record}`) ?? 0)
   }
@@ -871,8 +900,11 @@ export function valuesOf(doc: Y.Doc, fieldId: string): string[] {
 /** Whether the page of a record a reference field points at lists the records that point there. */
 export function setFieldListed(doc: Y.Doc, fieldId: string, listed: boolean): void {
   if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
-  if (listed) fieldsMap(doc).get(fieldId)!.delete('unlisted')
-  else fieldsMap(doc).get(fieldId)!.set('unlisted', true)
+  doc.transact(() => {
+    if (listed) fieldsMap(doc).get(fieldId)!.delete('unlisted')
+    else fieldsMap(doc).get(fieldId)!.set('unlisted', true)
+    settles(doc, 'fields', fieldId, 'unlisted')
+  })
 }
 
 /**
@@ -881,8 +913,11 @@ export function setFieldListed(doc: Y.Doc, fieldId: string, listed: boolean): vo
  */
 export function setFieldOwned(doc: Y.Doc, fieldId: string, owned: boolean): void {
   if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
-  if (owned) fieldsMap(doc).get(fieldId)!.set('owned', true)
-  else fieldsMap(doc).get(fieldId)!.delete('owned')
+  doc.transact(() => {
+    if (owned) fieldsMap(doc).get(fieldId)!.set('owned', true)
+    else fieldsMap(doc).get(fieldId)!.delete('owned')
+    settles(doc, 'fields', fieldId, 'owned')
+  })
 }
 
 /**
@@ -1188,7 +1223,10 @@ const UNIQUE_KINDS: FieldKind[] = ['text', 'number', 'date', 'link', 'document']
 /** Mark a field as expected to hold a different value on every record of a list. */
 export function setFieldUnique(doc: Y.Doc, fieldId: string, unique: boolean): void {
   if (!UNIQUE_KINDS.includes(requireField(doc, fieldId).kind)) throw new SchemaError(`field ${fieldId} cannot be marked unique`)
-  fieldsMap(doc).get(fieldId)!.set('unique', unique)
+  doc.transact(() => {
+    fieldsMap(doc).get(fieldId)!.set('unique', unique)
+    settles(doc, 'fields', fieldId, 'unique')
+  })
 }
 
 /** Set what a field asks of its values. What is left out stays as it is; null takes a default or the limits away. */
@@ -1199,18 +1237,24 @@ export function setFieldRules(doc: Y.Doc, fieldId: string, rules: { required?: b
     if (rules.required !== undefined) {
       if (rules.required && !REQUIRABLE.includes(field.kind)) throw new SchemaError(`a ${field.kind} field cannot be required`)
       entry.set('required', rules.required)
+      settles(doc, 'fields', fieldId, 'required')
     }
-    if (rules.description !== undefined) entry.set('description', rules.description)
+    if (rules.description !== undefined) {
+      entry.set('description', rules.description)
+      settles(doc, 'fields', fieldId, 'description')
+    }
     if (rules.defaultValue !== undefined) {
       if (rules.defaultValue === null) entry.delete('default')
       else if (!DEFAULTABLE.includes(field.kind) || !fits(doc, field, rules.defaultValue)) throw new SchemaError(`value does not fit as the default of ${field.kind} field ${fieldId}`)
       else entry.set('default', rules.defaultValue)
+      settles(doc, 'fields', fieldId, 'default')
     }
     if (rules.limits !== undefined) {
       const limits = parseLimits(rules.limits, field.kind)
       // One value, so two people setting limits at once keep one person's whole.
       if (limits) entry.set('limits', JSON.stringify(limits))
       else entry.delete('limits')
+      settles(doc, 'fields', fieldId, 'limits')
     }
   })
 }
@@ -1318,6 +1362,7 @@ export function setCalculation(doc: Y.Doc, fieldId: string, calc: Calculation): 
     entry.set('over', calc.over)
     if (calc.sum === null) entry.delete('sum')
     else entry.set('sum', calc.sum)
+    settles(doc, 'fields', fieldId, 'over', 'sum')
   })
 }
 
@@ -1383,9 +1428,12 @@ function holderOf(doc: Y.Doc, level: string | null): Y.Map<unknown> | undefined 
 /**
  * The text field the records of a level are named by, wherever one of them is
  * referred to: the one chosen while it exists, otherwise the first text field.
- * `level` is a table, or null for the document's own records.
+ * Unsettled while which one is chosen is in conflict, which leaves every record
+ * of the level with an unsettled name. `level` is a table, or null for the
+ * document's own records.
  */
-export function nameField(doc: Y.Doc, level: string | null): Field | undefined {
+export function nameField(doc: Y.Doc, level: string | null): Field | undefined | Unsettled {
+  if (level !== null && unsettledSettings(doc).get(`tables|${level}`)?.includes('nameBy')) return UNSETTLED
   const chosen = holderOf(doc, level)?.get('nameBy')
   return titleField(typeof chosen === 'string' ? chosen : null, listFields(doc, level, { includeHidden: true }))
 }
@@ -1395,5 +1443,8 @@ export function setNameField(doc: Y.Doc, table: string, fieldId: string): void {
   if (!holder) throw new SchemaError(`no table ${String(table)}`)
   const field = getField(doc, fieldId)
   if (!field || field.parent !== table || field.kind !== 'text') throw new SchemaError(`field ${fieldId} is not a text field of ${table}`)
-  holder.set('nameBy', fieldId)
+  doc.transact(() => {
+    holder.set('nameBy', fieldId)
+    settles(doc, 'tables', table, 'nameBy')
+  })
 }
