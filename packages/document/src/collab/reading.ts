@@ -6,7 +6,8 @@ import { fromMarkdown } from './markdown'
 import type { DocumentShape, FieldShape, ReadRecord } from './operations'
 import type { Outline } from './outline'
 import { inTable, type Candidate, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
-import { frameIn, titleIn, type PersonName, type RowFrame } from './rows'
+import { frameIn, nameIn, titleIn, type PersonName, type RowFrame } from './rows'
+import type { Unsettled } from '../lib/unsettled'
 
 /** A field of a record that people set without seeing each other's value, with every value they set. */
 export interface CellConflict {
@@ -32,8 +33,10 @@ export interface Reading extends Outline {
   conflicts(): CellConflict[]
   /** The names, settings and places in conflict. */
   collisions(): Collision[]
-  /** What a record is called. */
+  /** What a record is called in words, its name or what stands for one where it has none or it is unsettled. */
   title(record: RecordItem): string
+  /** What a record is named: null where it has no name, and unsettled while the value that names it is. */
+  name(record: RecordItem): string | null | Unsettled
   /** What one field of a record has to say on a row, or null when it is empty. */
   frame(field: Field, record: RecordItem, personName: PersonName): RowFrame | null
   /** What has been recorded about the occurrences of a record's schedule. */
@@ -97,6 +100,7 @@ function recordOf(table: string, fields: ReadonlyMap<string, Field>, read: ReadR
     ...(Object.keys(links).length > 0 ? { links } : {}),
     ...(read.unfit ? { unfit: read.unfit } : {}),
     ...(read.conflicts ? { conflicts: Object.fromEntries(Object.entries(read.conflicts).map(([field, rivals]) => [field, rivals.map(({ value, by }) => ({ value, by: by ?? null }))])) } : {}),
+    ...(read.unsettled ? { unsettled: read.unsettled } : {}),
   }
 }
 
@@ -202,6 +206,7 @@ export function readingOf(data: Channel): Reading {
     collisions: () => schema().collisions,
     nameField: (table) => (table === null ? undefined : (schema().fields.get(table) ?? []).find((field) => field.id === schema().nameBy.get(table))),
     title: (record) => titleIn(reading, record),
+    name: (record) => nameIn(reading, record),
     frame: (field, record, personName) => frameIn(reading, field, record, personName),
     outcomes: (field, record) => {
       const table = schema().byId.get(field)?.parent ?? null

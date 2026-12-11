@@ -4,9 +4,13 @@
  * record is drawn under the one it points at through it.
  */
 
+import { unsettledIn } from './unsettled'
+
 export interface Nestable {
   id: string
   values: Record<string, unknown>
+  conflicts?: Record<string, { value: unknown }[]>
+  unsettled?: string[]
 }
 
 export type Nested<T> = T & {
@@ -17,6 +21,8 @@ export type Nested<T> = T & {
    * a pointer back to it stands where the circle closes.
    */
   closes: string | null
+  /** On a record whose value in the field it nests by is unsettled: placed neither under a record nor at the top, with what is under it staying there. */
+  unplaced?: true
 }
 
 /**
@@ -28,7 +34,9 @@ export type Nested<T> = T & {
 export function nest<T extends Nestable>(records: T[], field: string | null | undefined): Nested<T>[] {
   const known = new Set(records.map((record) => record.id))
   const above = new Map<string, string | null>()
+  const unplaced = new Set<string>()
   for (const record of records) {
+    if (field && unsettledIn(record, field)) unplaced.add(record.id)
     const value = field ? record.values[field] : null
     above.set(record.id, typeof value === 'string' && known.has(value) ? value : null)
   }
@@ -64,7 +72,12 @@ export function nest<T extends Nestable>(records: T[], field: string | null | un
     lifted.add(first)
     place(first)
   }
-  return records.map((record) => ({ ...record, under: lifted.has(record.id) ? null : above.get(record.id)!, closes: lifted.has(record.id) ? above.get(record.id)! : null }))
+  return records.map((record) => ({
+    ...record,
+    under: lifted.has(record.id) ? null : above.get(record.id)!,
+    closes: lifted.has(record.id) ? above.get(record.id)! : null,
+    ...(unplaced.has(record.id) ? { unplaced: true as const } : {}),
+  }))
 }
 
 /** One nested record as a line, with where it stands. */

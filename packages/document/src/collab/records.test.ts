@@ -55,6 +55,7 @@ import {
   setValue,
 } from './records'
 import * as stored from './records'
+import { UNSETTLED } from '../lib/unsettled'
 import { addField, addRecord, listFields, listRecords, THINGS } from './things'
 
 /** Two devices that start from the same state and then work offline. */
@@ -520,8 +521,8 @@ describe('references that hold several', () => {
     addLink(doc, who, both, bo)
     addLink(doc, who, hers, ada)
 
-    expect(referrers(doc, who, ada).map((record) => record.id)).toEqual([both, hers])
-    expect(referrers(doc, who, bo).map((record) => record.id)).toEqual([both])
+    expect(referrers(doc, who, ada).placed.map((record) => record.id)).toEqual([both, hers])
+    expect(referrers(doc, who, bo).placed.map((record) => record.id)).toEqual([both])
     expect(getRecord(doc, ada)!.values).toMatchObject({ [count]: 2, [total]: 5 })
     expect(getRecord(doc, bo)!.values).toMatchObject({ [count]: 1, [total]: 3 })
   })
@@ -1300,8 +1301,8 @@ describe('tables and references', () => {
     setValue(doc, b!.id, at.id, cafe.id)
     setValue(doc, c!.id, at.id, diner.id)
 
-    expect(referrers(doc, at.id, diner.id).map((record) => record.id)).toEqual([a!.id, c!.id])
-    expect(referrers(doc, at.id, 'nobody')).toEqual([])
+    expect(referrers(doc, at.id, diner.id).placed.map((record) => record.id)).toEqual([a!.id, c!.id])
+    expect(referrers(doc, at.id, 'nobody')).toEqual({ placed: [], unplaced: [] })
   })
 
   it('lists every record of a table for a reference to pick from', () => {
@@ -1592,5 +1593,134 @@ describe('dragging a row of an outline', () => {
     const { doc, ids } = seed()
     expect(() => moveInOutline(doc, ids.c, rows(doc), 0, 'name')).toThrow(SchemaError)
   })
+})
+
+describe('a value in conflict, read by what depends on it', () => {
+  const billed = (doc: Y.Doc) => {
+    const customers = addTable(doc, 'Customers').id
+    const invoices = addTable(doc, 'Invoices').id
+    const to = addField(doc, { name: 'Customer', kind: 'reference', parent: invoices }).id
+    setFieldTarget(doc, to, customers)
+    const amount = addField(doc, { name: 'Amount', kind: 'number', parent: invoices }).id
+    const count = addField(doc, { name: 'Invoices', kind: 'calculated', parent: customers }).id
+    const sum = addField(doc, { name: 'Billed', kind: 'calculated', parent: customers }).id
+    setCalculation(doc, count, { over: to, sum: null })
+    setCalculation(doc, sum, { over: to, sum: amount })
+    const [ada, bo, cy] = [1, 2, 3].map(() => addRecord(doc, { parent: inTable(customers) }).id) as [string, string, string]
+    return { customers, invoices, to, amount, count, sum, ada, bo, cy }
+  }
+
+  it('says a record that may point at the one asked about neither does nor does not, until it is settled', () => {
+    const doc = new Y.Doc()
+    const { invoices, to, ada, bo, cy } = billed(doc)
+    const sure = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada } }).id
+    const unsure = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada } }).id
+    flagConflict(doc, unsure, to, [{ value: bo, by: 'Ben' }])
+    const record = getRecord(doc, unsure)!
+    expect([holds(record, to, ada), holds(record, to, bo), holds(record, to, cy), holds(getRecord(doc, sure)!, to, ada)]).toEqual([UNSETTLED, UNSETTLED, false, true])
+    expect(referrers(doc, to, ada)).toMatchObject({ placed: [{ id: sure }], unplaced: [{ id: unsure }] })
+    expect(referrers(doc, to, bo)).toMatchObject({ placed: [], unplaced: [{ id: unsure }] })
+    expect(referrers(doc, to, cy)).toEqual({ placed: [], unplaced: [] })
+  })
+
+  it('answers a sum unsettled for the record whose records it adds up hold a number in conflict, and leaves the count', () => {
+    const doc = new Y.Doc()
+    const { invoices, to, amount, count, sum, ada, bo } = billed(doc)
+    const argued = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada, [amount]: 20 } }).id
+    addRecord(doc, { parent: inTable(invoices), values: { [to]: ada, [amount]: 5 } })
+    addRecord(doc, { parent: inTable(invoices), values: { [to]: bo, [amount]: 7 } })
+    flagConflict(doc, argued, amount, [{ value: 30, by: 'Ben' }])
+    expect(getRecord(doc, ada)!.values[sum]).toBeUndefined()
+    expect(getRecord(doc, ada)!.unsettled).toEqual([sum])
+    expect(getRecord(doc, ada)!.values[count]).toBe(2)
+    expect(getRecord(doc, bo)!.values).toMatchObject({ [count]: 1, [sum]: 7 })
+    expect(getRecord(doc, bo)!.unsettled).toBeUndefined()
+  })
+
+  it('answers a calculation unsettled for each record a reference in conflict could settle on, and for no other', () => {
+    const doc = new Y.Doc()
+    const { invoices, to, amount, count, sum, ada, bo, cy } = billed(doc)
+    const argued = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada, [amount]: 20 } }).id
+    addRecord(doc, { parent: inTable(invoices), values: { [to]: cy, [amount]: 1 } })
+    flagConflict(doc, argued, to, [{ value: bo, by: 'Ben' }])
+    for (const each of [ada, bo]) {
+      expect(getRecord(doc, each)!.values).toEqual({})
+      expect(getRecord(doc, each)!.unsettled).toEqual([count, sum])
+    }
+    expect(getRecord(doc, cy)!.values).toEqual({ [count]: 1, [sum]: 1 })
+  })
+
+  it('leaves a record whose owner is unsettled in place when either candidate is deleted, and counts it in nothing the delete takes', () => {
+    const doc = new Y.Doc()
+    const { restaurants, orders, at, what } = (() => {
+      const restaurants = addTable(doc, 'Restaurants').id
+      const orders = addTable(doc, 'Orders').id
+      const what = addField(doc, { name: 'What', kind: 'text', parent: orders }).id
+      const at = addField(doc, { name: 'Restaurant', kind: 'reference', parent: orders }).id
+      setFieldTarget(doc, at, restaurants)
+      setFieldOwned(doc, at, true)
+      return { restaurants, orders, at, what }
+    })()
+    const [diner, cafe] = [addRecord(doc, { parent: inTable(restaurants) }).id, addRecord(doc, { parent: inTable(restaurants) }).id]
+    const soup = addRecord(doc, { parent: inTable(orders), values: { [at]: diner, [what]: 'Soup' } }).id
+    flagConflict(doc, soup, at, [{ value: cafe, by: 'Ben' }])
+
+    expect([...stored.withBelongings(doc, diner)]).toEqual([diner])
+    expect([...stored.withBelongings(doc, cafe)]).toEqual([cafe])
+    expect(lossOf(doc, { record: diner })).toEqual({ records: 0, belonging: 0, values: 1, stopped: [] })
+
+    deleteRecord(doc, diner)
+    // The deleted record no longer fits, so the one candidate left stands.
+    expect(getRecord(doc, soup)).toMatchObject({ values: { [at]: cafe, [what]: 'Soup' } })
+    expect(getRecord(doc, soup)!.conflicts).toBeUndefined()
+    expect(lossOf(doc, { record: cafe })).toMatchObject({ records: 1 })
+  })
+
+  it('counts a choice that is a candidate somewhere as a value its deletion loses, and leaves the other candidate standing', () => {
+    const doc = new Y.Doc()
+    const status = addField(doc, { name: 'Status', kind: 'choice' }).id
+    const done = addChoice(doc, status, 'Done').id
+    const open = addChoice(doc, status, 'Open').id
+    const argued = addRecord(doc, { values: { [status]: open } }).id
+    addRecord(doc, { values: { [status]: open } })
+    flagConflict(doc, argued, status, [{ value: done, by: 'Ana' }])
+    expect(lossOf(doc, { choice: done }).values).toBe(1)
+    expect(lossOf(doc, { choice: open }).values).toBe(2)
+    deleteChoice(doc, done)
+    expect(getRecord(doc, argued)!.values).toEqual({ [status]: open })
+    expect(getRecord(doc, argued)!.conflicts).toBeUndefined()
+  })
+
+  it('counts a reference in conflict that names a record the delete takes as a value lost', () => {
+    const doc = new Y.Doc()
+    const { invoices, to, ada, bo } = billed(doc)
+    const argued = addRecord(doc, { parent: inTable(invoices), values: { [to]: bo } }).id
+    flagConflict(doc, argued, to, [{ value: ada, by: 'Ana' }])
+    expect(lossOf(doc, { record: ada }).values).toBe(1)
+  })
+
+  it('calls a record whose value is unsettled a duplicate of nothing, even of a value among its candidates', () => {
+    const doc = new Y.Doc()
+    const code = addField(doc, { name: 'Code', kind: 'text' }).id
+    setFieldUnique(doc, code, true)
+    const plain = addRecord(doc, { values: { [code]: 'A1' } }).id
+    const argued = addRecord(doc, { values: { [code]: 'A1' } }).id
+    flagConflict(doc, argued, code, [{ value: 'B2', by: 'Ben' }])
+    expect(duplicates(listRecords(doc), code)).toEqual(new Set())
+    expect(getRecord(doc, plain)!.values[code]).toBe('A1')
+  })
+
+  it('offers none of the candidates of a text in conflict among the names already typed', () => {
+    const doc = new Y.Doc()
+    const who = addField(doc, { name: 'Who', kind: 'text' }).id
+    addRecord(doc, { values: { [who]: 'Sam' } })
+    const argued = addRecord(doc, { values: { [who]: 'Riley' } }).id
+    flagConflict(doc, argued, who, [{ value: 'Alex', by: 'Ana' }])
+    expect(valuesOf(doc, who)).toEqual(['Sam'])
+  })
+
+  it.todo("keeps a conflict whole through a change of the field's kind, rather than settling it by dropping the candidates that no longer fit")
+  it.todo('keeps a conflict whole when its reference field is pointed at another table or made to hold several, rather than dropping its candidates or its flags')
+  it.todo('reads the candidates of a schedule in conflict as patterns, as it reads a schedule that is settled')
 })
 

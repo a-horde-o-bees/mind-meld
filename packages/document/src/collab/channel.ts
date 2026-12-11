@@ -2,7 +2,7 @@ import type * as Y from 'yjs'
 import type { Limits } from '../lib/rules'
 import type { Outcome } from '../lib/schedule'
 import type { Consequence } from './consequences'
-import { applyChanges, NeedsAccepting, readRecords, readSchema, whatIf, type Accepting, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery, type WhatIf } from './operations'
+import { applyChanges, NeedsAccepting, readBlock, readRecords, readSchema, whatIf, type Accepting, type BlockRead, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery, type WhatIf } from './operations'
 import type { BlockProps } from './blocks'
 import type { FieldKind, Value } from './records'
 import type { Filling, From, Origin, SavedBlock } from './saved-blocks'
@@ -81,6 +81,8 @@ export type Change =
 export interface Channel {
   schema(): DocumentShape
   read(query: RecordQuery): ReadRecord[]
+  /** What a table, list or upcoming block shows, as `read` with `block` answers it, and apart the records it could not place because a value it reads to place them is unsettled. */
+  readBlock(block: string, record?: string): BlockRead
   /**
    * Make a list of changes, all of them or none. Answers with what they
    * created. Where any change does more than it names, nothing is made and a
@@ -105,6 +107,7 @@ export function channelOf(doc: Y.Doc, context: () => ChangeContext = () => ({}))
   return {
     schema: () => readSchema(doc),
     read: (query) => readRecords(doc, query),
+    readBlock: (block, record) => readBlock(doc, block, record),
     change: (changes, accepting) => applyChanges(doc, changes, context(), accepting),
     whatIf: (changes) => whatIf(doc, changes, context()),
     watch: (changed) => {

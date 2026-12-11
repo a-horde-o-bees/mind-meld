@@ -117,3 +117,24 @@ describe('below', () => {
     expect(Object.fromEntries([...all].map(([id, under]) => [id, under.map((record) => record.id)]))).toEqual({ a: ['a1', 'a1x'], a1: ['a1x'] })
   })
 })
+
+describe('nesting by a reference in conflict', () => {
+  const disputed = (id: string, candidates: (string | null)[]) => ({ id, values: {}, conflicts: { parent: candidates.map((value) => ({ value })) }, unsettled: ['parent'] })
+
+  it('places a record whose reference is unsettled under nothing, apart from the top, and keeps what is under it there', () => {
+    const tree = nest([{ id: 'a', values: { parent: null } }, disputed('b', ['a', null]), { id: 'c', values: { parent: 'b' } }], 'parent')
+    expect(tree.map((record) => [record.id, record.under, record.unplaced ?? false])).toEqual([
+      ['a', null, false],
+      ['b', null, true],
+      ['c', 'b', false],
+    ])
+  })
+
+  it('leaves a record placed when what is unsettled is another field', () => {
+    const tree = nest([{ id: 'a', values: { parent: null } }, { id: 'b', values: { parent: 'a' }, conflicts: { title: [{ value: 'x' }, { value: 'y' }] }, unsettled: ['title'] }], 'parent')
+    expect(tree.map((record) => record.unplaced ?? false)).toEqual([false, false])
+  })
+
+  it.todo('draws a record it could not place apart from the top, in an outline and in a level')
+})
+

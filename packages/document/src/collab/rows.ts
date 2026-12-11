@@ -1,5 +1,6 @@
 import type * as Y from 'yjs'
 import { getRecord, listChoices, nameField, rememberedName, type Choice, type Field, type RecordItem } from './records'
+import { UNSETTLED, UNSETTLED_WORDS, unsettledIn, type Unsettled } from '../lib/unsettled'
 
 /**
  * What stands for a record where it is listed: the name its table names it
@@ -41,11 +42,22 @@ function frameParts(names: Names, field: Field, record: RecordItem, personName: 
   return [String(value)]
 }
 
-/** What a record is called, by whatever can say which field names it. */
-export function titleIn(names: Names, record: RecordItem): string {
+/** What a record is named, by whatever can say which field names it: null when it has no name, and unsettled while the value that names it is. */
+export function nameIn(names: Names, record: RecordItem): string | null | Unsettled {
   const title = names.nameField(record.parent?.field ?? null)
+  if (title && unsettledIn(record, title.id)) return UNSETTLED
   const value = title && record.values[title.id]
-  return typeof value === 'string' && value !== '' ? value : 'Untitled'
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+/** What a record is called in words: its name, or what stands for one while it has none or it is unsettled. */
+export function titleIn(names: Names, record: RecordItem): string {
+  const name = nameIn(names, record)
+  return name === UNSETTLED ? UNSETTLED_WORDS : (name ?? 'Untitled')
+}
+
+export function recordName(doc: Y.Doc, record: RecordItem): string | null | Unsettled {
+  return nameIn(stored(doc), record)
 }
 
 export function recordTitle(doc: Y.Doc, record: RecordItem): string {

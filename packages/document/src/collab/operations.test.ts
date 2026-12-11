@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, versionsNamed, whatIf, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { applyChanges, OperationError, readBlock, readOutline, readPaged, readRecords, readSchema, versionsNamed, whatIf, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { UNSETTLED_WORDS } from '../lib/unsettled'
 import { missingBlocks } from './blocks'
 import { channelOf, type Change } from './channel'
 import { flagCollision } from './collisions'
@@ -965,3 +966,96 @@ describe('restoring from history through changes', () => {
     expect(versionsNamed('none')).toEqual([])
   })
 })
+
+describe('what an agent reads of a value in conflict', () => {
+  const weekly = { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } }
+  const argued = () => {
+    const doc = new Y.Doc()
+    const made = applyChanges(doc, [
+      { op: 'add_table', name: 'Restaurants', as: 'restaurants' },
+      { op: 'add_field', name: 'Name', kind: 'text', table: '@restaurants', as: 'name' },
+      { op: 'add_field', name: 'Orders', kind: 'calculated', table: '@restaurants', as: 'count' },
+      { op: 'add_table', name: 'Orders', as: 'orders' },
+      { op: 'add_field', name: 'What', kind: 'text', table: '@orders', as: 'what' },
+      { op: 'add_field', name: 'Cost', kind: 'number', table: '@orders', as: 'cost' },
+      { op: 'add_field', name: 'Again', kind: 'schedule', table: '@orders', as: 'again' },
+      { op: 'add_field', name: 'Restaurant', kind: 'reference', table: '@orders', target: '@restaurants', listed: true, as: 'at' },
+      { op: 'change_field', field: '@count', calc: { over: '@at' } },
+      { op: 'add_record', table: '@restaurants', values: { '@name': 'Diner' }, as: 'diner' },
+      { op: 'add_record', table: '@restaurants', values: { '@name': 'Cafe' }, as: 'cafe' },
+      { op: 'add_record', table: '@orders', values: { '@what': 'Soup', '@cost': 4, '@at': '@diner', '@again': weekly }, as: 'soup' },
+      { op: 'add_record', table: '@orders', values: { '@what': 'Tea', '@cost': 2, '@at': '@diner', '@again': weekly }, as: 'tea' },
+      { op: 'add_record', table: '@orders', values: { '@what': 'Pie', '@cost': 9, '@at': '@cafe' }, as: 'pie' },
+      { op: 'add_block', id: 'place', block: { kind: 'record', of: '@restaurants' } },
+      { op: 'add_block', id: 'cheap', in: 'place', block: { kind: 'list', of: '@orders', through: '@at', fields: ['@what'], filters: [{ field: '@cost', test: 'below', value: 5 }] } },
+      { op: 'add_block', id: 'sorted', block: { kind: 'table', of: '@orders', fields: ['@what'], sort: [{ field: '@cost', descending: false }] } },
+      { op: 'add_block', id: 'coming', block: { kind: 'upcoming', of: '@orders', field: '@again' } },
+    ])
+    return { doc, ids: Object.fromEntries(made.map((each) => [each.as!, each.id])) as Record<string, string> }
+  }
+
+  it('reads a block as the records it placed, and apart those it could not, each still with its conflicts', () => {
+    const { doc, ids } = argued()
+    // Whether the soup is cheap is unsettled; the tea is cheap whichever cost stands, and sorts apart all the same.
+    flagConflict(doc, ids.soup!, ids.cost!, [{ value: 7, by: 'Ana' }])
+    flagConflict(doc, ids.tea!, ids.cost!, [{ value: 1, by: 'Ben' }])
+    const cheap = readPaged(doc, { block: 'cheap', record: ids.diner! }) as ReadList<ReadRecord>
+    expect(cheap.records.map((record) => record.id)).toEqual([ids.tea])
+    expect(cheap.unplaced).toEqual([{ id: ids.soup, conflicts: { [ids.cost!]: [{ value: 7, by: 'Ana' }, { value: 4 }] }, values: { [ids.what!]: 'Soup' } }])
+    expect(readRecords(doc, { block: 'cheap', record: ids.diner! }).map((record) => record.id)).toEqual([ids.tea])
+
+    const order = readPaged(doc, { block: 'sorted' }) as ReadList<ReadRecord>
+    expect(order.records.map((record) => record.id)).toEqual([ids.pie])
+    expect(order.unplaced!.map((record) => record.id)).toEqual([ids.soup, ids.tea])
+    expect(order.total).toBe(1)
+  })
+
+  it('reads a record the block is handed as unplaced where whether it points there is unsettled, and leaves it out where it cannot', () => {
+    const { doc, ids } = argued()
+    flagConflict(doc, ids.pie!, ids.at!, [{ value: ids.diner!, by: 'Ana' }])
+    expect(readBlock(doc, 'cheap', ids.diner!).unplaced.map((record) => record.id)).toEqual([])
+    applyChanges(doc, [{ op: 'set_values', record: ids.pie, values: { [ids.cost!]: 3 } }])
+    expect(readBlock(doc, 'cheap', ids.diner!)).toMatchObject({ records: [{ id: ids.soup }, { id: ids.tea }], unplaced: [{ id: ids.pie }] })
+    expect(readBlock(doc, 'cheap', ids.cafe!)).toMatchObject({ records: [], unplaced: [{ id: ids.pie }] })
+  })
+
+  it('reads an upcoming block with a record whose schedule is unsettled apart, rather than leaving it out', () => {
+    const { doc, ids } = argued()
+    flagConflict(doc, ids.soup!, ids.again!, [{ value: null, by: 'Ana' }])
+    const coming = readPaged(doc, { block: 'coming' }) as ReadList<ReadRecord>
+    expect(coming.records.map((record) => record.id)).toEqual([ids.tea])
+    expect(coming.unplaced).toEqual([{ id: ids.soup, conflicts: { [ids.again!]: [{ value: null, by: 'Ana' }, { value: expect.any(String) }] }, unsettled: [ids.again], values: { [ids.what!]: 'Soup' } }])
+  })
+
+  it('lists every field whose value is unsettled, a calculation over a reference in conflict among them, with none of them in values', () => {
+    const { doc, ids } = argued()
+    flagConflict(doc, ids.pie!, ids.at!, [{ value: ids.diner!, by: 'Ana' }])
+    expect(readRecords(doc, { record: ids.pie! })[0]).toMatchObject({ unsettled: [ids.at], values: { [ids.what!]: 'Pie', [ids.cost!]: 9 } })
+    expect(readRecords(doc, { record: ids.pie! })[0]!.values).not.toHaveProperty(ids.at!)
+    for (const place of [ids.diner!, ids.cafe!]) {
+      const [read] = readRecords(doc, { record: place })
+      expect(read!.unsettled).toEqual([ids.count])
+      expect(read!.values).not.toHaveProperty(ids.count!)
+    }
+  })
+
+  it('names a record whose name is unsettled with a marker and says so, on its page and where it is listed', () => {
+    const { doc, ids } = argued()
+    flagConflict(doc, ids.diner!, ids.name!, [{ value: 'Dinah', by: 'Ana' }])
+    flagConflict(doc, ids.pie!, ids.at!, [{ value: ids.diner!, by: 'Ana' }])
+    const page = readPaged(doc, { record: ids.diner! }) as ReadPage
+    expect(page).toMatchObject({ name: UNSETTLED_WORDS, nameUnsettled: true, unsettled: [ids.name, ids.count] })
+    expect(page.referring![ids.at!]).toEqual({ records: [{ id: ids.soup, name: 'Soup' }, { id: ids.tea, name: 'Tea' }], total: 2, unplaced: [{ id: ids.pie, name: 'Pie' }] })
+    expect(readPaged(doc, { record: ids.cafe! })).toMatchObject({ name: 'Cafe' })
+    expect(readPaged(doc, { record: ids.cafe! })).not.toHaveProperty('nameUnsettled')
+  })
+
+  it('does not count a value in conflict as newly needing one when the field is made required', () => {
+    const { doc, ids } = argued()
+    flagConflict(doc, ids.soup!, ids.what!, [{ value: 'Broth', by: 'Ana' }])
+    applyChanges(doc, [{ op: 'add_record', table: ids.orders }])
+    const would = whatIf(doc, [{ op: 'change_field', field: ids.what, required: true }])
+    expect(would).toMatchObject({ would: 'need_accepting', consequences: [{ flagged: { required: 1 } }] })
+  })
+})
+

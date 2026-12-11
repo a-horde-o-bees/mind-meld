@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { filtered, sorter } from '../lib/view'
+import { filtered, sorted } from '../lib/view'
+import { UNSETTLED, unsettledIn } from '../lib/unsettled'
 import { listCollisions, settleCollision, type Collision } from './collisions'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
 import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
@@ -13,7 +14,7 @@ import * as saving from './saved-blocks'
 import * as restoring from './restore'
 import { applyTemplate, TEMPLATES } from './templates'
 import { makeId } from '../lib/id'
-import { recordTitle } from './rows'
+import { recordName, recordTitle } from './rows'
 import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
 /**
@@ -189,6 +190,8 @@ export interface ReadRecord {
   unfit?: Record<string, Value>
   /** By field id: the values people set without seeing each other's, none of them the record's until the field is written. */
   conflicts?: Record<string, { value: Value; by?: string }[]>
+  /** The fields whose value is unsettled, which are absent from `values`: each field in `conflicts`, and each calculated field worked out from a value in conflict. */
+  unsettled?: string[]
   /** By field id. Text is Markdown, a reference that holds several is the ids it points at, a schedule is its pattern. */
   values: Record<string, ReadValue>
   /** For each schedule field with a pattern: the next date that is neither done nor skipped, or null when it has run out. */
@@ -229,32 +232,45 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[]): ReadRecord {
       values[field.id] = record.values[field.id]!
     }
   }
+  const unsettled = record.unsettled?.filter((id) => fields.some((field) => field.id === id)) ?? []
   return {
     id: record.id,
     ...(record.unfit ? { unfit: record.unfit } : {}),
     ...(record.conflicts
       ? { conflicts: Object.fromEntries(Object.entries(record.conflicts).map(([field, candidates]) => [field, candidates.map(({ value, by }) => ({ value, ...(by === null ? {} : { by }) }))])) }
       : {}),
+    ...(unsettled.length > 0 ? { unsettled } : {}),
     values,
     ...(Object.keys(due).length > 0 ? { due } : {}),
     ...(Object.keys(outcomes).length > 0 ? { outcomes } : {}),
   }
 }
 
+/** What a block shows, and apart the records it could not place because a value it reads to place them is unsettled. */
+export interface BlockRead {
+  records: ReadRecord[]
+  unplaced: ReadRecord[]
+}
+
 // What a block shows: its table's records narrowed to those pointing at the record it is handed, passing its filters
 // and those of every block it sits in, in its order, with the fields it shows. An upcoming block shows the records
 // that have a schedule in its field, each with what it is called and that schedule: what is due is read from it.
-function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord[] {
+// A record is unplaced where whether it points at the record handed, passes the filters, where it sorts or whether
+// it has a schedule is unsettled.
+export function readBlock(doc: Y.Doc, id: string, handed?: string): BlockRead {
   const all = blocks.listBlocks(doc)
   const block = all.find((each) => each.id === id)
   if (!block) throw new OperationError(`no block ${id}`)
   if (!blocks.many(block)) throw new OperationError(`block ${id} is a ${block.kind} block, which lists no records`)
   const every = records.listFields(doc, block.of, { includeHidden: true })
   let listed = records.listRecords(doc, records.inTable(block.of))
+  const unsure = new Set<string>()
   if (block.through) {
     if (handed === undefined) throw new OperationError(`block ${id} shows the records that point at the record it is handed: give that record as "record"`)
     if (!records.getRecord(doc, handed)) throw new OperationError(`no record ${handed}`)
-    listed = listed.filter((record) => records.holds(record, block.through!, handed))
+    const through = block.through
+    for (const record of listed) if (records.holds(record, through, handed) === UNSETTLED) unsure.add(record.id)
+    listed = listed.filter((record) => records.holds(record, through, handed) !== false)
   }
   const around: Passed[] = []
   for (let at = block.in === null ? undefined : all.find((each) => each.id === block.in); at; at = at.in === null ? undefined : all.find((each) => each.id === at!.in)) {
@@ -262,21 +278,30 @@ function shownBy(doc: Y.Doc, id: string, handed: string | undefined): ReadRecord
   }
   const { filters, sort } = refined(around.reduce<Passed | undefined>((outer, own) => handedOn(outer, own), undefined), block, (field) => every.some((each) => each.id === field))
   const choiceOrder = Object.fromEntries(every.filter((field) => field.kind === 'choice').map((field) => [field.id, records.listChoices(doc, field.id).map((choice) => choice.id)]))
-  listed = filtered(listed, filters, every)
-  if (sort.length > 0) listed = [...listed].sort(sorter(sort, choiceOrder))
+  const sifted = filtered(listed, filters, every)
+  const ordered = sorted(sifted.placed, sort, choiceOrder)
+  // A record whose filters fail for every candidate is not shown, whatever else about it is unsettled.
+  const unplaced = new Set([...sifted.placed.filter((record) => unsure.has(record.id)), ...sifted.unplaced, ...ordered.unplaced].map((record) => record.id))
+  if (block.kind === 'upcoming') for (const record of ordered.placed) if (unsettledIn(record, block.field)) unplaced.add(record.id)
+  // Each record once, in the order it was listed, whatever set it apart.
+  const apart = listed.filter((record) => unplaced.has(record.id))
+  const placed = ordered.placed.filter((record) => !unplaced.has(record.id))
   if (block.kind === 'upcoming') {
     const called = records.nameField(doc, block.of)?.id
+    const shows = every.filter((field) => field.id === called || field.id === block.field)
+    const field = block.field
     // Read first: a schedule that cannot be read is left out of a record's values, and is nothing coming.
-    return listed.map((record) => describe(doc, record, every.filter((field) => field.id === called || field.id === block.field))).filter((read) => read.values[block.field] !== undefined)
+    return { records: placed.map((record) => describe(doc, record, shows)).filter((read) => read.values[field] !== undefined), unplaced: apart.map((record) => describe(doc, record, shows)) }
   }
   const named = block.fields === 'all' ? every.filter((field) => !field.hidden).map((field) => field.id) : [...block.fields, ...(block.kind === 'list' && block.tick ? [block.tick] : [])]
-  return listed.map((record) => describe(doc, record, every.filter((field) => named.includes(field.id))))
+  const shows = every.filter((field) => named.includes(field.id))
+  return { records: placed.map((record) => describe(doc, record, shows)), unplaced: apart.map((record) => describe(doc, record, shows)) }
 }
 
 export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
   if (query.block !== undefined) {
     if (query.table !== undefined) throw new OperationError('give "block" on its own, or with the "record" it is handed')
-    return shownBy(doc, query.block, query.record)
+    return readBlock(doc, query.block, query.record).records
   }
   if (query.record !== undefined) {
     const record = records.getRecord(doc, query.record)
@@ -293,6 +318,8 @@ export function readRecords(doc: Y.Doc, query: RecordQuery = {}): ReadRecord[] {
 export interface ReadRow {
   id: string
   name: string
+  /** On a record whose name is unsettled, where `name` stands in for one. */
+  nameUnsettled?: true
 }
 
 export interface PageQuery extends RecordQuery {
@@ -307,11 +334,15 @@ export interface ReadList<T> {
   total: number
   /** Pass as `cursor` for the records after these. Absent on the last page. */
   next?: string
+  /** The records it could not place because a value it reads to place them is unsettled, all of them on every page. */
+  unplaced?: T[]
 }
 
 /** One record opened: all its values, and the start of what points at it. */
 export interface ReadPage extends ReadRecord {
   name: string
+  /** On a record whose name is unsettled, where `name` stands in for one. */
+  nameUnsettled?: true
   /** The start of the records that point at this one, by the reference field they do it through. */
   referring?: Record<string, ReadList<ReadRow>>
 }
@@ -335,9 +366,16 @@ function paged<T>(all: T[], query: { limit?: number; cursor?: string }, most = P
   return { records: all.slice(start, end), total: all.length, ...(end < all.length ? { next: String(end) } : {}) }
 }
 
-function rowOf(doc: Y.Doc, record: { id: string }): ReadRow {
-  const item = records.getRecord(doc, record.id)!
-  return { id: item.id, name: recordTitle(doc, item) }
+function nameOf(doc: Y.Doc, record: RecordItem): { name: string; nameUnsettled?: true } {
+  return { name: recordTitle(doc, record), ...(recordName(doc, record) === UNSETTLED ? { nameUnsettled: true as const } : {}) }
+}
+
+function rowOf(doc: Y.Doc, record: RecordItem): ReadRow {
+  return { id: record.id, ...nameOf(doc, record) }
+}
+
+function withUnplaced<T>(list: ReadList<T>, unplaced: T[]): ReadList<T> {
+  return unplaced.length > 0 ? { ...list, unplaced } : list
 }
 
 /**
@@ -350,16 +388,19 @@ export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecor
   const { limit, cursor, ...which } = query
   if (which.block !== undefined) {
     if (blocks.getBlock(doc, which.block)?.kind === 'text') return { text: readMarkdown(blocks.blockText(doc, which.block)) }
-    return paged(readRecords(doc, which), { limit, cursor })
+    if (which.table !== undefined) throw new OperationError('give "block" on its own, or with the "record" it is handed')
+    const read = readBlock(doc, which.block, which.record)
+    return withUnplaced(paged(read.records, { limit, cursor }), read.unplaced)
   }
   if (which.record !== undefined) {
     const [record] = readRecords(doc, which)
     const item = records.getRecord(doc, which.record)!
     const referring: NonNullable<ReadPage['referring']> = {}
     for (const field of records.referringFields(doc, item.parent?.field ?? null)) {
-      referring[field.id] = paged(records.referrers(doc, field.id, item.id).map((each) => rowOf(doc, each)), {}, PAGE_LIST)
+      const pointing = records.referrers(doc, field.id, item.id)
+      referring[field.id] = withUnplaced(paged(pointing.placed.map((each) => rowOf(doc, each)), {}, PAGE_LIST), pointing.unplaced.map((each) => rowOf(doc, each)))
     }
-    return { ...record!, name: recordTitle(doc, item), ...(Object.keys(referring).length > 0 ? { referring } : {}) }
+    return { ...record!, ...nameOf(doc, item), ...(Object.keys(referring).length > 0 ? { referring } : {}) }
   }
   return paged(readRecords(doc, which), { limit, cursor })
 }
