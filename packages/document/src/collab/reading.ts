@@ -7,7 +7,7 @@ import type { DocumentShape, FieldShape, ReadRecord } from './operations'
 import type { Outline } from './outline'
 import { inTable, type Candidate, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
 import { frameIn, nameIn, titleIn, type PersonName, type RowFrame } from './rows'
-import type { Unsettled } from '../lib/unsettled'
+import { UNSETTLED, type Unsettled } from '../lib/unsettled'
 
 /** A field of a record that people set without seeing each other's value, with every value they set. */
 export interface CellConflict {
@@ -78,6 +78,7 @@ function fieldOf(table: string, shape: FieldShape, index: number): Field {
     description: shape.description ?? '',
     defaultValue: shape.default ?? null,
     limits: shape.limits ?? null,
+    ...(shape.unsettled ? { unsettled: shape.unsettled } : {}),
   }
 }
 
@@ -135,7 +136,7 @@ export function readingOf(data: Channel): Reading {
     const read = data.schema()
     const made: Shape = { read, tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), collisions: read.conflicts ?? [] }
     read.tables.forEach((table, at) => {
-      made.tables.push({ id: table.id, name: table.name, order: placeKey(at) })
+      made.tables.push({ id: table.id, name: table.name, order: placeKey(at), ...(table.unsettled ? { unsettled: table.unsettled } : {}) })
       const fields = table.fields.map((field, index) => fieldOf(table.id, field, index))
       made.fields.set(table.id, fields)
       for (const field of fields) made.byId.set(field.id, field)
@@ -204,7 +205,11 @@ export function readingOf(data: Channel): Reading {
       return conflicts
     },
     collisions: () => schema().collisions,
-    nameField: (table) => (table === null ? undefined : (schema().fields.get(table) ?? []).find((field) => field.id === schema().nameBy.get(table))),
+    nameField: (table) => {
+      if (table === null) return undefined
+      if (schema().tables.find((each) => each.id === table)?.unsettled?.includes('nameBy')) return UNSETTLED
+      return (schema().fields.get(table) ?? []).find((field) => field.id === schema().nameBy.get(table))
+    },
     title: (record) => titleIn(reading, record),
     name: (record) => nameIn(reading, record),
     frame: (field, record, personName) => frameIn(reading, field, record, personName),

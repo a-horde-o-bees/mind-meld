@@ -81,8 +81,8 @@ describe('templates', () => {
   it('names a restaurant by its name and an order by what it is, not by who it is for', () => {
     const doc = new Y.Doc()
     applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
-    expect(nameField(doc, 'f-restaurants')?.id).toBe('r-name')
-    expect(nameField(doc, 'f-orders')?.id).toBe('o-what')
+    expect(nameField(doc, 'f-restaurants')).toMatchObject({ id: 'r-name' })
+    expect(nameField(doc, 'f-orders')).toMatchObject({ id: 'o-what' })
   })
 
   it('opens every starting shape on a block called Default until someone names it', () => {

@@ -5,12 +5,14 @@ import { applyChanges, readSchema } from './operations'
 import { readingOf } from './reading'
 import { flagConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, lossOf, nameField, valuesOf, type RecordItem } from './records'
 import { frameOf, recordName, recordTitle } from './rows'
-import { UNSETTLED } from '../lib/unsettled'
+import { UNSETTLED, isUnsettled, type Unsettled } from '../lib/unsettled'
 import { addBlock, blocksIn, countInside, fitsIn, getBlock, handedIn, holdersFor, lacks, listBlocks, offers, openingBlocks, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
 import { flagCollision, listCollisions } from './collisions'
 import * as outline from './outline'
 import { lackingOf } from './saved-blocks'
 import { parseSchedule } from '../lib/schedule'
+
+const idOf = (field: { id: string } | undefined | Unsettled) => (isUnsettled(field) ? field : field?.id)
 
 const WEEKLY = { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } }
 
@@ -88,7 +90,7 @@ describe('what a block reads through its channel', () => {
     for (const table of listTables(doc)) {
       expect(unordered(reading.fields(table.id, { includeHidden: true }))).toEqual(unordered(listFields(doc, table.id, { includeHidden: true })))
       expect(reading.fields(table.id).map((field) => field.id)).toEqual(listFields(doc, table.id).map((field) => field.id))
-      expect(reading.nameField(table.id)?.id).toBe(nameField(doc, table.id)?.id)
+      expect(idOf(reading.nameField(table.id))).toBe(idOf(nameField(doc, table.id)))
       for (const field of listFields(doc, table.id, { includeHidden: true })) {
         expect(unordered([reading.field(field.id)!])).toEqual(unordered([field]))
         expect(unordered(reading.choices(field.id))).toEqual(unordered(listChoices(doc, field.id)))
@@ -379,6 +381,38 @@ describe('what a view reads of the conflicts through the channel', () => {
     expect(reading.conflicts()[0]!.field).toBe(reading.field(reading.conflicts()[0]!.field.id))
     expect(reading.collisions()).toEqual(listCollisions(doc))
     expect(reading.collisions()).toHaveLength(1)
+  })
+
+  it('holds each setting in conflict as storage does: unset, listed as unsettled on its field or table, and with no standing value', () => {
+    const doc = kitchen()
+    const places = tableNamed(doc, 'Restaurants')
+    const orders = tableNamed(doc, 'Orders')
+    const two = (a: unknown, b: unknown) => [{ value: a, by: 'Ana' }, { value: b, by: 'Ben' }]
+    const [name, count, dish, menu, restaurant] = [fieldNamed(doc, places, 'Name'), fieldNamed(doc, places, 'Orders so far'), fieldNamed(doc, orders, 'Dish'), fieldNamed(doc, orders, 'Menu'), fieldNamed(doc, orders, 'Restaurant')]
+    flagCollision(doc, { map: 'fields', id: name, key: 'required' }, two(false, true))
+    flagCollision(doc, { map: 'fields', id: name, key: 'unique' }, two(false, true))
+    flagCollision(doc, { map: 'fields', id: name, key: 'description' }, two('A', 'What it is called'))
+    flagCollision(doc, { map: 'fields', id: dish, key: 'default' }, two('Nothing', 'Something'))
+    flagCollision(doc, { map: 'fields', id: dish, key: 'limits' }, two(JSON.stringify({ maxLength: 9 }), JSON.stringify({ maxLength: 40 })))
+    flagCollision(doc, { map: 'fields', id: menu, key: 'hidden' }, two(false, true))
+    flagCollision(doc, { map: 'fields', id: restaurant, key: 'owned' }, two(null, true))
+    flagCollision(doc, { map: 'fields', id: count, key: 'over' }, two(fieldNamed(doc, orders, 'Also from'), restaurant))
+    flagCollision(doc, { map: 'tables', id: places, key: 'nameBy' }, two(fieldNamed(doc, places, 'Notes'), name))
+    const reading = readingOf(channelOf(doc))
+    expect(unordered(reading.tables())).toEqual(unordered(listTables(doc)))
+    expect(reading.tables().find((table) => table.id === places)!.unsettled).toEqual(['nameBy'])
+    for (const table of listTables(doc)) expect(unordered(reading.fields(table.id, { includeHidden: true }))).toEqual(unordered(listFields(doc, table.id, { includeHidden: true })))
+    expect(reading.field(name)!.unsettled).toEqual(['required', 'unique', 'description'])
+    expect(reading.field(name)).toMatchObject({ required: false, unique: false, description: '' })
+    expect(reading.field(menu)).toMatchObject({ hidden: false, unsettled: ['hidden'] })
+    expect(reading.fields(orders).map((field) => field.id)).toContain(menu)
+    expect(reading.nameField(places)).toBe(UNSETTLED)
+    for (const record of reading.records(places)) {
+      expect(reading.title(record)).toBe('Unsettled')
+      expect(record.unsettled).toContain(count)
+    }
+    expect(reading.collisions()).toEqual(listCollisions(doc))
+    expect(reading.collisions().filter((each) => 'standing' in each)).toEqual([])
   })
 
   it('holds none where there is none', () => {

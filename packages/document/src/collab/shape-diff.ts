@@ -1,6 +1,7 @@
 import type * as Y from 'yjs'
 import { listBlocks } from './blocks'
 import { listFields, listTables, nameField } from './records'
+import { isUnsettled } from '../lib/unsettled'
 
 /**
  * The parts of a document's shape that differ between two copies of it, other
@@ -30,7 +31,9 @@ export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
   for (const level of [null, ...listTables(after).map((table) => table.id)]) {
     // A name that moved because its field came or went is that field's change. One chosen between fields that are both still there is this one.
     const named = nameField(before, level)
-    const renamed = named !== undefined && nameField(after, level) !== undefined && named.id !== nameField(after, level)!.id && listFields(after, level, { includeHidden: true }).some((field) => field.id === named.id && field.kind === 'text')
+    const now = nameField(after, level)
+    // A conflict over the choice coming or being settled is a change of it too.
+    const renamed = isUnsettled(named) || isUnsettled(now) ? named !== now : named !== undefined && now !== undefined && named.id !== now.id && listFields(after, level, { includeHidden: true }).some((field) => field.id === named.id && field.kind === 'text')
     if (renamed) keys.push(levelKey(level))
   }
   return keys
