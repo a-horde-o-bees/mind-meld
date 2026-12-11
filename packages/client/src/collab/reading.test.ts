@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { channelOf, type Channel } from './channel'
 import { applyChanges, readSchema } from './operations'
 import { readingOf } from './reading'
-import { flagConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, nameField, valuesOf, type RecordItem } from './records'
+import { flagConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, lossOf, nameField, valuesOf, type RecordItem } from './records'
 import { frameOf, recordTitle } from './rows'
 import { addBlock, blocksIn, countInside, fitsIn, getBlock, handedIn, holdersFor, lacks, listBlocks, offers, openingBlocks, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
 import { flagCollision, listCollisions } from './collisions'
@@ -195,6 +195,32 @@ describe('what the shape panel reads through the channel', () => {
   it('gives the shape as the channel gave it, which is what an agent reads', () => {
     const doc = kitchen()
     expect(readingOf(channelOf(doc)).schema()).toEqual(readSchema(doc))
+  })
+})
+
+describe('what history reads of a version through the channel', () => {
+  it("gives a formatted-text field's words without their formatting, its paragraphs run together, and nothing for any other kind", () => {
+    const doc = kitchen()
+    const orders = tableNamed(doc, 'Orders')
+    const details = fieldNamed(doc, orders, 'Details')
+    const [soup, plain] = listRecords(doc, inTable(orders))
+    applyChanges(doc, [{ op: 'set_values', record: plain!.id, values: { [details]: '# Ready\n\n- one *more*\n- two' } }])
+    const reading = readingOf(channelOf(doc))
+    expect(reading.words(details, soup!.id)).toBe('Extra hot.')
+    expect(reading.words(details, plain!.id)).toBe('Ready one moretwo')
+    expect(reading.words(fieldNamed(doc, orders, 'Dish'), soup!.id)).toBe('')
+    expect(reading.words(details, 'nothing')).toBe('')
+  })
+
+  it('counts the records holding something in a field as a removal of it counts what is lost', () => {
+    const doc = kitchen()
+    const reading = readingOf(channelOf(doc))
+    const counted = listTables(doc).flatMap((table) => listFields(doc, table.id, { includeHidden: true }).map((field) => [field.name, reading.filled(field.id)]))
+    expect(counted).toEqual(listTables(doc).flatMap((table) => listFields(doc, table.id, { includeHidden: true }).map((field) => [field.name, lossOf(doc, { field: field.id }).values])))
+    // The comparison is only worth making while some fields are filled and some are not.
+    expect(counted.filter(([, count]) => count === 0).length).toBeGreaterThan(0)
+    expect(counted.filter(([, count]) => count !== 0).length).toBeGreaterThan(4)
+    expect(reading.filled('nothing')).toBe(0)
   })
 })
 

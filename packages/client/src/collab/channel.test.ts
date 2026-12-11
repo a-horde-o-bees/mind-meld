@@ -547,8 +547,28 @@ describe('the views and panels that read a document only through the channel', (
     })
   })
 
+  it('take nothing from the collab modules that reads or writes a document: history', () => {
+    expect(collabTaken('../components/HistoryView.tsx')).toEqual({
+      channel: ['channelOf'],
+      // The collection's index, which is not a document, is told the document changed.
+      'collection-index': ['touchItem'],
+      colours: ['createColours', 'paint'],
+      docs: ['roomFor'],
+      // The walk makes each version a copy of the document from the history the server sends, which is handed on to be shown and read through its own channel.
+      'history-walk': ['authorsOf', 'barHeight', 'glowsOf', 'madeOn', 'openWalk'],
+      operations: ['OperationError'],
+      // The version copies are held read-only and carried to the views that show them.
+      'read-only': ['ReadOnlyProvider', 'useReadOnlyGuard'],
+      reading: ['readingOf'],
+      // The channel does not carry the name remembered for someone who left.
+      records: ['rememberedName'],
+      standing: ['standingHandle'],
+      version: ['VersionProvider'],
+    })
+  })
+
   it('reach no document past the modules: none takes a part of one or listens to it, but for the index of saved blocks', () => {
-    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu', 'BlocksEditor', 'RecordsView', 'ShapePanel']) expect(reachesStorage(`../components/${file}.tsx`)).toEqual([])
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu', 'BlocksEditor', 'RecordsView', 'ShapePanel', 'HistoryView']) expect(reachesStorage(`../components/${file}.tsx`)).toEqual([])
     expect(reachesStorage('../components/SavedBlocks.tsx')).toEqual(['.getMap(', '.getMap('])
   })
 
@@ -569,11 +589,11 @@ describe('the views and panels that read a document only through the channel', (
 })
 
 describe('the history and the choice of a starting shape', () => {
-  it('change a document only through the channel: history takes no restore, and the starter chooser no template, that writes', () => {
-    const history = taken('../components/HistoryView.tsx', 'restore')
+  it('change a document only through the channel: history takes nothing that writes, and the starter chooser no template that does', () => {
+    const history = Object.values(collabTaken('../components/HistoryView.tsx')).flat()
     const starters = taken('../components/RecordsView.tsx', 'templates')
-    // Proof each import was found, so an empty answer is not a pass. Why a restore cannot be made is a read, which disables its button.
-    expect(history).toContain('fieldBlocked')
+    // Proof each import was found, so an empty answer is not a pass. History restores through the channel it opens onto the live document.
+    expect(history).toContain('channelOf')
     expect(starters).toContain('BASIC')
     expect([...writes(history), ...writes(starters)]).toEqual([])
   })

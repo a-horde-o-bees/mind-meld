@@ -4,8 +4,8 @@ import { RESTORES, type Restore } from './restore'
 import { shapeChanges } from './shape-diff'
 import { spotsOf } from './spots'
 import type { Seen } from '../lib/seen'
-import { getBlock, openingBlocks } from './blocks'
-import { getRecord } from './records'
+import { openingBlocks } from './outline'
+import type { Reading } from './reading'
 
 /**
  * A document's whole history, walked on this device.
@@ -81,12 +81,12 @@ export interface Walk {
  * document opens on, or a page of it. Null where the room was told nothing, or
  * the version no longer holds the block or the record.
  */
-export function madeOn(doc: Y.Doc, seen: Seen | undefined): { open: string } | { page: Seen } | null {
+export function madeOn(version: Reading, seen: Seen | undefined): { open: string } | { page: Seen } | null {
   if (!seen) return null
-  if (seen.block !== undefined && !getBlock(doc, seen.block)) return null
-  if (seen.record !== undefined && !getRecord(doc, seen.record)) return null
+  if (seen.block !== undefined && !version.block(seen.block)) return null
+  if (seen.record !== undefined && !version.record(seen.record)) return null
   const bare = seen.block !== undefined && seen.record === undefined && seen.where === undefined
-  return bare && openingBlocks(doc).some((block) => block.id === seen.block) ? { open: seen.block! } : { page: seen }
+  return bare && openingBlocks(version).some((block) => block.id === seen.block) ? { open: seen.block! } : { page: seen }
 }
 
 function bytesOf(base64: string): Uint8Array {

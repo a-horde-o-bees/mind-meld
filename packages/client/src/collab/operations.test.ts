@@ -776,7 +776,6 @@ describe('applying a starting shape through a change', () => {
 })
 
 describe('restoring from history through changes', () => {
-  it.todo('answers with what a restore overwrites or deletes before it is made, as any other change does')
 
   /** A document, a version of it, and since then a value changed, a record deleted and a field removed. */
   const since = () => {
@@ -913,6 +912,51 @@ describe('restoring from history through changes', () => {
       { op: 'restore_field', version: 1, record: one!.id, field: 't-notes' },
     ]) {
       expect(whatIf(same, [change], { past: then }), JSON.stringify(change)).toEqual({ would: 'change_nothing' })
+    }
+  })
+
+  it('makes every restore without asking, even over a document that has since gained and lost records, fields and blocks', () => {
+    const made = () => {
+      const live = tasks()
+      const [kept, gone, shown] = applyChanges(live, [
+        { op: 'add_record', table: T, values: { 't-title': 'one', 't-status': 't-status-1', 't-notes': 'as it was' } },
+        { op: 'add_record', table: T, values: { 't-title': 'two' } },
+        { op: 'add_block', block: { kind: 'table', of: T } },
+      ])
+      const then = copy(live)
+      applyChanges(
+        live,
+        [
+          { op: 'set_values', record: kept!.id, values: { 't-title': 'changed', 't-notes': 'rewritten' } },
+          { op: 'delete_record', record: gone!.id },
+          { op: 'delete_field', field: 't-status' },
+          { op: 'delete_block', block: shown!.id },
+          { op: 'add_table', name: 'Since', as: 'since' },
+          { op: 'add_field', table: '@since', name: 'Added', kind: 'text', as: 'added' },
+          { op: 'add_field', table: T, name: 'Also added', kind: 'number', as: 'also' },
+          { op: 'add_record', table: '@since', values: { '@added': 'new' } },
+          { op: 'add_record', table: T, values: { 't-title': 'three', '@also': 3 } },
+          { op: 'add_block', block: { kind: 'list', of: '@since' } },
+        ],
+        {},
+        { confirm: true },
+      )
+      const data = channelOf(live, () => ({ past: (version) => (version === 7 ? { doc: then, at: 1700 } : undefined) }))
+      return { live, data, kept: kept!.id, gone: gone!.id }
+    }
+    for (const restore of [
+      () => ({ op: 'restore_version', version: 7 }),
+      ({ gone }) => ({ op: 'restore_record', version: 7, record: gone }),
+      ({ kept }) => ({ op: 'restore_field', version: 7, record: kept, field: 't-title' }),
+      ({ kept }) => ({ op: 'restore_field', version: 7, record: kept, field: 't-notes' }),
+      () => ({ op: 'restore_removed_field', version: 7, field: 't-status' }),
+    ] as ((ids: { kept: string; gone: string }) => Change)[]) {
+      const { live, data, ...ids } = made()
+      const change = restore(ids)
+      expect(data.whatIf([change]), JSON.stringify(change)).toEqual({ would: 'go_through', created: [] })
+      const before = Y.encodeStateAsUpdate(live)
+      expect(data.change([change]), JSON.stringify(change)).toEqual([])
+      expect(Y.encodeStateAsUpdate(live), JSON.stringify(change)).not.toEqual(before)
     }
   })
 
