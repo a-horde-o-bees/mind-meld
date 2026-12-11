@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, lacks, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewire, throughFields } from './blocks'
+import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, lacks, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
 import { addField, addTable, setFieldTarget, SchemaError } from './records'
 
 // Restaurants and their orders, the shape Food orders has.
@@ -482,7 +482,7 @@ describe('a block of what is coming', () => {
     const doc = standing()
     addField(doc, { id: 'opens', name: 'Opening', kind: 'schedule', parent: 'restaurants' })
     const coming = addBlock(doc, { kind: 'upcoming', of: 'orders', field: 'when' })
-    expect(() => rewire(doc, coming.id, 'restaurants')).toThrow('change its "of" and "field" together')
+    expect(() => rewiring(doc, coming.id, 'restaurants')).toThrow('change its "of" and "field" together')
     changeBlock(doc, coming.id, { of: 'restaurants', field: 'opens' })
     expect(getBlock(doc, coming.id)).toMatchObject({ of: 'restaurants', field: 'opens' })
   })
@@ -559,11 +559,12 @@ describe('what an editor offers', () => {
     const doc = eatery()
     const page = addBlock(doc, { kind: 'record', of: 'orders' })
     const list = addBlock(doc, { kind: 'list', name: 'Mine', of: 'orders', fields: ['who'], tick: 'active', sort: [{ field: 'who', descending: false }], opens: page.id, search: true })
-    rewire(doc, list.id, 'restaurants')
+    expect(rewiring(doc, list.id, 'orders')).toBeNull()
+    changeBlock(doc, list.id, rewiring(doc, list.id, 'restaurants')!)
     expect(getBlock(doc, list.id)).toEqual({ id: list.id, in: null, order: list.order, kind: 'list', name: 'Mine', of: 'restaurants', fields: 'all', search: true })
-    rewire(doc, page.id, 'restaurants')
+    changeBlock(doc, page.id, rewiring(doc, page.id, 'restaurants')!)
     expect(getBlock(doc, page.id)).toMatchObject({ of: 'restaurants' })
     addBlock(doc, { kind: 'field', field: 'name' }, { in: page.id })
-    expect(() => rewire(doc, page.id, 'orders')).toThrow('keeps its table')
+    expect(() => rewiring(doc, page.id, 'orders')).toThrow('keeps its table')
   })
 })

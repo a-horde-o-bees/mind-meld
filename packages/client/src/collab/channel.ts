@@ -2,7 +2,9 @@ import type * as Y from 'yjs'
 import type { Limits } from '../lib/rules'
 import type { Outcome } from '../lib/schedule'
 import { applyChanges, readRecords, readSchema, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery } from './operations'
+import type { BlockProps } from './blocks'
 import type { FieldKind, Value } from './records'
+import type { Filling, From, Origin, SavedBlock } from './saved-blocks'
 
 /** What add_field and change_field set on a field, each left as it is when not given. */
 type FieldSettings = {
@@ -55,6 +57,16 @@ export type Change =
   /** Keep one of the candidates of a conflict: over a name, a setting or a place, or over a record's value. */
   | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
   | { op: 'settle_conflict'; record: string; field: string; value: Value }
+  /** `in` is the block it goes inside, null for the top of the document; without `index` it goes last there. */
+  | { op: 'add_block'; block: BlockProps; in?: string | null; index?: number; id?: string }
+  /** Only the properties given change, and one given as null is cleared. */
+  | { op: 'change_block'; block: string; set: Record<string, unknown> }
+  | { op: 'move_block'; block: string; in?: string | null; index?: number }
+  | { op: 'delete_block'; block: string }
+  | { op: 'duplicate_block'; block: string }
+  /** What the document fills by name, then with `replace` what filled that copy, then `filling`, fill the slots. */
+  | { op: 'place_block'; saved: SavedBlock; filling?: Filling; from?: From; make?: string[]; unwired?: boolean; in?: string | null; index?: number; replace?: string }
+  | { op: 'set_origin'; block: string; origin: Origin }
 
 /**
  * What a block reaches a document through: the reads and the changes of the

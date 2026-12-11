@@ -12,7 +12,7 @@ Everything else reads, changes or describes data through these.
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, `ShapePanel` and `ConflictsPanel`. Left, in order: block changes in `BlocksEditor` and `SavedBlocks`, whose operations exist; restores from history and applying a template, which have no operations yet; then the reads. |
+| 1 | Move every remaining direct write and read of a document onto the channel | 8 |  | A test guards the writes of `RecordsView`, `ShapePanel`, `ConflictsPanel`, `BlocksEditor` and `SavedBlocks`. Left, in order: restores from history and applying a template, which have no operations yet; the Worker's `adopt` room call, which sets a block's origin directly where `set_origin` exists; then the reads. |
 | 2 | Move the typed layer into a shared package | 8 | 1 | Decided, not done. It sits in the client package and the Worker imports it through `packages/worker/src/typed-layer.ts`. |
 | 3 | Decide which basic kinds the system makes visible | 5 |  | Guided by what stored data is made of: text, numbers, dates, choices, references, groups of named values. |
 | 4 | Decide how a field's kind changes | 9, 10 | 3 | Proposed and unresolved: never in place. A conversion adds a new field with a recorded rule for deriving it from the old one, which is hidden and kept. |

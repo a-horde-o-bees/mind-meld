@@ -113,7 +113,10 @@ const taken = (file: string, from = 'records'): string[] => {
 }
 
 // countUnfit only reads, so of the names that start with count only countBy writes.
-const writes = (names: string[]) => names.filter((name) => /^(add|set|delete|remove|move|rename|clear|settle|flag)[A-Z]|^countBy$/.test(name))
+const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|keep|clear|settle|flag)[A-Z]|^(countBy|rewire)$/.test(name))
+
+// Saved blocks are kept in a collection's index, which is not a document and has no channel.
+const INDEX_WRITES = ['keepBlock', 'keepOver', 'deleteKept']
 
 describe('the views that draw blocks', () => {
   it('change records only through the channel: they take nothing from record storage that writes', () => {
@@ -142,5 +145,50 @@ describe('the panels that change a document\'s shape and settle its conflicts', 
     expect(conflicts).toContain('listConflicts')
     expect(collisions).toContain('listCollisions')
     expect([...writes(shape), ...writes(conflicts), ...writes(collisions)]).toEqual([])
+  })
+})
+
+describe('the editors of blocks and of saved blocks', () => {
+  it('change a document only through the channel: they take nothing that writes one from blocks or saved blocks', () => {
+    const editor = taken('../components/BlocksEditor.tsx', 'blocks')
+    const shelf = taken('../components/SavedBlocks.tsx', 'saved-blocks')
+    const shelfBlocks = taken('../components/SavedBlocks.tsx', 'blocks')
+    // Proof each import was found, so an empty answer is not a pass.
+    expect(editor).toContain('listBlocks')
+    expect(shelf).toContain('originOf')
+    expect(shelfBlocks).toContain('getBlock')
+    expect(writes(shelf).sort()).toEqual([...INDEX_WRITES].sort())
+    expect([...writes(editor), ...writes(shelfBlocks)]).toEqual([])
+  })
+})
+
+describe('a change the channel refuses', () => {
+  it('says which change of the list it was, and carries the reason alone for a person', () => {
+    const data = channelOf(tasks())
+    let refused: unknown
+    try {
+      data.change([{ op: 'add_record', table: 'tasks' }, { op: 'change_block', block: 'nowhere', set: { name: 'x' } }])
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(OperationError)
+    expect((refused as OperationError).message).toBe('change 1 (change_block): no block nowhere')
+    expect((refused as OperationError).reason).toBe('no block nowhere')
+  })
+
+  it('carries the reason alone on a refused removal too', () => {
+    const doc = tasks()
+    const data = channelOf(doc)
+    const [made] = data.change([{ op: 'add_record', table: 'tasks', values: { title: 'Kept' } }])
+    let refused: unknown
+    try {
+      data.change([{ op: 'delete_field', field: 'title' }])
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(LossRefusal)
+    expect((refused as LossRefusal).message).toMatch(/^change 0 \(delete_field\): it would lose what people filled in/)
+    expect((refused as LossRefusal).reason).toMatch(/^it would lose what people filled in/)
+    expect(data.read({ record: made!.id })[0]!.values.title).toBe('Kept')
   })
 })

@@ -19,7 +19,15 @@ import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } 
  * through here, so everything it writes is something every view can read.
  */
 
-export class OperationError extends Error {}
+export class OperationError extends Error {
+  constructor(
+    message: string,
+    /** Why, without saying which change of a list it was: what a person is shown. */
+    readonly reason = message,
+  ) {
+    super(message)
+  }
+}
 
 /** A removal refused because it would lose what people filled in, with what it would lose, for whoever asked to put to a person in words of its own. */
 export class LossRefusal extends OperationError {
@@ -28,8 +36,9 @@ export class LossRefusal extends OperationError {
     readonly loss: Loss,
     /** Which change of the list was refused, counted from 0. */
     readonly change = 0,
+    reason = message,
   ) {
-    super(message)
+    super(message, reason)
   }
 }
 
@@ -545,6 +554,12 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       const { saved, wired } = saving.liftBlock(doc, block.id)
       return saving.placeBlock(doc, saved, wired, { in: block.in, index: blocks.blocksIn(doc, block.in).findIndex((each) => each.id === block.id) + 1 })[0]!
     }
+    case 'set_origin': {
+      const origin = saving.readOrigin(args.origin)
+      if (!origin) throw new OperationError('"origin" must be { collection, block, version, filling, pieces }: three strings, an object and a list')
+      saving.setOrigin(doc, text(args, 'block'), origin)
+      return null
+    }
     case 'place_block': {
       const saved = saving.readSaved(args.saved)
       if (!saved) throw new OperationError('"saved" must be the id of a saved block, as the saved_blocks tool gives it')
@@ -724,6 +739,7 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
   if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
 
   const run = (into: Y.Doc): Created[] => {
+    const dangling = new Set(blocks.missingBlocks(into))
     const named = new Map<string, string>()
     const created: Created[] = []
     changes.forEach((raw, change) => {
@@ -736,15 +752,16 @@ export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContex
         if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
         if (id !== null && as !== undefined) named.set(as, id)
       } catch (err) {
-        if (err instanceof LossRefusal) throw new LossRefusal(`change ${change} (${op}): ${err.message}`, err.loss, change)
+        if (err instanceof LossRefusal) throw new LossRefusal(`change ${change} (${op}): ${err.message}`, err.loss, change, err.reason)
         if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
-          throw new OperationError(`change ${change} (${op}): ${err.message}`)
+          throw new OperationError(`change ${change} (${op}): ${err.message}`, err instanceof OperationError ? err.reason : err.message)
         }
         throw err
       }
     })
-    // Blocks may be added in any order, so the ones their rows open are checked once they are all in.
-    const unopened = blocks.missingBlocks(into)
+    // Blocks may be added in any order, so the ones their rows open are checked once they are all in. A row left
+    // opening nothing by merging people's changes was already so, and stays for someone to settle.
+    const unopened = blocks.missingBlocks(into).filter((each) => !dangling.has(each))
     if (unopened.length > 0 && changes.some((raw) => ['add_block', 'change_block', 'delete_block'].includes((raw as Args).op as string))) {
       throw new OperationError(`a block's rows open one that does not exist: ${unopened.join(', ')}`)
     }
