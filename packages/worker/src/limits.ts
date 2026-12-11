@@ -73,12 +73,23 @@ export function documentFull(savedBytes: number, receivedSinceSave: number): boo
   return savedBytes > CAPS.documentBytes || savedBytes + receivedSinceSave > 2 * CAPS.documentBytes
 }
 
-const USED_BY = `select coalesce(sum("bytes"), 0) as "used" from "document" where "createdBy" = ?`
+/** What an account has used of its caps: the documents it created and the bytes they store. */
+export interface AccountUsage {
+  bytes: number
+  documents: number
+}
+
+export async function accountUsage(db: D1Database, userId: string): Promise<AccountUsage> {
+  const row = await db
+    .prepare(`select coalesce(sum("bytes"), 0) as "bytes", count(*) as "documents" from "document" where "createdBy" = ?`)
+    .bind(userId)
+    .first<AccountUsage>()
+  return { bytes: row?.bytes ?? 0, documents: row?.documents ?? 0 }
+}
 
 /** Bytes stored by the documents an account created. */
 export async function storageUsed(db: D1Database, userId: string): Promise<number> {
-  const row = await db.prepare(USED_BY).bind(userId).first<{ used: number }>()
-  return row?.used ?? 0
+  return (await accountUsage(db, userId)).bytes
 }
 
 /** Record a document's saved size against whoever created it. */

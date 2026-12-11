@@ -13,6 +13,7 @@ import { getAuth } from '../src/auth'
 import { createCollection, listCollections, resolveRoomAccess } from '../src/collections'
 import type { Env } from '../src/env'
 import worker from '../src/index'
+import { CAPS } from '../src/limits'
 import { listPeople } from '../src/members'
 import { indexRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -278,6 +279,7 @@ describe('the account routes', () => {
     ['GET', '/api/account/agents'],
     ['DELETE', '/api/account/agents'],
     ['DELETE', '/api/account'],
+    ['GET', '/api/usage'],
   ])('%s %s needs a session', async (method, path) => {
     expect((await send(env(), method, path)).status).toBe(401)
     expect(await count('user')).toBe(3)
@@ -291,6 +293,21 @@ describe('the account routes', () => {
     expect(await listed.json()).toMatchObject({ apps: [{ clientId: 'desk', name: 'Desk Agent' }] })
     expect((await send(given, 'DELETE', '/api/account/agents', cookie, { clientId: 'desk' })).status).toBe(200)
     expect(await (await send(given, 'GET', '/api/account/agents', cookie)).json()).toEqual({ apps: [] })
+  })
+
+  it('tell the signed-in account what it has used of its own caps', async () => {
+    const given = env()
+    const shared = (await createCollection(db, 'ana', 'Household')).id
+    await addMember(db, shared, 'ben', 'editor')
+    await resolveRoomAccess(db, 'ana', 'doc_a', shared)
+    await resolveRoomAccess(db, 'ben', 'doc_bens', shared)
+    await db.prepare(`update "document" set "bytes" = 1500 where "room" = 'doc_a'`).run()
+
+    const usage = await send(given, 'GET', '/api/usage', await signIn(given, 'ana'))
+    expect(await usage.json()).toEqual({
+      storage: { used: 1500, limit: CAPS.storageBytesPerAccount },
+      documents: { used: 1, limit: CAPS.documentsPerAccount },
+    })
   })
 
   it('delete nothing when the address typed is not the account\'s', async () => {
