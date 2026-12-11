@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { channelOf } from './channel'
@@ -170,6 +171,40 @@ describe('the history and the choice of a starting shape', () => {
     expect(history).toContain('fieldBlocked')
     expect(starters).toContain('BASIC')
     expect([...writes(history), ...writes(starters)]).toEqual([])
+  })
+})
+
+// Every module under src apart from tests, with the names it takes from each module it imports or re-exports from, that module given by its path under src.
+const SRC = new URL('../', import.meta.url)
+const imports = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
+  .map((file) => file.split('\\').join('/'))
+  .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+  .flatMap((file) => {
+    const source = readFileSync(new URL(file, SRC), 'utf8')
+    const from = (spec: string) => (spec.startsWith('.') ? posix.join(posix.dirname(file), spec) : spec)
+    const named = [...source.matchAll(/(?:import|export)\s+(?:type\s+)?\{([^}]*)\}\s*from\s*'([^']+)'/g)].map((found) => ({
+      file,
+      from: from(found[2]!),
+      names: found[1]!.split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]!).filter((name) => name !== ''),
+    }))
+    const whole = [...source.matchAll(/(?:import|export)\s+\*(?:\s+as\s+\w+)?\s+from\s*'([^']+)'/g)].map((found) => ({ file, from: from(found[1]!), names: ['*'] }))
+    return [...named, ...whole]
+  })
+
+// The modules that take `name` from `module`, a module that takes all of it included.
+const importers = (name: string, module: string): string[] =>
+  [...new Set(imports.filter((each) => each.from === module && (each.names.includes(name) || each.names.includes('*'))).map((each) => each.file))].sort()
+
+describe('filling a document directly, which is done only as it is made', () => {
+  it('is reached only from making a document and from the channel: nothing else takes a fill', () => {
+    // Proof the scan finds the modules that take a fill, and reads the components, so an empty answer is not a pass.
+    expect(importers('applyTemplate', 'collab/templates')).toContain('collab/operations.ts')
+    expect(importers('applyShape', 'collab/templates')).toContain('collab/transfer.ts')
+    expect(importers('starterOf', 'collab/transfer')).toContain('components/NewDocumentMenu.tsx')
+
+    expect(importers('applyTemplate', 'collab/templates').filter((file) => !['collab/operations.ts', 'collab/transfer.ts'].includes(file))).toEqual([])
+    expect(importers('applyShape', 'collab/templates').filter((file) => file !== 'collab/transfer.ts')).toEqual([])
+    expect(importers('seedCopy', 'collab/transfer')).toEqual([])
   })
 })
 
