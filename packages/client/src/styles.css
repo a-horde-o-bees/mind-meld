@@ -2263,6 +2263,11 @@ a.records__chip:hover {
   box-shadow: inset 0 0 0 1px var(--warn);
 }
 
+/* A conflict draws its own outline. */
+.records .is-duplicate:has(.records__conflict) {
+  box-shadow: none;
+}
+
 .records__counter {
   display: inline-flex;
   align-items: center;
@@ -4514,6 +4519,8 @@ button.history__bubble {
   gap: 4px;
   padding: 4px 8px;
   min-width: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--warn);
 }
 
 .records__conflict-note {
