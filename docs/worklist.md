@@ -1,4 +1,4 @@
-# Rules worklist
+# Worklist
 
 The design rules in `CLAUDE.md` state intent, and the app falls short of several. This lists the work that closes the gap, what is still open from earlier plans, and what was decided against. An entry leaves this file when a test or the code carries it, and the file is deleted when the work lands.
 
