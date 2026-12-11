@@ -72,9 +72,16 @@ A standard difference needs the kinds of data settled, and for interface changes
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 22 | Show every change in history as a standard difference, old beside new, the same for a person's change and an agent's | 14 | 3, 9 | Needs a difference display for every field kind, for structure changes and for interface changes. Choice fields cannot show old beside new today. |
+| 22 | Show every change in history as a standard difference, old beside new, the same for a person's change and an agent's | 14 | 3, 9 | Needs a difference display for every field kind, for structure changes and for interface changes. Choice fields cannot show old beside new today. Decided: an agent reads what a step changed with one read that takes the step and answers its difference, worked out by the system as it is for a person. Today a step says who made it and when, and an agent compares two versions itself. |
 | 23 | Show one agent call as one reviewable step in history | 14 | 22 | History already names an agent's step after its person. |
 | 24 | Remove showing a change in the block it was made in, as its author saw it | 14 | 22 | Built and held by tests today. To be removed on purpose, once the standard difference replaces it. |
+
+## What an agent is given
+
+| # | Work | Rule | Builds on | Notes |
+|---|---|---|---|---|
+| 37 | Keep a document's title in the document | 1, 8, 14 |  | Decided: the title is part of the document, so renaming is a change like any other, made through the channel and recorded in history. The collection's list relates to documents by id and keeps a copy of each title that the system refreshes when the title changes and nobody edits, so a collection is listed without opening every document and on a device that has never opened one. Today the title lives only in the collection's list. |
+| 38 | Give an agent five tools: `get_collection`, `change_collection`, `get_document`, `change_document`, `get_manual` | 16 | 7, 37 | Decided: `get_` reads and `change_` writes, never both in one tool, so a client can let reads run unasked. A read with nothing but an id answers a summary that names the parameters that go deeper: `get_collection` with no id lists the collections, with one its documents and counts of members and saved blocks; `get_document` its title, tables with their fields, blocks in outline and what is in conflict. Parameters reach members, saved blocks, records, full schema detail, history and a past version. `change_collection` takes operations as `change_document` does: making a document, saving and deleting a collection's block. `get_manual` is the reference `describe_changes` gives today, by topic. Replaces eleven tools in one go, since it breaks every agent connected under the old names. Open: whether making a document, which reaches the document and the collection's list, can be all or none with the other changes of its list. |
 
 ## Stands alone
 
