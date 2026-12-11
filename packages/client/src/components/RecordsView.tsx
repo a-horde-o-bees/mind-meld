@@ -941,7 +941,7 @@ function RecordsTable({
             key={field.id}
             className={
               [
-                repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined || (!gone && record.conflicts?.[field.id]) ? 'is-duplicate' : '',
+                repeated.get(field.id)?.has(record.id) || wrong !== null || unfit !== undefined ? 'is-duplicate' : '',
                 rowGlow || lit.cells.has(`${record.id}:${field.id}`) ? 'is-lit' : '',
               ]
                 .join(' ')
