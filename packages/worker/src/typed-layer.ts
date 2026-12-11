@@ -6,6 +6,7 @@ export {
   NeedsAccepting,
   OperationError,
   versionsNamed,
+  whatIf,
   readOutline,
   readPaged,
   readSchema,

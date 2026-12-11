@@ -50,7 +50,7 @@ That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sig
 
 ## Connecting an agent
 
-Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's schema and records, and change fields, blocks, records and text. The tool list says only what each tool is for: the reference for a kind of change is read through `describe_changes`, a part at a time. It cannot delete a document, create a collection or change who is in one.
+Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's schema and records, change fields, blocks, records and text, and test a list of changes without making it (`what_if`). The tool list says only what each tool is for: the reference for a kind of change is read through `describe_changes`, a part at a time. It cannot delete a document, create a collection or change who is in one.
 
 Nothing is configured per environment: the address agents use and the sign-in endpoints all derive from `APP_URL`. An app introduces itself either with a Client ID Metadata Document or by registering itself, and neither grants anything until a signed-in person approves it.
 

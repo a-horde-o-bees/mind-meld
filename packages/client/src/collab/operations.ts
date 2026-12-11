@@ -810,6 +810,101 @@ export interface Accepting {
 }
 
 /**
+ * What a list of changes would come to, answered without making it: refused,
+ * with what the refusal of `applyChanges` would carry; held until what it does
+ * beyond what it names is accepted; valid and leaving the document as it is;
+ * or made, with what it would create.
+ */
+export type WhatIf =
+  | { would: 'refuse'; message: string; reason: string }
+  | { would: 'need_accepting'; message: string; reason: string; consequences: Consequence[] }
+  | { would: 'change_nothing' }
+  | { would: 'go_through'; created: Created[] }
+
+function listOf(changes: unknown): unknown[] {
+  if (!Array.isArray(changes) || changes.length === 0) throw new OperationError('give at least one change')
+  if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
+  return changes
+}
+
+/** Make every change of a list in `into`, in one transaction the caller opens, finding the consequence of each when given somewhere to put them. */
+function makeAll(into: Y.Doc, changes: unknown[], context: ChangeContext, found?: Consequence[]): Created[] {
+  const dangling = new Set(blocks.missingBlocks(into))
+  const named = new Map<string, string>()
+  const created: Created[] = []
+  changes.forEach((raw, change) => {
+    let op = '?'
+    try {
+      const args = resolve(object(raw, 'a change'), named) as Args
+      op = text(args, 'op')
+      const as = optionalText(args, 'as')
+      const measured = found ? foresee(into, op, args) : null
+      const id = make(into, op, args, { ...context, named })
+      const consequence = measured?.()
+      if (consequence) found!.push({ change, op, ...consequence })
+      if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
+      if (id !== null && as !== undefined) named.set(as, id)
+    } catch (err) {
+      if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
+        throw new OperationError(`change ${change} (${op}): ${err.message}`, err instanceof OperationError ? err.reason : err.message)
+      }
+      throw err
+    }
+  })
+  // Blocks may be added in any order, so the ones their rows open are checked once they are all in. A row left
+  // opening nothing by merging people's changes was already so, and stays for someone to settle.
+  const unopened = blocks.missingBlocks(into).filter((each) => !dangling.has(each))
+  if (unopened.length > 0 && changes.some((raw) => ['add_block', 'change_block', 'delete_block'].includes((raw as Args).op as string))) {
+    throw new OperationError(`a block's rows open one that does not exist: ${unopened.join(', ')}`)
+  }
+  return created
+}
+
+// Every value a document holds, keys sorted so that the same values read the same however they were written, and
+// without what was only ever looked up.
+function contentsOf(doc: Y.Doc): string {
+  const ordered = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(ordered)
+      : typeof value === 'object' && value !== null
+        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered((value as Args)[key])]))
+        : value
+  const held = [...doc.share.keys()].sort().flatMap((name) => {
+    const value = restoring.isText(name) ? doc.getXmlFragment(name).toString() : (ordered(doc.getMap(name).toJSON()) as Args)
+    return value === '' || (typeof value === 'object' && Object.keys(value).length === 0) ? [] : [[name, value]]
+  })
+  return JSON.stringify(held)
+}
+
+interface Rehearsal {
+  created: Created[]
+  consequences: Consequence[]
+  /** Whether the list leaves every value as it found it, measured only when asked for. */
+  unchanged?: boolean
+}
+
+/**
+ * Make a list of changes on a copy of the document, which is thrown away:
+ * what it would create and every consequence, or the refusal of the first
+ * change that cannot be made.
+ */
+function rehearse(doc: Y.Doc, changes: unknown[], context: ChangeContext, measured = false): Rehearsal {
+  // Yjs cannot roll a document back, so a list is rehearsed on a copy, and made in the document only once all of
+  // it can be. It is made there afresh, not carried over from the copy: a change is known as its writer's by the
+  // number of the copy it was written in, and each copy that ever wrote stays in what every device exchanges to sync.
+  const draft = new Y.Doc()
+  const consequences: Consequence[] = []
+  try {
+    Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
+    const before = measured ? contentsOf(draft) : ''
+    const created = draft.transact(() => makeAll(draft, changes, context, consequences))
+    return { created, consequences, ...(measured ? { unchanged: contentsOf(draft) === before } : {}) }
+  } finally {
+    draft.destroy()
+  }
+}
+
+/**
  * Make a list of changes to a document, all of them or none. Each is checked
  * as the app's own edits are; the first that cannot be made stops the list and
  * leaves the document as it was. A change that creates something may name it
@@ -818,52 +913,27 @@ export interface Accepting {
  * measured after the changes before it, unless the call carries `confirm`.
  */
 export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}, accepting: Accepting = {}): Created[] {
-  if (!Array.isArray(changes) || changes.length === 0) throw new OperationError('give at least one change')
-  if (changes.length > MOST_CHANGES) throw new OperationError(`at most ${MOST_CHANGES} changes at a time`)
+  const list = listOf(changes)
+  const { consequences } = rehearse(doc, list, context)
+  if (consequences.length > 0 && accepting.confirm !== true) throw new NeedsAccepting(consequences)
+  return doc.transact(() => makeAll(doc, list, context))
+}
 
-  const run = (into: Y.Doc, found?: Consequence[]): Created[] => {
-    const dangling = new Set(blocks.missingBlocks(into))
-    const named = new Map<string, string>()
-    const created: Created[] = []
-    changes.forEach((raw, change) => {
-      let op = '?'
-      try {
-        const args = resolve(object(raw, 'a change'), named) as Args
-        op = text(args, 'op')
-        const as = optionalText(args, 'as')
-        const measured = found ? foresee(into, op, args) : null
-        const id = make(into, op, args, { ...context, named })
-        const consequence = measured?.()
-        if (consequence) found!.push({ change, op, ...consequence })
-        if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
-        if (id !== null && as !== undefined) named.set(as, id)
-      } catch (err) {
-        if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
-          throw new OperationError(`change ${change} (${op}): ${err.message}`, err instanceof OperationError ? err.reason : err.message)
-        }
-        throw err
-      }
-    })
-    // Blocks may be added in any order, so the ones their rows open are checked once they are all in. A row left
-    // opening nothing by merging people's changes was already so, and stays for someone to settle.
-    const unopened = blocks.missingBlocks(into).filter((each) => !dangling.has(each))
-    if (unopened.length > 0 && changes.some((raw) => ['add_block', 'change_block', 'delete_block'].includes((raw as Args).op as string))) {
-      throw new OperationError(`a block's rows open one that does not exist: ${unopened.join(', ')}`)
-    }
-    return created
-  }
-
-  // Yjs cannot roll a document back, so the list is rehearsed on a copy, and made in the document only once all of
-  // it can be. It is made there afresh, not carried over from the copy: a change is known as its writer's by the
-  // number of the copy it was written in, and each copy that ever wrote stays in what every device exchanges to sync.
-  const draft = new Y.Doc()
-  const found: Consequence[] = []
+/**
+ * What `applyChanges` would do with the same list and context, rehearsed the
+ * same way, with nothing made in the document. A refusal is answered, not
+ * thrown; anything else thrown is a fault.
+ */
+export function whatIf(doc: Y.Doc, changes: unknown, context: ChangeContext = {}): WhatIf {
   try {
-    Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
-    draft.transact(() => run(draft, found))
-  } finally {
-    draft.destroy()
+    const { created, consequences, unchanged } = rehearse(doc, listOf(changes), context, true)
+    if (consequences.length > 0) {
+      const held = new NeedsAccepting(consequences)
+      return { would: 'need_accepting', message: held.message, reason: held.reason, consequences }
+    }
+    return unchanged ? { would: 'change_nothing' } : { would: 'go_through', created }
+  } catch (err) {
+    if (err instanceof OperationError) return { would: 'refuse', message: err.message, reason: err.reason }
+    throw err
   }
-  if (found.length > 0 && accepting.confirm !== true) throw new NeedsAccepting(found)
-  return doc.transact(() => run(doc))
 }

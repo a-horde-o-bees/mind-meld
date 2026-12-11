@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, versionsNamed, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { applyChanges, OperationError, readOutline, readPaged, readRecords, readSchema, versionsNamed, whatIf, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { missingBlocks } from './blocks'
+import { channelOf, type Change } from './channel'
 import { flagCollision } from './collisions'
 import { addField, addTable, flagConflict, listConflicts, setValue } from './records'
 import { applyTemplate, readShape, TEMPLATES, type Template } from './templates'
@@ -872,6 +873,47 @@ describe('restoring from history through changes', () => {
     // Set back by the change before it in the same list, so the restore finds nothing left to put back.
     applyChanges(live, [{ op: 'set_values', record: one!.id, values: { 't-title': 'one' } }, { op: 'restore_version', version: 1 }], { past })
     expect(live.getMap(RESTORES).size).toBe(0)
+  })
+
+  it('answers a what-if of a restore that cannot be made with the sentence a person is shown, looking up the version through the channel', () => {
+    const { live, kept, gone, past } = since()
+    const data = channelOf(live, () => ({ past }))
+    const before = Y.encodeStateAsUpdate(live)
+    for (const [change, reason] of [
+      [{ op: 'restore_record', version: 7, record: kept }, 'This record is in the document already.'],
+      [{ op: 'restore_field', version: 7, record: gone, field: 't-title' }, 'This record has since been deleted.'],
+      [{ op: 'restore_field', version: 7, record: kept, field: 't-status' }, 'This field has since been removed.'],
+      [{ op: 'restore_removed_field', version: 7, field: 't-title' }, 'This field is in the document already.'],
+      [{ op: 'restore_version', version: 8 }, 'there is no version 8 to restore from'],
+    ] as const) {
+      expect(data.whatIf([change as Change]), change.op).toEqual({ would: 'refuse', message: refusal(() => data.change([change as Change])).message, reason })
+    }
+    expect(channelOf(live, () => ({ past: () => ({ doc: copy(live), at: null }) })).whatIf([{ op: 'restore_version', version: 0 }])).toMatchObject({ would: 'refuse', reason: expect.stringMatching(/^version 0 is the oldest state history keeps/) })
+    expect(Y.encodeStateAsUpdate(live)).toEqual(before)
+  })
+
+  it('answers a what-if of each restore that can be made as going through, and of one that finds nothing to put back as changing nothing', () => {
+    const { live, kept, gone, past } = since()
+    const before = Y.encodeStateAsUpdate(live)
+    for (const change of [
+      { op: 'restore_version', version: 7 },
+      { op: 'restore_record', version: 7, record: gone },
+      { op: 'restore_field', version: 7, record: kept, field: 't-title' },
+      { op: 'restore_removed_field', version: 7, field: 't-status' },
+    ]) {
+      expect(whatIf(live, [change], { past }), change.op).toEqual({ would: 'go_through', created: [] })
+    }
+    expect(Y.encodeStateAsUpdate(live)).toEqual(before)
+    const same = tasks()
+    const [one] = applyChanges(same, [{ op: 'add_record', table: T, values: { 't-title': 'one', 't-notes': 'as it was' } }])
+    const then = () => ({ doc: copy(same), at: 1700 })
+    for (const change of [
+      { op: 'restore_version', version: 1 },
+      { op: 'restore_field', version: 1, record: one!.id, field: 't-title' },
+      { op: 'restore_field', version: 1, record: one!.id, field: 't-notes' },
+    ]) {
+      expect(whatIf(same, [change], { past: then }), JSON.stringify(change)).toEqual({ would: 'change_nothing' })
+    }
   })
 
   it('names the versions a list restores from, for whoever holds the history to find first', () => {

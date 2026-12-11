@@ -29,6 +29,8 @@ export const ACCESS_HEADERS = {
 /** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
 export const AGENT_PATH = '/agent'
 
+const CANNOT_TAKE_CHANGES = 'This document cannot take changes: it is full, or the account that created it is out of storage.'
+
 /** Where the Worker asks a room to tell its open copies that their account's collections changed. */
 export const COLLECTIONS_PATH = '/collections'
 
@@ -243,12 +245,14 @@ export class DocRoom extends YServer<Env> {
   }
 
   private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {
-    if (writes(call)) {
+    if (writes(call) || call.call === 'what_if') {
       // A room woken by this call has not yet asked whether its creator is
-      // over their storage; an agent's write is held to that like anyone's.
+      // over their storage; an agent's write is held to that like anyone's,
+      // and a what-if answers that the write would be refused.
       await this.accountForStorage()
       if (this.ledger.overStorage || documentFull(this.saved.bytes, this.receivedSinceSave)) {
-        return Response.json({ error: 'This document cannot take changes: it is full, or the account that created it is out of storage.' }, { status: 400 })
+        if (call.call === 'what_if') return Response.json({ result: { would: 'refuse', message: CANNOT_TAKE_CHANGES, reason: CANNOT_TAKE_CHANGES } })
+        return Response.json({ error: CANNOT_TAKE_CHANGES }, { status: 400 })
       }
     }
     try {

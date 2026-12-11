@@ -3,7 +3,7 @@ import { posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { changeAsking, channelOf, type Change, type Channel } from './channel'
-import { NeedsAccepting, OperationError } from './operations'
+import { NeedsAccepting, OperationError, type WhatIf } from './operations'
 import { addField, addTable, setFieldOwned, setFieldTarget } from './records'
 import { liftBlock } from './saved-blocks'
 
@@ -84,6 +84,87 @@ describe('the channel a block reaches a document through', () => {
     people.u1 = 'Ana'
     data.change([{ op: 'add_record', table: 'tasks', values: { who: 'u1' } }])
     expect(data.read({ table: 'tasks' }).map((record) => record.values.who)).toEqual(['u1'])
+  })
+})
+
+describe('a what-if on the channel', () => {
+  /** A list of tasks with one in it, and what the channel answers for a list, checked to have left the document as it was and told no watcher. */
+  function oneTask() {
+    const doc = tasks()
+    const data = channelOf(doc)
+    const [made] = data.change([{ op: 'add_record', table: 'tasks', values: { title: 'Water plants' } }])
+    const asked = (changes: Change[]): WhatIf => {
+      const before = Y.encodeStateAsUpdate(doc)
+      let told = 0
+      const stop = data.watch(() => (told += 1))
+      const answer = data.whatIf(changes)
+      stop()
+      expect(Y.encodeStateAsUpdate(doc)).toEqual(before)
+      expect(told).toBe(0)
+      return answer
+    }
+    return { data, task: made!.id, asked }
+  }
+  const thrownBy = (made: () => unknown): OperationError => {
+    try {
+      made()
+    } catch (error) {
+      if (error instanceof OperationError) return error
+      throw error
+    }
+    throw new Error('it was made')
+  }
+
+  it('answers that a list would be refused, with what the refusal of the change says', () => {
+    const { data, asked } = oneTask()
+    const changes: Change[] = [{ op: 'add_record', table: 'tasks' }, { op: 'set_values', record: 'nobody', values: { title: 'x' } }]
+    const answer = asked(changes)
+    const refused = thrownBy(() => data.change(changes))
+    expect(refused).not.toBeInstanceOf(NeedsAccepting)
+    expect(answer).toEqual({ would: 'refuse', message: refused.message, reason: refused.reason })
+    expect(asked([])).toEqual({ would: 'refuse', message: 'give at least one change', reason: 'give at least one change' })
+  })
+
+  it('answers that a list would need accepting, with what the refusal of the change carries', () => {
+    const { data, asked } = oneTask()
+    const changes: Change[] = [{ op: 'delete_field', field: 'title' }]
+    const answer = asked(changes)
+    const refused = thrownBy(() => data.change(changes)) as NeedsAccepting
+    expect(refused).toBeInstanceOf(NeedsAccepting)
+    expect(answer).toEqual({ would: 'need_accepting', message: refused.message, reason: refused.reason, consequences: refused.consequences })
+    expect(refused.consequences).toMatchObject([{ op: 'delete_field', emptied: 1 }])
+  })
+
+  it('answers that a list needs accepting even where it would leave every value as it found it', () => {
+    const { asked } = oneTask()
+    expect(asked([{ op: 'add_field', table: 'tasks', name: 'Spare', kind: 'text', as: 'spare' }, { op: 'delete_field', field: '@spare' }])).toMatchObject({ would: 'need_accepting', consequences: [{ change: 1, op: 'delete_field' }] })
+  })
+
+  it('answers that a list would change nothing where it sets what is already there', () => {
+    const { data, task, asked } = oneTask()
+    expect(asked([{ op: 'set_values', record: task, values: { title: 'Water plants' } }])).toEqual({ would: 'change_nothing' })
+    expect(asked([{ op: 'set_values', record: task, values: { title: 'Water the plants' } }, { op: 'set_values', record: task, values: { title: 'Water plants' } }])).toEqual({ would: 'change_nothing' })
+    expect(asked([{ op: 'set_values', record: task, values: { title: 'Water the plants' } }])).toMatchObject({ would: 'go_through' })
+    expect(data.read({ table: 'tasks' })).toEqual([{ id: task, values: { title: 'Water plants' } }])
+  })
+
+  it('answers what a list would create, and a list it says would go through goes through', () => {
+    const { data, asked } = oneTask()
+    const changes: Change[] = [{ op: 'add_record', table: 'tasks', values: { title: 'Sow seeds' }, as: 'sow' }, { op: 'set_values', record: '@sow', values: { title: 'Sow the seeds' } }]
+    const answer = asked(changes)
+    expect(answer).toEqual({ would: 'go_through', created: [{ change: 0, as: 'sow', id: expect.any(String) }] })
+    expect(data.read({ table: 'tasks' })).toHaveLength(1)
+    const made = data.change(changes)
+    expect(made).toEqual([{ change: 0, as: 'sow', id: expect.any(String) }])
+    expect(data.read({ record: made[0]!.id })[0]!.values).toEqual({ title: 'Sow the seeds' })
+  })
+
+  it('asks who is in the collection at each what-if, as a change does', () => {
+    const people: Record<string, string> = {}
+    const data = channelOf(tasks(), () => ({ people }))
+    expect(data.whatIf([{ op: 'add_record', table: 'tasks', values: { who: 'u1' } }])).toMatchObject({ would: 'refuse', reason: expect.stringContaining('member of this collection') })
+    people.u1 = 'Ana'
+    expect(data.whatIf([{ op: 'add_record', table: 'tasks', values: { who: 'u1' } }])).toMatchObject({ would: 'go_through' })
   })
 })
 

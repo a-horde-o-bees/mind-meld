@@ -93,6 +93,7 @@ describe('the tools an agent has', () => {
       'change_document',
       'saved_blocks',
     ])
+    expect(listed.find((tool) => tool.name === 'what_if')).toMatchObject({ annotations: { readOnlyHint: true } })
   })
 
   // Every agent pays for the tool list in every conversation, whether or not it uses this app, so the list says what
@@ -421,6 +422,38 @@ describe('what an agent is told a change would do, before it is made', () => {
     expect(JSON.parse((await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: ids.spare, confirm: true }] })).error!)).toMatchObject({ consequences: [{ op: 'delete_field' }] })
   })
 
+  it('answers what change_document would do with a list, making nothing in the document or its collection', async () => {
+    const { id, ids } = await kitchen()
+    const held = () => [`doc_${id}`, indexRoomOf(shared)].map((room) => Y.encodeStateAsUpdate(world.docs.get(room)!))
+    const before = held()
+    const asked = async (changes: unknown[]) => (await call('ana', 'what_if', { document: id, changes })).result as unknown as Record<string, unknown>
+
+    const wrong = [{ op: 'add_record', table: 'nowhere' }]
+    const refused = await asked(wrong)
+    expect(refused).toMatchObject({ would: 'refuse', message: (await call('ana', 'change_document', { document: id, changes: wrong })).error })
+    expect(refused.reason).toEqual(expect.any(String))
+
+    const costly = [{ op: 'delete_field', field: ids.spare }]
+    const accepting = await asked(costly)
+    const answered = JSON.parse((await call('ana', 'change_document', { document: id, changes: costly })).error!) as { error: string; consequences: unknown[] }
+    expect(accepting).toEqual({ would: 'need_accepting', message: answered.error, reason: expect.any(String), consequences: answered.consequences })
+
+    expect(await asked([{ op: 'set_values', record: ids.soup, values: { [ids.dish!]: 'Soup' } }])).toEqual({ would: 'change_nothing' })
+
+    const adding = [{ op: 'add_record', table: ids.dishes, values: { [ids.dish!]: 'Bread' }, as: 'bread' }]
+    expect(await asked(adding)).toEqual({ would: 'go_through', created: [{ change: 0, as: 'bread', id: expect.any(String) }] })
+    expect(held()).toEqual(before)
+    expect((await call('ana', 'change_document', { document: id, changes: adding })).result).toEqual([{ change: 0, as: 'bread', id: expect.any(String) }])
+  })
+
+  it('answers a reader that a list would be refused, in the words change_document refuses it with, and someone outside as if nothing were there', async () => {
+    const { id } = await kitchen()
+    const changes = [{ op: 'add_table', name: 'Mine' }]
+    const said = (await call('ben', 'change_document', { document: id, changes })).error
+    expect((await call('ben', 'what_if', { document: id, changes })).result).toEqual({ would: 'refuse', message: said, reason: said })
+    expect((await call('cy', 'what_if', { document: id, changes })).error).toBe('No such document.')
+  })
+
   it('says in every part of the reference that confirm goes on the call', async () => {
     const { how } = (await call('ana', 'describe_changes', { group: 'records' })).result as unknown as { how: string }
     expect(how).toContain('Repeat the same call with "confirm": true')
@@ -451,6 +484,19 @@ describe('putting the past back', () => {
     expect(record!.restored).toBeUndefined()
     expect(version).toMatchObject({ by: ['agent:ana'], restored: then.to })
     walk.destroy()
+  })
+
+  it('tests a restore without making it, looking up the version it names as a change does', async () => {
+    const id = await newTasks()
+    const [, { id: gone }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks', values: { 't-title': 'Kept' } }, { op: 'add_record', table: 't-tasks', values: { 't-title': 'Gone' } }] })).result as unknown as [{ id: string }, { id: string }]
+    const then = await latest(id)
+    expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_version', version: then.version }] })).result).toEqual({ would: 'change_nothing' })
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_record', record: gone }] })
+    const before = Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)
+    expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_record', version: then.version, record: gone }] })).result).toEqual({ would: 'go_through', created: [] })
+    expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_field', version: then.version, record: gone, field: 't-title' }] })).result).toMatchObject({ would: 'refuse', reason: 'This record has since been deleted.' })
+    expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_record', version: 9999, record: gone }] })).result).toMatchObject({ would: 'refuse', message: 'change 0 (restore_record): there is no version 9999 to restore from' })
+    expect(Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)).toEqual(before)
   })
 
   it('refuses a version history does not keep, and the oldest state as a whole version, saying why', async () => {
