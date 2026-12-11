@@ -27,6 +27,26 @@ describe('telling two texts apart', () => {
     ])
   })
 
+  it('keeps a word that gains or loses the words after it', () => {
+    expect(diffWords('see the link', 'see the link and more')).toEqual([
+      { kind: 'same', text: 'see the link' },
+      { kind: 'added', text: ' and more' },
+    ])
+    expect(diffWords('see the link and more', 'see the link')).toEqual([
+      { kind: 'same', text: 'see the link' },
+      { kind: 'removed', text: ' and more' },
+    ])
+  })
+
+  it('keeps a word whose space after it changed, and marks only the space', () => {
+    expect(diffWords('one two three', 'one two\nthree')).toEqual([
+      { kind: 'same', text: 'one two' },
+      { kind: 'removed', text: ' ' },
+      { kind: 'added', text: '\n' },
+      { kind: 'same', text: 'three' },
+    ])
+  })
+
   it('shows a text written from nothing as all added, and one cleared as all removed', () => {
     expect(diffWords('', 'new text')).toEqual([{ kind: 'added', text: 'new text' }])
     expect(diffWords('old text', '')).toEqual([{ kind: 'removed', text: 'old text' }])

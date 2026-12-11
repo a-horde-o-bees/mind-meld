@@ -10,6 +10,9 @@ const MOST_PAIRS = 4_000_000
 // A word carries the space after it, so a space alone never counts as something two texts share.
 const words = (text: string) => text.match(/\S+\s*|\s+/g) ?? []
 
+/** A word without the space after it, which is what makes it the same word in both texts. */
+const bare = (word: string) => word.trimEnd()
+
 /**
  * What changed between two texts, word by word: the stretches kept, taken out
  * and put in, in reading order, with what was taken out ahead of what replaced it.
@@ -38,11 +41,12 @@ export function diffWords(before: string, after: string): Stretch[] {
     push('added', b.join(''))
   } else {
     // longest[i][j]: how many words a from i and b from j share in order.
+    const same = (i: number, j: number) => bare(a[i]!) === bare(b[j]!)
     const width = b.length + 1
     const longest = new Uint32Array((a.length + 1) * width)
     for (let i = a.length - 1; i >= 0; i -= 1) {
       for (let j = b.length - 1; j >= 0; j -= 1) {
-        longest[i * width + j] = a[i] === b[j] ? longest[(i + 1) * width + j + 1]! + 1 : Math.max(longest[(i + 1) * width + j]!, longest[i * width + j + 1]!)
+        longest[i * width + j] = same(i, j) ? longest[(i + 1) * width + j + 1]! + 1 : Math.max(longest[(i + 1) * width + j]!, longest[i * width + j + 1]!)
       }
     }
     let i = 0
@@ -56,9 +60,16 @@ export function diffWords(before: string, after: string): Stretch[] {
       added = ''
     }
     while (i < a.length && j < b.length) {
-      if (a[i] === b[j]) {
+      if (same(i, j)) {
         settle()
-        push('same', a[i]!)
+        const word = bare(a[i]!)
+        push('same', word)
+        const [spaceWas, spaceNow] = [a[i]!.slice(word.length), b[j]!.slice(word.length)]
+        if (spaceWas === spaceNow) push('same', spaceWas)
+        else {
+          removed += spaceWas
+          added += spaceNow
+        }
         i += 1
         j += 1
       } else if (longest[(i + 1) * width + j]! >= longest[i * width + j + 1]!) {
