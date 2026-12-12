@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCollection, resolveRoomAccess } from '../src/collections'
+import { createCollection, listCollections, resolveRoomAccess } from '../src/collections'
 import { CAPS, recordDocumentBytes } from '../src/limits'
 import { AGENT_PATH, DocRoom, syncUpdate, USER_HEADERS } from '../src/room'
 import { addUser, migratedDatabase } from './d1'
@@ -90,15 +90,18 @@ describe('reading the changes out of a sync message', () => {
   })
 })
 
-describe('an agent asking a room whose creator is out of storage', () => {
-  /** The room of a second document, its creator's first filling all their storage when `full`. */
-  async function room(full: boolean) {
+describe('an agent asking a room whose collection is full', () => {
+  /** The room of a document in Household, with another document of the same account filling the collection named by `full`. */
+  async function room(full: 'Household' | 'Work' | 'Private' | null) {
     const db = migratedDatabase()
     const ana = await addUser(db, 'ana')
-    const collection = await createCollection(db, ana, 'Household')
-    await resolveRoomAccess(db, ana, 'doc_first', collection.id)
-    await resolveRoomAccess(db, ana, 'doc_second', collection.id)
-    if (full) await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerAccount + 1)
+    const personal = (await listCollections(db, ana))[0]!
+    const household = await createCollection(db, ana, 'Household')
+    const work = await createCollection(db, ana, 'Work')
+    const filled = { Household: household.id, Work: work.id, Private: personal.id }
+    await resolveRoomAccess(db, ana, 'doc_first', full ? filled[full] : household.id)
+    await resolveRoomAccess(db, ana, 'doc_second', household.id)
+    if (full) await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection + 1)
     const ctx = { id: { name: 'doc_second' }, storage: memoryStorage(), blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
     const docRoom = new DocRoom(ctx as never, { DB: db } as never)
     return async (call: unknown) => {
@@ -108,17 +111,20 @@ describe('an agent asking a room whose creator is out of storage', () => {
   }
   const changes = [{ op: 'add_table', name: 'Chores' }]
 
-  it('answers a what-if that the list would be refused, in the words the change is refused with, and makes nothing', async () => {
-    const ask = await room(true)
+  it('refuses a change in words, and answers a what-if that it would be refused in the same words, making nothing', async () => {
+    const ask = await room('Household')
     const refused = await ask({ call: 'change', changes, people: {} })
-    expect(refused.status).toBe(400)
+    expect(refused).toEqual({
+      status: 400,
+      body: { error: 'This document cannot take changes: it is over what one document may hold, or its collection is full.' },
+    })
     expect(await ask({ call: 'what_if', changes, people: {} })).toEqual({ status: 200, body: { result: { would: 'refuse', message: refused.body.error, reason: refused.body.error } } })
     expect((await ask({ call: 'schema' })).body.result).toMatchObject({ tables: [] })
   })
 
-  it('answers a what-if as the typed layer does while the creator has storage left', async () => {
-    const ask = await room(false)
+  it.each([null, 'Work', 'Private'] as const)('takes changes while the full collection, if any, is another: %s', async (full) => {
+    const ask = await room(full)
     expect((await ask({ call: 'what_if', changes, people: {} })).body.result).toMatchObject({ would: 'go_through' })
-    expect((await ask({ call: 'schema' })).body.result).toMatchObject({ tables: [] })
+    expect((await ask({ call: 'change', changes, people: {} })).status).toBe(200)
   })
 })

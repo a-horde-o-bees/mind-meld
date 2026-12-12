@@ -11,7 +11,7 @@ import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
 import type { Env } from './env'
-import { creatorOverStorage, documentFull, recordDocumentBytes } from './limits'
+import { collectionOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { SavedDocument } from './saved-document'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
 import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, recheckDue, type Author, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
@@ -30,7 +30,7 @@ export const ACCESS_HEADERS = {
 /** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
 export const AGENT_PATH = '/agent'
 
-const CANNOT_TAKE_CHANGES = 'This document cannot take changes: it is full, or the account that created it is out of storage.'
+const CANNOT_TAKE_CHANGES = 'This document cannot take changes: it is over what one document may hold, or its collection is full.'
 
 /** Where the Worker asks a room to tell its open copies that their account's collections changed. */
 export const COLLECTIONS_PATH = '/collections'
@@ -177,8 +177,8 @@ export class DocRoom extends YServer<Env> {
   }
 
   /**
-   * Tell the database this document's size, and learn whether its creator has
-   * stored more than an account may. A failure leaves the last answer standing:
+   * Tell the database this document's size, and learn whether its collection
+   * stores more than a collection may. A failure leaves the last answer standing:
    * the document itself is already saved.
    */
   private async accountForStorage(): Promise<void> {
@@ -188,7 +188,7 @@ export class DocRoom extends YServer<Env> {
         this.ledger.reportedBytes = this.saved.storedBytes
         this.ledger.reportedAt = Date.now()
       }
-      this.ledger.overStorage = await creatorOverStorage(this.env.DB, this.name)
+      this.ledger.overStorage = await collectionOverStorage(this.env.DB, this.name)
       await this.ctx.storage.put(LEDGER_KEY, this.ledger)
     } catch (err) {
       console.error(`[room ${this.name}] storage accounting failed:`, err)
@@ -250,6 +250,9 @@ export class DocRoom extends YServer<Env> {
     }
     if (request.method === 'POST') {
       await this.recheckConnections()
+      // Sent after a move too, which may have taken the document out of a full collection.
+      await this.accountForStorage()
+      this.askAgainIfTaking()
       return new Response(null, { status: 204 })
     }
     if (request.method !== 'DELETE') {
@@ -264,8 +267,8 @@ export class DocRoom extends YServer<Env> {
 
   private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {
     if (writes(call) || call.call === 'what_if') {
-      // A room woken by this call has not yet asked whether its creator is
-      // over their storage; an agent's write is held to that like anyone's,
+      // A room woken by this call has not yet asked whether its collection is
+      // full; an agent's write is held to that like anyone's,
       // and a what-if answers that the write would be refused.
       await this.accountForStorage()
       this.askAgainIfTaking()
@@ -324,7 +327,7 @@ export class DocRoom extends YServer<Env> {
       client: readClient(ctx.request.url),
     })
     // Nothing is saved while a room is closed for storage, so a save cannot be
-    // what reopens it after its creator deletes something elsewhere.
+    // what reopens it after something elsewhere in its collection is deleted.
     await this.accountForStorage()
     // The library asks the joining copy itself.
     this.askAgainIfTaking(connection)
@@ -373,7 +376,7 @@ export class DocRoom extends YServer<Env> {
    * A CRDT client can write anything to its own copy, so a reader's updates are
    * dropped here; nothing stored inside the document could stop them.
    * Everyone's are dropped while the document is larger than a room holds or
-   * its creator's account is over its storage.
+   * its collection is over its storage.
    */
   override isReadOnly(connection: Connection<ConnState>): boolean {
     const role = connection.state?.role

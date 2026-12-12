@@ -276,14 +276,28 @@ describe('the tools an agent has', () => {
     ])
   })
 
-  it('counts a new document against its creator, and lists none once their storage is used up', async () => {
+  it("counts a new document against its collection, and lists none once that collection's storage is used up, while another collection still takes one", async () => {
     const id = await newTasks()
-    expect(await db.prepare(`select "createdBy" from "document" where "room" = ?`).bind(`doc_${id}`).first()).toEqual({ createdBy: 'ana' })
+    expect(await db.prepare(`select "createdBy", "collectionId" from "document" where "room" = ?`).bind(`doc_${id}`).first()).toEqual({ createdBy: 'ana', collectionId: shared })
 
-    await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(CAPS.storageBytesPerAccount, `doc_${id}`).run()
+    await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(CAPS.storageBytesPerCollection, `doc_${id}`).run()
     const refused = await call('ana', 'create_document', { collection: shared, title: 'One more' })
-    expect(refused.error).toContain('no storage left')
+    expect(refused.error).toBe(
+      'This collection cannot take another document: its storage is full, or it holds 1,000 documents, the most a collection can. Delete one to make another.',
+    )
     expect((await call('ana', 'list_documents', { collection: shared })).result).toHaveLength(1)
+
+    const other = (await createCollection(db, 'ana', 'Work')).id
+    expect((await call('ana', 'create_document', { collection: other, title: 'Elsewhere' })).result).toMatchObject({ title: 'Elsewhere' })
+  })
+
+  it('refuses a new document in a collection that holds 1,000, in the same words', async () => {
+    await db.batch(
+      Array.from({ length: CAPS.documentsPerCollection }, (_, index) =>
+        db.prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, 'ben')`).bind(`doc_fill${index}`, shared),
+      ),
+    )
+    expect((await call('ana', 'create_document', { collection: shared, title: 'One more' })).error).toContain('it holds 1,000 documents')
   })
 
   it('tells the agent in words why a change could not be made, and makes none of it', async () => {
