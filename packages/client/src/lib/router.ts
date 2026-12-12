@@ -11,6 +11,7 @@ import type { ItemType } from '@mind-meld/document/lib/types'
  *   #/<collectionId>/doc/<id>/<recordId>   one record of it, opened as a page
  *   #/<collectionId>/doc/<id>/~<block>[/<recordId>][?w=<values>]   one of its blocks, opened as a page
  *   #/settings                   the signed-in person's settings
+ *   #/storage/<collectionId>     freeing a collection's storage
  */
 
 export interface Route {
@@ -26,8 +27,8 @@ export interface Route {
    */
   block?: string
   where?: Record<string, string | number | boolean | null>
-  /** A page that is not a document. Absent on every other route. */
-  page?: 'settings'
+  /** A page that is not a document. Absent on every other route. `storage` is of the route's collection. */
+  page?: 'settings' | 'storage'
 }
 
 const TYPES: ItemType[] = ['doc']
@@ -53,6 +54,7 @@ export function parseHash(hash: string): Route {
   const [collectionId, type, id, first, second] = path.split('/')
 
   if (path === 'settings') return { collectionId: null, type: null, id: null, page: 'settings' }
+  if (collectionId === 'storage' && type && id === undefined) return { collectionId: decodeURIComponent(type), type: null, id: null, page: 'storage' }
 
   if (!collectionId || !type || !TYPES.includes(type as ItemType) || !id) {
     return { collectionId: null, type: null, id: null }
@@ -67,6 +69,7 @@ export function parseHash(hash: string): Route {
 
 export function buildHash(route: Partial<Route>): string {
   if (route.page === 'settings') return '#/settings'
+  if (route.page === 'storage') return route.collectionId ? `#/storage/${encodeURIComponent(route.collectionId)}` : '#/settings'
   if (!route.collectionId || !route.type || !route.id) return '#/'
   const document = `#/${encodeURIComponent(route.collectionId)}/${route.type}/${encodeURIComponent(route.id)}`
   const record = route.record ? `/${encodeURIComponent(route.record)}` : ''

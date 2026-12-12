@@ -34,6 +34,7 @@ import {
 import { dropVerdict, getTreeDrag, useTreeDrag, type TreeDrag } from '../lib/document-drag'
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
+import { useRoute } from '../lib/router'
 import type { CollectionItem, Person } from '@mind-meld/document/lib/types'
 import { CollectionTree } from './CollectionTree'
 import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
@@ -365,6 +366,7 @@ function CollectionSection({
   // tree sees it: the tree would offer its rows and folders as places to drop.
   const drag = useTreeDrag()
   const actions = useDocumentActions(self.id)
+  const [, navigate] = useRoute()
   // The drag this collection is under, so one that ended elsewhere leaves nothing lit for the next.
   const [over, setOver] = useState<object | null>(null)
   const verdict = dropVerdict(drag, { id: collection.id, writable })
@@ -475,6 +477,11 @@ function CollectionSection({
                 {!collection.personal && (
                   <button type="button" onClick={() => { setShowingPeople(true); close() }}>
                     Share
+                  </button>
+                )}
+                {writable && (
+                  <button type="button" onClick={() => { navigate({ page: 'storage', collectionId: collection.id }); close() }}>
+                    Free up storage
                   </button>
                 )}
                 {manageable && (

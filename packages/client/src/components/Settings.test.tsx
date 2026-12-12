@@ -23,6 +23,23 @@ describe('the storage figures in settings', () => {
     expect(markup).not.toMatch(/document(s)?:/i)
   })
 
+  it('offer an editor, and only an editor, the way to free each collection', () => {
+    const markup = renderToStaticMarkup(
+      <StorageFigures
+        failed={false}
+        editable={new Set(['w'])}
+        usage={{
+          collections: [
+            { id: 'w', name: 'Work', used: MB, limit: 100 * MB },
+            { id: 'r', name: 'Read only', used: MB, limit: 100 * MB },
+          ],
+        }}
+      />,
+    )
+    expect(text(markup).split('\n').slice(1)).toEqual(['Work: 1 MB of 100 MB Free up storage', 'Read only: 1 MB of 100 MB'])
+    expect(markup).toContain('href="#/storage/w"')
+  })
+
   it('show no figure while loading or offline, rather than zeros standing in for what is unknown', () => {
     expect(text(renderToStaticMarkup(<StorageFigures usage={null} failed={false} />))).toContain('Loading…')
     const offline = text(renderToStaticMarkup(<StorageFigures usage={null} failed />))

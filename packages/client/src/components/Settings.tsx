@@ -16,6 +16,8 @@ import {
 import { signOutEverywhere } from '../lib/auth-client'
 import { readAccountRetention, resetAccountRetention, saveAccountRetention, type AccountRetention } from '../lib/retention'
 import { formatBytes, readUsage, type Usage } from '../lib/usage'
+import { canWrite, type Collection } from '../lib/collections'
+import { buildHash } from '../lib/router'
 import { DIFF_MARKS, readAppearance, saveAppearance, type Appearance } from '../lib/appearance'
 import { PALETTES, hueAt, shadeOf } from '../collab/colours'
 import { RetentionForm } from './RetentionForm'
@@ -31,7 +33,7 @@ function approvedOn(app: AgentApp): string | null {
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'That did not work.')
 
 /** Everything a signed-in person can change about their own account. */
-export function Settings({ self, onClose }: { self: Person; onClose: () => void }) {
+export function Settings({ self, collections, onClose }: { self: Person; collections: Collection[]; onClose: () => void }) {
   return (
     <section className="settings" aria-label="Settings">
       <div className="settings__page">
@@ -45,7 +47,7 @@ export function Settings({ self, onClose }: { self: Person; onClose: () => void 
         <Profile self={self} />
         <Password />
         <Devices />
-        <Storage />
+        <Storage collections={collections} />
         <HistoryDefaults />
         <Look />
         <AgentApps />
@@ -237,7 +239,7 @@ function Devices() {
   )
 }
 
-function Storage() {
+function Storage({ collections }: { collections: Collection[] }) {
   const [usage, setUsage] = useState<Usage | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -254,13 +256,13 @@ function Storage() {
 
   return (
     <Section title="Storage">
-      <StorageFigures usage={usage} failed={failed} />
+      <StorageFigures usage={usage} failed={failed} editable={new Set(collections.filter(canWrite).map((collection) => collection.id))} />
     </Section>
   )
 }
 
-/** What each collection stores of what it may, or why that is not shown. */
-export function StorageFigures({ usage, failed }: { usage: Usage | null; failed: boolean }) {
+/** What each collection stores of what it may, or why that is not shown, and for an editor the way to free it. */
+export function StorageFigures({ usage, failed, editable = new Set() }: { usage: Usage | null; failed: boolean; editable?: ReadonlySet<string> }) {
   return (
     <>
       <p className="detail__hint">
@@ -273,6 +275,14 @@ export function StorageFigures({ usage, failed }: { usage: Usage | null; failed:
           {usage.collections.map((collection) => (
             <li key={collection.id}>
               {collection.name}: {formatBytes(collection.used)} of {formatBytes(collection.limit)}
+              {editable.has(collection.id) && (
+                <>
+                  {' '}
+                  <a className="settings__free" href={buildHash({ page: 'storage', collectionId: collection.id })}>
+                    Free up storage
+                  </a>
+                </>
+              )}
             </li>
           ))}
         </ul>

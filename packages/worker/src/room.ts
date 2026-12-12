@@ -288,7 +288,10 @@ export class DocRoom extends YServer<Env> {
       return Response.json(await this.discardHistory(((await request.json()) as { before: number }).before))
     }
     if (request.method === 'GET' && new URL(request.url).pathname === SIZES_PATH) {
-      return Response.json(await this.saved.historySizes(this.document, Date.now()))
+      const sizes = await this.saved.historySizes(this.document, Date.now())
+      // The figures are read against what the collection stores, so the database is brought up to what they say.
+      await this.accountForStorage()
+      return Response.json(sizes)
     }
     if (request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
       return this.answerAgent((await request.json()) as RoomCall, request.headers.get(USER_HEADERS.id))

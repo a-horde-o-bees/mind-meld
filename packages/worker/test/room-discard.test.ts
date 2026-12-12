@@ -125,6 +125,19 @@ describe('a room asked to discard its history', () => {
     expect(watching.doc.getText('t').toString()).toBe('kept and more')
   })
 
+  it('records what it stores as it answers its figures, so they agree with what its collection is counted as storing', async () => {
+    const { open, sizes, recorded } = await scene()
+    const writer = await open()
+    await writer.type('one ')
+    const first = await recorded('doc_second')
+    // A small change soon after the last is not reported to the database on its own.
+    await writer.type('two ')
+    expect(await recorded('doc_second')).toBe(first)
+    const answer = await sizes()
+    expect(answer.stored).toBeGreaterThan(first)
+    expect(await recorded('doc_second')).toBe(answer.stored)
+  })
+
   it('answers figures that add up to what it stores, and fall to what no discard frees', async () => {
     const { open, discard, sizes } = await scene()
     const writer = await open()

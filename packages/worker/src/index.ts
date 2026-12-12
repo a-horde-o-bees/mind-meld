@@ -14,6 +14,7 @@ import {
   renameCollection,
   resolveRoomAccess,
   roomsToDelete,
+  storageOfDocuments,
   locateDocument,
   moveDocument,
   unregisterDocument,
@@ -477,6 +478,11 @@ async function handleCollectionRequest(
     ctx.waitUntil(recheckRooms(env, id))
     ctx.waitUntil(tellCollectionsChanged(env, personalRoomOf(env.DB, target)))
     return json({ ok: true })
+  }
+
+  if (resource === 'storage' && target === undefined) {
+    if (request.method !== 'GET') return notAllowed()
+    return json(await storageOfDocuments(env.DB, user.id, id))
   }
 
   if (resource === 'history' && target === undefined) {
