@@ -1664,19 +1664,20 @@ button:focus-visible {
   width: 24px;
 }
 
-.members__history {
+.members__section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
 
-.members__history h3,
-.members__history p {
+.members__section h3,
+.members__section p {
   margin: 0;
 }
 
-.members__history h3 {
+.members__section h3 {
   font-size: 13px;
 }
 
