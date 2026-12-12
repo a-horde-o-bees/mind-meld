@@ -89,12 +89,14 @@ export class DocRoom extends YServer<Env> {
   private history = new History(this.ctx.storage)
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
   private writers = new RoomWriters(this.document, (client) => this.history.writerOf(client) !== UNKNOWN_AUTHOR)
-  /** The account whose agent is writing, while the room makes that agent's change. */
-  private agentOf: string | null | undefined
   /** What merges have chosen between since the room last flagged any. */
   private collided: Found[] = []
-  /** Set while the room writes those flags, which are nobody's change. */
-  private flagging = false
+  /**
+   * Who the room is writing for, set only for the length of a synchronous
+   * write: a slot held across an await would let another call's change take
+   * this writer's name.
+   */
+  private writer: string | null = null
   /**
    * Whether a change has been turned away since the room last asked its copies
    * for what it lacks. Forgotten in sleep: a room asks every copy as it wakes.
@@ -118,12 +120,20 @@ export class DocRoom extends YServer<Env> {
     })
   }
 
-  /** Who sent a change: the person behind the socket it came over, or the agent the room is writing for. */
+  /** Who sent a change: whoever the room is writing for, or the person behind the socket it came over. */
   private authorOf(origin: unknown): string {
-    if (this.flagging) return MERGE_AUTHOR
-    const user = (origin as Connection<ConnState> | null)?.state?.user
-    if (user) return user.id
-    return this.agentOf ? `agent:${this.agentOf}` : 'agent'
+    if (this.writer !== null) return this.writer
+    return (origin as Connection<ConnState> | null)?.state?.user?.id ?? 'agent'
+  }
+
+  /** Make the room's own change for `writer`. */
+  private writeAs<T>(writer: string, write: () => T): T {
+    this.writer = writer
+    try {
+      return write()
+    } finally {
+      this.writer = null
+    }
   }
 
   /**
@@ -224,12 +234,9 @@ export class DocRoom extends YServer<Env> {
       } catch (err) {
         console.error(`[room ${this.name}] could not name who collided:`, err)
       }
-      this.flagging = true
-      flagCollisions(this.document, found, (client) => writerName(writers.get(client), names))
+      this.writeAs(MERGE_AUTHOR, () => flagCollisions(this.document, found, (client) => writerName(writers.get(client), names)))
     } catch (err) {
       console.error(`[room ${this.name}] conflict not flagged:`, err)
-    } finally {
-      this.flagging = false
     }
   }
 
@@ -267,16 +274,16 @@ export class DocRoom extends YServer<Env> {
         return Response.json({ error: CANNOT_TAKE_CHANGES }, { status: 400 })
       }
     }
+    const writer = userId ? `agent:${userId}` : 'agent'
     try {
       // An agent's change is written by the room itself, under the number it
       // keeps for that person's agent, so the room says whose agent it is
       // before each one.
       if (writes(call)) {
-        const client = this.writers.numberOf(userId ? `agent:${userId}` : 'agent')
+        const client = this.writers.numberOf(writer)
         this.broadcastCustomMessage(authorsMessage([agentAuthor(client, await this.nameOf(userId))]))
       }
-      this.agentOf = userId
-      const result = await answerRoomCall(this.document, call, this.history)
+      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write))
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
       if (writes(call)) await this.onSave()
@@ -286,8 +293,6 @@ export class DocRoom extends YServer<Env> {
       if (err instanceof NeedsAccepting) return Response.json({ error: err.message, consequences: err.consequences }, { status: 400 })
       if (err instanceof OperationError || err instanceof HistoryError) return Response.json({ error: err.message }, { status: 400 })
       throw err
-    } finally {
-      this.agentOf = undefined
     }
   }
 
