@@ -92,18 +92,18 @@ function worker(script: string) {
 }
 
 describe('the worker a coded block’s script runs in', () => {
-  const shape = { tables: { orders: { name: 'Orders', fields: {} } }, record: 'r1', readOnly: false }
+  const structure = { tables: { orders: { name: 'Orders', fields: {} } }, record: 'r1', readOnly: false }
 
   it('runs the script once it is told what the document holds, handing it that', async () => {
     const { said, tell } = worker('render(`${Object.keys(data.tables)} ${data.record} ${data.readOnly}`)')
     expect(said).toEqual([])
-    await tell({ begin: shape })
+    await tell({ begin: structure })
     expect(said).toEqual([{ render: 'orders r1 false' }])
   })
 
   it('draws into one place when the script names it', async () => {
     const { said, tell } = worker("render('<b>3</b>', '#total')")
-    await tell({ begin: shape })
+    await tell({ begin: structure })
     expect(said).toEqual([{ render: '<b>3</b>', into: '#total' }])
   })
 
@@ -113,7 +113,7 @@ describe('the worker a coded block’s script runs in', () => {
       render(String(rows.length))
       try { await data.change({ op: 'delete_table', table: 'orders' }) } catch (refused) { render(refused.message) }
     `)
-    await tell({ begin: shape })
+    await tell({ begin: structure })
     expect(said).toEqual([{ call: 'read', args: { table: 'orders' }, id: 1 }])
     await tell({ answer: { id: 1, result: [{ id: 'a' }, { id: 'b' }] } })
     // One change is sent as a list of one.
@@ -124,7 +124,7 @@ describe('the worker a coded block’s script runs in', () => {
 
   it('tells the script what people do in what it drew', async () => {
     const { said, tell } = worker("on('click', 'button[data-id]', (event) => render(event.target.data.id + event.inputs.note))")
-    await tell({ begin: shape })
+    await tell({ begin: structure })
     expect(said).toEqual([{ listen: { id: 1, type: 'click', selector: 'button[data-id]' } }])
     await tell({ event: { listener: 1, type: 'click', target: { id: '', name: '', data: { id: 'r7' } }, inputs: { note: '!' } } })
     expect(said.at(-1)).toEqual({ render: 'r7!' })
@@ -132,14 +132,14 @@ describe('the worker a coded block’s script runs in', () => {
 
   it('tells the script when the document changed, with what it holds now', async () => {
     const { said, tell } = worker('data.watch(() => render(String(data.readOnly)))')
-    await tell({ begin: shape })
-    await tell({ changed: { ...shape, readOnly: true } })
+    await tell({ begin: structure })
+    await tell({ changed: { ...structure, readOnly: true } })
     expect(said).toEqual([{ render: 'true' }])
   })
 
   it('says so when the script fails, at its start or later', async () => {
     const { said, tell } = worker("on('click', 'b', () => { throw new Error('later') })\nthrow new Error('at once')")
-    await tell({ begin: shape })
+    await tell({ begin: structure })
     expect(said.at(-1)).toEqual({ failed: 'at once' })
     await tell({ event: { listener: 1 } })
     expect(said.at(-1)).toEqual({ failed: 'later' })

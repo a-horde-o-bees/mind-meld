@@ -46,13 +46,13 @@ export function NumberingForm({ value: levels, onChange: save }: { value: Number
                 <input type="checkbox" checked={each.joined === true} onChange={(event) => replace(at, { joined: event.target.checked })} /> After the one above
               </label>
               {at === levels.length - 1 && at > 0 && (
-                <button type="button" className="shape__tool" onClick={() => save(levels.slice(0, -1))}>
+                <button type="button" className="structure__tool" onClick={() => save(levels.slice(0, -1))}>
                   Remove
                 </button>
               )}
             </div>
           ))}
-          <button type="button" className="shape__tool numbering__add" onClick={() => save([...levels, levels[levels.length - 1]!])}>
+          <button type="button" className="structure__tool numbering__add" onClick={() => save([...levels, levels[levels.length - 1]!])}>
             + Style the next level
           </button>
         </>

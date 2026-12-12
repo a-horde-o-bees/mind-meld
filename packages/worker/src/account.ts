@@ -1,5 +1,5 @@
 import { CollectionError } from './collections'
-import { indexRoomOf } from './routing'
+import { listRoomOf } from './routing'
 
 /**
  * What a person can do to their own account: see and revoke the agent apps
@@ -64,7 +64,7 @@ export function cleanAccountName(name: unknown): string | null {
 }
 
 export interface AccountFootprint {
-  /** Every room whose storage goes with the account: the documents and indexes of the collections it is the last editor of. */
+  /** Every room whose storage goes with the account: the documents and lists of the collections it is the last editor of. */
   rooms: string[]
   /** Collections that outlive the account, whose open sockets need re-checking. */
   staying: string[]
@@ -111,9 +111,9 @@ export async function accountFootprint(db: D1Database, userId: string): Promise<
   ])
   const going = collections.results.filter((row) => row.last).map((row) => row.collectionId)
   return {
-    rooms: [...documents.results.map((row) => row.room), ...going.map(indexRoomOf)],
+    rooms: [...documents.results.map((row) => row.room), ...going.map(listRoomOf)],
     staying: collections.results.filter((row) => !row.last).map((row) => row.collectionId),
-    told: others.results.map((row) => indexRoomOf(row.id)),
+    told: others.results.map((row) => listRoomOf(row.id)),
     // Revoking either token withdraws the whole grant, and the refresh token outlives the other.
     googleTokens: google.results.flatMap((row) => row.refreshToken ?? row.accessToken ?? []),
   }

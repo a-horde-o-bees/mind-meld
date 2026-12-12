@@ -294,7 +294,7 @@ describe('repairing a history that lacks what the document holds', () => {
     ['an insertion', (doc: Y.Doc, ids: { name: string; record: string }) => setValue(doc, ids.record, ids.name, 'only in the snapshot')],
     ['a deletion and nothing else', (doc: Y.Doc) => doc.getText('notes').delete(9, 11)],
   ] as const) {
-    it(`stores ${kind} the history lacks as a step of its own as the room loads, made then by an unknown author, and lets the snapshot go`, async () => {
+    it(`stores ${kind} the history lacks as a step of its own as the room loads, made then by an unknown writer, and lets the snapshot go`, async () => {
       const { room, first, name, record } = await failing()
       const restore = refuseHistory(room.store)
       change(first.doc, { name: name.id, record: record.id })

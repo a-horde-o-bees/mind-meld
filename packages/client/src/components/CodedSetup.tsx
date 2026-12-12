@@ -26,7 +26,7 @@ export function CodedWiring({ shown, block, set }: { shown: Reading; block: Code
   const wire = (name: string, next: Wire) => put({ ...uses, [name]: next })
   return (
     <div className="coded__wires">
-      <div className="shape__label">Tables its script reaches</div>
+      <div className="structure__label">Tables its script reaches</div>
       {Object.keys(uses).length === 0 && <p className="records__empty">None yet: its script reads and changes nothing.</p>}
       {Object.entries(uses).map(([name, wired]) => {
         const fields = shown.fields(wired.table, { includeHidden: true })
@@ -141,7 +141,7 @@ function Source({ label, value, placeholder, onKeep }: { label: string; value: s
   }, [value, typing])
   return (
     <label className="coded__source">
-      <span className="shape__label">{label}</span>
+      <span className="structure__label">{label}</span>
       <textarea
         value={draft}
         placeholder={placeholder}
@@ -166,7 +166,7 @@ export function CodedSource({ block, set }: { block: CodeBlock; set: (patch: Rec
   const tables = Object.keys(block.uses ?? {})
   const table = tables[0] ?? 'tasks'
   return (
-    <div className="views__ordered coded__sources">
+    <div className="blocks__ordered coded__sources">
       <Source label="Markup" value={block.html ?? ''} placeholder={'<ul id="rows"></ul>'} onKeep={(html) => set({ html: html === '' ? undefined : html })} />
       <Source
         label="Script"
@@ -174,7 +174,7 @@ export function CodedSource({ block, set }: { block: CodeBlock; set: (patch: Rec
         placeholder={`const rows = await data.read('${table}')\nrender(rows.map((row) => \`<li>\${row.id}</li>\`).join(''), '#rows')`}
         onKeep={(script) => set({ script: script === '' ? undefined : script })}
       />
-      <details className="views__stored">
+      <details className="blocks__stored">
         <summary>What a script can do</summary>
         <dl className="coded__can">
           <dt>

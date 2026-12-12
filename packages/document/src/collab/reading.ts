@@ -1,9 +1,9 @@
 import { formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
 import type { Block } from '../lib/block'
 import type { Channel } from './channel'
-import type { Collision } from './collisions'
+import type { PlaceConflict } from './place-conflicts'
 import { fromMarkdown } from './markdown'
-import type { DocumentShape, FieldShape, ReadRecord } from './operations'
+import type { DocumentStructure, FieldStructure, ReadRecord } from './operations'
 import type { Outline } from './outline'
 import { inTable, type Candidate, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
 import { frameIn, nameIn, titleIn, type PersonName, type RowFrame } from './rows'
@@ -32,7 +32,7 @@ export interface Reading extends Outline {
   /** Every field of a record in conflict, in every table. */
   conflicts(): CellConflict[]
   /** The names, configuration and places in conflict. */
-  collisions(): Collision[]
+  placeConflicts(): PlaceConflict[]
   /** What a record is called in words, its name or what stands for one where it has none or it is unsettled. */
   title(record: RecordItem): string
   /** What a record is named: null where it has no name, and unsettled while the value that names it is. */
@@ -49,8 +49,8 @@ export interface Reading extends Outline {
   words(field: string, record: string): string
   /** How many records hold something in a field that anyone would have to put back: not blank text, an unticked box, a counter at nothing or a calculated value. */
   filled(field: string): number
-  /** The document's shape as the channel gave it, which is what an agent reads. */
-  schema(): DocumentShape
+  /** The document's structure as the channel gave it, which is what an agent reads. */
+  structure(): DocumentStructure
 }
 
 /**
@@ -59,26 +59,26 @@ export interface Reading extends Outline {
  */
 export const placeKey = (index: number): string => String(index).padStart(8, '0')
 
-function fieldOf(table: string, shape: FieldShape, index: number): Field {
+function fieldOf(table: string, structure: FieldStructure, index: number): Field {
   return {
-    id: shape.id,
-    name: shape.name,
-    kind: shape.kind,
+    id: structure.id,
+    name: structure.name,
+    kind: structure.kind,
     order: placeKey(index),
-    hidden: shape.hidden === true,
+    hidden: structure.hidden === true,
     parent: table,
-    unique: shape.unique === true,
-    calc: shape.calc ?? null,
-    target: shape.target === undefined ? null : { level: shape.target },
+    unique: structure.unique === true,
+    calc: structure.calc ?? null,
+    target: structure.target === undefined ? null : { level: structure.target },
     // Only a reference field says whether it is listed, and every other kind is by default.
-    listed: shape.kind === 'reference' ? shape.listed === true : true,
-    owned: shape.owned === true,
-    several: shape.several === true,
-    required: shape.required === true,
-    description: shape.description ?? '',
-    defaultValue: shape.default ?? null,
-    limits: shape.limits ?? null,
-    ...(shape.unsettled ? { unsettled: shape.unsettled } : {}),
+    listed: structure.kind === 'reference' ? structure.listed === true : true,
+    owned: structure.owned === true,
+    several: structure.several === true,
+    required: structure.required === true,
+    description: structure.description ?? '',
+    defaultValue: structure.default ?? null,
+    limits: structure.limits ?? null,
+    ...(structure.unsettled ? { unsettled: structure.unsettled } : {}),
   }
 }
 
@@ -113,8 +113,8 @@ interface Held {
   formatted: Map<string, string>
 }
 
-interface Shape {
-  read: DocumentShape
+interface Structure {
+  read: DocumentStructure
   tables: Table[]
   fields: Map<string, Field[]>
   byId: Map<string, Field>
@@ -123,18 +123,18 @@ interface Shape {
   blocks: Block[]
   blockById: Map<string, Block>
   lacking: Map<string, string[]>
-  collisions: Collision[]
+  placeConflicts: PlaceConflict[]
 }
 
 const NO_OUTCOMES: Outcome[] = []
 const NOTHING: string[] = []
 
 export function readingOf(data: Channel): Reading {
-  let shape: Shape | undefined
-  const schema = (): Shape => {
-    if (shape) return shape
-    const read = data.schema()
-    const made: Shape = { read, tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), collisions: read.conflicts ?? [] }
+  let cached: Structure | undefined
+  const structure = (): Structure => {
+    if (cached) return cached
+    const read = data.structure()
+    const made: Structure = { read, tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), placeConflicts: read.conflicts ?? [] }
     read.tables.forEach((table, at) => {
       made.tables.push({ id: table.id, name: table.name, order: placeKey(at), ...(table.unsettled ? { unsettled: table.unsettled } : {}) })
       const fields = table.fields.map((field, index) => fieldOf(table.id, field, index))
@@ -150,21 +150,21 @@ export function readingOf(data: Channel): Reading {
       made.blockById.set(held.id, held)
       if (lacks) made.lacking.set(held.id, lacks)
     })
-    shape = made
+    cached = made
     return made
   }
 
   const held = new Map<string, Held>()
   const holding = (table: string | null): Held | undefined => {
-    if (table === null || !schema().fields.has(table)) return undefined
+    if (table === null || !structure().fields.has(table)) return undefined
     let read = held.get(table)
     if (!read) {
       const outcomes = new Map<string, Outcome[]>()
       const formatted = new Map<string, string>()
       const records = data.read({ table }).map((record, index) => {
         for (const [field, recorded] of Object.entries(record.outcomes ?? {})) outcomes.set(`${field}|${record.id}`, recorded)
-        for (const [field, value] of Object.entries(record.values)) if (schema().byId.get(field)?.kind === 'richtext') formatted.set(`${field}|${record.id}`, value as string)
-        return recordOf(table, schema().byId, record, index)
+        for (const [field, value] of Object.entries(record.values)) if (structure().byId.get(field)?.kind === 'richtext') formatted.set(`${field}|${record.id}`, value as string)
+        return recordOf(table, structure().byId, record, index)
       })
       read = { records, byId: new Map(records.map((record) => [record.id, record])), outcomes, formatted }
       held.set(table, read)
@@ -175,50 +175,50 @@ export function readingOf(data: Channel): Reading {
   let conflicts: CellConflict[] | undefined
   const unfit = new Map<string, number>()
   const reading: Reading = {
-    tables: () => schema().tables,
-    fields: (table, options = {}) => (table === null ? [] : (schema().fields.get(table) ?? [])).filter((field) => options.includeHidden || !field.hidden),
-    field: (id) => schema().byId.get(id) ?? null,
+    tables: () => structure().tables,
+    fields: (table, options = {}) => (table === null ? [] : (structure().fields.get(table) ?? [])).filter((field) => options.includeHidden || !field.hidden),
+    field: (id) => structure().byId.get(id) ?? null,
     records: (table) => holding(table)?.records ?? [],
     record: (id) => {
       // A record is asked for by its id alone, so it is looked for in the tables already read before any other is.
       for (const read of held.values()) if (read.byId.has(id)) return read.byId.get(id)!
-      for (const table of schema().tables) {
+      for (const table of structure().tables) {
         if (held.has(table.id)) continue
         const found = holding(table.id)?.byId.get(id)
         if (found) return found
       }
       return null
     },
-    choices: (field) => schema().choices.get(field) ?? [],
-    blocks: () => [...schema().blocks],
-    block: (id) => schema().blockById.get(id) ?? null,
-    lacking: (block) => schema().lacking.get(block) ?? NOTHING,
+    choices: (field) => structure().choices.get(field) ?? [],
+    blocks: () => [...structure().blocks],
+    block: (id) => structure().blockById.get(id) ?? null,
+    lacking: (block) => structure().lacking.get(block) ?? NOTHING,
     conflicts: () => {
-      conflicts ??= schema().tables.flatMap((table) =>
+      conflicts ??= structure().tables.flatMap((table) =>
         reading.records(table.id).flatMap((record) =>
           Object.entries(record.conflicts ?? {}).flatMap(([id, candidates]) => {
-            const field = schema().byId.get(id)
+            const field = structure().byId.get(id)
             return field ? [{ record, field, candidates }] : []
           }),
         ),
       )
       return conflicts
     },
-    collisions: () => schema().collisions,
+    placeConflicts: () => structure().placeConflicts,
     nameField: (table) => {
       if (table === null) return undefined
-      if (schema().tables.find((each) => each.id === table)?.unsettled?.includes('nameBy')) return UNSETTLED
-      return (schema().fields.get(table) ?? []).find((field) => field.id === schema().nameBy.get(table))
+      if (structure().tables.find((each) => each.id === table)?.unsettled?.includes('nameBy')) return UNSETTLED
+      return (structure().fields.get(table) ?? []).find((field) => field.id === structure().nameBy.get(table))
     },
     title: (record) => titleIn(reading, record),
     name: (record) => nameIn(reading, record),
     frame: (field, record, personName) => frameIn(reading, field, record, personName),
     outcomes: (field, record) => {
-      const table = schema().byId.get(field)?.parent ?? null
+      const table = structure().byId.get(field)?.parent ?? null
       return holding(table)?.outcomes.get(`${field}|${record}`) ?? NO_OUTCOMES
     },
     typed: (id) => {
-      const field = schema().byId.get(id)
+      const field = structure().byId.get(id)
       if (field?.kind !== 'text') return []
       const found = new Set<string>()
       for (const record of holding(field.parent)?.records ?? []) {
@@ -230,20 +230,20 @@ export function readingOf(data: Channel): Reading {
     unfit: (id) => {
       let count = unfit.get(id)
       if (count === undefined) {
-        count = (holding(schema().byId.get(id)?.parent ?? null)?.records ?? []).filter((record) => record.unfit?.[id] !== undefined).length
+        count = (holding(structure().byId.get(id)?.parent ?? null)?.records ?? []).filter((record) => record.unfit?.[id] !== undefined).length
         unfit.set(id, count)
       }
       return count
     },
     words: (field, record) => {
-      const markdown = holding(schema().byId.get(field)?.parent ?? null)?.formatted.get(`${field}|${record}`)
+      const markdown = holding(structure().byId.get(field)?.parent ?? null)?.formatted.get(`${field}|${record}`)
       if (markdown === undefined) return ''
       const paragraphs: string[] = []
       fromMarkdown(markdown).forEach((node) => paragraphs.push(node.textContent))
       return paragraphs.join(' ')
     },
     filled: (id) => {
-      const field = schema().byId.get(id)
+      const field = structure().byId.get(id)
       if (!field || field.kind === 'calculated') return 0
       return (holding(field.parent)?.records ?? []).filter((record) => {
         if (record.links?.[id] || record.unfit?.[id] !== undefined || record.conflicts?.[id]) return true
@@ -252,7 +252,7 @@ export function readingOf(data: Channel): Reading {
         return value !== undefined && value !== null && value !== false && !(typeof value === 'string' && value.trim() === '') && !(field.kind === 'counter' && value === 0)
       }).length
     },
-    schema: () => schema().read,
+    structure: () => structure().read,
   }
   return reading
 }

@@ -306,7 +306,7 @@ export async function removeMember(
   throw new CollectionError(400, LAST_EDITOR)
 }
 
-/** Every room of a collection, index included, for re-checking open sockets. */
+/** Every room of a collection, its list included, for re-checking open sockets. */
 export async function roomsOf(db: D1Database, collectionId: string): Promise<string[]> {
   const { results } = await db
     .prepare(`select "room" from "document" where "collectionId" = ?`)
@@ -315,7 +315,7 @@ export async function roomsOf(db: D1Database, collectionId: string): Promise<str
   return results.map((row) => row.room)
 }
 
-// An account hears that its collections changed through the index room of its
+// An account hears that its collections changed through the list room of its
 // personal collection: the one room every open copy of the app is connected
 // to, whichever collections it is in.
 const PERSONAL_ROOM = `select 'index_' || p."id" as "room" from "collection" p`

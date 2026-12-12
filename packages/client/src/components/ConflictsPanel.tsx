@@ -1,6 +1,6 @@
 import { createContext, useEffect, useRef, type Ref } from 'react'
 import type { Channel } from '@mind-meld/document/collab/channel'
-import type { Collision } from '@mind-meld/document/collab/collisions'
+import type { PlaceConflict } from '@mind-meld/document/collab/place-conflicts'
 import type { Reading } from '@mind-meld/document/collab/reading'
 import type { Candidate, Field, FieldKind } from '@mind-meld/document/collab/records'
 import { KIND_LABELS } from './RecordsView'
@@ -23,8 +23,8 @@ const ASPECTS: Record<string, string> = {
   nameBy: 'which field names its records',
 }
 
-/** What a flagged place is, in words: the thing it belongs to and which part of it. */
-function placeOf(shown: Reading, { map, id, key }: Collision): { what: string; aspect: string } {
+/** What a place in conflict is, in words: the thing it belongs to and which part of it. */
+function placeOf(shown: Reading, { map, id, key }: PlaceConflict): { what: string; aspect: string } {
   const aspect = key === 'name' ? 'name' : key === 'kind' ? 'type' : key === 'order' || key === '$order' ? 'position' : (ASPECTS[key] ?? 'configuration')
   if (map === 'fields') return { what: `Field ${quoted(shown.field(id)?.name)}`, aspect }
   if (map === 'tables') return { what: `Table ${quoted(shown.tables().find((table) => table.id === id)?.name)}`, aspect }
@@ -61,16 +61,16 @@ function limitsIn(stored: string): string {
  * reader, so it goes by whose it is, or, where nobody was recorded, by
  * whether it is where the thing is now.
  */
-function valueOf(shown: Reading, collision: Collision, value: unknown, by: string, standing: boolean): string {
-  if (collision.key === 'order' || collision.key === '$order') return by !== UNKNOWN_NAME ? `Where ${by} put it` : standing ? 'Where it is now' : 'Somewhere else'
-  if ((collision.key === 'over' || collision.key === 'sum' || collision.key === 'nameBy') && typeof value === 'string') return shown.field(value)?.name || 'A field that is gone'
-  if (collision.key === 'over' && value === null) return 'Nothing'
-  if (collision.key === 'sum' && value === null) return 'Count them'
-  if (collision.key === 'kind' && typeof value === 'string' && value in KIND_LABELS) return KIND_LABELS[value as FieldKind]
-  if (collision.key === 'unlisted') return value === true ? 'Not listed' : 'Listed'
-  if (collision.map === 'fields' && FLAGS.includes(collision.key)) return value === true ? 'Yes' : 'No'
-  if (collision.key === 'limits' && typeof value === 'string') return limitsIn(value)
-  if (collision.key === 'default' && typeof value === 'string' && shown.field(collision.id)?.kind === 'choice') return shown.choices(collision.id).find((choice) => choice.id === value)?.name || 'A choice that is gone'
+function valueOf(shown: Reading, conflict: PlaceConflict, value: unknown, by: string, standing: boolean): string {
+  if (conflict.key === 'order' || conflict.key === '$order') return by !== UNKNOWN_NAME ? `Where ${by} put it` : standing ? 'Where it is now' : 'Somewhere else'
+  if ((conflict.key === 'over' || conflict.key === 'sum' || conflict.key === 'nameBy') && typeof value === 'string') return shown.field(value)?.name || 'A field that is gone'
+  if (conflict.key === 'over' && value === null) return 'Nothing'
+  if (conflict.key === 'sum' && value === null) return 'Count them'
+  if (conflict.key === 'kind' && typeof value === 'string' && value in KIND_LABELS) return KIND_LABELS[value as FieldKind]
+  if (conflict.key === 'unlisted') return value === true ? 'Not listed' : 'Listed'
+  if (conflict.map === 'fields' && FLAGS.includes(conflict.key)) return value === true ? 'Yes' : 'No'
+  if (conflict.key === 'limits' && typeof value === 'string') return limitsIn(value)
+  if (conflict.key === 'default' && typeof value === 'string' && shown.field(conflict.id)?.kind === 'choice') return shown.choices(conflict.id).find((choice) => choice.id === value)?.name || 'A choice that is gone'
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (value === null || value === '') return 'Empty'
   return typeof value === 'string' || typeof value === 'number' ? String(value) : JSON.stringify(value)
@@ -96,7 +96,7 @@ export interface ConflictsOpen {
 /** Opens the list of conflicts, pointing at those of the records or places given. Null where no list is on screen to open. */
 export const OpenConflicts = createContext<((records?: string[], places?: string[]) => void) | null>(null)
 
-const placeKey = ({ map, id, key }: Collision) => `${map}|${id}|${key}`
+const placeKey = ({ map, id, key }: PlaceConflict) => `${map}|${id}|${key}`
 
 /**
  * Everything in the document that two people set without seeing each other's
@@ -106,7 +106,7 @@ const placeKey = ({ map, id, key }: Collision) => `${map}|${id}|${key}`
 export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: Channel; shown: Reading; readOnly: boolean; open: ConflictsOpen | null; onOpen: (open: ConflictsOpen | null) => void }) {
   const nameOf = useWriterName()
   const cells = shown.conflicts()
-  const places = shown.collisions()
+  const places = shown.placeConflicts()
   const count = cells.length + places.length
   const pointed = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -114,7 +114,7 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
   }, [open])
   if (count === 0) return null
   const first = cells.find(({ record }) => open?.records.includes(record.id))
-  const firstPlace = first ? undefined : places.find((collision) => open?.places?.includes(placeKey(collision)))
+  const firstPlace = first ? undefined : places.find((conflict) => open?.places?.includes(placeKey(conflict)))
   return (
     <span className="conflicts">
       <button type="button" className="conflicts__badge" aria-expanded={open !== null} onClick={() => onOpen(open ? null : { records: [] })}>
@@ -134,24 +134,24 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
               readOnly={readOnly}
             />
           ))}
-          {places.map((collision) => {
-            const { what, aspect } = placeOf(shown, collision)
-            // Configuration in conflict takes no effect, so none of its candidates is showing; at a name, a kind or a place the one the merge kept stands.
-            const stands = 'standing' in collision
+          {places.map((conflict) => {
+            const { what, aspect } = placeOf(shown, conflict)
+            // Configuration in conflict takes no effect, so none of its candidates is showing; at a name, a kind or a place the one combining kept stands.
+            const stands = 'standing' in conflict
             return (
               <Conflict
-                key={placeKey(collision)}
-                pointed={open.places?.includes(placeKey(collision)) ?? false}
-                at={collision === firstPlace ? pointed : undefined}
+                key={placeKey(conflict)}
+                pointed={open.places?.includes(placeKey(conflict)) ?? false}
+                at={conflict === firstPlace ? pointed : undefined}
                 title={`${what} · ${aspect}`}
                 note={stands ? undefined : 'Takes no effect until one is kept'}
-                candidates={collision.candidates.map((each) => {
-                  const standing = stands && JSON.stringify(each.value) === JSON.stringify(collision.standing)
+                candidates={conflict.candidates.map((each) => {
+                  const standing = stands && JSON.stringify(each.value) === JSON.stringify(conflict.standing)
                   return {
-                    label: valueOf(shown, collision, each.value, nameOf(each.by), standing),
+                    label: valueOf(shown, conflict, each.value, nameOf(each.by), standing),
                     by: nameOf(each.by),
                     standing,
-                    keep: () => data.change([{ op: 'settle_conflict', map: collision.map, id: collision.id, key: collision.key, value: each.value }]),
+                    keep: () => data.change([{ op: 'settle_conflict', map: conflict.map, id: conflict.id, key: conflict.key, value: each.value }]),
                   }
                 })}
                 readOnly={readOnly}

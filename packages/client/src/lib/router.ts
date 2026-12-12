@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import type { ItemType } from '@mind-meld/document/lib/types'
+import type { ListedType } from '@mind-meld/document/lib/types'
 
 /**
  * Hash routing. A hash keeps deep links working from a static host with no
@@ -16,7 +16,7 @@ import type { ItemType } from '@mind-meld/document/lib/types'
 
 export interface Route {
   collectionId: string | null
-  type: ItemType | null
+  type: ListedType | null
   id: string | null
   /** The record opened as a page. Absent when the document itself is shown. */
   record?: string
@@ -31,7 +31,7 @@ export interface Route {
   page?: 'settings' | 'storage'
 }
 
-const TYPES: ItemType[] = ['doc']
+const TYPES: ListedType[] = ['doc']
 // Marks a block id where a record id would stand. No id starts with it.
 const BLOCK = '~'
 
@@ -56,10 +56,10 @@ export function parseHash(hash: string): Route {
   if (path === 'settings') return { collectionId: null, type: null, id: null, page: 'settings' }
   if (collectionId === 'storage' && type && id === undefined) return { collectionId: decodeURIComponent(type), type: null, id: null, page: 'storage' }
 
-  if (!collectionId || !type || !TYPES.includes(type as ItemType) || !id) {
+  if (!collectionId || !type || !TYPES.includes(type as ListedType) || !id) {
     return { collectionId: null, type: null, id: null }
   }
-  const document = { collectionId: decodeURIComponent(collectionId), type: type as ItemType, id: decodeURIComponent(id) }
+  const document = { collectionId: decodeURIComponent(collectionId), type: type as ListedType, id: decodeURIComponent(id) }
   if (first?.startsWith(BLOCK) && first.length > 1) {
     const where = readWhere(query)
     return { ...document, block: decodeURIComponent(first.slice(1)), ...(second ? { record: decodeURIComponent(second) } : {}), ...(where ? { where } : {}) }

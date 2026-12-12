@@ -6,7 +6,7 @@
  */
 
 import { parseNumbering, type Numbering } from './numbering'
-import { AGGREGATES, parseFilters, type Aggregate, type AggregateKind, type Filter, type Sort } from './view'
+import { AGGREGATES, parseFilters, type Aggregate, type AggregateKind, type Filter, type Sort } from './arrange'
 
 export const BLOCK_KINDS = ['table', 'list', 'upcoming', 'record', 'field', 'text', 'stack', 'tabs', 'columns', 'code'] as const
 export type BlockKind = (typeof BLOCK_KINDS)[number]
@@ -220,10 +220,10 @@ export interface CodeBlock extends Placed {
 export type Block = TableBlock | ListBlock | UpcomingBlock | RecordBlock | FieldBlock | TextBlock | StackBlock | TabsBlock | ColumnsBlock | CodeBlock
 
 /** A block as given when it is made or changed: what it is wired to and how it is set up, without where it sits. */
-export type BlockProps = { [K in BlockKind]: Omit<Extract<Block, { kind: K }>, keyof Placed> & { name?: string } }[BlockKind]
+export type BlockConfig = { [K in BlockKind]: Omit<Extract<Block, { kind: K }>, keyof Placed> & { name?: string } }[BlockKind]
 
 /** The configuration each kind can carry, beside its name. Anything else given for a block of that kind is refused. */
-export const BLOCK_PROPS: Record<BlockKind, readonly string[]> = {
+export const BLOCK_CONFIG: Record<BlockKind, readonly string[]> = {
   table: ['of', 'through', 'fields', 'filters', 'sort', 'groupBy', 'search', 'readOnly', 'opens', 'nestBy', 'children', 'aggregates'],
   list: ['of', 'through', 'fields', 'filters', 'sort', 'groupBy', 'search', 'readOnly', 'opens', 'nestBy', 'tick', 'numbering', 'emptyGroups'],
   upcoming: ['of', 'field', 'through', 'days', 'filters', 'readOnly', 'opens'],
@@ -270,7 +270,7 @@ function passed(raw: Record<string, unknown>): Passed {
  * to. Anything else unreadable is dropped piece by piece, so one bad entry
  * never hides the rest of a block.
  */
-export function parseBlock(raw: unknown): BlockProps | null {
+export function parseBlock(raw: unknown): BlockConfig | null {
   if (!isObject(raw) || !BLOCK_KINDS.includes(raw.kind as BlockKind)) return null
   const name = typeof raw.name === 'string' ? { name: raw.name } : {}
   const kind = raw.kind as BlockKind
@@ -314,7 +314,7 @@ export function parseBlock(raw: unknown): BlockProps | null {
 }
 
 /** Every field a block names, whatever it names it for. */
-export function fieldsNamedBy(block: BlockProps): string[] {
+export function fieldsNamedBy(block: BlockConfig): string[] {
   if (block.kind === 'text') return []
   if (block.kind === 'code') return Object.values(block.uses ?? {}).flatMap((wire) => Object.values(wire.fields ?? {}))
   if (block.kind === 'field') return [block.field]
@@ -340,7 +340,7 @@ export interface Renaming {
  * the result is null where it does not: without its table, or a field block
  * or an upcoming block without its field.
  */
-export function renamed(block: BlockProps, to: Renaming): BlockProps | null {
+export function renamed(block: BlockConfig, to: Renaming): BlockConfig | null {
   const raw: Record<string, unknown> = { ...block }
   const kept = (ids: string[]): string[] => ids.flatMap((id) => to.field(id) ?? [])
   if (typeof raw.of === 'string') {
@@ -387,7 +387,7 @@ export function renamed(block: BlockProps, to: Renaming): BlockProps | null {
   if (Array.isArray(raw.aggregates)) raw.aggregates = each(raw.aggregates as Aggregate[])
   if (Array.isArray(raw.filters)) raw.filters = each(raw.filters as Filter[], to.filter)
   for (const key of ['groupBy', 'sort', 'aggregates', 'filters']) if (Array.isArray(raw[key]) && (raw[key] as unknown[]).length === 0) delete raw[key]
-  return raw as unknown as BlockProps
+  return raw as unknown as BlockConfig
 }
 
 interface Standing {

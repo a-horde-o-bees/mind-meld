@@ -13,7 +13,7 @@ import {
   unregisterDocument,
 } from '../src/collections'
 import { removeMember } from '../src/members'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 let db: D1Database
@@ -62,7 +62,7 @@ describe('personal collection', () => {
 
   it('is invisible to everyone else', async () => {
     const [personal] = await listCollections(db, ana)
-    expect(await resolveRoomAccess(db, ben, indexRoomOf(personal!.id), null)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, listRoomOf(personal!.id), null)).toBeNull()
   })
 })
 
@@ -129,18 +129,18 @@ describe('room access', () => {
     household = (await createCollection(db, ana, 'Household')).id
   })
 
-  it('opens a collection index to its members with their role', async () => {
+  it('opens a collection list to its members with their role', async () => {
     await addMember(db, household, ben, 'reader')
-    expect(await resolveRoomAccess(db, ana, indexRoomOf(household), null)).toEqual({
+    expect(await resolveRoomAccess(db, ana, listRoomOf(household), null)).toEqual({
       collectionId: household,
       role: 'editor',
     })
-    expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toMatchObject({ role: 'reader' })
+    expect(await resolveRoomAccess(db, ben, listRoomOf(household), null)).toMatchObject({ role: 'reader' })
   })
 
   it('refuses a socket without membership', async () => {
     await resolveRoomAccess(db, ana, 'doc_a', household)
-    expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, listRoomOf(household), null)).toBeNull()
     expect(await resolveRoomAccess(db, ben, 'doc_a', null)).toBeNull()
     expect(await resolveRoomAccess(db, ben, 'doc_a', household)).toBeNull()
   })
@@ -191,7 +191,7 @@ describe('locating a linked document', () => {
     expect(await locateDocument(db, ana, 'doc_a')).toBe(household)
     expect(await locateDocument(db, ben, 'doc_a')).toBeNull()
     expect(await locateDocument(db, ana, 'doc_missing')).toBeNull()
-    expect(await locateDocument(db, ana, indexRoomOf(household))).toBeNull()
+    expect(await locateDocument(db, ana, listRoomOf(household))).toBeNull()
   })
 
   it('follows membership: a reader can, a removed member cannot', async () => {
@@ -233,8 +233,8 @@ describe('deleting a document', () => {
     expect(await resolveRoomAccess(db, ana, 'doc_a', null)).not.toBeNull()
   })
 
-  it('never removes a collection index', async () => {
-    expect(await status(unregisterDocument(db, ana, indexRoomOf(household)))).toBe(404)
+  it('never removes a collection list', async () => {
+    expect(await status(unregisterDocument(db, ana, listRoomOf(household)))).toBe(404)
   })
 })
 
@@ -279,7 +279,7 @@ describe('moving a document', () => {
     expect(await status(moveDocument(db, ben, 'doc_a', bens))).toBe(404)
     expect(await status(moveDocument(db, ana, 'doc_a', bens))).toBe(404)
     expect(await status(moveDocument(db, ana, 'doc_missing', work))).toBe(404)
-    expect(await status(moveDocument(db, ana, indexRoomOf(household), work))).toBe(404)
+    expect(await status(moveDocument(db, ana, listRoomOf(household), work))).toBe(404)
   })
 })
 

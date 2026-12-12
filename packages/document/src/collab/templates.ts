@@ -1,13 +1,13 @@
 import * as Y from 'yjs'
 import { BASES, type Base } from '../lib/types'
-import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
-import type { BlockProps } from '../lib/block'
+import { DEFAULT_ICONS, type SavedTemplate } from './collection-list'
+import type { BlockConfig } from '../lib/block'
 import { addBlock, openingOn } from './blocks'
 import { addChoice, addField, addTable, setFieldListed, setFieldOwned, setFieldTarget, setNameField, type FieldKind } from './records'
 
 /**
- * Starting shapes for a document. A template adds fields and the blocks that
- * show them; afterwards the document is reshaped like any other.
+ * Templates for a document. A template adds fields and the blocks that
+ * show them; afterwards the document's structure changes like any other.
  * Each is one of the plain kinds or a customized version of one.
  *
  * Field, choice and block ids are fixed per template, so two people who pick
@@ -36,15 +36,15 @@ export interface Template {
   /** The plain kind this is, or is a customized version of. */
   base: Base
   label: string
-  /** What a new document of this shape is called until someone renames it. */
+  /** What a new document of this template is called until someone renames it. */
   title: string
   icon: string
   hint: string
-  /** The tables the document keeps, for a shape with more than one kind of thing. */
+  /** The tables the document keeps, for a template with more than one kind of thing. */
   tables?: { id: string; name: string }[]
   fields: TemplateField[]
   /** What the document shows, from the top down: each block under the id it is known by, inside the block `in` names or at the top. */
-  blocks: { id: string; in?: string; block: BlockProps }[]
+  blocks: { id: string; in?: string; block: BlockConfig }[]
 }
 
 const fieldBlocks = (within: string, fields: string[]): Template['blocks'] => fields.map((field) => ({ id: `${within}-${field}`, in: within, block: { kind: 'field', field } }))
@@ -210,10 +210,10 @@ export function applyTemplate(doc: Y.Doc, template: Template): void {
 }
 
 // Everything that says what a document is made of and how it is shown, and nothing anyone has put in it.
-const SHAPE_ENTRIES = ['fields', 'choices', 'tables', 'blocks'] as const
-const SHAPE_VALUES = ['own'] as const
+const STRUCTURE_ENTRIES = ['fields', 'choices', 'tables', 'blocks'] as const
+const STRUCTURE_VALUES = ['own'] as const
 
-/** Every customized starting shape, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
+/** Every customized template, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
 export function groupTemplates(saved: SavedTemplate[]): { base: Base; label: string; built: Template[]; saved: SavedTemplate[] }[] {
   return BASES.map((base) => ({ base, label: BASE_LABELS[base], built: SPECIAL.filter((each) => each.base === base), saved: saved.filter((each) => each.base === base) })).filter(
     (group) => group.built.length + group.saved.length > 0,
@@ -221,27 +221,27 @@ export function groupTemplates(saved: SavedTemplate[]): { base: Base; label: str
 }
 
 /** A document's structure and blocks, without its data, as plain data that can be stored and applied to an empty document. */
-export type Shape = Record<string, Record<string, unknown>>
+export type TemplateStructure = Record<string, Record<string, unknown>>
 
-export function readShape(doc: Y.Doc): Shape {
-  return Object.fromEntries([...SHAPE_ENTRIES, ...SHAPE_VALUES].map((name) => [name, doc.getMap(name).toJSON()]))
+export function readTemplateStructure(doc: Y.Doc): TemplateStructure {
+  return Object.fromEntries([...STRUCTURE_ENTRIES, ...STRUCTURE_VALUES].map((name) => [name, doc.getMap(name).toJSON()]))
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** Give an empty document the structure another had. Ids are kept, so applying one shape twice merges into one. */
-export function applyShape(doc: Y.Doc, shape: Shape): void {
+/** Give an empty document the structure another had. Ids are kept, so applying one structure twice combines into one. */
+export function applyTemplateStructure(doc: Y.Doc, structure: TemplateStructure): void {
   doc.transact(() => {
-    for (const name of SHAPE_ENTRIES) {
-      for (const [id, values] of Object.entries(isObject(shape[name]) ? shape[name] : {})) {
+    for (const name of STRUCTURE_ENTRIES) {
+      for (const [id, values] of Object.entries(isObject(structure[name]) ? structure[name] : {})) {
         if (!isObject(values)) continue
         const entry = new Y.Map<unknown>()
         for (const [key, value] of Object.entries(values)) entry.set(key, value)
         doc.getMap(name).set(id, entry)
       }
     }
-    for (const name of SHAPE_VALUES) {
-      for (const [id, value] of Object.entries(isObject(shape[name]) ? shape[name] : {})) doc.getMap(name).set(id, value)
+    for (const name of STRUCTURE_VALUES) {
+      for (const [id, value] of Object.entries(isObject(structure[name]) ? structure[name] : {})) doc.getMap(name).set(id, value)
     }
   })
 }
@@ -256,8 +256,8 @@ export function inferBase(doc: Y.Doc): Base {
 }
 
 /**
- * The icon a document has once it takes a shape: the shape's own, unless
- * someone has already picked one that no shape starts with.
+ * The icon a document has once it takes a template: the template's own, unless
+ * someone has already picked one that no template starts with.
  */
 export function iconAfter(current: string, template: Template): string {
   const untouched = Object.values(DEFAULT_ICONS).includes(current) || TEMPLATES.some((each) => each.icon === current)

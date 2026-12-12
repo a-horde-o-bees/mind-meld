@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import type { Env } from '../src/env'
 import worker from '../src/index'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 const signedIn = vi.hoisted(() => ({ id: 'ana' }))
@@ -68,13 +68,13 @@ describe('discarding a document’s history', () => {
     expect(asked).toEqual([])
   })
 
-  it('answers anyone else as for a room that does not exist, and a collection’s index as no document', async () => {
+  it('answers anyone else as for a room that does not exist, and a collection’s list as no document', async () => {
     signedIn.id = 'cy'
     const missing = await discard('doc_nobody')
     expect(missing).toEqual({ status: 404, body: { error: 'unknown room' } })
     expect(await discard('doc_first')).toEqual(missing)
     signedIn.id = 'ana'
-    expect(await discard(indexRoomOf(household))).toEqual(missing)
+    expect(await discard(listRoomOf(household))).toEqual(missing)
     expect(asked).toEqual([])
   })
 
@@ -89,7 +89,7 @@ describe('discarding a document’s history', () => {
     expect((await ask('doc_first/history/discard')).status).toBe(405)
   })
 
-  it('has the collection’s other documents look again when it took the collection from full to not, waking no index', async () => {
+  it('has the collection’s other documents look again when it took the collection from full to not, waking no list', async () => {
     reopened = true
     await discard('doc_first')
     expect(asked.slice(1).sort()).toEqual(['doc_second POST /', 'doc_third POST /'])
@@ -112,7 +112,7 @@ describe('what a document’s history adds each day', () => {
     signedIn.id = 'cy'
     expect(await ask('doc_first/history/sizes')).toEqual({ status: 404, body: { error: 'unknown room' } })
     signedIn.id = 'ana'
-    expect(await ask(`${indexRoomOf(household)}/history/sizes`)).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(await ask(`${listRoomOf(household)}/history/sizes`)).toEqual({ status: 404, body: { error: 'unknown room' } })
     expect(asked).toEqual([])
   })
 })

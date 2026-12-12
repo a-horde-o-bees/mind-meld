@@ -7,25 +7,25 @@ import { useSyncExternalStore } from 'react'
  * not inside the document. Never stored: it is
  * how this device is looking at the document, not something about it.
  */
-const shaping = new Set<string>()
+const editing = new Set<string>()
 const listeners = new Set<() => void>()
 
-export function isShaping(documentId: string): boolean {
-  return shaping.has(documentId)
+export function isEditing(documentId: string): boolean {
+  return editing.has(documentId)
 }
 
-export function setShaping(documentId: string, on: boolean): void {
-  if (on === shaping.has(documentId)) return
-  if (on) shaping.add(documentId)
-  else shaping.delete(documentId)
+export function setEditing(documentId: string, on: boolean): void {
+  if (on === editing.has(documentId)) return
+  if (on) editing.add(documentId)
+  else editing.delete(documentId)
   for (const listener of [...listeners]) listener()
 }
 
-export function subscribeShaping(listener: () => void): () => void {
+export function subscribeEditing(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
 
-export function useShaping(documentId: string): boolean {
-  return useSyncExternalStore(subscribeShaping, () => shaping.has(documentId))
+export function useEditing(documentId: string): boolean {
+  return useSyncExternalStore(subscribeEditing, () => editing.has(documentId))
 }

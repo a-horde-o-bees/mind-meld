@@ -12,14 +12,14 @@ import {
   listChildren,
   listFolders,
   moveFolder,
-  moveItem,
+  moveListed,
   renameFolder,
-  updateItem,
+  updateListed,
   type Child,
   type Folder,
-} from '@mind-meld/document/collab/collection-index'
+} from '@mind-meld/document/collab/collection-list'
 import { setTreeDrag } from '../lib/document-drag'
-import type { CollectionItem } from '@mind-meld/document/lib/types'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
 
 const ROOT = 'root'
 const INDENT = 16
@@ -32,7 +32,7 @@ const FLAG_TITLES = {
   orphan: 'The folder this was in has been deleted. It is shown here until a user moves it.',
 }
 
-/** Everything the tree asks about, read once for each change to the index. */
+/** Everything the tree asks about, read once for each change to the list. */
 function snapshot(doc: Y.Doc) {
   const nodes = new Map<string, Node>([[ROOT, { kind: 'root' }]])
   const children = new Map<string, string[]>()
@@ -53,7 +53,7 @@ function useVersion(doc: Y.Doc): number {
   return version
 }
 
-const nameOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : node.kind === 'doc' ? node.item.title : '')
+const nameOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : node.kind === 'doc' ? node.listed.title : '')
 
 /**
  * The folders and documents of one collection as a tree: click to open, drag
@@ -66,7 +66,7 @@ export function CollectionTree({
   writable,
   activeId,
   onOpen,
-  itemMenu,
+  listedMenu,
   folderMenu,
 }: {
   doc: Y.Doc
@@ -74,15 +74,15 @@ export function CollectionTree({
   label: string
   writable: boolean
   activeId: string | null
-  onOpen: (item: CollectionItem) => void
-  itemMenu: (item: CollectionItem, rename: () => void) => ReactNode
+  onOpen: (listed: ListedDocument) => void
+  listedMenu: (listed: ListedDocument, rename: () => void) => ReactNode
   folderMenu: (folder: Folder, rename: () => void) => ReactNode
 }) {
   const version = useVersion(doc)
   const data = useMemo(() => snapshot(doc), [doc, version])
 
   // Folders are open unless closed here. Remembering the open ones would show
-  // every folder closed until the index has arrived from the server.
+  // every folder closed until the list has arrived from the server.
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
   const folderIds = useMemo(() => [...data.nodes].filter(([, node]) => node.kind === 'folder').map(([id]) => id), [data])
   const expandedItems = useMemo(() => folderIds.filter((id) => !closed.has(id)), [folderIds, closed])
@@ -110,7 +110,7 @@ export function CollectionTree({
       const start = 'insertionIndex' in target ? target.insertionIndex : Number.MAX_SAFE_INTEGER
       items.forEach((item, offset) => {
         const node = item.getItemData()
-        if (node.kind === 'doc') moveItem(doc, node.id, start + offset, parent)
+        if (node.kind === 'doc') moveListed(doc, node.id, start + offset, parent)
         if (node.kind === 'folder') moveFolder(doc, node.id, parent, start + offset)
       })
       if (parent !== null) target.item.expand()
@@ -120,12 +120,12 @@ export function CollectionTree({
       const node = item.getItemData()
       const name = value.trim()
       if (name === '' || name === nameOf(node)) return
-      if (node.kind === 'doc') updateItem(doc, node.id, { title: name })
+      if (node.kind === 'doc') updateListed(doc, node.id, { title: name })
       if (node.kind === 'folder') renameFolder(doc, node.id, name)
     },
     onPrimaryAction: (item) => {
       const node = item.getItemData()
-      if (node.kind === 'doc') onOpen(node.item)
+      if (node.kind === 'doc') onOpen(node.listed)
     },
     features: [syncDataLoaderFeature, hotkeysCoreFeature, dragAndDropFeature, keyboardDragAndDropFeature, renamingFeature],
   })
@@ -166,11 +166,11 @@ export function CollectionTree({
                 title={writable ? 'Double-click to rename, drag to move' : undefined}
                 onDoubleClick={rename}
                 onDragStartCapture={() =>
-                  writable && setTreeDrag({ collectionId, index: doc, entry: node.kind === 'doc' ? { kind: 'doc', item: node.item } : { kind: 'folder', folder: node.folder } })
+                  writable && setTreeDrag({ collectionId, list: doc, entry: node.kind === 'doc' ? { kind: 'doc', listed: node.listed } : { kind: 'folder', folder: node.folder } })
                 }
                 onDragEndCapture={() => setTreeDrag(null)}
               >
-                <span aria-hidden="true">{node.kind === 'doc' ? node.item.icon : row.isExpanded() ? '▾' : '▸'}</span>
+                <span aria-hidden="true">{node.kind === 'doc' ? node.listed.icon : row.isExpanded() ? '▾' : '▸'}</span>
                 {node.kind === 'folder' && node.folder.flag && (
                   <span className="records__flag" title={FLAG_TITLES[node.folder.flag]}>
                     ⚠
@@ -179,7 +179,7 @@ export function CollectionTree({
                 <span className="sidebar__item-title">{nameOf(node) || 'Untitled'}</span>
               </button>
             )}
-            {writable && (node.kind === 'doc' ? itemMenu(node.item, rename) : folderMenu(node.folder, rename))}
+            {writable && (node.kind === 'doc' ? listedMenu(node.listed, rename) : folderMenu(node.folder, rename))}
           </div>
         )
       })}

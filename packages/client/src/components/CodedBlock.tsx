@@ -51,7 +51,7 @@ export function CodedBlock({ block, data, record, readOnly }: { block: CodeBlock
       if (begun || stopped || !element || !within || event.source !== within || (event.data as { ready?: unknown } | null)?.ready !== true) return
       begun = true
       const look = getComputedStyle(element.parentElement ?? document.body)
-      const start: FrameStart = { worker: workerSource(block.script ?? ''), html: block.html ?? '', look: { font: look.font, color: look.color, scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' }, shape: coded.shape() }
+      const start: FrameStart = { worker: workerSource(block.script ?? ''), html: block.html ?? '', look: { font: look.font, color: look.color, scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' }, shape: coded.structure() }
       // The frame has no origin to name, so the port is what keeps this talk to it.
       within.postMessage({ start }, '*', [theirs])
     }
@@ -87,7 +87,7 @@ export function CodedBlock({ block, data, record, readOnly }: { block: CodeBlock
       telling = true
       queueMicrotask(() => {
         telling = false
-        if (!stopped) to({ changed: coded.shape() })
+        if (!stopped) to({ changed: coded.structure() })
       })
     })
     return () => {

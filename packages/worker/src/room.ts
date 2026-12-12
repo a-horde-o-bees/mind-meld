@@ -4,11 +4,11 @@ import { YServer } from 'y-partyserver'
 import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall } from './agent'
 import { History, HistoryError } from './history'
 import { RoomWriters } from './room-writers'
-import type { Found } from './history-flags'
-import { flagCollisions } from './conflicts'
-import { FlagRecords } from './flag-records'
+import type { Loss } from './history-lost'
+import { addConflicts } from './conflicts'
+import { ConflictGuard } from './conflict-guard'
 import { SavedSavers } from './saved-savers'
-import { collectionOfIndexRoom } from './routing'
+import { collectionOfListRoom } from './routing'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
@@ -17,7 +17,8 @@ import { collectionOverStorage, NOT_TAKING, recordDocumentBytes, type NotTaking 
 import { SavedDocument } from './saved-document'
 import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT, removesOnly, sizeOf } from '@mind-meld/document/collab/fullness'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
-import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, LOOK_AGAIN_MESSAGE, recheckDue, savingMessage, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
+import { SYSTEM_WRITER } from '@mind-meld/document/lib/writers'
+import { writersMessage, COLLECTIONS_MESSAGE, copiesMessage, LOOK_AGAIN_MESSAGE, recheckDue, savingMessage, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -54,9 +55,6 @@ const SYNC_STEP_2 = 1
 const SYNC_UPDATE = 2
 
 const ROLES: readonly Role[] = ['editor', 'reader']
-
-/** The author the history gives the flags a room raises itself. */
-export const MERGE_AUTHOR = 'merge'
 
 const REPORT_INTERVAL_MS = 60 * 1000
 const REPORT_BYTES = 64 * 1024
@@ -109,11 +107,11 @@ export class DocRoom extends YServer<Env> {
   /** Asked for while the document is still empty, so it is bounded from the first change it loads. */
   private size = sizeOf(this.document)
   private writers = new RoomWriters(this.document, (client) => this.history.used(client))
-  private flags = new FlagRecords(this.ctx.storage)
-  /** On a collection's index alone, which keeps its saved blocks. */
+  private conflictGuard = new ConflictGuard(this.ctx.storage)
+  /** On a collection's list alone, which keeps its saved blocks. */
   private savers: SavedSavers | null = null
-  /** What merges have chosen between since the room last flagged any. */
-  private collided: Found[] = []
+  /** What combining has chosen between since the room last added any as conflicts. */
+  private conflictsFound: Loss[] = []
   /**
    * Who the room is writing for, set only for the length of a synchronous
    * write: a slot held across an await would let another call's change take
@@ -139,24 +137,24 @@ export class DocRoom extends YServer<Env> {
     await this.saved.load(this.document)
     this.history.watch(
       this.document,
-      (origin) => this.authorOf(origin),
+      (origin) => this.writerFor(origin),
       Date.now,
-      (found) => this.collided.push(...found),
+      (found) => this.conflictsFound.push(...found),
       (origin) => (origin as Connection<ConnState> | null)?.state?.seen ?? null,
     )
-    this.writers.watch((origin) => this.authorOf(origin))
+    this.writers.watch((origin) => this.writerFor(origin))
     // Before the change goes out to the copies.
     this.document.on('afterTransaction', (tr: Y.Transaction) => this.announceWriters(tr))
-    await this.flags.load()
-    this.flags.watch(
+    await this.conflictGuard.load()
+    this.conflictGuard.watch(
       this.document,
-      (origin) => this.authorOf(origin),
+      (origin) => this.writerFor(origin),
       (at) => this.history.writerOf(at),
-      (origin) => this.authorOf(origin) === MERGE_AUTHOR,
+      (origin) => this.writerFor(origin) === SYSTEM_WRITER,
     )
-    if (collectionOfIndexRoom(this.name) !== null) {
+    if (collectionOfListRoom(this.name) !== null) {
       this.savers = new SavedSavers()
-      this.savers.watch(this.document, (origin) => this.authorOf(origin) === MERGE_AUTHOR)
+      this.savers.watch(this.document, (origin) => this.writerFor(origin) === SYSTEM_WRITER)
     }
     this.document.on('update', () => {
       this.unsaved = true
@@ -164,28 +162,28 @@ export class DocRoom extends YServer<Env> {
   }
 
   /**
-   * Hold the flags to the room's record before anyone is served: after the
+   * Hold the conflict entries to the room's record before anyone is served: after the
    * library starts sending each change to open copies and saving it, so a
-   * flag put right here reaches every copy and is kept.
+   * conflict entry put right here reaches every copy and is kept.
    */
   override async onStart(): Promise<void> {
     await super.onStart()
-    // A document still opens when its flags cannot be reviewed; the next wake reviews them again.
+    // A document still opens when its conflict entries cannot be reviewed; the next wake reviews them again.
     try {
-      this.writeAs(MERGE_AUTHOR, () => this.flags.review(this.document, (at) => this.history.writerOf(at)))
-      await this.flags.flush()
+      this.writeAs(SYSTEM_WRITER, () => this.conflictGuard.review(this.document, (at) => this.history.writerOf(at)))
+      await this.conflictGuard.flush()
     } catch (err) {
       console.error(`[room ${this.name}] flags not reviewed:`, err)
     }
     try {
-      if (this.savers) this.writeAs(MERGE_AUTHOR, () => this.savers!.review(this.document, (at) => this.history.writerOf(at)))
+      if (this.savers) this.writeAs(SYSTEM_WRITER, () => this.savers!.review(this.document, (at) => this.history.writerOf(at)))
     } catch (err) {
       console.error(`[room ${this.name}] savers not reviewed:`, err)
     }
   }
 
   /** Who sent a change: whoever the room is writing for, or the person behind the socket it came over. */
-  private authorOf(origin: unknown): string {
+  private writerFor(origin: unknown): string {
     if (this.writer !== null) return this.writer
     return (origin as Connection<ConnState> | null)?.state?.user?.id ?? 'agent'
   }
@@ -281,7 +279,7 @@ export class DocRoom extends YServer<Env> {
     if (removal && connection.state?.overshot) connection.send(syncStep1(this.document))
     // The change just read may be the one that filled the document, or a removal that brought it back under.
     this.askAgainIfTaking()
-    await this.flagCollided()
+    await this.addFoundConflicts()
   }
 
   /**
@@ -299,33 +297,33 @@ export class DocRoom extends YServer<Env> {
   }
 
   /**
-   * Flag, in the document, the values a merge just chose between, each under
-   * the writer the history recorded sending it. A merge forgets the one it
-   * dropped, so this is the only moment both are known. Then hold every flag
-   * to what the room wrote. A failure costs the flag in the document; the
+   * Add, in the document, the values combining just chose between, each under
+   * the writer the history recorded sending it. Combining forgets the one it
+   * dropped, so this is the only moment both are known. Then hold every conflict entry
+   * to what the room wrote. A failure costs the conflict in the document; the
    * history has its own.
    */
-  private async flagCollided(): Promise<void> {
-    const found = this.collided
-    this.collided = []
+  private async addFoundConflicts(): Promise<void> {
+    const found = this.conflictsFound
+    this.conflictsFound = []
     try {
-      if (found.length > 0) this.writeAs(MERGE_AUTHOR, () => flagCollisions(this.document, found, (at) => this.history.writerOf(at)))
+      if (found.length > 0) this.writeAs(SYSTEM_WRITER, () => addConflicts(this.document, found, (at) => this.history.writerOf(at)))
     } catch (err) {
       console.error(`[room ${this.name}] conflict not flagged:`, err)
     }
-    await this.checkFlags()
+    await this.checkConflicts()
   }
 
-  /** Undo what anyone but the room wrote to a flag, and keep a record of what the room wrote. Record who saved what a change saved. */
-  private async checkFlags(): Promise<void> {
+  /** Undo what anyone but the room wrote to a conflict entry, and keep a record of what the room wrote. Record who saved what a change saved. */
+  private async checkConflicts(): Promise<void> {
     try {
-      this.writeAs(MERGE_AUTHOR, () => this.flags.check(this.document))
-      await this.flags.flush()
+      this.writeAs(SYSTEM_WRITER, () => this.conflictGuard.check(this.document))
+      await this.conflictGuard.flush()
     } catch (err) {
       console.error(`[room ${this.name}] flags not checked:`, err)
     }
     try {
-      if (this.savers) this.writeAs(MERGE_AUTHOR, () => this.savers!.check(this.document, (at) => this.history.writerOf(at)))
+      if (this.savers) this.writeAs(SYSTEM_WRITER, () => this.savers!.check(this.document, (at) => this.history.writerOf(at)))
     } catch (err) {
       console.error(`[room ${this.name}] savers not recorded:`, err)
     }
@@ -392,10 +390,10 @@ export class DocRoom extends YServer<Env> {
     }
     const writer = userId ? `agent:${userId}` : 'agent'
     try {
-      if (call.call === 'writers') return Response.json({ result: [...new Set([...this.history.writers(), ...this.flags.writers(this.document)])] })
+      if (call.call === 'writers') return Response.json({ result: [...new Set([...this.history.writers(), ...this.conflictGuard.writers(this.document)])] })
       const collectionFull = this.ledger.overStorage ? NOT_TAKING.collection : undefined
       const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write), collectionFull)
-      if (writes(call)) await this.checkFlags()
+      if (writes(call)) await this.checkConflicts()
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
       if (writes(call)) await this.onSave()
@@ -460,13 +458,13 @@ export class DocRoom extends YServer<Env> {
    * it: the socket it came over, or who the room wrote it for, as the history
    * credits it. Never what a copy says of itself, nor who first wrote under
    * its numbers, since any copy can write under any number. A copy keeps
-   * what it is told, so each is told again only when a number's sender
+   * what it is told, so each is told again only when a number's writer
    * differs from what it last heard.
    */
   private announceWriters(tr: Y.Transaction): void {
     const moved = [...tr.afterState].filter(([client, clock]) => clock > (tr.beforeState.get(client) ?? 0)).map(([client]) => client)
     if (moved.length === 0) return
-    const writer = this.authorOf(tr.origin)
+    const writer = this.writerFor(tr.origin)
     // The copy a change came from has it already.
     const from = (tr.origin as Connection<ConnState> | null)?.id
     for (const connection of this.getConnections<ConnState>()) {
@@ -476,7 +474,7 @@ export class DocRoom extends YServer<Env> {
       const fresh = moved.filter((client) => told.get(client) !== writer)
       if (fresh.length === 0) continue
       for (const client of fresh) told.set(client, writer)
-      this.sendCustomMessage(connection, authorsMessage(fresh.map((client) => ({ client, writer }))))
+      this.sendCustomMessage(connection, writersMessage(fresh.map((client) => ({ client, writer }))))
     }
   }
 

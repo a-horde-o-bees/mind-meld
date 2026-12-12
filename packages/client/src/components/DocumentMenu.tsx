@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type * as Y from 'yjs'
-import { deleteItem, updateItem, type Folder } from '@mind-meld/document/collab/collection-index'
+import { deleteListed, updateListed, type Folder } from '@mind-meld/document/collab/collection-list'
 import { forgetDoc, roomFor } from '../collab/docs'
 import { copyDocument, moveDocument, saveAsTemplate, transferFolder } from '../collab/transfer'
 import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { useRoute } from '../lib/router'
-import type { CollectionItem } from '@mind-meld/document/lib/types'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
 import { Refused } from '../lib/saving'
 import { showRefusal } from './RefusalNotice'
 import { Menu } from './ui'
@@ -23,33 +23,33 @@ export async function reporting(action: () => Promise<void>): Promise<void> {
 /** What can be done to a document as a whole, wherever it is asked for. */
 export function useDocumentActions(selfId: string) {
   const [route, navigate] = useRoute()
-  const open = (collectionId: string, item: CollectionItem) => navigate({ collectionId, type: item.type, id: item.id })
+  const open = (collectionId: string, listed: ListedDocument) => navigate({ collectionId, type: listed.type, id: listed.id })
 
   return {
     open,
-    move: (item: CollectionItem, fromIndex: Y.Doc, target: Collection) =>
+    move: (listed: ListedDocument, fromList: Y.Doc, target: Collection) =>
       reporting(async () => {
-        await moveDocument(item, fromIndex, target.id)
+        await moveDocument(listed, fromList, target.id)
         // Its address names the collection it has just left.
-        if (route.id === item.id) open(target.id, item)
+        if (route.id === listed.id) open(target.id, listed)
       }),
-    copy: (item: CollectionItem, fromCollectionId: string, target: Collection) =>
+    copy: (listed: ListedDocument, fromCollectionId: string, target: Collection) =>
       reporting(async () => {
-        open(target.id, await copyDocument(item, fromCollectionId, target.id, selfId))
+        open(target.id, await copyDocument(listed, fromCollectionId, target.id, selfId))
       }),
     /** Move or copy a folder with everything under it. */
-    transferFolder: (kind: 'move' | 'copy', folder: Folder, fromIndex: Y.Doc, fromCollectionId: string, target: Collection) =>
+    transferFolder: (kind: 'move' | 'copy', folder: Folder, fromList: Y.Doc, fromCollectionId: string, target: Collection) =>
       reporting(async () => {
-        const arrived = await transferFolder(kind, folder.id, fromIndex, fromCollectionId, target.id, selfId)
-        const shown = kind === 'move' ? arrived.find((item) => item.id === route.id) : undefined
+        const arrived = await transferFolder(kind, folder.id, fromList, fromCollectionId, target.id, selfId)
+        const shown = kind === 'move' ? arrived.find((listed) => listed.id === route.id) : undefined
         if (shown) open(target.id, shown)
       }),
-    remove: async (item: CollectionItem, index: Y.Doc) => {
-      if (!window.confirm(`Delete “${item.title}”? This cannot be undone.`)) return
-      const room = roomFor(item.type, item.id)
-      deleteItem(index, item.id)
+    remove: async (listed: ListedDocument, list: Y.Doc) => {
+      if (!window.confirm(`Delete “${listed.title}”? This cannot be undone.`)) return
+      const room = roomFor(listed.type, listed.id)
+      deleteListed(list, listed.id)
       // Drop the document itself, both on the server and in this browser's cache,
-      // so a deleted item cannot reappear from an offline copy.
+      // so a deleted document cannot reappear from an offline copy.
       await fetch(`/api/rooms/${encodeURIComponent(room)}`, { method: 'DELETE' }).catch(() => {})
       await forgetDoc(room).catch(() => {})
     },
@@ -57,11 +57,11 @@ export function useDocumentActions(selfId: string) {
 }
 
 interface Props {
-  item: CollectionItem
+  listed: ListedDocument
   collection: Collection
   /** Every collection of this account. Those it can write in are where a document can go. */
   collections: Collection[]
-  indexDoc: Y.Doc
+  listDoc: Y.Doc
   selfId: string
   /** Turn the name into a field where this menu sits. */
   onRename: () => void
@@ -71,17 +71,17 @@ interface Props {
 /** The ⋯ menu of one document: the same list on its row in the tree and beside its name when open. */
 export function DocumentMenu(props: Props) {
   return (
-    <Menu label="⋯" title={`${props.item.title || 'Untitled'} actions`} align="right" floating={props.floating}>
-      {(close) => <Items {...props} close={close} />}
+    <Menu label="⋯" title={`${props.listed.title || 'Untitled'} actions`} align="right" floating={props.floating}>
+      {(close) => <DocumentActions {...props} close={close} />}
     </Menu>
   )
 }
 
-function Items({ item, collection, collections, indexDoc, selfId, onRename, close }: Props & { close: () => void }) {
+function DocumentActions({ listed, collection, collections, listDoc, selfId, onRename, close }: Props & { close: () => void }) {
   const actions = useDocumentActions(selfId)
   return (
     <>
-      <div className="menu__hint">Updated {relativeTime(item.updatedAt) || 'just now'}</div>
+      <div className="menu__hint">Updated {relativeTime(listed.updatedAt) || 'just now'}</div>
       <button
         type="button"
         onClick={() => {
@@ -94,8 +94,8 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
       <button
         type="button"
         onClick={() => {
-          const icon = window.prompt('Icon (an emoji)', item.icon)
-          if (icon !== null && icon.trim()) updateItem(indexDoc, item.id, { icon: icon.trim() })
+          const icon = window.prompt('Icon (an emoji)', listed.icon)
+          if (icon !== null && icon.trim()) updateListed(listDoc, listed.id, { icon: icon.trim() })
           close()
         }}
       >
@@ -104,7 +104,7 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
       <button
         type="button"
         onClick={() => {
-          void actions.copy(item, collection.id, collection)
+          void actions.copy(listed, collection.id, collection)
           close()
         }}
       >
@@ -115,7 +115,7 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
         title="Offer this document's structure and blocks, without its records, under From template"
         onClick={() => {
           void reporting(async () => {
-            await saveAsTemplate(item, collection.id, indexDoc)
+            await saveAsTemplate(listed, collection.id, listDoc)
           })
           close()
         }}
@@ -126,14 +126,14 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
         collection={collection}
         collections={collections}
         close={close}
-        onMove={(target) => void actions.move(item, indexDoc, target)}
-        onCopy={(target) => void actions.copy(item, collection.id, target)}
+        onMove={(target) => void actions.move(listed, listDoc, target)}
+        onCopy={(target) => void actions.copy(listed, collection.id, target)}
       />
       <button
         type="button"
         className="is-danger"
         onClick={() => {
-          void actions.remove(item, indexDoc)
+          void actions.remove(listed, listDoc)
           close()
         }}
       >

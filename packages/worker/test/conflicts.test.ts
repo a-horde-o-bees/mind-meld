@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { listCollisions } from '@mind-meld/document/collab/collisions'
+import { listPlaceConflicts } from '@mind-meld/document/collab/place-conflicts'
 import { getField, moveRecord, renameField, setFieldRules, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listFields, listRecords } from '@mind-meld/document/collab/things'
-import { flagCollisions } from '../src/conflicts'
+import { addConflicts } from '../src/conflicts'
 import { History } from '../src/history'
-import type { Found } from '../src/history-flags'
+import type { Loss } from '../src/history-lost'
 import { memoryStorage as storage } from './history-storage'
 
-/** A room that flags what its merges chose between, as `DocRoom` does after each message, and the copies people hold. */
+/** A room that adds as conflicts what its combining chose between, as `DocRoom` does after each message, and the copies people hold. */
 async function room() {
   const server = new Y.Doc()
   const history = new History(storage())
   await history.open(null, 0)
-  const collided: Found[] = []
-  history.watch(server, (origin) => (typeof origin === 'string' ? origin : 'room'), () => 0, (found) => collided.push(...found))
+  const conflictsFound: Loss[] = []
+  history.watch(server, (origin) => (typeof origin === 'string' ? origin : 'room'), () => 0, (found) => conflictsFound.push(...found))
   const copy = () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(server))
@@ -22,7 +22,7 @@ async function room() {
   }
   const send = (doc: Y.Doc, by: string) => {
     Y.applyUpdate(server, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server)), by)
-    flagCollisions(server, collided.splice(0), (at) => history.writerOf(at))
+    addConflicts(server, conflictsFound.splice(0), (at) => history.writerOf(at))
   }
   const receive = (doc: Y.Doc) => Y.applyUpdate(doc, Y.encodeStateAsUpdate(server, Y.encodeStateVector(doc)))
   const ana = copy()
@@ -35,7 +35,7 @@ async function room() {
 const only = (doc: Y.Doc) => listRecords(doc)[0]!
 
 describe('two people setting one value without seeing each other’s', () => {
-  it('keeps both, flagged with who set each, and neither as the record’s value', async () => {
+  it('keeps both, in conflict with who set each, and neither as the record’s value', async () => {
     const { server, ana, ben, name, record, send, receive } = await room()
     setValue(ana, record.id, name.id, 'from ana')
     setValue(ben, record.id, name.id, 'from ben')
@@ -66,10 +66,10 @@ describe('two people setting one value without seeing each other’s', () => {
     for (const doc of [server, ana, ben]) expect(only(doc).conflicts).toBeUndefined()
   })
 
-  // Yjs keeps no word of whether a value's author had seen the field cleared, so the value stands unflagged.
-  it.todo('flags a value against its clearing')
+  // Yjs keeps no word of whether a value's writer had seen the field cleared, so the value stands with no conflict.
+  it.todo('puts a value in conflict with its clearing')
 
-  it('flags nothing when the second was set after seeing the first, or when both set the same', async () => {
+  it('adds no conflict when the second was set after seeing the first, or when both set the same', async () => {
     const { server, ana, ben, name, record, send, receive } = await room()
     setValue(ana, record.id, name.id, 'from ana')
     send(ana, 'ana')
@@ -87,7 +87,7 @@ describe('two people setting one value without seeing each other’s', () => {
     expect(server.getMap('conflicts').size).toBe(0)
   })
 
-  it('flags again when someone who never saw the settling writes over it', async () => {
+  it('adds to the conflict again when someone who never saw the settling writes over it', async () => {
     const { server, ana, ben, name, record, send, receive } = await room()
     setValue(ana, record.id, name.id, 'from ana')
     setValue(ben, record.id, name.id, 'from ben')
@@ -99,7 +99,7 @@ describe('two people setting one value without seeing each other’s', () => {
     expect(only(server).conflicts![name.id]!.map((each) => each.value).sort()).toEqual(['from ben', 'settled'])
   })
 
-  it('flags a field’s name and a record’s place beside the one the merge kept, which stands', async () => {
+  it('puts a field’s name and a record’s place in conflict beside the one combining kept, which stands', async () => {
     const { server, ana, ben, name, record, send, receive } = await room()
     addRecord(ana, {})
     addRecord(ana, {})
@@ -112,26 +112,26 @@ describe('two people setting one value without seeing each other’s', () => {
     send(ana, 'ana')
     send(ben, 'ben')
     expect(server.getMap('conflicts').size).toBe(0)
-    const flagged = listCollisions(server)
-    const renamed = flagged.find((each) => each.map === 'fields')!
+    const inConflict = listPlaceConflicts(server)
+    const renamed = inConflict.find((each) => each.map === 'fields')!
     expect(renamed).toMatchObject({ id: name.id, key: 'name', standing: listFields(server)[0]!.name })
     expect([...renamed.candidates].sort((a, b) => String(a.value).localeCompare(String(b.value)))).toEqual([
       { value: 'Label', by: 'ben' },
       { value: 'Title', by: 'ana' },
     ])
-    expect(flagged.filter((each) => each.map === 'records').map((each) => each.key)).toEqual(['$order'])
+    expect(inConflict.filter((each) => each.map === 'records').map((each) => each.key)).toEqual(['$order'])
   })
 
-  it('flags a field’s configuration with neither as standing, and gives it no effect on any copy until it is written again', async () => {
+  it('puts a field’s configuration in conflict with neither as standing, and gives it no effect on any copy until it is written again', async () => {
     const { server, ana, ben, name, send, receive } = await room()
     setFieldRules(ana, name.id, { description: 'From Ana', required: true })
     setFieldRules(ben, name.id, { description: 'From Ben', required: false })
     send(ana, 'ana')
     send(ben, 'ben')
-    const flagged = listCollisions(server)
-    expect(flagged.map((each) => each.key).sort()).toEqual(['description', 'required'])
-    for (const each of flagged) expect(each).not.toHaveProperty('standing')
-    expect([...flagged.find((each) => each.key === 'description')!.candidates].sort((a, b) => String(a.value).localeCompare(String(b.value)))).toEqual([
+    const inConflict = listPlaceConflicts(server)
+    expect(inConflict.map((each) => each.key).sort()).toEqual(['description', 'required'])
+    for (const each of inConflict) expect(each).not.toHaveProperty('standing')
+    expect([...inConflict.find((each) => each.key === 'description')!.candidates].sort((a, b) => String(a.value).localeCompare(String(b.value)))).toEqual([
       { value: 'From Ana', by: 'ana' },
       { value: 'From Ben', by: 'ben' },
     ])
@@ -141,7 +141,7 @@ describe('two people setting one value without seeing each other’s', () => {
     }
     setFieldRules(ben, name.id, { description: 'Agreed' })
     send(ben, 'ben')
-    expect(listCollisions(server).map((each) => each.key)).toEqual(['required'])
+    expect(listPlaceConflicts(server).map((each) => each.key)).toEqual(['required'])
     expect(getField(server, name.id)!.description).toBe('Agreed')
   })
 })

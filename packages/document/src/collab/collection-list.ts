@@ -1,35 +1,35 @@
 import * as Y from 'yjs'
 import { byOrder, keyBetween } from '../lib/fractional'
-import { BASES, type Base, type ItemType, type CollectionItem } from '../lib/types'
+import { BASES, type Base, type ListedType, type ListedDocument } from '../lib/types'
 import { makeId } from '../lib/id'
 
 /**
- * A collection's index: one small document listing everything in it.
+ * A collection's list: one small document listing everything in it.
  *
- * Item content lives in its own document, so this stays tiny and loads
+ * Each listed document's content lives in a document of its own, so this stays tiny and loads
  * instantly even when the collection holds large tables nobody has opened.
  */
 
-export const DEFAULT_ICONS: Record<ItemType, string> = {
+export const DEFAULT_ICONS: Record<ListedType, string> = {
   doc: '🗂️',
 }
 
-export const TYPE_LABELS: Record<ItemType, string> = {
+export const TYPE_LABELS: Record<ListedType, string> = {
   doc: 'Document',
 }
 
-export function itemsMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
+export function listedMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>('items')
 }
 
-// Folders are entries of their own beside the items, each pointing at the
+// Folders are entries of their own beside the documents, each pointing at the
 // folder it sits in. A folder that held its contents as a list would be
 // replaced whole when two devices filed into it at once.
 function foldersMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>('folders')
 }
 
-function toItem(doc: Y.Doc, entry: Y.Map<unknown>): CollectionItem | null {
+function toListed(doc: Y.Doc, entry: Y.Map<unknown>): ListedDocument | null {
   const id = entry.get('id')
   const type = entry.get('type')
   if (typeof id !== 'string' || type !== 'doc') return null
@@ -50,35 +50,35 @@ function toItem(doc: Y.Doc, entry: Y.Map<unknown>): CollectionItem | null {
   }
 }
 
-export function listItems(doc: Y.Doc): CollectionItem[] {
-  const items: CollectionItem[] = []
-  for (const entry of itemsMap(doc).values()) {
-    const item = toItem(doc, entry)
+export function listedDocuments(doc: Y.Doc): ListedDocument[] {
+  const documents: ListedDocument[] = []
+  for (const entry of listedMap(doc).values()) {
+    const listed = toListed(doc, entry)
     // Skip half-written entries rather than rendering placeholders: a peer may
     // be mid-transaction, and the entry will arrive complete a moment later.
-    if (item && item.order !== '') items.push(item)
+    if (listed && listed.order !== '') documents.push(listed)
   }
-  return items.sort(byOrder)
+  return documents.sort(byOrder)
 }
 
-export function getItem(doc: Y.Doc, id: string): CollectionItem | null {
-  const entry = itemsMap(doc).get(id)
-  return entry ? toItem(doc, entry) : null
+export function getListed(doc: Y.Doc, id: string): ListedDocument | null {
+  const entry = listedMap(doc).get(id)
+  return entry ? toListed(doc, entry) : null
 }
 
-export function createItem(
+export function listDocument(
   doc: Y.Doc,
-  type: ItemType,
+  type: ListedType,
   title: string,
-  authorId: string,
+  writerId: string,
   folder: string | null = null,
   icon: string = DEFAULT_ICONS[type],
   base?: Base,
   id: string = makeId(),
-): CollectionItem {
+): ListedDocument {
   const last = listChildren(doc, folder).at(-1)?.order ?? null
   const now = Date.now()
-  const item: CollectionItem = {
+  const listed: ListedDocument = {
     id,
     type,
     title,
@@ -86,18 +86,18 @@ export function createItem(
     order: keyBetween(last, null),
     folder,
     createdAt: now,
-    createdBy: authorId,
+    createdBy: writerId,
     updatedAt: now,
     ...(base ? { base } : {}),
   }
 
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
-    for (const [key, value] of Object.entries(item)) if (value !== null) entry.set(key, value)
-    itemsMap(doc).set(item.id, entry)
+    for (const [key, value] of Object.entries(listed)) if (value !== null) entry.set(key, value)
+    listedMap(doc).set(listed.id, entry)
   })
 
-  return item
+  return listed
 }
 
 /**
@@ -105,20 +105,20 @@ export function createItem(
  * It keeps its id and goes last at the top, unless it arrives inside a folder
  * that came with it, where it keeps the place it had.
  */
-export function adoptItem(doc: Y.Doc, item: CollectionItem, place?: { folder: string; order: string }): void {
-  const last = listChildren(doc, null).filter((other) => other.id !== item.id).at(-1)?.order ?? null
+export function adoptListed(doc: Y.Doc, listed: ListedDocument, place?: { folder: string; order: string }): void {
+  const last = listChildren(doc, null).filter((other) => other.id !== listed.id).at(-1)?.order ?? null
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     // The folder it was in belongs to the collection it came from.
-    const { folder: _folder, ...kept } = item
+    const { folder: _folder, ...kept } = listed
     for (const [key, value] of Object.entries({ ...kept, order: place?.order ?? keyBetween(last, null) })) if (value !== undefined) entry.set(key, value)
     if (place) entry.set('folder', place.folder)
-    itemsMap(doc).set(item.id, entry)
+    listedMap(doc).set(listed.id, entry)
   })
 }
 
-export function updateItem(doc: Y.Doc, id: string, patch: Partial<CollectionItem>): void {
-  const entry = itemsMap(doc).get(id)
+export function updateListed(doc: Y.Doc, id: string, patch: Partial<ListedDocument>): void {
+  const entry = listedMap(doc).get(id)
   if (!entry) return
   doc.transact(() => {
     for (const [key, value] of Object.entries(patch)) {
@@ -128,34 +128,34 @@ export function updateItem(doc: Y.Doc, id: string, patch: Partial<CollectionItem
   })
 }
 
-/** How often, at most, an item is told its document changed: the time is shown to the minute. */
+/** How often, at most, a listed document is told it changed: the time is shown to the minute. */
 export const TOUCH_EVERY_MS = 60_000
 
 /**
- * Record that an item's document changed at `now`. The document and the list
+ * Record that a listed document changed at `now`. The document and the list
  * that names it are separate rooms, so whoever changes the one says so in the
  * other, and not for every keystroke. Returns whether anything was written.
  */
-export function touchItem(doc: Y.Doc, id: string, now = Date.now()): boolean {
-  const entry = itemsMap(doc).get(id)
+export function touchListed(doc: Y.Doc, id: string, now = Date.now()): boolean {
+  const entry = listedMap(doc).get(id)
   const last = entry?.get('updatedAt')
   if (!entry || (typeof last === 'number' && now - last < TOUCH_EVERY_MS)) return false
   entry.set('updatedAt', now)
   return true
 }
 
-export function deleteItem(doc: Y.Doc, id: string): void {
-  itemsMap(doc).delete(id)
+export function deleteListed(doc: Y.Doc, id: string): void {
+  listedMap(doc).delete(id)
 }
 
-/** Put an item at `targetIndex` among the items of `folder`, which may be another folder than the one it is in. */
-export function moveItem(doc: Y.Doc, id: string, targetIndex: number, folder?: string | null): void {
-  const current = getItem(doc, id)
+/** Put a listed document at `targetIndex` among the documents of `folder`, which may be another folder than the one it is in. */
+export function moveListed(doc: Y.Doc, id: string, targetIndex: number, folder?: string | null): void {
+  const current = getListed(doc, id)
   if (!current) return
   const target = folder === undefined ? current.folder : folder
   if (target !== null && !foldersMap(doc).has(target)) return
   const order = slot(doc, id, target, targetIndex)
-  const entry = itemsMap(doc).get(id)!
+  const entry = listedMap(doc).get(id)!
   doc.transact(() => {
     entry.set('order', order)
     if (target === null) entry.delete('folder')
@@ -164,7 +164,7 @@ export function moveItem(doc: Y.Doc, id: string, targetIndex: number, folder?: s
 }
 
 /** One thing listed inside a folder, or at the top of the collection. */
-export type Child = { id: string; order: string } & ({ kind: 'folder'; folder: Folder } | { kind: 'doc'; item: CollectionItem })
+export type Child = { id: string; order: string } & ({ kind: 'folder'; folder: Folder } | { kind: 'doc'; listed: ListedDocument })
 
 /**
  * What `parent` holds, folders and documents together in one hand-set order.
@@ -176,9 +176,9 @@ export function listChildren(doc: Y.Doc, parent: string | null): Child[] {
     ...listFolders(doc)
       .filter((folder) => folder.parent === parent)
       .map((folder) => ({ kind: 'folder' as const, id: folder.id, order: folder.order, folder })),
-    ...listItems(doc)
-      .filter((item) => item.folder === parent)
-      .map((item) => ({ kind: 'doc' as const, id: item.id, order: item.order, item })),
+    ...listedDocuments(doc)
+      .filter((listed) => listed.folder === parent)
+      .map((listed) => ({ kind: 'doc' as const, id: listed.id, order: listed.order, listed })),
   ]
   return children.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1))
 }
@@ -209,7 +209,7 @@ export interface Folder {
 
 /**
  * Every folder, with the tree settled the same way on every device: Yjs
- * merges two valid moves into a loop, or keeps a folder inside one deleted
+ * combines two valid moves into a loop, or keeps a folder inside one deleted
  * meanwhile, so the folder with the lowest id in a loop, and any folder whose
  * parent is missing, is shown at the top and flagged until someone moves it.
  */
@@ -298,7 +298,7 @@ export function deleteFolder(doc: Y.Doc, id: string): void {
       if (folder.parent === null) entry.delete('parent')
       else entry.set('parent', folder.parent)
     }
-    for (const entry of itemsMap(doc).values()) {
+    for (const entry of listedMap(doc).values()) {
       if (entry.get('folder') !== id) continue
       if (folder.parent === null) entry.delete('folder')
       else entry.set('folder', folder.parent)
@@ -308,14 +308,14 @@ export function deleteFolder(doc: Y.Doc, id: string): void {
 }
 
 /** A folder with every folder and document under it, at any depth. Each folder comes after the one it is inside. */
-export function folderContents(doc: Y.Doc, id: string): { folders: Folder[]; items: CollectionItem[] } {
+export function folderContents(doc: Y.Doc, id: string): { folders: Folder[]; documents: ListedDocument[] } {
   const every = listFolders(doc)
   const root = every.find((folder) => folder.id === id)
-  if (!root) return { folders: [], items: [] }
+  if (!root) return { folders: [], documents: [] }
   const folders = [root]
   for (let at = 0; at < folders.length; at += 1) folders.push(...every.filter((folder) => folder.parent === folders[at]!.id))
   const inside = new Set(folders.map((folder) => folder.id))
-  return { folders, items: listItems(doc).filter((item) => item.folder !== null && inside.has(item.folder)) }
+  return { folders, documents: listedDocuments(doc).filter((listed) => listed.folder !== null && inside.has(listed.folder)) }
 }
 
 /**
@@ -344,14 +344,14 @@ export function plantFolders(doc: Y.Doc, folders: Folder[]): Map<string, string>
   return ids
 }
 
-/** A starting shape someone saved from a document of this collection, offered to everyone in it. */
+/** A template someone saved from a document of this collection, offered to everyone in it. */
 export interface SavedTemplate {
   id: string
   title: string
   icon: string
   /** The plain kind it is a customized version of. */
   base: Base
-  /** The document's structure and blocks as JSON. It holds no data, so the index stays small. */
+  /** The document's structure and blocks as JSON. It holds no data, so the list stays small. */
   shape: string
   order: string
 }

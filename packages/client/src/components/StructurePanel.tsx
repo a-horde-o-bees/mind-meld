@@ -5,9 +5,9 @@ import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/d
 import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { calculationSources } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
-import { KIND_LABELS, ShapeMark, UnsettledMark, shapeNote, useReading, useWas } from './RecordsView'
+import { KIND_LABELS, StructureMark, UnsettledMark, structureNote, useReading, useWas } from './RecordsView'
 import { UNSETTLED_WORDS, isUnsettled } from '@mind-meld/document/lib/unsettled'
-import { levelKey, tableKey } from '@mind-meld/document/collab/shape-diff'
+import { levelKey, tableKey } from '@mind-meld/document/collab/structure-diff'
 import { BlocksEditor } from './BlocksEditor'
 import { contextFor, type DocHandle } from '../collab/docs'
 import { DragDropProvider } from '@dnd-kit/react'
@@ -83,39 +83,39 @@ function NamedBy({ shown, data, list }: { shown: Reading; data: Channel; list: s
 }
 
 /**
- * A document's whole shape: its data, which says what it holds, and its
+ * A document's whole structure: its data, which says what it holds, and its
  * blocks, which say what is shown of that.
  */
-export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
+export function StructurePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
   const data = useMemo(() => channelOf(doc, () => contextFor(doc)), [doc])
   const shown = useReading(data)
   const tables = shown.tables()
   const was = useWas()
   if (was) {
-    // A version shows every part at once, so each change to the shape is on the one page.
+    // A version shows every part at once, so each change to the structure is on the one page.
     const removed = was.tables().filter((table) => !tables.some((each) => each.id === table.id))
     return (
-      <div className="shape shape--version">
-        <h2 className="shape__part">Structure</h2>
+      <div className="structure structure--version">
+        <h2 className="structure__part">Structure</h2>
         {tables.map((table) => (
-          <ShapeLevel key={table.id} shown={shown} data={data} table={table} />
+          <StructureLevel key={table.id} shown={shown} data={data} table={table} />
         ))}
         {removed.map((table) => (
-          <section key={table.id} className="shape__level is-lit is-gone">
-            <ShapeMark at={tableKey(table.id)} gone note="removed" />
+          <section key={table.id} className="structure__level is-lit is-gone">
+            <StructureMark at={tableKey(table.id)} gone note="removed" />
             <h3>{table.name || 'Untitled'}</h3>
           </section>
         ))}
-        <h2 className="shape__part">Blocks</h2>
+        <h2 className="structure__part">Blocks</h2>
         <BlocksEditor reach={{ doc, data, shown }} handle={handle} />
       </div>
     )
   }
   return (
-    <div className="shape">
-      <p className="shape__hint">What this document holds. Changes apply at once, for every user, and never remove what is stored unless a field or a table is deleted.</p>
+    <div className="structure">
+      <p className="structure__hint">What this document holds. Changes apply at once, for every user, and never remove what is stored unless a field or a table is deleted.</p>
       {tables.map((table) => (
-        <ShapeLevel key={table.id} shown={shown} data={data} table={table} />
+        <StructureLevel key={table.id} shown={shown} data={data} table={table} />
       ))}
       <button type="button" className="records__new" onClick={() => data.change([{ op: 'add_table', name: 'New table' }])}>
         + Table
@@ -124,16 +124,16 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
   )
 }
 
-function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; table: Table }) {
+function StructureLevel({ shown, data, table }: { shown: Reading; data: Channel; table: Table }) {
   const list = table.id
   const fields = shown.fields(list, { includeHidden: true })
   const was = useWas()
   const removed = was ? was.fields(list, { includeHidden: true }).filter((field) => shown.field(field.id) === null) : []
   const [renaming, setRenaming] = useState(false)
   return (
-    <section className="shape__level">
-        <h3 className="shape__field is-lit">
-          <ShapeMark at={tableKey(table.id)} note={was && !was.tables().some((each) => each.id === table.id) ? 'added' : 'renamed'} />
+    <section className="structure__level">
+        <h3 className="structure__field is-lit">
+          <StructureMark at={tableKey(table.id)} note={was && !was.tables().some((each) => each.id === table.id) ? 'added' : 'renamed'} />
           {renaming ? (
             <RenameInput
               value={table.name}
@@ -172,16 +172,16 @@ function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; tab
             )}
           </Menu>
         </h3>
-      <div className="shape__configuration is-lit">
-        <ShapeMark at={levelKey(list)} />
-        <div className="shape__label">Configuration</div>
+      <div className="structure__configuration is-lit">
+        <StructureMark at={levelKey(list)} />
+        <div className="structure__label">Configuration</div>
         <div className="level">
           <NamedBy shown={shown} data={data} list={list} />
         </div>
       </div>
       <div>
           {fields.length === 0 && removed.length === 0 ? (
-            <p className="shape__hint">No fields yet.</p>
+            <p className="structure__hint">No fields yet.</p>
           ) : (
             <DragDropProvider
               sensors={DRAG_SENSORS}
@@ -191,8 +191,8 @@ function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; tab
                 data.change([{ op: 'change_field', field: String(source.id), index: source.sortable.index }])
               }}
             >
-              <div className="shape__scroll">
-              <table className="shape__table">
+              <div className="structure__scroll">
+              <table className="structure__table">
                 <thead>
                   <tr>
                     <th aria-label="Reorder" />
@@ -202,24 +202,24 @@ function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; tab
                   </tr>
                 </thead>
                 {fields.map((field, index) => (
-                  <ShapeField key={field.id} shown={shown} data={data} field={field} index={index} />
+                  <StructureField key={field.id} shown={shown} data={data} field={field} index={index} />
                 ))}
                 {removed.map((field) => (
-                  <tbody key={field.id} className="shape__item is-gone">
-                    <tr className="shape__row">
-                      <td className="shape__grip is-lit">
-                        <ShapeMark at={field.id} gone part="start" />
+                  <tbody key={field.id} className="structure__item is-gone">
+                    <tr className="structure__row">
+                      <td className="structure__grip is-lit">
+                        <StructureMark at={field.id} gone part="start" />
                       </td>
-                      <td className="shape__name is-lit">
-                        <ShapeMark at={field.id} gone part="middle" />
+                      <td className="structure__name is-lit">
+                        <StructureMark at={field.id} gone part="middle" />
                         {field.name || 'Untitled'}
                       </td>
-                      <td className="shape__kind is-lit">
-                        <ShapeMark at={field.id} gone part="middle" />
+                      <td className="structure__kind is-lit">
+                        <StructureMark at={field.id} gone part="middle" />
                         {KIND_LABELS[field.kind]}
                       </td>
-                      <td className="shape__tools is-lit">
-                        <ShapeMark at={field.id} gone note="removed" part="end" />
+                      <td className="structure__tools is-lit">
+                        <StructureMark at={field.id} gone note="removed" part="end" />
                       </td>
                     </tr>
                   </tbody>
@@ -247,9 +247,9 @@ function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; tab
             )}
           </Menu>
         </div>
-      <details className="views__stored">
+      <details className="blocks__stored">
         <summary>As stored</summary>
-        <pre>{JSON.stringify(shown.schema().tables.find((each) => each.id === table.id), null, 2)}</pre>
+        <pre>{JSON.stringify(shown.structure().tables.find((each) => each.id === table.id), null, 2)}</pre>
       </details>
     </section>
   )
@@ -308,7 +308,7 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
   const validated = REQUIRABLE.includes(field.kind) || canBeUnique(field) || field.kind === 'number' || field.kind === 'text'
   const unfit = canChangeKind(field) ? shown.unfit(field.id) : 0
   return (
-    <div className="level shape__props-panel">
+    <div className="level structure__config-panel">
       <label>
         Type
         {canChangeKind(field) ? (
@@ -320,15 +320,15 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
             ))}
           </select>
         ) : (
-          <span className="shape__fixed" title="This type holds more than a single value, so it cannot be changed to another.">
+          <span className="structure__fixed" title="This type holds more than a single value, so it cannot be changed to another.">
             {KIND_LABELS[field.kind]}
           </span>
         )}
-        {unfit > 0 && <small className="shape__unfit">These kept what they held before the type changed. They are flagged in the table until a user enters a value that fits or discards them.</small>}
+        {unfit > 0 && <small className="structure__unfit">These kept what they held before the type changed. They are flagged in the table until a user enters a value that fits or discards them.</small>}
       </label>
       {DEFAULTABLE.includes(field.kind) &&
         (field.kind === 'checkbox' ? (
-          <label className="shape__check">
+          <label className="structure__check">
             {unsettled('default') ? <UnsettledBox label="Ticked by default" onChange={(on) => preset(on ? true : null)} /> : <input type="checkbox" checked={held === true} onChange={(event) => preset(event.target.checked ? true : null)} />}
             <span>
               Ticked by default
@@ -415,7 +415,7 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
         </label>
       )}
       {field.kind === 'reference' && unsettled('listed') && (
-        <label className="shape__check">
+        <label className="structure__check">
           <UnsettledBox label="Listed on the page of what it points at" onChange={(listed) => set({ listed })} />
           <span>
             Listed on the page of what it points at
@@ -432,11 +432,11 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
         </label>
       )}
       {validated && (
-        <fieldset className="shape__validation">
+        <fieldset className="structure__validation">
           <legend>Data validation</legend>
           <small>Flag values that do not meet the following conditions</small>
           {REQUIRABLE.includes(field.kind) && (
-            <label className="shape__check">
+            <label className="structure__check">
               {unsettled('required') ? <UnsettledBox label="Required" onChange={(required) => set({ required })} /> : <input type="checkbox" checked={field.required} onChange={(event) => set({ required: event.target.checked })} />}
               <span>
                 Required <small>not blank</small>
@@ -445,7 +445,7 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
             </label>
           )}
           {canBeUnique(field) && (
-            <label className="shape__check">
+            <label className="structure__check">
               {unsettled('unique') ? <UnsettledBox label="Unique" onChange={(unique) => set({ unique })} /> : <input type="checkbox" checked={field.unique} onChange={(event) => set({ unique: event.target.checked })} />}
               <span>
                 Unique <small>no duplicates</small>
@@ -481,7 +481,7 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
               </label>
             </>
           )}
-          {(field.kind === 'number' || field.kind === 'text') && unsettled('limits') && <div className="shape__check">Limits {mark('limits')}</div>}
+          {(field.kind === 'number' || field.kind === 'text') && unsettled('limits') && <div className="structure__check">Limits {mark('limits')}</div>}
         </fieldset>
       )}
     </div>
@@ -489,36 +489,36 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
 }
 
 /** One field as a row of the fields table, dragged to a new place by its grip: its name, then everything set on it, type first, summed up and opened in place to change. Whatever more its kind holds sits on a row beneath. */
-function ShapeField({ shown, data, field, index }: { shown: Reading; data: Channel; field: Field; index: number }) {
+function StructureField({ shown, data, field, index }: { shown: Reading; data: Channel; field: Field; index: number }) {
   const name = field.name || 'Untitled'
   const { ref, handleRef, isDragSource } = useSortable({ id: field.id, index })
   const unfit = canChangeKind(field) ? shown.unfit(field.id) : 0
   const detailed = field.kind === 'choice'
   const earlier = useWas()
   const was = earlier ? earlier.field(field.id) : null
-  const note = earlier ? shapeNote(was, field) : undefined
+  const note = earlier ? structureNote(was, field) : undefined
   return (
-    <tbody ref={ref} className={`shape__item${field.hidden ? ' is-hidden' : ''}${isDragSource ? ' is-dragging' : ''}`}>
-      <tr className="shape__row">
-        <td className="shape__grip is-lit">
-          <ShapeMark at={field.id} part="start" />
+    <tbody ref={ref} className={`structure__item${field.hidden ? ' is-hidden' : ''}${isDragSource ? ' is-dragging' : ''}`}>
+      <tr className="structure__row">
+        <td className="structure__grip is-lit">
+          <StructureMark at={field.id} part="start" />
           <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label={`Drag ${name} to reorder`}>
             ⠿
           </button>
         </td>
-        <td className="shape__name is-lit">
-          <ShapeMark at={field.id} part="middle" />
+        <td className="structure__name is-lit">
+          <StructureMark at={field.id} part="middle" />
           {was && was.name !== field.name && <span className="was">{was.name || 'Untitled'} </span>}
           <InlineText value={field.name} onChange={(next) => data.change([{ op: 'change_field', field: field.id, name: next }])} placeholder="Untitled" ariaLabel="Field name" />
-          {field.description !== '' && <div className="shape__described">{field.description}</div>}
+          {field.description !== '' && <div className="structure__described">{field.description}</div>}
           {field.unsettled?.includes('description') && (
-            <div className="shape__described">
+            <div className="structure__described">
               Description <UnsettledMark places={[`fields|${field.id}|description`]} />
             </div>
           )}
         </td>
-        <td className="shape__props is-lit">
-          <ShapeMark at={field.id} part="middle" />
+        <td className="structure__config is-lit">
+          <StructureMark at={field.id} part="middle" />
           <Expandable
             of={name}
             summary={[
@@ -532,12 +532,12 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
             {() => <FieldConfiguration shown={shown} data={data} field={field} />}
           </Expandable>
         </td>
-        <td className="shape__tools is-lit">
-          <ShapeMark at={field.id} note={note} part="end" />
+        <td className="structure__tools is-lit">
+          <StructureMark at={field.id} note={note} part="end" />
           {/* Which fields a block shows is the block's to say. This only brings back a field hidden before that was so. */}
           {field.unsettled?.includes('hidden') ? (
             <>
-              <label className="shape__check">
+              <label className="structure__check">
                 <UnsettledBox label="Hidden" onChange={(hidden) => data.change([{ op: 'change_field', field: field.id, hidden }])} />
                 <span>Hidden</span>
               </label>
@@ -545,14 +545,14 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
             </>
           ) : (
             field.hidden && (
-              <button type="button" className="shape__tool" onClick={() => data.change([{ op: 'change_field', field: field.id, hidden: false }])}>
+              <button type="button" className="structure__tool" onClick={() => data.change([{ op: 'change_field', field: field.id, hidden: false }])}>
                 Show
               </button>
             )
           )}
           <button
             type="button"
-            className="shape__tool is-danger"
+            className="structure__tool is-danger"
             onClick={() => asking(data, [{ op: 'delete_field', field: field.id }])}
           >
             Delete
@@ -562,7 +562,7 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
       {detailed && (
         <tr>
           <td />
-          <td colSpan={3} className="shape__detail">
+          <td colSpan={3} className="structure__detail">
             <ChoiceEditor shown={shown} data={data} field={field} />
           </td>
         </tr>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { getItem, itemsMap } from '@mind-meld/document/collab/collection-index'
-import { indexRoomFor } from '../collab/docs'
+import { getListed, listedMap } from '@mind-meld/document/collab/collection-list'
+import { listRoomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { documentLinkFromAddress, linkedDocument, locateDocument } from '../lib/document-link'
 import { buildHash } from '../lib/router'
@@ -80,15 +80,15 @@ function LinkedDocument({ link }: { link: string }) {
   }, [link])
 
   const target = linkedDocument(link)
-  const index = useDoc(collectionId ? indexRoomFor(collectionId) : null, collectionId)
-  const indexDoc = index?.doc ?? null
-  const item = useYValue(
-    indexDoc ? itemsMap(indexDoc) : null,
-    () => (indexDoc && target ? getItem(indexDoc, target.id) : null),
-    [indexDoc, link],
+  const listHandle = useDoc(collectionId ? listRoomFor(collectionId) : null, collectionId)
+  const listDoc = listHandle?.doc ?? null
+  const listed = useYValue(
+    listDoc ? listedMap(listDoc) : null,
+    () => (listDoc && target ? getListed(listDoc, target.id) : null),
+    [listDoc, link],
   )
 
-  if (!collectionId || !target || !item) {
+  if (!collectionId || !target || !listed) {
     return (
       <span className="records__chip is-unavailable" title="This document is private, deleted or not reachable right now.">
         Unavailable
@@ -97,7 +97,7 @@ function LinkedDocument({ link }: { link: string }) {
   }
   return (
     <a className="records__chip" href={buildHash({ collectionId, type: target.type, id: target.id })}>
-      {item.icon} {item.title || 'Untitled'}
+      {listed.icon} {listed.title || 'Untitled'}
     </a>
   )
 }
