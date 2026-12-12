@@ -17,4 +17,9 @@ describe('a copy that stands at one version', () => {
     standing.show(new Map())
     expect(told).toBe(1)
   })
+
+  it('hands back the same list of writers each time, so a screen reading it settles', () => {
+    const { handle } = standingHandle('document_x', new Y.Doc(), createColours())
+    expect(handle.highlights.writers()).toBe(handle.highlights.writers())
+  })
 })

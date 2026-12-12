@@ -14,6 +14,7 @@ export function standingHandle(room: string, doc: Y.Doc, colours: Colours): { ha
   let glows: ReadonlyMap<string, Glow> = new Map()
   const listeners = new Set<() => void>()
   const settled = Promise.resolve()
+  const nobody: readonly string[] = []
   const handle = {
     room,
     doc,
@@ -29,7 +30,7 @@ export function standingHandle(room: string, doc: Y.Doc, colours: Colours): { ha
       writerOf: () => null,
       namedWriter: () => ({ id: UNKNOWN_WRITER, name: UNKNOWN_NAME }),
       hueOf: colours.hueOf,
-      writers: () => [],
+      writers: () => nobody,
       nameWith() {},
       hearWriters() {},
       destroy() {},
