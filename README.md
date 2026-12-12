@@ -125,6 +125,12 @@ A push to the branch builds and deploys. A red typecheck or test fails the build
 
 Connecting a Worker to the repository requires the Cloudflare Workers and Pages GitHub app to have access to it. The first build runs on the next push to the branch; there is no button to start one.
 
+### Durable Objects
+
+Each document is a room named `document_<id>`, and each collection's list of its documents a room named `collection_<id>`. Every room is a Durable Object of the class `Room`, bound as `Room` in each `env.<name>` block and reached at `/parties/room/<room>`. The class is declared in the `migrations` array of `wrangler.jsonc`, which only `wrangler deploy` applies.
+
+Migration `v2` deletes the class `DocRoom` that held every room before it, with all they stored, and starts `Room` empty; the D1 migration `0016_clean_slate.sql` drops the `document` rows that pointed at those rooms. The deploy that first carries them leaves an environment with its accounts, collections, members, invites and settings, and no documents. No deploy can be rolled back past `v2`. Running it has been observed on a local Worker only.
+
 ### Releases
 
 A pull request into `dev` is squash-merged with its title and description as the commit message, so each becomes one commit on `dev` that carries its description. Auto-merge is turned on for each as it is opened, so GitHub merges it when the CI check passes.

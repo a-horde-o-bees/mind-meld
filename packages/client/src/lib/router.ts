@@ -7,9 +7,9 @@ import type { ListedType } from '@mind-meld/document/lib/types'
  * as much as for the browser.
  *
  *   #/                           the overview
- *   #/<collectionId>/doc/<id>    a document, by collection and type
- *   #/<collectionId>/doc/<id>/<recordId>   one record of it, opened as a page
- *   #/<collectionId>/doc/<id>/~<block>[/<recordId>][?w=<values>]   one of its blocks, opened as a page
+ *   #/<collectionId>/document/<id>    a document, by collection and type
+ *   #/<collectionId>/document/<id>/<recordId>   one record of it, opened as a page
+ *   #/<collectionId>/document/<id>/~<block>[/<recordId>][?w=<values>]   one of its blocks, opened as a page
  *   #/settings                   the signed-in person's settings
  *   #/storage/<collectionId>     freeing a collection's storage
  */
@@ -31,7 +31,7 @@ export interface Route {
   page?: 'settings' | 'storage'
 }
 
-const TYPES: ListedType[] = ['doc']
+const TYPES: ListedType[] = ['document']
 // Marks a block id where a record id would stand. No id starts with it.
 const BLOCK = '~'
 

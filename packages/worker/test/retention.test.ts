@@ -30,29 +30,29 @@ const YEAR = { days: 360 }
 describe('how long a document keeps its history', () => {
   it('is 365 days until someone says otherwise', async () => {
     expect(DEFAULT_HISTORY_DAYS).toBe(365)
-    await resolveRoomAccess(db, ana, 'doc_a', shared)
-    expect(await retentionOf(db, 'doc_a')).toEqual(DEFAULT_HISTORY_DAYS)
-    expect(await retentionOf(db, 'doc_unlisted')).toEqual(DEFAULT_HISTORY_DAYS)
+    await resolveRoomAccess(db, ana, 'document_a', shared)
+    expect(await retentionOf(db, 'document_a')).toEqual(DEFAULT_HISTORY_DAYS)
+    expect(await retentionOf(db, 'document_unlisted')).toEqual(DEFAULT_HISTORY_DAYS)
     expect(await retentionOf(db, listRoomOf(shared))).toEqual(DEFAULT_HISTORY_DAYS)
   })
 
   it('follows the default of the account that created it, and nobody else’s', async () => {
-    await resolveRoomAccess(db, ana, 'doc_a', shared)
-    await resolveRoomAccess(db, ben, 'doc_b', shared)
+    await resolveRoomAccess(db, ana, 'document_a', shared)
+    await resolveRoomAccess(db, ben, 'document_b', shared)
     await setAccountRetention(db, ben, WEEK)
-    expect(await retentionOf(db, 'doc_a')).toEqual(DEFAULT_HISTORY_DAYS)
-    expect(await retentionOf(db, 'doc_b')).toEqual(7)
+    expect(await retentionOf(db, 'document_a')).toEqual(DEFAULT_HISTORY_DAYS)
+    expect(await retentionOf(db, 'document_b')).toEqual(7)
   })
 
   it('follows what its collection’s editors set over any account’s default', async () => {
-    await resolveRoomAccess(db, ben, 'doc_b', shared)
+    await resolveRoomAccess(db, ben, 'document_b', shared)
     await setAccountRetention(db, ben, WEEK)
     await setCollectionRetention(db, ana, shared, YEAR)
-    expect(await retentionOf(db, 'doc_b')).toEqual(360)
+    expect(await retentionOf(db, 'document_b')).toEqual(360)
     expect(await retentionOf(db, listRoomOf(shared))).toEqual(360)
 
     expect(await setCollectionRetention(db, ana, shared, null)).toBeNull()
-    expect(await retentionOf(db, 'doc_b')).toEqual(7)
+    expect(await retentionOf(db, 'document_b')).toEqual(7)
   })
 })
 

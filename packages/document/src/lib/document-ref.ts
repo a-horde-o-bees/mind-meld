@@ -5,7 +5,7 @@ import type { ListedType } from './types'
  * from the rest of `document-link.ts`, which needs a browser, because the
  * typed layer checks stored links wherever it runs.
  */
-const ROOM = /^(doc)_([A-Za-z0-9_-]{1,48})$/
+const ROOM = /^(document)_([A-Za-z0-9_-]{1,48})$/
 
 export function isDocumentLink(value: unknown): value is string {
   return typeof value === 'string' && ROOM.test(value)

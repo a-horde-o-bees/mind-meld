@@ -21,7 +21,7 @@ vi.mock('../src/history-names', async (original) => {
   }
 })
 
-const whole = { oldest: 0, base: '', steps: [{ version: 1, from: 1, to: 1, by: ['ana', 'agent:gone'], shape: false, update: '' }], lost: [] }
+const whole = { oldest: 0, base: '', steps: [{ version: 1, from: 1, to: 1, by: ['ana', 'agent:gone'], structure: false, update: '' }], lost: [] }
 
 let env: Env
 
@@ -29,17 +29,17 @@ beforeEach(async () => {
   const db = migratedDatabase()
   await addUser(db, 'ana')
   const collection = await createCollection(db, 'ana', 'Household')
-  await resolveRoomAccess(db, 'ana', 'doc_first', collection.id)
+  await resolveRoomAccess(db, 'ana', 'document_first', collection.id)
   lookup.fails = false
   env = {
     DB: db,
     APP_URL: 'https://planner.example.com',
-    DocRoom: { idFromName: (name: string) => name, get: () => ({ fetch: async () => Response.json({ result: whole }) }) },
+    Room: { idFromName: (name: string) => name, get: () => ({ fetch: async () => Response.json({ result: whole }) }) },
   } as unknown as Env
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
-const history = () => worker.fetch(new Request('https://planner.example.com/api/rooms/doc_first/history'), env, { waitUntil: () => {} } as unknown as ExecutionContext)
+const history = () => worker.fetch(new Request('https://planner.example.com/api/rooms/document_first/history'), env, { waitUntil: () => {} } as unknown as ExecutionContext)
 
 describe('the history a person opens', () => {
   it('names each account it holds, and leaves out one that is gone', async () => {

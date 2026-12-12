@@ -65,10 +65,11 @@ export interface Entry {
   /** Who sent the changes: an account id, or `agent:` and the account an agent acted for. */
   by: string[]
   /** Whether fields, choices or tables changed, as opposed to records only. */
-  shape: boolean
+  structure: boolean
   bytes: number
   parts: number
-  flags: number
+  /** How many values combining lost in it, each kept under its own key. */
+  lost: number
   /** The one record and field every change in the entry was made to. Absent when they were made to more than one. */
   place?: string
   /** What its writer had on screen as they made it. Absent when their device did not say, as for work done offline, and for an agent. */
@@ -107,11 +108,11 @@ export interface Session {
   from: number
   to: number
   by: string[]
-  shape: boolean
+  structure: boolean
   steps: Step[]
 }
 
-export type Step = Omit<Entry, 'bytes' | 'parts' | 'flags' | 'place'>
+export type Step = Omit<Entry, 'bytes' | 'parts' | 'lost' | 'place'>
 
 /** Everything the history holds, for a device to walk through without asking again. */
 export interface Whole {
@@ -147,7 +148,7 @@ interface Meta {
 interface Recorded {
   at: number
   by: string
-  shape: boolean
+  structure: boolean
   seen: Seen | null
   place: string | null
   update: Uint8Array
@@ -155,10 +156,10 @@ interface Recorded {
 }
 
 const META_KEY = 'history:meta'
-const WRITERS_KEY = 'history:authors'
+const WRITERS_KEY = 'history:writers'
 const ENTRY = 'history:entry:'
 const UPDATE = 'history:update:'
-const LOST = 'history:flag:'
+const LOST = 'history:lost:'
 const BASE = 'history:base:'
 /** Where the figures of discards were kept before days were recorded: cleared as a room fills its records. */
 const FOLDING = 'history:folding:'
@@ -242,7 +243,7 @@ export class History {
   /** No entry up to this one takes further changes: a room's snapshot already holds them. */
   private sealed = 0
   private late: Loss[] = []
-  private readonly examined = new WeakMap<Y.Transaction, { shape: boolean; place: string | null; found: Loss[] }>()
+  private readonly examined = new WeakMap<Y.Transaction, { structure: boolean; place: string | null; found: Loss[] }>()
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly storage: HistoryStorage) {}
@@ -315,7 +316,7 @@ export class History {
       try {
         // In this order: looking for losses reads maps by name, which gives a
         // top-level type not yet read a new identity the other two cannot find.
-        const examined = { shape: changesStructure(tr), place: placeOf(tr), found: conflictLosses(tr) }
+        const examined = { structure: changesStructure(tr), place: placeOf(tr), found: conflictLosses(tr) }
         this.examined.set(tr, examined)
         if (examined.found.length > 0) lost?.(examined.found)
       } catch (err) {
@@ -324,7 +325,7 @@ export class History {
     })
     doc.on('update', (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
       const examined = this.examined.get(tr)
-      this.pending.push({ at: clock(), by: writerFor(origin), shape: examined?.shape ?? false, seen: seenOf(origin), place: examined?.place ?? null, update, found: [...this.late, ...(examined?.found ?? [])] })
+      this.pending.push({ at: clock(), by: writerFor(origin), structure: examined?.structure ?? false, seen: seenOf(origin), place: examined?.place ?? null, update, found: [...this.late, ...(examined?.found ?? [])] })
       this.late = []
     })
   }
@@ -397,15 +398,15 @@ export class History {
       if (makes()) return true
       // Against the state vector: the update carries the whole delete set, so a difference that only deletes is in it too.
       const missing = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(built))
-      let examined = { shape: true, place: null as string | null }
+      let examined = { structure: true, place: null as string | null }
       built.once('afterTransaction', (tr: Y.Transaction) => {
-        examined = { shape: changesStructure(tr), place: placeOf(tr) }
+        examined = { structure: changesStructure(tr), place: placeOf(tr) }
       })
       Y.applyUpdate(built, missing)
       if (!makes()) return false
       // A step of its own: no change before it grows to take it in.
       this.seal(this.meta.next - 1)
-      await this.store([{ at, by: UNKNOWN_WRITER, shape: examined.shape, seen: null, place: examined.place, update: missing, found: [] }])
+      await this.store([{ at, by: UNKNOWN_WRITER, structure: examined.structure, seen: null, place: examined.place, update: missing, found: [] }])
       return true
     })
   }
@@ -489,10 +490,10 @@ export class History {
             from: each.at,
             to: each.at,
             by: [each.by],
-            shape: each.shape,
+            structure: each.structure,
             bytes: update.byteLength,
             parts: parts.length,
-            flags: 0,
+            lost: 0,
             written,
             ...(each.place === null ? {} : { place: each.place }),
             ...(each.seen === null ? {} : { seen: each.seen }),
@@ -507,11 +508,11 @@ export class History {
           where = traceWhere(remembers, found.trace)
         }
         const by = (written: WrittenAt & { value: unknown }) => ({ by: this.writerOf(written), value: written.value })
-        const lost: LostValue =
+        const value: LostValue =
           found.kind === 'conflict'
             ? { kind: 'conflict', version: entry.version, at: each.at, where, kept: found.kept && by(found.kept), dropped: by(found.dropped) }
             : { kind: 'late', version: entry.version, at: each.at, where, reason: found.reason, dropped: by(found.dropped) }
-        puts[lostKey(entry.version, entry.flags++)] = lost
+        puts[lostKey(entry.version, entry.lost++)] = value
       }
 
       Object.assign(puts, rowsOf(entry, update, parts))
@@ -553,7 +554,7 @@ export class History {
       const joins =
         entry.place === each.place &&
         sameSeen(entry.seen, each.seen) &&
-        entry.shape === each.shape &&
+        entry.structure === each.structure &&
         update !== null &&
         each.at - entry.to < SESSION_GAP_MS &&
         entry.bytes + each.update.byteLength <= RUN_BYTES
@@ -698,7 +699,7 @@ export class History {
       const limit = pageSize(query.limit)
       const stored = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(query.before ?? this.meta.next), reverse: true, limit: limit + 1 })
       const found = [...stored.values()]
-      const page = found.slice(0, limit).map(({ version, from, to, by, shape, seen }) => ({ version, from, to, by, shape, ...(seen ? { seen } : {}) }))
+      const page = found.slice(0, limit).map(({ version, from, to, by, structure, seen }) => ({ version, from, to, by, structure, ...(seen ? { seen } : {}) }))
       return { sessions: sessionsOf(page), ...(found.length > limit ? { next: page[page.length - 1]!.version } : {}), oldest: this.meta.base }
     })
   }
@@ -711,8 +712,8 @@ export class History {
       const steps: Whole['steps'] = []
       for await (const page of this.pages(this.meta.base + 1, this.meta.next)) {
         for (const entry of page) {
-          const { version, from, to, by, shape, seen } = entry
-          steps.push({ version, from, to, by, shape, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
+          const { version, from, to, by, structure, seen } = entry
+          steps.push({ version, from, to, by, structure, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
         }
       }
       const lost = await this.storage.list<LostValue>({ prefix: LOST, start: lostKey(this.meta.base + 1, 0) })
@@ -776,7 +777,7 @@ export class History {
         // A change of structure stays a step of its own, so the state on either side of it can still be read.
         // So does a step that runs across midnight: merged with others, it would carry them past it, and
         // change what a discard before that midnight folds.
-        if (first && !crosses(first) && !crosses(entry) && dayOf(first.from) === dayOf(entry.from) && first.shape === entry.shape) group.push(entry)
+        if (first && !crosses(first) && !crosses(entry) && dayOf(first.from) === dayOf(entry.from) && first.structure === entry.structure) group.push(entry)
         else groups.push((group = [entry]))
       }
       for (const each of groups) if (each.length > 1) await this.mergeEntries(each)
@@ -1022,10 +1023,10 @@ export function sessionsOf(steps: Step[]): Session[] {
       current.from = Math.min(current.from, step.from)
       current.to = Math.max(current.to, step.to)
       current.by = [...new Set([...current.by, ...step.by])]
-      current.shape ||= step.shape
+      current.structure ||= step.structure
       current.steps.push(step)
     } else {
-      sessions.push({ from: step.from, to: step.to, by: [...step.by], shape: step.shape, steps: [step] })
+      sessions.push({ from: step.from, to: step.to, by: [...step.by], structure: step.structure, steps: [step] })
     }
   }
   return sessions

@@ -161,7 +161,7 @@ describe('templates', () => {
 
   it('gives a document its template\'s icon unless someone picked one by hand', () => {
     const restaurants = TEMPLATES.find((template) => template.key === 'restaurants')!
-    expect(iconAfter(DEFAULT_ICONS.doc, restaurants)).toBe(restaurants.icon)
+    expect(iconAfter(DEFAULT_ICONS.document, restaurants)).toBe(restaurants.icon)
     expect(iconAfter(TEMPLATES[0]!.icon, restaurants)).toBe(restaurants.icon)
     expect(iconAfter('🦆', restaurants)).toBe('🦆')
   })
@@ -172,7 +172,7 @@ describe('templates', () => {
   })
 
   it('files every customized template under the plain kind it is a version of, food orders under checklist and the task list under outline', () => {
-    const saved = (id: string, base: SavedTemplate['base']): SavedTemplate => ({ id, base, title: id, icon: '📄', shape: '{}', order: id })
+    const saved = (id: string, base: SavedTemplate['base']): SavedTemplate => ({ id, base, title: id, icon: '📄', structure: '{}', order: id })
     const groups = groupTemplates([saved('packing', 'list'), saved('journal', 'markdown')])
     expect(groups.map((group) => [group.label, [...group.built.map((each) => each.label), ...group.saved.map((each) => each.title)]])).toEqual([
       ['Markdown', ['journal']],

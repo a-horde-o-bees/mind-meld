@@ -26,7 +26,7 @@ export interface Download {
   oldest: number
   /** The state history starts from, base64; empty while it starts from an empty document. */
   base: string
-  steps: { version: number; from: number; to: number; by: string[]; shape: boolean; seen?: Seen; update: string }[]
+  steps: { version: number; from: number; to: number; by: string[]; structure: boolean; seen?: Seen; update: string }[]
   lost: { version: number }[]
   /** Each writer's name by account id. An account that is gone is missing. */
   names: Record<string, string>
@@ -115,8 +115,8 @@ export function openWalk(download: Download): Walk {
     } else {
       sessions.push({ from: step.from, to: step.to, first: index, last: index, conflicts: lost })
     }
-    const { version, from, to, by, shape, seen } = step
-    changesets.push({ version, from, to, by, structure: shape, size: updates[index]!.length, session: sessions.length - 1, conflicts: lost, ...(seen ? { seen } : {}) })
+    const { version, from, to, by, structure, seen } = step
+    changesets.push({ version, from, to, by, structure, size: updates[index]!.length, session: sessions.length - 1, conflicts: lost, ...(seen ? { seen } : {}) })
   })
 
   // The state after changeset `key`; -1 is the state history starts from.
