@@ -278,7 +278,13 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
     const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; flags: { kept?: { by: string } | null; dropped: { by: string } }[] }
     const ids = [...whole.steps.flatMap((step) => step.by), ...whole.flags.flatMap((flag) => [flag.dropped.by, ...(flag.kept ? [flag.kept.by] : [])])]
-    return json({ ...whole, people: await namesOf(env.DB, ids) })
+    // History is still worth reading with nobody named; the client words them as unknown, not gone.
+    try {
+      return json({ ...whole, people: await namesOf(env.DB, ids) })
+    } catch (err) {
+      console.error(`[history ${name}] could not name who made it:`, err)
+      return json({ ...whole, people: {}, unnamed: true })
+    }
   }
 
   if (request.method === 'GET') {

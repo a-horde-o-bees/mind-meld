@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
 import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall } from './agent'
 import { History, HistoryError, UNKNOWN_AUTHOR } from './history'
+import { RoomWriters } from './room-writers'
 import type { Found } from './history-flags'
 import { namesOf } from './history-names'
 import { flagCollisions } from './conflicts'
@@ -87,6 +88,7 @@ export class DocRoom extends YServer<Env> {
   private ledger: Ledger = { ...NEW_LEDGER }
   private history = new History(this.ctx.storage)
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
+  private writers = new RoomWriters(this.document, (client) => this.history.writerOf(client) !== UNKNOWN_AUTHOR)
   /** The account whose agent is writing, while the room makes that agent's change. */
   private agentOf: string | null | undefined
   /** What merges have chosen between since the room last flagged any. */
@@ -110,6 +112,7 @@ export class DocRoom extends YServer<Env> {
       (found) => this.collided.push(...found),
       (origin) => (origin as Connection<ConnState> | null)?.state?.seen ?? null,
     )
+    this.writers.watch((origin) => this.authorOf(origin))
     this.document.on('update', () => {
       this.unsaved = true
     })
@@ -265,11 +268,12 @@ export class DocRoom extends YServer<Env> {
       }
     }
     try {
-      // An agent's change is written by the room itself, under the room's own
-      // number, whichever person the agent acts for, so the room says whose
-      // agent it is before each one.
+      // An agent's change is written by the room itself, under the number it
+      // keeps for that person's agent, so the room says whose agent it is
+      // before each one.
       if (writes(call)) {
-        this.broadcastCustomMessage(authorsMessage([agentAuthor(this.document.clientID, await this.nameOf(userId))]))
+        const client = this.writers.numberOf(userId ? `agent:${userId}` : 'agent')
+        this.broadcastCustomMessage(authorsMessage([agentAuthor(client, await this.nameOf(userId))]))
       }
       this.agentOf = userId
       const result = await answerRoomCall(this.document, call, this.history)

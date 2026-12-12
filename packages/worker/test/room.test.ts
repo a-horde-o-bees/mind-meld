@@ -55,6 +55,7 @@ describe('telling open copies whose changes are whose', () => {
   it('shows an agent’s change under the person it acts for', () => {
     expect(agentAuthor(9, { id: 'u1', name: 'Ada' })).toEqual({ client: 9, id: 'u1', name: 'Agent of Ada' })
     expect(agentAuthor(9, null)).toEqual({ client: 9, id: 'agent', name: 'An agent' })
+    expect(agentAuthor(9, { id: 'u1', name: '' }).name).toBe('An agent')
   })
 
   it('reads the number a copy writes under from its address, and nothing else as one', () => {

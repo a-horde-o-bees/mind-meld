@@ -200,6 +200,17 @@ describe('naming who made a change', () => {
     expect(authorOf(people, 'agent').name).toBe('An agent')
   })
 
+  it('says "Unknown" where nobody can be named, never a deleted account', () => {
+    expect(authorOf(people, 'unknown')).toEqual({ id: 'unknown', name: 'Unknown' })
+    expect(authorOf(people, 'merge')).toEqual({ id: 'merge', name: 'Mind Meld' })
+  })
+
+  it('names nobody as deleted when names could not be looked up', () => {
+    expect(authorOf({}, 'u-ada', false).name).toBe('Unknown')
+    expect(authorOf({}, 'agent:u-ada', false).name).toBe('An agent')
+    expect(authorsOf({}, ['u-ada', 'u-ben'], false)).toEqual({ id: 'u-ada', name: 'Unknown' })
+  })
+
   it('names everyone behind a changeset several people share', () => {
     expect(authorsOf(people, ['u-ada', 'agent:u-ada', 'u-gone'])).toEqual({ id: 'u-ada', name: 'Ada, Agent of Ada, Deleted account' })
     expect(authorsOf(people, [])).toBeNull()

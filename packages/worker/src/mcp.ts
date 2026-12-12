@@ -6,6 +6,8 @@ import { CAPS } from './limits'
 import { listPeople } from './members'
 import { indexRoomOf, isValidRoom } from './routing'
 import { makeId } from '@mind-meld/document/lib/id'
+import { AGENT_PREFIX, writerName } from '@mind-meld/document/lib/writers'
+import { namesOf } from './history-names'
 
 /**
  * The tools an agent has, each acting as the account that authorised it. An
@@ -148,14 +150,14 @@ const CHANGE_REFERENCE = {
 - A value in conflict has no value until it is settled, and nothing worked out from it has one either. A record lists under "unsettled" the ids of its fields with no value for that reason, each absent from values: a field in conflict, whose candidates are under "conflicts", and a calculated field that counts or adds up a value in conflict, or records whose reference in conflict could settle on this one. A record named by a field that is unsettled has "nameUnsettled": true, and its name is "Unsettled". A block or a list under "referring" reads apart, under "unplaced", the records it cannot place: those whose reference to the record handed, value a filter tests, value it sorts by or schedule is unsettled. A filter places a record whose candidates all pass, and leaves out one whose candidates all fail. unplaced is not paged and not counted in total.
 - Both take version, from read_history, to read the document as it stood then.`,
   history: `Reading the past, with read_history, and putting it back with change_document.
-- It answers with sessions, newest first: stretches of work with less than an hour of quiet inside them, each { from, to, by, shape, steps }, and a page counts steps, so a session can run on into the next page. Steps: each is { version, from, to, by, shape, seen? }. by is the account ids of who made it, with "agent:" before an id for that person's agent. seen is what its author had on screen as they made it, { block?, record?, where? }: the block the document was open on, the record it was opened on and the values its records were narrowed to. It is missing where the room was not told, as for an agent's change or one made offline. One person's changes to one field are one step, as is a single change made to several places at once, and older steps are merged a day at a time. shape is true when fields, choices or tables changed in the step rather than records only. "oldest" is the earliest state still kept, itself a version. History is kept for a number of days that a collection's editors set, or else that the person who created the document set as their default.
+- It answers with sessions, newest first: stretches of work with less than an hour of quiet inside them, each { from, to, by, shape, steps }, and a page counts steps, so a session can run on into the next page. Steps: each is { version, from, to, by, shape, seen? }. by is the writer ids of who made it: an account id for a person, "agent:" before an account id for that person's agent, "agent" for an agent acting for nobody, "merge" for Mind Meld itself flagging values people set without seeing each other's, and "unknown" when nobody can be told. The answer's names gives, for each id in the page, what to call it as it is called today: the person's name, "Agent of" and their name, "Deleted account" or "Agent of deleted account" for an account that is gone, "An agent", "Mind Meld" or "Unknown". It names someone who has since left the collection too. seen is what its author had on screen as they made it, { block?, record?, where? }: the block the document was open on, the record it was opened on and the values its records were narrowed to. It is missing where the room was not told, as for an agent's change or one made offline. One person's changes to one field are one step, as is a single change made to several places at once, and older steps are merged a day at a time. shape is true when fields, choices or tables changed in the step rather than records only. "oldest" is the earliest state still kept, itself a version. History is kept for a number of days that a collection's editors set, or else that the person who created the document set as their default.
 - Pass a version to read_schema or read_records to read the document as it stood after that step. The version just before a step with shape true shows the old shape with the data that was in it, which is what to read when moving edits made against the old shape into the new one.
 - Four changes put back what a version held, each made with change_document like any other and recorded in history as one change on top of everything since, by you as the person's agent. version is a number: a step's version from read_history, or the number read_history gives as oldest, and it means the document as it stood after that step, or the oldest state kept. To undo what a step did, restore from the version before it, which is the step listed after it in the history (it is older), or the oldest number for the first step kept. A version older than what history keeps, or one that never was, is refused. A restore that finds the document already as the version had it changes nothing.
 - restore_version { version } makes the whole document, its shape and everything in it, what it was at that version, and history marks the step as restoring it. It is refused for the oldest number, the state no step made.
 - restore_record { version, record } brings back a record the version held, with the records that belonged to it. It is refused when the version does not hold it, while it is in the document, or when its table has since been removed.
 - restore_field { version, record, field } puts one field of one record back the way the version had it. It is refused when the record has since been deleted, the field removed or made a different kind, or the choice or record it held has since been deleted.
 - restore_removed_field { version, field } brings back a field the version held, with its choices and what each record still in the document held in it. It is refused when the version does not hold it, while it is in the document, or when its table has since been removed.
-- With lost, the places where merging people's changes lost something, each { kind, version, at, where, kept?, dropped, reason? }. kind "conflict": two people set the same value without seeing each other's; kept is the value the merge left stored and dropped the other, each { by, value }; on a record's field both stay flagged under the record's conflicts until someone writes the field. kind "late": a value written, usually offline, into something deleted meanwhile; with reason "removed" its record or entry was gone and the value was discarded, and with reason "no field" its field was gone and the value is stored where nothing shows it. where is { map, id, key }: the map ("records", "fields" and so on), the id of the entry in it and the key written, which for a record is a field id; null when that could not be told. version is the step the change arrived in: read the version before it to see what the value was written against.`,
+- With lost, the places where merging people's changes lost something, each { kind, version, at, where, kept?, dropped, reason? }. kind "conflict": two people set the same value without seeing each other's; kept is the value the merge left stored and dropped the other, each { by, value }, by a writer id named under names as for steps; on a record's field both stay flagged under the record's conflicts until someone writes the field. kind "late": a value written, usually offline, into something deleted meanwhile; with reason "removed" its record or entry was gone and the value was discarded, and with reason "no field" its field was gone and the value is stored where nothing shows it. where is { map, id, key }: the map ("records", "fields" and so on), the id of the entry in it and the key written, which for a record is a field id; null when that could not be told. version is the step the change arrived in: read the version before it to see what the value was written against.`,
 }
 
 export const CHANGE_GROUPS = Object.keys(CHANGE_REFERENCE) as [keyof typeof CHANGE_REFERENCE, ...(keyof typeof CHANGE_REFERENCE)[]]
@@ -274,16 +276,20 @@ export const TOOLS = [
   tool({
     name: 'read_history',
     title: 'Read history',
-    description: "Past versions, newest first; with lost, edits a merge dropped. See describe_changes history.",
+    description:
+      'Past versions, newest first; with lost, edits a merge dropped. Who made each is a writer id: an account id for a person, "agent:" and an account id for that person\'s agent, "agent" for an agent acting for nobody, "merge" for Mind Meld itself, or "unknown" when nobody can be told. names gives what to call each id in the page as it is called now, "Deleted account" for an account that is gone. See describe_changes history.',
     input: z.object({ document, lost: z.boolean().optional(), limit: z.number().optional(), cursor: z.string().optional() }),
     readOnly: true,
     run: async (access, args) => {
       const { room } = await documentAccess(access, args.document, false)
       const limit = args.limit === undefined ? {} : { limit: args.limit }
-      if (args.lost) return access.rooms(room, { call: 'flags', ...limit, ...(args.cursor === undefined ? {} : { cursor: args.cursor }) })
+      if (args.lost) {
+        const page = (await access.rooms(room, { call: 'flags', ...limit, ...(args.cursor === undefined ? {} : { cursor: args.cursor }) })) as { flags: { kept?: { by: string } | null; dropped: { by: string } }[] }
+        return { ...page, names: await namesFor(access, page.flags.flatMap((flag) => [flag.dropped.by, ...(flag.kept ? [flag.kept.by] : [])])) }
+      }
       const before = Number(args.cursor)
-      const page = (await access.rooms(room, { call: 'versions', ...limit, ...(args.cursor !== undefined && Number.isSafeInteger(before) ? { before } : {}) })) as { next?: number }
-      return { ...page, ...(page.next === undefined ? {} : { next: String(page.next) }) }
+      const page = (await access.rooms(room, { call: 'versions', ...limit, ...(args.cursor !== undefined && Number.isSafeInteger(before) ? { before } : {}) })) as { sessions: { by: string[] }[]; next?: number }
+      return { ...page, ...(page.next === undefined ? {} : { next: String(page.next) }), names: await namesFor(access, page.sessions.flatMap((session) => session.by)) }
     },
   }),
   tool({
@@ -346,8 +352,8 @@ export const TOOLS = [
         const name = args.save.name ? cleanTitle(args.save.name) : over ? ((await access.rooms(index, { call: 'kept', id: over })) as { saved: { name: string } }).saved.name : undefined
         const lifted = (await access.rooms(room, { call: 'lift', block, ...(name ? { name } : {}), ...(over ? { over: { collection: args.collection, block: over } } : {}) })) as { saved: unknown; wired: Record<string, string>; pieces: string[] }
         // Said as the person's agent, as history says it, since the person did not save it by hand.
-        const { members } = await listPeople(access.db, access.userId, args.collection)
-        const by = { id: `agent:${access.userId}`, name: `${members.find((member) => member.userId === access.userId)?.name ?? 'Someone'}’s agent` }
+        const id = `${AGENT_PREFIX}${access.userId}`
+        const by = { id, name: writerName(id, await namesOf(access.db, [id])) }
         const kept = (await access.rooms(index, { call: 'keep', saved: lifted.saved, by, ...(over ? { over } : {}) })) as { id: string; version: string }
         // The block is the first copy of what was saved, so it can be saved over it later.
         await access.rooms(room, { call: 'adopt', block, origin: { collection: args.collection, block: kept.id, version: kept.version, filling: lifted.wired, pieces: lifted.pieces } })
@@ -356,6 +362,23 @@ export const TOOLS = [
     },
   }),
 ]
+
+/**
+ * What to call each writer a history names, by the id it records. A name
+ * lookup that fails leaves each account unnamed, never taken for one that is gone.
+ */
+async function namesFor(access: AgentAccess, writers: string[]): Promise<Record<string, string>> {
+  const ids = [...new Set(writers)]
+  let people: Record<string, string> = {}
+  let looked = true
+  try {
+    people = await namesOf(access.db, ids)
+  } catch (err) {
+    console.error('[mcp] could not name who wrote a history:', err)
+    looked = false
+  }
+  return Object.fromEntries(ids.map((id) => [id, writerName(id, people, looked)]))
+}
 
 const INSTRUCTIONS =
   'Mind Meld holds collections of documents that people edit together live. A document holds tables of records, with fields the people using it define and references tying the tables together, and blocks that say what it shows of them. Find a document with list_collections and list_documents, read its shape with read_schema, move through it with read_records, and before changing it call describe_changes for the kind of change you mean to make. After a shape change, read_history lists edits that merged badly or arrived too late, and reaches the earlier shape and data they were made against. You act as the person who connected you and can do what their role in each collection allows. People may be editing while you work: make small, targeted changes, and edit text with edit_text or write_text with "base" so their typing is kept.'

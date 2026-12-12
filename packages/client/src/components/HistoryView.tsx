@@ -29,6 +29,8 @@ const dayAndTime = (at: number) => `${DAY.format(at)}, ${TIME.format(at)}`
 interface History {
   walk: Walk
   people: Record<string, string>
+  /** False when names could not be looked up, so nobody missing from `people` reads as deleted. */
+  looked: boolean
   /** Everyone who made a change, in the order they first did. */
   authors: Author[]
   /** The colour each of them shows in, handed out in that order when the history is opened. */
@@ -122,7 +124,7 @@ export function HistoryView({
       const changeset = from.walk.changesets[index]
       if (!changeset) return
       const { doc, before, spots } = from.walk.at(index)
-      const author = authorsOf(from.people, changeset.by)
+      const author = authorsOf(from.people, changeset.by, from.looked)
       const hue = from.colours.hueOf(author)
       if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc, from.colours)
       standing.current.show(glowsOf(spots, author, hue, changeset.to))
@@ -154,11 +156,11 @@ export function HistoryView({
         const authors = new Map<string, Author>()
         const colours = createColours()
         for (const changeset of walk.changesets) {
-          const author = authorsOf(download.people, changeset.by)
+          const author = authorsOf(download.people, changeset.by, !download.unnamed)
           if (author && !authors.has(author.name)) authors.set(author.name, author)
           colours.hueOf(author)
         }
-        const next = { walk, people: download.people, authors: [...authors.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
+        const next = { walk, people: download.people, looked: !download.unnamed, authors: [...authors.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
         setHistory(next)
         if (walk.changesets.length > 0) go(next, walk.changesets.length - 1)
       },
@@ -267,7 +269,7 @@ export function HistoryView({
   const { walk } = history
   const changeset = walk.changesets[shown.index]!
   const session = walk.sessions[changeset.session]!
-  const author = authorsOf(history.people, changeset.by)
+  const author = authorsOf(history.people, changeset.by, history.looked)
   const toSession = (index: number) => {
     const target = walk.sessions[index]
     if (target) go(history, target.last)
@@ -551,7 +553,7 @@ function Timeline({ history, index, onPick }: { history: History; index: number;
 }
 
 function Bar({ history, changeset, index, current, onPick }: { history: History; changeset: Changeset; index: number; current: boolean; onPick: (index: number) => void }) {
-  const author = authorsOf(history.people, changeset.by)
+  const author = authorsOf(history.people, changeset.by, history.looked)
   return (
     <button
       type="button"
@@ -591,7 +593,7 @@ function SessionRow({ history, session, current, onPick }: { history: History; s
   const changesets = history.walk.changesets.slice(session.first, session.last + 1)
   const authors = new Map<string, Author>()
   for (const changeset of changesets) {
-    const author = authorsOf(history.people, changeset.by)
+    const author = authorsOf(history.people, changeset.by, history.looked)
     if (author) authors.set(author.name, author)
   }
   return (
