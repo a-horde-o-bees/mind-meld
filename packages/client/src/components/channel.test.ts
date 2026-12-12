@@ -155,6 +155,8 @@ describe('the views and panels that read a document only through the channel', (
       docs: ['contextFor', 'roomFor'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
+      // The download only fetches the history the walk is made from.
+      'history-download': ['downloadHistory'],
       // The walk makes each version a copy of the document from the history the server sends, which is handed on to be shown and read through its own channel.
       'history-walk': ['barHeight', 'glowsOf', 'madeOn', 'namedWriters', 'openWalk'],
       operations: ['NoRoom', 'OperationError'],

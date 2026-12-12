@@ -41,6 +41,9 @@ export const DISCARD_PATH = '/history/discard'
 /** Where the Worker asks a room what it stores and what its history adds each day. */
 export const SIZES_PATH = '/history/sizes'
 
+/** Where the Worker asks a room for the bytes of its history's oldest state, or of one step too large for a page, sent as they are read. */
+export const HISTORY_BYTES_PATH = '/history/bytes'
+
 /** Where the Worker asks a room to tell its open copies that their account's collections changed. */
 export const COLLECTIONS_PATH = '/collections'
 
@@ -348,6 +351,9 @@ export class Room extends YServer<Env> {
       await this.accountForStorage()
       return Response.json(sizes)
     }
+    if (request.method === 'GET' && new URL(request.url).pathname === HISTORY_BYTES_PATH) {
+      return this.historyBytes(new URL(request.url).searchParams)
+    }
     if (request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
       return this.answerAgent((await request.json()) as RoomCall, request.headers.get(USER_HEADERS.id))
     }
@@ -387,6 +393,25 @@ export class Room extends YServer<Env> {
     await this.accountForStorage()
     this.askAgainIfTaking()
     return { storedBefore, storedAfter: this.saved.bytes, reopened: full && !this.ledger.overStorage }
+  }
+
+  private async historyBytes(query: URLSearchParams): Promise<Response> {
+    const of = query.get('of') === 'oldest' ? 'oldest' : Number(query.get('of'))
+    const generation = Number(query.get('generation'))
+    if ((of !== 'oldest' && !Number.isSafeInteger(of)) || !Number.isSafeInteger(generation)) return Response.json({ error: 'not a part of history' }, { status: 400 })
+    const parts = await this.history.bytesOf(of, generation)
+    if (!parts) return Response.json({ error: 'The history changed while it was opened.', changed: true }, { status: 409 })
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const next = await parts.next()
+        if (next.done) controller.close()
+        else controller.enqueue(next.value)
+      },
+      async cancel() {
+        await parts.return(undefined)
+      },
+    })
+    return new Response(body, { headers: { 'content-type': 'application/octet-stream' } })
   }
 
   private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {

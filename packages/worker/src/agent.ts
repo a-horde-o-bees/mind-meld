@@ -1,5 +1,5 @@
 import type * as Y from 'yjs'
-import type { History } from './history'
+import type { History, HistoryMark } from './history'
 import { adoptListed, DEFAULT_ICONS, getListed, listFolders, listedDocuments, touchListed, updateListed } from '@mind-meld/document/collab/collection-list'
 import {
   applyChanges,
@@ -45,7 +45,8 @@ export type RoomCall =
   | { call: 'records'; query: PageQuery; version?: number }
   | { call: 'history_page'; before?: number; limit?: number }
   | { call: 'lost'; cursor?: string; limit?: number }
-  | { call: 'history' }
+  /** A page of the history for a device to download: see `History.stepsPage`. */
+  | { call: 'history_steps'; after?: number; mark?: HistoryMark }
   /** `confirm` accepts everything the changes do beyond what they name. */
   | { call: 'change'; changes: unknown; people: Record<string, string>; confirm?: boolean }
   /** What the same `change` would do, with nothing made. */
@@ -91,9 +92,10 @@ export async function answerRoomCall(
       return history.versions(call)
     case 'lost':
       return history.lost(call)
-    case 'history': {
-      const whole = await history.whole()
-      return { ...whole, base: toBase64(whole.base), steps: whole.steps.map((step) => ({ ...step, update: toBase64(step.update) })) }
+    case 'history_steps': {
+      const page = await history.stepsPage(call)
+      if ('changed' in page) return page
+      return { ...page, steps: page.steps.map(({ update, ...step }) => (update === null ? step : { ...step, update: toBase64(update) })) }
     }
     case 'structure':
       if (call.version === undefined) return { ...(answerNow(doc, call) as object), size: sizeOf(doc).fullness() }
@@ -118,7 +120,7 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'history' }>, context: ChangeContext = {}): unknown {
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'history_steps' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
     case 'structure':
       return call.full ? readStructure(doc) : readStructureSummary(doc)

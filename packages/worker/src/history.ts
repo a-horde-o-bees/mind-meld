@@ -815,6 +815,80 @@ export class History {
     })
   }
 
+  /**
+   * One page of the history for a device to download: the steps after
+   * `after`, up to the head the download began at, bounded by `STEPS_PAGE_BYTES`
+   * and `STEPS_PAGE_COUNT`. Without `mark` it is the first page, which begins
+   * after the oldest state; the oldest state, and any step too large for a
+   * page, are fetched apart with `bytesOf`. Answers `changed` when anything
+   * the download has already been sent may no longer be what history holds,
+   * so the download starts again.
+   */
+  stepsPage(query: { after?: number; mark?: HistoryMark } = {}): Promise<StepsPage | { changed: true }> {
+    return this.inTurn(async () => {
+      await this.write()
+      const { mark } = query
+      if (mark) {
+        const moved = mark.generation !== this.meta.baseGeneration || mark.oldest !== this.meta.base || mark.compacted !== this.meta.compactedAt
+        if (moved || query.after === undefined || (await this.rewrittenSince(mark.revision, query.after))) return { changed: true }
+      }
+      const head = mark?.head ?? this.meta.next - 1
+      const steps: PageStep[] = []
+      let bytes = 0
+      let start = (mark ? query.after! : this.meta.base) + 1
+      reading: while (start <= head && steps.length < STEPS_PAGE_COUNT) {
+        const listed = [...(await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(start), end: entryKey(head + 1), limit: Math.min(ENTRIES_PER_PAGE, STEPS_PAGE_COUNT - steps.length) })).values()]
+        if (listed.length === 0) break
+        for (const entry of listed) {
+          const alone = entry.bytes > STEPS_PAGE_BYTES
+          if (!alone && bytes + entry.bytes > STEPS_PAGE_BYTES) break reading
+          const { version, from, to, by, structure, seen, lost } = entry
+          steps.push({ version, from, to, by, structure, ...(seen ? { seen } : {}), bytes: entry.bytes, ...(lost > 0 ? { conflicts: lost } : {}), update: alone ? null : await this.readUpdate(entry) })
+          if (!alone) bytes += entry.bytes
+        }
+        start = listed[listed.length - 1]!.version + 1
+      }
+      const next: HistoryMark = { generation: this.meta.baseGeneration, oldest: this.meta.base, compacted: this.meta.compactedAt, head, revision: this.meta.revision ?? 0 }
+      return { mark: next, ...(mark ? {} : { oldestBytes: this.meta.baseParts > 0 ? this.meta.baseBytes : 0, total: this.meta.bytes }), steps }
+    })
+  }
+
+  /**
+   * Whether an entry up to `through` was written after `revision`. Only the
+   * newest `JOIN_REACH` entries take further changes (`entryFor`), and a merge
+   * or a fold changes the mark itself, so those are the only ones read.
+   */
+  private async rewrittenSince(revision: number, through: number): Promise<boolean> {
+    const newest = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(through + 1), reverse: true, limit: JOIN_REACH })
+    return [...newest.values()].some((entry) => (entry.written ?? 0) > revision)
+  }
+
+  /**
+   * The bytes of the oldest state, or of one step stored in parts, read a few
+   * parts at a time as they are taken: null when the oldest state is no longer
+   * of `generation`, or the step is not stored in parts. Throws on reaching a
+   * part that has gone since, as a fold removes them.
+   */
+  async bytesOf(of: 'oldest' | number, generation: number): Promise<AsyncGenerator<Uint8Array> | null> {
+    if (generation !== this.meta.baseGeneration) return null
+    const entry = of === 'oldest' ? null : await this.storage.get<StoredEntry>(entryKey(of))
+    if (of !== 'oldest' && (!entry || entry.parts === 0)) return null
+    const keys = entry ? Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part)) : Array.from({ length: this.meta.baseParts }, (_, part) => baseKey(generation, part))
+    const storage = this.storage
+    async function* parts(): AsyncGenerator<Uint8Array> {
+      for (let start = 0; start < keys.length; start += BYTES_PARTS_PER_READ) {
+        const slice = keys.slice(start, start + BYTES_PARTS_PER_READ)
+        const stored = await storage.get<ArrayBuffer>(slice)
+        for (const key of slice) {
+          const part = stored.get(key)
+          if (!part) throw new Error(`history part ${key} is gone`)
+          yield new Uint8Array(part)
+        }
+      }
+    }
+    return parts()
+  }
+
   /** Where combining changes lost something, newest first. Each names the version that still exists and holds its change. */
   lost(query: { cursor?: string; limit?: number } = {}): Promise<{ lost: LostValue[]; next?: string }> {
     return this.inTurn(async () => {
@@ -1157,4 +1231,51 @@ function dayOf(time: number): number {
 
 function chunks(parts: Uint8Array[], key: (part: number) => string): Record<string, ArrayBuffer> {
   return Object.fromEntries(parts.map((part, index) => [key(index), part.buffer as ArrayBuffer]))
+}
+
+/**
+ * A page of a download holds at most this many bytes of changes, and this
+ * many steps, so neither the room nor the Worker holds more than a page of
+ * history at once to answer it, however long the history is. A step larger
+ * than a page on its own is sent apart, as the oldest state is.
+ */
+export const STEPS_PAGE_BYTES = 1024 * 1024
+export const STEPS_PAGE_COUNT = 500
+/** Parts of the oldest state, or of a step sent apart, read from storage at once while they are sent. */
+export const BYTES_PARTS_PER_READ = 8
+
+/**
+ * What a download checks each page against. Every field but `head` and
+ * `revision` changes when the oldest state is replaced or entries are merged
+ * or removed; `revision` is the history's when the page was read, so the next
+ * page can tell whether an entry already sent was written since; `head` stays
+ * the newest version when the download began, so it ends.
+ */
+export interface HistoryMark {
+  generation: number
+  oldest: number
+  compacted: number
+  head: number
+  revision: number
+}
+
+/** A step of a download: its changes, or null when it is sent apart, with how much they take and how many values combining lost in it. */
+export type PageStep = Step & { bytes: number; conflicts?: number; update: Uint8Array | null }
+
+export interface StepsPage {
+  mark: HistoryMark
+  /** On the first page: what the oldest state takes, and what the oldest state and every step take together, for a device to show how far it has got. */
+  oldestBytes?: number
+  total?: number
+  /** Empty once the download has every step up to the head it began at. */
+  steps: PageStep[]
+}
+
+/** A mark as a device sent it back, or null when it is not one. */
+export function readMark(value: unknown): HistoryMark | null {
+  if (!value || typeof value !== 'object') return null
+  const mark = value as Record<string, unknown>
+  const fields = ['generation', 'oldest', 'compacted', 'head', 'revision'] as const
+  if (!fields.every((field) => Number.isSafeInteger(mark[field]))) return null
+  return Object.fromEntries(fields.map((field) => [field, mark[field]])) as unknown as HistoryMark
 }

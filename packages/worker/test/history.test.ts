@@ -466,17 +466,17 @@ describe('handing the whole history to a device', () => {
     }
   })
 
-  it('answers a room call with the same history as text', async () => {
+  it('answers a room call for a page of it with the changes as text', async () => {
     const world = await room()
     const ana = world.copy()
     const name = addField(ana, { name: 'Name', kind: 'text' })
     addRecord(ana, { values: { [name.id]: 'a' } })
     await world.send(ana, 'ana')
 
-    const answer = (await answerRoomCall(world.server, { call: 'history' }, world.history)) as { base: string; steps: { update: string }[] }
+    const answer = (await answerRoomCall(world.server, { call: 'history_steps' }, world.history)) as { oldestBytes: number; steps: { update: string }[] }
     const bytes = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
     const doc = new Y.Doc()
-    expect(answer.base).toBe('')
+    expect(answer.oldestBytes).toBe(0)
     for (const step of answer.steps) Y.applyUpdate(doc, bytes(step.update))
     expect(values(doc)).toEqual([{ [name.id]: 'a' }])
   })

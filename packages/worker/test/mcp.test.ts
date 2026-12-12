@@ -580,8 +580,10 @@ describe('putting the past back', () => {
     await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_version', version: then.version }] })
     expect(await titles()).toEqual(['Kept', 'Gone'])
 
-    const whole = (await world.ask(`document_${id}`, { call: 'history' })) as Omit<Download, 'names'>
-    const walk = openWalk({ ...whole, names: {} })
+    // One page holds this short history, from an empty document.
+    const page = (await world.ask(`document_${id}`, { call: 'history_steps' })) as { steps: (Omit<Download['steps'][number], 'update'> & { update: string })[] }
+    const steps = page.steps.map((step) => ({ ...step, update: Uint8Array.from(atob(step.update), (char) => char.charCodeAt(0)) }))
+    const walk = openWalk({ oldest: 0, base: new Uint8Array(), steps, names: {} })
     const [record, version] = walk.changesets.slice(-2)
     expect(record).toMatchObject({ by: ['agent:ana'] })
     expect(record!.restored).toBeUndefined()
