@@ -6,7 +6,7 @@ import { addField, addRecord } from '@mind-meld/document/collab/things'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { History, JOIN_REACH, SESSION_GAP_MS } from '../src/history'
 import { AGENT_PATH, Room, SIZES_PATH, USER_HEADERS } from '../src/room'
-import { FILL_MOST_BYTES, SavedDocument, type HistorySizes } from '../src/saved-document'
+import { TWICE_MOST_BYTES, SavedDocument, type HistorySizes } from '../src/saved-document'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
 
@@ -315,7 +315,7 @@ describe('days whose records are lost', () => {
     const awake = await room.wake()
     const name = addField(awake.doc, { name: 'Name', kind: 'text' }).id
     const notes = addField(awake.doc, { name: 'Notes', kind: 'text' }).id
-    const record = addRecord(awake.doc, { values: { [notes]: 'x'.repeat(FILL_MOST_BYTES) } }).id
+    const record = addRecord(awake.doc, { values: { [notes]: 'x'.repeat(TWICE_MOST_BYTES) } }).id
     await awake.save()
     for (let day = 1; day < 4; day++) {
       room.pass(DAY)

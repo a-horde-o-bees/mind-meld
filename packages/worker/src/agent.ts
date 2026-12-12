@@ -8,10 +8,12 @@ import {
   readStructureSummary,
   readPaged,
   readStructure,
+  takenFrom,
   versionsNamed,
   whatIf,
   type ChangeContext,
   type PageQuery,
+  type Past,
 } from '@mind-meld/document/collab/operations'
 import { sizeOf } from '@mind-meld/document/collab/fullness'
 import {
@@ -75,8 +77,37 @@ export function writes(call: RoomCall): boolean {
 
 export { NeedsAccepting, OperationError }
 
+/** The versions of the document a call reads: none for one that reads only the document as it is. */
+export function versionsRead(call: RoomCall): number[] {
+  if (call.call === 'structure' || call.call === 'records') return call.version === undefined ? [] : [call.version]
+  if (call.call === 'change' || call.call === 'what_if') return versionsNamed(call.changes)
+  return []
+}
+
 /**
- * Answer a call, reading from the document's history where the call asks for the past.
+ * What a call reads of the document's past, kept as it is answered so the
+ * versions it was read from can be let go first: a read's whole answer, or
+ * what the restores of a list of changes read of each version they name.
+ */
+export type PastRead = { answer: unknown } | { found: Map<number, Past> }
+
+/** Read what a call that reads the document at past versions (`versionsRead`) reads of them, building one version at a time. */
+export async function readPast(call: RoomCall, history: History): Promise<PastRead> {
+  switch (call.call) {
+    case 'structure':
+    case 'records':
+      if (call.version === undefined) break
+      return { answer: answerNow((await history.past(call.version)).doc, call) }
+    case 'change':
+    case 'what_if':
+      return { found: await history.taken(versionsNamed(call.changes), (past, version) => takenFrom(past, version, call.changes)) }
+  }
+  throw new Error(`a ${call.call} call reads no past`)
+}
+
+/**
+ * Answer a call, reading from the document's history where the call asks for
+ * the past, or from `read`, what it read of the past already (`readPast`).
  * Everything the call writes is written inside `writing`, in one synchronous run after its last await.
  * `collectionFull` says why the document's collection takes only removals, while it does.
  */
@@ -86,7 +117,9 @@ export async function answerRoomCall(
   history: History,
   writing: <T>(write: () => T) => T = (write) => write(),
   collectionFull?: string,
+  read?: PastRead,
 ): Promise<unknown> {
+  if (read && 'answer' in read) return read.answer
   switch (call.call) {
     case 'history_page':
       return history.versions(call)
@@ -105,7 +138,7 @@ export async function answerRoomCall(
     case 'change':
     case 'what_if': {
       // A list of changes is made at once, so the versions it restores from are found first. One not kept is left out, and the change naming it refuses.
-      const found = await history.pasts(versionsNamed(call.changes))
+      const found = read?.found ?? (await history.pasts(versionsNamed(call.changes)))
       return writing(() => answerNow(doc, call, { past: (version) => found.get(version), ...(collectionFull === undefined ? {} : { collectionFull }) }))
     }
     default:

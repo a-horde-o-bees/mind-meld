@@ -804,7 +804,7 @@ export class History {
   past(version: number): Promise<Past> {
     return this.inTurn(async () => {
       await this.write()
-      const found = (await this.replay([version])).get(version)
+      const found = (await this.replay([version], (past) => past)).get(version)
       if (!found) throw new HistoryError(`There is no version ${version}. Versions are listed by read_history, and the oldest state still kept is version ${this.meta.base}.`)
       return found
     })
@@ -814,31 +814,45 @@ export class History {
   pasts(versions: number[]): Promise<Map<number, Past>> {
     return this.inTurn(async () => {
       await this.write()
-      return this.replay(versions)
+      // The replay carries on in its one document, so a state kept is copied unless nothing is applied after it.
+      return this.replay(versions, (past, last) => (last ? past : { ...past, doc: copyOf(past.doc) }))
     })
   }
 
-  private async replay(versions: number[]): Promise<Map<number, Past>> {
-    const found = new Map<number, Past>()
+  /**
+   * What `take` makes of each of `versions` that history keeps, all in one
+   * pass: `take` is handed the one document the pass builds, as it stands at
+   * each version in turn, and nothing of it once the pass moves on, so no
+   * two versions are ever held at once. One not kept is left out.
+   */
+  taken<T>(versions: number[], take: (past: Past, version: number) => T): Promise<Map<number, T>> {
+    return this.inTurn(async () => {
+      await this.write()
+      return this.replay(versions, (past, _last, version) => take(past, version))
+    })
+  }
+
+  /** Replay the history up to the newest of `versions`, handing `keep` the document as it stands at each, and whether nothing more is applied to it after. */
+  private async replay<T>(versions: number[], keep: (past: Past, last: boolean, version: number) => T): Promise<Map<number, T>> {
+    const found = new Map<number, T>()
     const wanted = new Set(versions)
     const reach = Math.max(...versions.filter((version) => version >= this.meta.base && version < this.meta.next))
     if (!Number.isFinite(reach)) return found
 
     const doc = new Y.Doc({ gc: true })
-    // The replay carries on in this one document, so a state kept is copied only once another change is applied after it.
     let held: { version: number; at: number | null } | null = null
     const base = await this.readBase()
     if (base.byteLength > 0) Y.applyUpdate(doc, base)
     if (wanted.has(this.meta.base)) held = { version: this.meta.base, at: null }
     for await (const page of this.pages(this.meta.base + 1, reach)) {
       for (const entry of page) {
-        if (held) found.set(held.version, { doc: copyOf(doc), at: held.at })
+        if (held) found.set(held.version, keep({ doc, at: held.at }, false, held.version))
         held = null
         Y.applyUpdate(doc, await this.readUpdate(entry))
         if (wanted.has(entry.version)) held = { version: entry.version, at: entry.to }
       }
     }
-    if (held) found.set(held.version, { doc, at: held.at })
+    if (held) found.set(held.version, keep({ doc, at: held.at }, true, held.version))
     return found
   }
 
