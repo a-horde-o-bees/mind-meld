@@ -510,13 +510,14 @@ type Linked = ReadonlyMap<string, string[]>
 
 const NO_LINKS: Linked = new Map()
 
-// A link to a record that is gone, or that is no longer of the table its field points at, is left out.
-function linkedTargets(doc: Y.Doc, fields: Map<string, Field>): Linked {
+// A link to a record that is gone, or that is no longer of the table its field points at, is left out. Only the
+// links of `fields` are read, and with `of`, only those from that one record.
+function linkedTargets(doc: Y.Doc, fields: ReadonlyMap<string, Field>, of?: string): Linked {
   const found = new Map<string, { id: string; order: string }[]>()
   for (const [key, value] of linksMap(doc)) {
     const [fieldId, from, to] = key.split('|')
     const field = fields.get(fieldId!)
-    if (!field?.several || !from || !to || !fits(doc, field, to)) continue
+    if (!field?.several || !from || !to || (of !== undefined && from !== of) || !fits(doc, field, to)) continue
     const at = `${fieldId}|${from}`
     found.set(at, [...(found.get(at) ?? []), { id: to, order: typeof value === 'string' ? value : FIRST_KEY }])
   }
@@ -568,14 +569,14 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  * adds up is in conflict on a record it reads, or a reference in conflict
  * could settle on pointing at its record.
  */
-function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged: Flagged): Derive {
+function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged: Flagged, level?: string | null): Derive {
   const tallies = new Map<string, number>()
   for (const [key, value] of countsMap(doc)) {
     if (!isNumber(value)) continue
     const [field, record] = key.split('|')
     tallies.set(`${field}|${record}`, (tallies.get(`${field}|${record}`) ?? 0) + value)
   }
-  const calculations = [...fields.values()].filter((field) => field.kind === 'calculated' && field.calc !== null && readsFrom(fields, field, field.calc) !== undefined)
+  const calculations = [...fields.values()].filter((field) => (level === undefined || field.parent === level) && field.kind === 'calculated' && field.calc !== null && readsFrom(fields, field, field.calc) !== undefined)
   const results = new Map<string, number>()
   const unsure = new Set<string>()
   if (calculations.length > 0) {
@@ -627,8 +628,6 @@ function readsFrom(fields: Map<string, Field>, field: Field, calc: Calculation):
 
 type Flagged = ReadonlyMap<string, Candidate[]>
 
-const NO_FLAGS: Flagged = new Map()
-
 /** The values flagged against each field of each record, by `field|record`. */
 function flaggedValues(doc: Y.Doc): Map<string, Candidate[]> {
   const flagged = new Map<string, Candidate[]>()
@@ -645,7 +644,18 @@ function flaggedValues(doc: Y.Doc): Map<string, Candidate[]> {
 
 const isStored = (value: unknown): value is Value => value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
 
-function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flagged: Flagged, linked: Linked, id: string, entry: Entry): RecordItem | null {
+/** Each level's fields, in the order `fields` holds them, by the level: a table's id, or null for the document's own. */
+function byLevel(fields: Map<string, Field>): Map<string | null, Field[]> {
+  const levels = new Map<string | null, Field[]>()
+  for (const field of fields.values()) {
+    const level = levels.get(field.parent)
+    if (level) level.push(field)
+    else levels.set(field.parent, [field])
+  }
+  return levels
+}
+
+function readRecord(doc: Y.Doc, levels: Map<string | null, Field[]>, derive: Derive, flagged: Flagged, linked: Linked, id: string, entry: Entry): RecordItem | null {
   const order = entry.get(ORDER)
   const parent = readParent(entry)
   if (typeof order !== 'string' || parent === undefined) return null
@@ -654,8 +664,8 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flag
   const conflicts: Record<string, Candidate[]> = {}
   const unsettled: string[] = []
   const links: Record<string, string[]> = {}
-  for (const field of fields.values()) {
-    if (field.parent !== (parent?.field ?? null) || field.kind === 'richtext') continue
+  for (const field of levels.get(parent?.field ?? null) ?? []) {
+    if (field.kind === 'richtext') continue
     if (field.several) {
       const held = linked.get(`${field.id}|${id}`)
       if (held) links[field.id] = held
@@ -684,29 +694,61 @@ function readRecord(doc: Y.Doc, fields: Map<string, Field>, derive: Derive, flag
 
 /** Every record of a table, as `inTable` names it, or the document's own, in order. */
 export function listRecords(doc: Y.Doc, parent: RecordItem['parent'] = null): RecordItem[] {
-  const fields = allFields(doc)
-  if (parent && !(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) return []
-  const records: RecordItem[] = []
-  const linked = linkedTargets(doc, fields)
-  const flagged = flaggedValues(doc)
-  const derive = deriver(doc, fields, linked, flagged)
-  for (const [id, entry] of recordsMap(doc)) {
-    const record = readRecord(doc, fields, derive, flagged, linked, id, entry)
-    if (!record) continue
-    if (parent === null ? record.parent === null : sameParent(record.parent, parent)) records.push(record)
-  }
-  return records.sort(byOrder)
+  if (!listed(doc, parent)) return []
+  return readAt(doc, parent, recordsMap(doc)).sort(byOrder)
+}
+
+/** Whether the records under `parent` are listed: the document's own, or a table's while the table is there. */
+function listed(doc: Y.Doc, parent: RecordItem['parent']): boolean {
+  return parent === null || (parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))
 }
 
 function sameParent(a: RecordItem['parent'], b: { record: string; field: string }): boolean {
   return a !== null && a.record === b.record && a.field === b.field
 }
 
+const under = (at: RecordItem['parent'] | undefined, parent: RecordItem['parent']): boolean => at !== undefined && (parent === null ? at === null : sameParent(at, parent))
+
+/**
+ * The records among `entries` under `parent`, read with only that level's
+ * fields, links and calculations. With `of`, the entries are that one record.
+ */
+function readAt(doc: Y.Doc, parent: RecordItem['parent'], entries: Iterable<[string, Entry]>, of?: string): RecordItem[] {
+  const fields = allFields(doc)
+  const levels = byLevel(fields)
+  const level = parent?.field ?? null
+  const own = levels.get(level) ?? []
+  // A calculation reads the links of the reference field it counts over, which sits at another level.
+  const read = new Map([...own, ...own.flatMap((field) => (field.calc ? [fields.get(field.calc.over)] : []))].flatMap((field) => (field ? [[field.id, field] as const] : [])))
+  const flagged = flaggedValues(doc)
+  const counted = own.some((field) => field.kind === 'calculated') ? linkedTargets(doc, read) : NO_LINKS
+  const derive = deriver(doc, fields, counted, flagged, level)
+  const linked = of !== undefined ? linkedTargets(doc, read, of) : counted !== NO_LINKS ? counted : linkedTargets(doc, read)
+  const records: RecordItem[] = []
+  for (const [id, entry] of entries) {
+    if (!under(readParent(entry), parent)) continue
+    const record = readRecord(doc, levels, derive, flagged, linked, id, entry)
+    if (record) records.push(record)
+  }
+  return records
+}
+
 export function getRecord(doc: Y.Doc, id: string): RecordItem | null {
   const entry = recordsMap(doc).get(id)
-  const raw = entry ? readRecord(doc, allFields(doc), () => undefined, NO_FLAGS, NO_LINKS, id, entry) : null
-  if (!raw) return null
-  return listRecords(doc, raw.parent).find((record) => record.id === id) ?? null
+  const parent = entry && readParent(entry)
+  if (!entry || parent === undefined || !listed(doc, parent)) return null
+  return readAt(doc, parent, [[id, entry]], id)[0] ?? null
+}
+
+/** The order of every record `listRecords` lists under `parent`, in order, reading nothing else. */
+function ordersAt(doc: Y.Doc, parent: RecordItem['parent']): { id: string; order: string }[] {
+  if (!listed(doc, parent)) return []
+  const found: { id: string; order: string }[] = []
+  for (const [id, entry] of recordsMap(doc)) {
+    const order = entry.get(ORDER)
+    if (typeof order === 'string' && under(readParent(entry), parent)) found.push({ id, order })
+  }
+  return found.sort(byOrder)
 }
 
 function requireRecord(doc: Y.Doc, id: string): RecordItem {
@@ -764,7 +806,7 @@ export function addRecord(
   Object.assign(values, given)
 
   const id = input.id ?? makeId()
-  const order = keyBetween(lastOrder(listRecords(doc, parent)), null)
+  const order = keyBetween(lastOrder(ordersAt(doc, parent)), null)
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     entry.set(ORDER, order)
@@ -826,7 +868,7 @@ export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, cand
 /** Move a record to `index` among the records of its table. */
 export function moveRecord(doc: Y.Doc, id: string, index: number): void {
   const record = requireRecord(doc, id)
-  const others = listRecords(doc, record.parent).filter((other) => other.id !== id)
+  const others = ordersAt(doc, record.parent).filter((other) => other.id !== id)
   recordsMap(doc)
     .get(id)!
     .set(ORDER, orderForIndex(others.map((other) => other.order), clamp(index, others.length)))
@@ -839,7 +881,7 @@ export function moveRecord(doc: Y.Doc, id: string, index: number): void {
  */
 export function moveShown(doc: Y.Doc, id: string, shown: string[], to: number): void {
   const record = requireRecord(doc, id)
-  const all = listRecords(doc, record.parent).filter((other) => other.id !== id)
+  const all = ordersAt(doc, record.parent).filter((other) => other.id !== id)
   const others = shown.filter((other) => other !== id)
   const place = (other: string | undefined) => (other === undefined ? -1 : all.findIndex((each) => each.id === other))
   const above = others.slice(0, Math.max(0, to)).reverse().map(place).find((index) => index >= 0)
@@ -1043,15 +1085,17 @@ export function withBelongings(doc: Y.Doc, id: string): Set<string> {
 /** Something a person or an agent can remove that may take what others filled in with it. */
 export type Removal = { record: string } | { table: string } | { field: string } | { choice: string } | { trim: string }
 
-// By record, the fields it holds something in. Text with nothing in it, an
-// unticked checkbox, a counter at nothing and a calculated value are nothing
-// anyone would have to put back.
-function filledIn(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged: Flagged): Map<string, Set<string>> {
+// By record, of the records `needed` names, the fields it holds something in.
+// Text with nothing in it, an unticked checkbox, a counter at nothing and a
+// calculated value are nothing anyone would have to put back.
+function filledIn(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged: Flagged, needed: (id: string, entry: Entry) => boolean): Map<string, Set<string>> {
   const filled = new Map<string, Set<string>>()
   const mark = (record: string, field: string) => filled.set(record, (filled.get(record) ?? new Set<string>()).add(field))
   const derive = deriver(doc, fields, linked, flagged)
+  const levels = byLevel(fields)
   for (const [id, entry] of recordsMap(doc)) {
-    const record = readRecord(doc, fields, derive, flagged, linked, id, entry)
+    if (!needed(id, entry)) continue
+    const record = readRecord(doc, levels, derive, flagged, linked, id, entry)
     if (!record) continue
     for (const [fieldId, value] of Object.entries(record.values)) {
       const kind = fields.get(fieldId)!.kind
@@ -1063,7 +1107,9 @@ function filledIn(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagge
   for (const key of doc.share.keys()) {
     if (!key.startsWith(RICH_PREFIX)) continue
     const [, fieldId, recordId] = key.split('|')
-    if (!fieldId || !recordId || fields.get(fieldId)?.kind !== 'richtext' || !recordsMap(doc).has(recordId)) continue
+    if (!fieldId || !recordId || fields.get(fieldId)?.kind !== 'richtext') continue
+    const entry = recordsMap(doc).get(recordId)
+    if (!entry || !needed(recordId, entry)) continue
     if (fragmentText(doc.getXmlFragment(key)).trim() !== '') mark(recordId, fieldId)
   }
   return filled
@@ -1108,7 +1154,10 @@ export function lossOf(doc: Y.Doc, removal: Removal): Loss {
     for (const field of fields.values()) if (field.parent === removal.table) goneFields.add(field.id)
   }
   const gone = goingWith(belonging(doc), named)
-  const filled = filledIn(doc, fields, linked, flagged)
+  // What was filled in matters only on a record that goes, and on one at the level of a field that goes.
+  const goneLevels = new Set([...goneFields].flatMap((id) => (fields.has(id) ? [fields.get(id)!.parent] : [])))
+  const filled = filledIn(doc, fields, linked, flagged, (id, entry) => gone.has(id) || goneLevels.has(level(entry)))
+  const levels = byLevel(fields)
   const loss: Loss = { records: 0, belonging: 0, values: 0, stopped: [] }
   for (const [id, entry] of recordsMap(doc)) {
     if (gone.has(id)) {
@@ -1118,8 +1167,7 @@ export function lossOf(doc: Y.Doc, removal: Removal): Loss {
       if (counted && !named.has(id)) loss.belonging += 1
       continue
     }
-    for (const field of fields.values()) {
-      if (field.parent !== level(entry)) continue
+    for (const field of levels.get(level(entry)) ?? []) {
       if (goneFields.has(field.id) ? filled.get(id)?.has(field.id) : field.kind === 'reference' && [...targetsOf(doc, linked, flagged, field, id, entry), ...candidateTargets(doc, flagged, field, id, entry)].some((target) => gone.has(target))) loss.values += 1
     }
   }

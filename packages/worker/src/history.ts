@@ -185,7 +185,7 @@ export interface DayRecord {
 
 /** A fill of the days' records in progress: the replay it measures them with, kept between days. */
 export interface FillRun {
-  entries: StoredEntry[] | null
+  entries: Entry[] | null
   doc: Y.Doc | null
   applied: number
   revision: number
@@ -228,6 +228,8 @@ export const COMPACT_INTERVAL_MS = 60 * MINUTE
 
 /** Storage takes and gives a bounded number of keys in one call. */
 const KEYS_PER_CALL = 100
+/** Entries read in one call: at most this many entries' changes are held at once where they are worked through in order. */
+export const ENTRIES_PER_PAGE = 64
 
 export const UNKNOWN_AUTHOR = 'unknown'
 
@@ -409,21 +411,36 @@ export class History {
     })
   }
 
-  /** Every change stored after `version`, oldest first. */
-  changesSince(version: number): Promise<Pending> {
+  /**
+   * Every change stored after `version`, oldest first: each handed to `take`
+   * as it is read, so no more than a page of them is held at once, or
+   * without it gathered in `updates`.
+   */
+  changesSince(version: number, take?: (update: Uint8Array) => void): Promise<Pending> {
     return this.inTurn(async () => {
       const updates: Uint8Array[] = []
+      const give = take ?? ((update: Uint8Array) => updates.push(update))
       // Entries a snapshot never saw were folded away: the base holds them.
-      if (version < this.meta.base && this.meta.baseParts > 0) updates.push(await this.readBase())
-      const stored = await this.stored(Math.max(version, this.meta.base) + 1, this.meta.next)
-      for (const entry of stored) updates.push(await this.readUpdate(entry))
-      return { rows: stored.length, bytes: stored.reduce((sum, entry) => sum + entry.bytes, 0), newestAt: stored.reduce((newest, entry) => Math.max(newest, entry.to), 0), updates }
+      if (version < this.meta.base && this.meta.baseParts > 0) give(await this.readBase())
+      const pending: Pending = { rows: 0, bytes: 0, newestAt: 0, updates }
+      for await (const page of this.pages(Math.max(version, this.meta.base) + 1, this.meta.next)) {
+        for (const entry of page) {
+          give(await this.readUpdate(entry))
+          pending.rows += 1
+          pending.bytes += entry.bytes
+          pending.newestAt = Math.max(pending.newestAt, entry.to)
+        }
+      }
+      return pending
     })
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const turn = this.queue.then(work)
-    this.queue = turn.catch(() => undefined)
+    this.queue = turn.then(
+      () => undefined,
+      () => undefined,
+    )
     return turn
   }
 
@@ -585,9 +602,31 @@ export class History {
     await Promise.all(calls)
   }
 
-  private async stored(from: number, to: number): Promise<StoredEntry[]> {
-    const stored = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(from), end: entryKey(to + 1) })
-    return [...stored.values()].filter((entry) => entry.version > this.meta.base)
+  /** The entries from `from` to `to` after the base, without their changes. */
+  private async stored(from: number, to: number): Promise<Entry[]> {
+    const found: Entry[] = []
+    for await (const page of this.pages(Math.max(from, this.meta.base + 1), to)) for (const entry of page) found.push(entryOf(entry))
+    return found
+  }
+
+  /** The entries from `from` to `to`, oldest first, with their changes, a page at a time. */
+  private async *pages(from: number, to: number): AsyncGenerator<StoredEntry[]> {
+    for (let start = from; start <= to; ) {
+      const page = [...(await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(start), end: entryKey(to + 1), limit: ENTRIES_PER_PAGE })).values()]
+      if (page.length === 0) return
+      yield page
+      start = page[page.length - 1]!.version + 1
+    }
+  }
+
+  /** Apply to `doc` the changes of every entry from `from` to `to` after the base, oldest first, telling `each` of every entry applied. */
+  private async apply(doc: Y.Doc, from: number, to: number, each?: (entry: Entry) => void): Promise<void> {
+    for await (const page of this.pages(Math.max(from, this.meta.base + 1), to)) {
+      for (const entry of page) {
+        Y.applyUpdate(doc, await this.readUpdate(entry))
+        each?.(entry)
+      }
+    }
   }
 
   /**
@@ -599,7 +638,7 @@ export class History {
     const doc = new Y.Doc({ gc: forgets })
     const base = await this.readBase()
     if (base.byteLength > 0) Y.applyUpdate(doc, base)
-    for (const entry of await this.stored(this.meta.base + 1, version)) Y.applyUpdate(doc, await this.readUpdate(entry))
+    await this.apply(doc, this.meta.base + 1, version)
     return doc
   }
 
@@ -629,22 +668,24 @@ export class History {
   private async replay(versions: number[]): Promise<Map<number, Past>> {
     const found = new Map<number, Past>()
     const wanted = new Set(versions)
-    const newest = Math.min(Math.max(this.meta.base, ...versions), this.meta.next - 1)
-    const entries = newest > this.meta.base ? await this.stored(this.meta.base + 1, newest) : []
-    const last = entries.filter((entry) => wanted.has(entry.version)).pop()?.version ?? (wanted.has(this.meta.base) ? this.meta.base : null)
-    if (last === null) return found
+    const reach = Math.max(...versions.filter((version) => version >= this.meta.base && version < this.meta.next))
+    if (!Number.isFinite(reach)) return found
 
     const doc = new Y.Doc({ gc: true })
-    // The replay carries on in this one document, so every state kept before the last is a copy.
-    const keep = (version: number, at: number | null) => found.set(version, { doc: version === last ? doc : copyOf(doc), at })
+    // The replay carries on in this one document, so a state kept is copied only once another change is applied after it.
+    let held: { version: number; at: number | null } | null = null
     const base = await this.readBase()
     if (base.byteLength > 0) Y.applyUpdate(doc, base)
-    if (wanted.has(this.meta.base)) keep(this.meta.base, null)
-    for (const entry of entries) {
-      if (entry.version > last) break
-      Y.applyUpdate(doc, await this.readUpdate(entry))
-      if (wanted.has(entry.version)) keep(entry.version, entry.to)
+    if (wanted.has(this.meta.base)) held = { version: this.meta.base, at: null }
+    for await (const page of this.pages(this.meta.base + 1, reach)) {
+      for (const entry of page) {
+        if (held) found.set(held.version, { doc: copyOf(doc), at: held.at })
+        held = null
+        Y.applyUpdate(doc, await this.readUpdate(entry))
+        if (wanted.has(entry.version)) held = { version: entry.version, at: entry.to }
+      }
     }
+    if (held) found.set(held.version, { doc, at: held.at })
     return found
   }
 
@@ -669,9 +710,11 @@ export class History {
       await this.write()
       const base = this.meta.baseParts > 0 ? await this.readBase() : new Uint8Array()
       const steps: Whole['steps'] = []
-      for (const entry of await this.stored(this.meta.base + 1, this.meta.next)) {
-        const { version, from, to, by, shape, seen } = entry
-        steps.push({ version, from, to, by, shape, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
+      for await (const page of this.pages(this.meta.base + 1, this.meta.next)) {
+        for (const entry of page) {
+          const { version, from, to, by, shape, seen } = entry
+          steps.push({ version, from, to, by, shape, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
+        }
       }
       const flags = await this.storage.list<Flag>({ prefix: FLAG, start: flagKey(this.meta.base + 1, 0) })
       return { oldest: this.meta.base, base, steps, flags: [...flags.values()] }
@@ -686,10 +729,24 @@ export class History {
       const end = query.cursor?.startsWith(FLAG) ? query.cursor : flagKey(this.meta.next, 0)
       const stored = await this.storage.list<Flag>({ prefix: FLAG, start: flagKey(this.meta.base + 1, 0), end, reverse: true, limit: limit + 1 })
       const found = [...stored]
-      const versions = (await this.stored(this.meta.base + 1, this.meta.next)).map((entry) => entry.version)
+      const versions = await this.versionsHolding(found.slice(0, limit).map(([, flag]) => flag.version))
       const page = found.slice(0, limit).map(([, flag]) => ({ ...flag, version: versions.find((version) => version >= flag.version) ?? flag.version }))
       return { flags: page, ...(found.length > limit ? { next: found[limit - 1]![0] } : {}) }
     })
+  }
+
+  /** The versions of the entries kept from the oldest of `wanted` to the first at or after the newest of them. */
+  private async versionsHolding(wanted: number[]): Promise<number[]> {
+    const versions: number[] = []
+    if (wanted.length === 0) return versions
+    const newest = Math.max(...wanted)
+    for await (const page of this.pages(Math.min(...wanted), this.meta.next)) {
+      for (const entry of page) {
+        versions.push(entry.version)
+        if (entry.version >= newest) return versions
+      }
+    }
+    return versions
   }
 
   /**
@@ -712,9 +769,9 @@ export class History {
       if (folded.length > 0) await this.fold(folded)
 
       const aged = all.filter((entry) => !folded.includes(entry) && entry.to < mergeBefore)
-      let group: StoredEntry[] = []
-      const groups: StoredEntry[][] = []
-      const crosses = (entry: StoredEntry) => dayOf(entry.from) !== dayOf(entry.to)
+      let group: Entry[] = []
+      const groups: Entry[][] = []
+      const crosses = (entry: Entry) => dayOf(entry.from) !== dayOf(entry.to)
       for (const entry of aged) {
         const first = group[0]
         // A change of shape stays a step of its own, so the state on either side of it can still be read.
@@ -797,7 +854,7 @@ export class History {
           const base = await this.readBase()
           if (base.byteLength > 0) Y.applyUpdate(run.doc, base)
         }
-        for (; run.applied < end; run.applied++) Y.applyUpdate(run.doc, await this.readUpdate(all[run.applied]!))
+        if (run.applied < end) await this.apply(run.doc, all[run.applied]!.version, all[end - 1]!.version, () => run.applied++)
         record = { reach: all[end - 1]!.version, base: Y.encodeStateAsUpdate(run.doc).byteLength }
       }
       await this.storage.put({ [dayKey(day)]: record })
@@ -820,7 +877,7 @@ export class History {
    * kept for them. A record of a day folded away whole goes with it. The one
    * notion of which days need a record, for the room's fill and the figures alike.
    */
-  private async dayRecords(all: StoredEntry[], now: number): Promise<{ days: number[]; records: Map<number, DayRecord> }> {
+  private async dayRecords(all: Entry[], now: number): Promise<{ days: number[]; records: Map<number, DayRecord> }> {
     const today = dayStart(now)
     const changed = new Set<number>()
     for (const entry of all) for (let day = dayStart(entry.from); day <= dayStart(entry.to); day += DAY) if (day < today) changed.add(day)
@@ -875,7 +932,7 @@ export class History {
   }
 
   /** Fold `entries` into the base, unless the base built from them would take more than they and the base do now. */
-  private async fold(entries: StoredEntry[]): Promise<void> {
+  private async fold(entries: Entry[]): Promise<void> {
     const last = entries[entries.length - 1]!
     const doc = await this.build(last.version, true)
     const base = Y.encodeStateAsUpdate(doc)
@@ -900,11 +957,16 @@ export class History {
     ])
   }
 
-  private async mergeEntries(entries: StoredEntry[]): Promise<void> {
+  private async mergeEntries(entries: Entry[]): Promise<void> {
     const last = entries[entries.length - 1]!
-    const update = Y.mergeUpdates(await Promise.all(entries.map((entry) => this.readUpdate(entry))))
+    // Merged in one call, which needs every one of them at once: a group is one day's entries. Entries outside
+    // the group can sit among them.
+    const merging = new Set(entries.map((entry) => entry.version))
+    const updates: Uint8Array[] = []
+    for await (const page of this.pages(entries[0]!.version, last.version)) for (const entry of page) if (merging.has(entry.version)) updates.push(await this.readUpdate(entry))
+    const update = Y.mergeUpdates(updates)
     const parts = partsOf(update)
-    const { place: _place, seen: _seen, ...rest } = entryOf(last)
+    const { place: _place, seen: _seen, ...rest } = last
     const merged: Entry = {
       ...rest,
       from: entries[0]!.from,
