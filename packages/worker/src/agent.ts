@@ -69,8 +69,11 @@ export function writes(call: RoomCall): boolean {
 
 export { NeedsAccepting, OperationError }
 
-/** Answer a call, reading from the document's history where the call asks for the past. */
-export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: History): Promise<unknown> {
+/**
+ * Answer a call, reading from the document's history where the call asks for the past.
+ * Everything the call writes is written inside `writing`, in one synchronous run after its last await.
+ */
+export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: History, writing: <T>(write: () => T) => T = (write) => write()): Promise<unknown> {
   switch (call.call) {
     case 'versions':
       return history.versions(call)
@@ -87,10 +90,10 @@ export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: Histor
     case 'what_if': {
       // A list of changes is made at once, so the versions it restores from are found first. One not kept is left out, and the change naming it refuses.
       const found = await history.pasts(versionsNamed(call.changes))
-      return answerNow(doc, call, (version) => found.get(version))
+      return writing(() => answerNow(doc, call, (version) => found.get(version)))
     }
     default:
-      return answerNow(doc, call)
+      return writing(() => answerNow(doc, call))
   }
 }
 
