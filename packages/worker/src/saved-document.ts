@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { compactionLog, compactionRule, type CompactionRule } from './compaction'
-import type { History, HistoryStorage, Retention } from './history'
+import { thinningFor, type History, type HistoryStorage } from './history'
 import { CAPS, documentFull } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, splitSnapshot, staleKeys } from './snapshot'
 
@@ -86,9 +86,9 @@ export class SavedDocument {
     }
   }
 
-  /** Thin out the history that has aged, never past what the snapshot holds. */
-  async thinHistory(now: number, retention: Retention): Promise<void> {
-    await this.history.compact(now, retention, this.through)
+  /** Thin out the history that has aged, keeping `days` of it, never past what the snapshot holds. */
+  async thinHistory(now: number, days: number): Promise<void> {
+    await this.history.compact(now, thinningFor(days), this.through)
   }
 
   /**

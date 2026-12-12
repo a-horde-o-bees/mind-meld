@@ -13,7 +13,7 @@ import {
   type Member,
   type Role,
 } from '../lib/collections'
-import { readCollectionRetention, resetCollectionRetention, saveCollectionRetention, type Retention } from '../lib/retention'
+import { readCollectionRetention, resetCollectionRetention, saveCollectionRetention } from '../lib/retention'
 import type { Person } from '@mind-meld/document/lib/types'
 import { RetentionForm } from './RetentionForm'
 import { Avatar } from './ui'
@@ -36,7 +36,7 @@ export function PeopleDialog({
   onLeft: (deleted: boolean) => void
 }) {
   const [people, setPeople] = useState<{ members: Member[]; invites: Invite[] } | null>(null)
-  const [retention, setRetention] = useState<Retention | null>(null)
+  const [retention, setRetention] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [email, setEmail] = useState('')
@@ -44,9 +44,9 @@ export function PeopleDialog({
   const editor = canWrite(collection)
 
   const load = useCallback(async () => {
-    const [listed, limits] = await Promise.all([listPeople(collection.id), readCollectionRetention(collection.id)])
+    const [listed, days] = await Promise.all([listPeople(collection.id), readCollectionRetention(collection.id)])
     setPeople(listed)
-    setRetention(limits)
+    setRetention(days)
   }, [collection.id])
 
   const attempt = useCallback(
@@ -217,18 +217,18 @@ export function PeopleDialog({
           <section className="people__history">
             <h3>Change history</h3>
             <p className="detail__hint">
-              {retention
-                ? 'How long every document in this collection keeps its history.'
-                : 'No limits are set here, so each document follows the default of whoever created it.'}
+              {retention !== null
+                ? 'How many days every document in this collection keeps its history.'
+                : 'No number is set here, so each document follows the default of whoever created it.'}
               {editor && ' Shortening it discards what is older for good.'}
             </p>
-            {(editor || retention) && (
+            {(editor || retention !== null) && (
               <RetentionForm
                 value={retention}
                 editable={editor}
                 resetLabel="Use each creator’s default"
                 canReset={retention !== null}
-                onSave={(limits) => void attempt(() => saveCollectionRetention(collection.id, limits))}
+                onSave={(days) => void attempt(() => saveCollectionRetention(collection.id, days))}
                 onReset={() => void attempt(() => resetCollectionRetention(collection.id))}
               />
             )}

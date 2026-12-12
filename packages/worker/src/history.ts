@@ -37,15 +37,24 @@ export interface HistoryStorage {
 /** A refusal the asker is told about in words. */
 export class HistoryError extends Error {}
 
-export interface Retention {
+/** How the history kept is thinned: the server's to decide, never a person's. */
+export interface Thinning {
   /** Days every entry is kept as it was made. */
   detailDays: number
   /** Days after that a day's changes are kept as one entry. */
   snapshotDays: number
 }
 
-export const DEFAULT_RETENTION: Retention = { detailDays: 30, snapshotDays: 365 }
+/** Days of history kept where nobody has said otherwise. */
+export const DEFAULT_HISTORY_DAYS = 365
 export const RETENTION_MOST_DAYS = 3650
+const DETAIL_DAYS = 30
+
+/** How a history kept for `days` is thinned. */
+export function thinningFor(days: number): Thinning {
+  const detailDays = Math.min(days, DETAIL_DAYS)
+  return { detailDays, snapshotDays: days - detailDays }
+}
 
 /** One stored step of the history. */
 export interface Entry {
@@ -537,15 +546,15 @@ export class History {
    * `through` is folded: a room's snapshot holds only what came before it,
    * and reads the rest from here.
    */
-  compact(now: number, retention: Retention, through: number): Promise<void> {
+  compact(now: number, thinning: Thinning, through: number): Promise<void> {
     return this.inTurn(async () => {
       await this.write()
       const all = await this.stored(this.meta.base + 1, this.meta.next)
       // Left by a fold that was stopped before it finished clearing up.
       const stray = await this.storage.list<StoredEntry>({ prefix: ENTRY, end: entryKey(this.meta.base + 1) })
       await this.deleteAll([...stray.values()].flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]))
-      const dropBefore = now - (retention.detailDays + retention.snapshotDays) * DAY
-      const mergeBefore = now - retention.detailDays * DAY
+      const dropBefore = now - (thinning.detailDays + thinning.snapshotDays) * DAY
+      const mergeBefore = now - thinning.detailDays * DAY
 
       const folded = all.filter((entry) => entry.to < dropBefore && entry.version <= through)
       if (folded.length > 0) await this.fold(folded)

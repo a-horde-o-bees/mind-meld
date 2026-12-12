@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { CollectionError, createCollection, resolveRoomAccess } from '../src/collections'
-import { DEFAULT_RETENTION } from '../src/history'
+import { DEFAULT_HISTORY_DAYS } from '../src/history'
 import { readAccountRetention, readCollectionRetention, retentionOf, setAccountRetention, setCollectionRetention } from '../src/retention'
 import { indexRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -24,43 +24,44 @@ const status = (attempt: Promise<unknown>) =>
     (err: unknown) => (err instanceof CollectionError ? err.status : Promise.reject(err)),
   )
 
-const WEEK = { detailDays: 7, snapshotDays: 0 }
-const YEAR = { detailDays: 60, snapshotDays: 300 }
+const WEEK = { days: 7 }
+const YEAR = { days: 360 }
 
 describe('how long a document keeps its history', () => {
-  it('is the app’s default until someone says otherwise', async () => {
+  it('is 365 days until someone says otherwise', async () => {
+    expect(DEFAULT_HISTORY_DAYS).toBe(365)
     await resolveRoomAccess(db, ana, 'doc_a', shared)
-    expect(await retentionOf(db, 'doc_a')).toEqual(DEFAULT_RETENTION)
-    expect(await retentionOf(db, 'doc_unlisted')).toEqual(DEFAULT_RETENTION)
-    expect(await retentionOf(db, indexRoomOf(shared))).toEqual(DEFAULT_RETENTION)
+    expect(await retentionOf(db, 'doc_a')).toEqual(DEFAULT_HISTORY_DAYS)
+    expect(await retentionOf(db, 'doc_unlisted')).toEqual(DEFAULT_HISTORY_DAYS)
+    expect(await retentionOf(db, indexRoomOf(shared))).toEqual(DEFAULT_HISTORY_DAYS)
   })
 
   it('follows the default of the account that created it, and nobody else’s', async () => {
     await resolveRoomAccess(db, ana, 'doc_a', shared)
     await resolveRoomAccess(db, ben, 'doc_b', shared)
     await setAccountRetention(db, ben, WEEK)
-    expect(await retentionOf(db, 'doc_a')).toEqual(DEFAULT_RETENTION)
-    expect(await retentionOf(db, 'doc_b')).toEqual(WEEK)
+    expect(await retentionOf(db, 'doc_a')).toEqual(DEFAULT_HISTORY_DAYS)
+    expect(await retentionOf(db, 'doc_b')).toEqual(7)
   })
 
   it('follows what its collection’s editors set over any account’s default', async () => {
     await resolveRoomAccess(db, ben, 'doc_b', shared)
     await setAccountRetention(db, ben, WEEK)
     await setCollectionRetention(db, ana, shared, YEAR)
-    expect(await retentionOf(db, 'doc_b')).toEqual(YEAR)
-    expect(await retentionOf(db, indexRoomOf(shared))).toEqual(YEAR)
+    expect(await retentionOf(db, 'doc_b')).toEqual(360)
+    expect(await retentionOf(db, indexRoomOf(shared))).toEqual(360)
 
     expect(await setCollectionRetention(db, ana, shared, null)).toBeNull()
-    expect(await retentionOf(db, 'doc_b')).toEqual(WEEK)
+    expect(await retentionOf(db, 'doc_b')).toEqual(7)
   })
 })
 
 describe('an account’s default', () => {
   it('is the app’s recommended one until set, and again once reset', async () => {
-    expect(await readAccountRetention(db, ana)).toEqual({ retention: DEFAULT_RETENTION, custom: false, recommended: DEFAULT_RETENTION })
-    expect(await setAccountRetention(db, ana, WEEK)).toEqual({ retention: WEEK, custom: true, recommended: DEFAULT_RETENTION })
-    expect(await setAccountRetention(db, ana, YEAR)).toMatchObject({ retention: YEAR })
-    expect(await setAccountRetention(db, ana, null)).toEqual({ retention: DEFAULT_RETENTION, custom: false, recommended: DEFAULT_RETENTION })
+    expect(await readAccountRetention(db, ana)).toEqual({ days: 365, custom: false, recommended: 365 })
+    expect(await setAccountRetention(db, ana, WEEK)).toEqual({ days: 7, custom: true, recommended: 365 })
+    expect(await setAccountRetention(db, ana, YEAR)).toMatchObject({ days: 360 })
+    expect(await setAccountRetention(db, ana, null)).toEqual({ days: 365, custom: false, recommended: 365 })
   })
 
   it('goes with the account', async () => {
@@ -79,7 +80,7 @@ describe('a collection’s limits', () => {
     expect(await status(setCollectionRetention(db, cy, shared, null))).toBe(403)
 
     await setCollectionRetention(db, ben, shared, WEEK)
-    expect(await readCollectionRetention(db, cy, shared)).toEqual(WEEK)
+    expect(await readCollectionRetention(db, cy, shared)).toEqual(7)
     expect(await status(setCollectionRetention(db, cy, shared, null))).toBe(403)
     await setCollectionRetention(db, ben, shared, null)
     expect(await readCollectionRetention(db, cy, shared)).toBeNull()
@@ -90,11 +91,18 @@ describe('a collection’s limits', () => {
   })
 
   it('are a whole number of days within the most allowed, for a collection and an account alike', async () => {
-    for (const input of [{ detailDays: -1, snapshotDays: 1 }, { detailDays: 1.5, snapshotDays: 1 }, { detailDays: 1 }, { detailDays: 1, snapshotDays: 100_000 }, { detailDays: '7', snapshotDays: 1 }]) {
-      expect(await status(setCollectionRetention(db, ana, shared, input))).toBe(400)
-      expect(await status(setAccountRetention(db, ana, input))).toBe(400)
+    for (const input of [{ days: -1 }, { days: 1.5 }, {}, { days: 3651 }, { days: '7' }, { days: null }]) {
+      for (const attempt of [setCollectionRetention(db, ana, shared, input), setAccountRetention(db, ana, input)]) {
+        await expect(attempt).rejects.toMatchObject({ status: 400, message: 'History is kept for a whole number of days, from 0 to 3650.' })
+      }
     }
     expect(await readCollectionRetention(db, ana, shared)).toBeNull()
     expect((await readAccountRetention(db, ana)).custom).toBe(false)
+  })
+
+  it('reach from 0 to the most allowed', async () => {
+    expect(await setCollectionRetention(db, ana, shared, { days: 0 })).toBe(0)
+    expect(await setCollectionRetention(db, ana, shared, { days: 3650 })).toBe(3650)
+    expect((await setAccountRetention(db, ana, { days: 0 })).days).toBe(0)
   })
 })

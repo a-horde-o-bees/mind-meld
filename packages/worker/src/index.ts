@@ -196,7 +196,7 @@ async function wipeRoom(env: Env, name: string): Promise<void> {
 async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
-  const body = async () => ((await request.json().catch(() => null)) ?? {}) as { clientId?: unknown; email?: unknown; detailDays?: unknown; snapshotDays?: unknown; diffMark?: unknown }
+  const body = async () => ((await request.json().catch(() => null)) ?? {}) as { clientId?: unknown; email?: unknown; days?: unknown; diffMark?: unknown }
 
   if (url.pathname === '/api/account/agents') {
     if (request.method === 'GET') return json({ apps: await listAgentApps(env.DB, user.id) })
@@ -352,7 +352,7 @@ async function handleCollectionRequest(
     .filter(Boolean)
     .map(decodeURIComponent)
   const body = async () =>
-    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown; order?: unknown; detailDays?: unknown; snapshotDays?: unknown; deleteIfLast?: unknown }
+    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown; order?: unknown; days?: unknown; deleteIfLast?: unknown }
   const notAllowed = () => json({ error: 'method not allowed' }, 405)
 
   if (rest.length > 0) return json({ error: 'not found' }, 404)
@@ -416,9 +416,9 @@ async function handleCollectionRequest(
   }
 
   if (resource === 'history' && target === undefined) {
-    if (request.method === 'GET') return json({ retention: await readCollectionRetention(env.DB, user.id, id) })
-    if (request.method === 'PUT') return json({ retention: await setCollectionRetention(env.DB, user.id, id, await body()) })
-    if (request.method === 'DELETE') return json({ retention: await setCollectionRetention(env.DB, user.id, id, null) })
+    if (request.method === 'GET') return json({ days: await readCollectionRetention(env.DB, user.id, id) })
+    if (request.method === 'PUT') return json({ days: await setCollectionRetention(env.DB, user.id, id, await body()) })
+    if (request.method === 'DELETE') return json({ days: await setCollectionRetention(env.DB, user.id, id, null) })
     return notAllowed()
   }
 
