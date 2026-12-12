@@ -530,7 +530,6 @@ async function handleCollectionRequest(
   if (resource === 'history' && target === undefined) {
     if (request.method === 'GET') return json({ days: await readCollectionRetention(env.DB, user.id, id) })
     if (request.method === 'PUT') return json({ days: await setCollectionRetention(env.DB, user.id, id, await body()) })
-    if (request.method === 'DELETE') return json({ days: await setCollectionRetention(env.DB, user.id, id, null) })
     return notAllowed()
   }
 

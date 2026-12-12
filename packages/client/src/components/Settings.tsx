@@ -314,18 +314,19 @@ function HistoryDefaults() {
   return (
     <Section title="Change history">
       <p className="detail__hint">
-        How many days the documents you create keep their history, unless an editor of their collection set a number of its own.
-        History counts towards its collection's storage, and shortening it discards what is older for good.
+        How many days of history a collection you create starts with. Each collection’s editors can change its own afterwards.
       </p>
       {!limits && !error && <p className="detail__hint">Loading…</p>}
       {limits && (
         <RetentionForm
           value={limits.days}
           editable
-          resetLabel="Reset to default"
-          canReset={limits.custom}
+          reset={{
+            label: 'Reset to default',
+            enabled: limits.custom,
+            onReset: () => void attempt(resetAccountRetention, `Back to the recommended ${limits.recommended} days.`),
+          }}
           onSave={(days) => void attempt(() => saveAccountRetention(days), 'Saved.')}
-          onReset={() => void attempt(resetAccountRetention, `Back to the recommended ${limits.recommended} days.`)}
         />
       )}
       <Outcome error={error} notice={notice} />

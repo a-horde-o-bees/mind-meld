@@ -1,30 +1,22 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { parseRetention, RETENTION_MOST_DAYS } from '../lib/retention'
 
-/**
- * How many days history is kept, to read or to change. `value` is what is
- * stored, or null where nothing is and the number comes from somewhere else;
- * `resetLabel` names going back to that.
- */
+/** How many days history is kept, to read or to change, with a way back to a default where there is one. */
 export function RetentionForm({
   value,
   editable,
-  resetLabel,
-  canReset,
+  reset,
   onSave,
-  onReset,
 }: {
-  value: number | null
+  value: number
   editable: boolean
-  resetLabel: string
-  canReset: boolean
+  reset?: { label: string; enabled: boolean; onReset: () => void }
   onSave: (days: number) => void
-  onReset: () => void
 }) {
-  const [typed, setTyped] = useState('')
+  const [typed, setTyped] = useState(String(value))
 
   useEffect(() => {
-    setTyped(value === null ? '' : String(value))
+    setTyped(String(value))
   }, [value])
 
   const days = parseRetention(typed)
@@ -63,9 +55,11 @@ export function RetentionForm({
           <button type="submit" className="button button--primary" disabled={days === null || days === value}>
             Save
           </button>
-          <button type="button" className="button" disabled={!canReset} onClick={onReset}>
-            {resetLabel}
-          </button>
+          {reset && (
+            <button type="button" className="button" disabled={!reset.enabled} onClick={reset.onReset}>
+              {reset.label}
+            </button>
+          )}
         </div>
       )}
     </form>

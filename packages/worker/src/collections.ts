@@ -1,3 +1,4 @@
+import { DEFAULT_HISTORY_DAYS } from './history'
 import { CAPS } from './limits'
 import { collectionOfListRoom } from './routing'
 
@@ -80,6 +81,13 @@ async function readCollections(db: D1Database, userId: string): Promise<Collecti
 }
 
 /**
+ * The days of history a collection starts with: its creator's default as it
+ * stands, bound as the creator's id then the app's default. Copied, so a later
+ * change to the default changes no collection.
+ */
+const STARTING_DAYS = `coalesce((select "days" from "history_default" where "userId" = ?), ?)`
+
+/**
  * Every collection the user belongs to, personal one first.
  *
  * The personal collection is created here rather than at signup, so accounts
@@ -94,10 +102,10 @@ export async function listCollections(db: D1Database, userId: string): Promise<C
   await db.batch([
     db
       .prepare(
-        `insert into "collection" ("id", "name", "personalOf", "createdAt") values (?, ?, ?, ?)
+        `insert into "collection" ("id", "name", "personalOf", "createdAt", "historyDays") values (?, ?, ?, ?, ${STARTING_DAYS})
          on conflict ("personalOf") do nothing`,
       )
-      .bind(crypto.randomUUID(), PERSONAL_NAME, userId, Date.now()),
+      .bind(crypto.randomUUID(), PERSONAL_NAME, userId, Date.now(), userId, DEFAULT_HISTORY_DAYS),
     db
       .prepare(
         `insert or ignore into "collection_member" ("collectionId", "userId", "role")
@@ -118,10 +126,10 @@ export async function createCollection(
   await db.batch([
     db
       .prepare(
-        `insert into "collection" ("id", "name", "personalOf", "createdAt")
-         select ?, ?, null, ? where ${MAY_EDIT_ONE_MORE}`,
+        `insert into "collection" ("id", "name", "personalOf", "createdAt", "historyDays")
+         select ?, ?, null, ?, ${STARTING_DAYS} where ${MAY_EDIT_ONE_MORE}`,
       )
-      .bind(id, cleaned, Date.now(), userId),
+      .bind(id, cleaned, Date.now(), userId, DEFAULT_HISTORY_DAYS, userId),
     db
       .prepare(
         `insert into "collection_member" ("collectionId", "userId", "role")

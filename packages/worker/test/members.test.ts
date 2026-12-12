@@ -221,7 +221,7 @@ describe('the limit on collections an account edits', () => {
   it('lets an account already editing more than ten keep them all, and add none', async () => {
     // Put in directly, as people were before they were invited.
     for (let index = 0; index < CAPS.editedCollectionsPerAccount + 2; index += 1) {
-      await db.prepare(`insert into "collection" ("id", "name", "createdAt") values (?, ?, 0)`).bind(`old${index}`, `old${index}`).run()
+      await db.prepare(`insert into "collection" ("id", "name", "createdAt", "historyDays") values (?, ?, 0, 365)`).bind(`old${index}`, `old${index}`).run()
       await addMember(db, `old${index}`, ben, 'editor')
     }
     const edited = async () => (await listCollections(db, ben)).filter((each) => each.role === 'editor' && !each.personal).length
