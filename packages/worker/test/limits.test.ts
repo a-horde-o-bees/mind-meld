@@ -266,10 +266,11 @@ describe('per-collection storage', () => {
       (err: unknown) => (err instanceof CollectionError ? { status: err.status, message: err.message } : err),
     )
 
-  it('holds 100 MB per collection, 1,000 documents per collection and 10 MB per document', () => {
+  it('holds 100 MB per collection, 1,000 documents per collection and 4 MB per document, kept up to 5 MB', () => {
     expect(CAPS.storageBytesPerCollection).toBe(100 * 1024 * 1024)
     expect(CAPS.documentsPerCollection).toBe(1000)
-    expect(CAPS.documentBytes).toBe(10 * 1024 * 1024)
+    expect(CAPS.documentBytes).toBe(4 * 1024 * 1024)
+    expect(CAPS.documentBackstopBytes).toBe(5 * 1024 * 1024)
   })
 
   it("adds up every document in a collection, whoever created it, and nothing from the collection's other members elsewhere", async () => {

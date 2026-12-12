@@ -7,15 +7,23 @@ const MB = 1024 * 1024
  * room both hold the whole document in memory and encode all of it to load a
  * copy, so this bounds that work. Its history counts only toward the
  * collection's storage.
+ *
+ * Set, with the backstop, by what a room's isolate holds: 128 MB. A document
+ * of many short records takes the most memory for its encoded size, and with
+ * one at its backstop a room still fits the heaviest thing it does, building
+ * a second copy of the document beside its own (`History.mend`, and finding
+ * where a late change was written); at larger numbers it does not.
  */
-export const DOCUMENT_LIMIT = 10 * MB
+export const DOCUMENT_LIMIT = 4 * MB
 
 /**
  * How far past its limit a room lets a document grow. Devices that each
  * stayed within the limit while apart can together pass it, and every one of
- * their changes is kept up to here; past it a room takes only removals.
+ * their changes is kept up to here; past it a room takes only removals. A room
+ * must still wake with a document this large and take those removals, so it
+ * is held to what an isolate holds as the limit is.
  */
-export const DOCUMENT_BACKSTOP = 12 * MB
+export const DOCUMENT_BACKSTOP = 5 * MB
 
 /** Why a change other than a removal is refused while the document is full, in the words a person and an agent are both given. */
 export const DOCUMENT_FULL = `This document is full: it holds ${DOCUMENT_LIMIT / MB} MB, the most one document can. Remove something from it to make room.`
@@ -36,8 +44,8 @@ export interface Fullness {
 }
 
 /**
- * What a document's contents take, encoded, kept cheaply: encoding a document
- * near its limit takes about a tenth of a second, so this keeps a bound the
+ * What a document's contents take, encoded, kept cheaply: encoding a document of
+ * many short records near its limit takes about 50 ms in Node, so this keeps a bound the
  * contents do not pass, give or take a few bytes: the last measure and the bytes of every change since,
  * and encodes again only when the bound cannot answer the question asked.
  */
