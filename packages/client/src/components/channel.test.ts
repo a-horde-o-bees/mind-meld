@@ -71,13 +71,14 @@ describe('the views and panels that read a document only through the channel', (
     })
   })
 
-  it('take nothing from the collab modules that reads or writes a document: saved blocks, but for the list and where a block was placed from', () => {
+  it('take nothing from the collab modules that reads or writes a document: saved blocks, but for where a block was placed from', () => {
     expect(collabTaken('./SavedBlocks.tsx')).toEqual({
       channel: ['changeAsking'],
+      // Saved blocks are saved in a collection's list, reached through the collection's channel.
+      contents: ['contentsOf', 'useContents', 'useContentsValue'],
+      deleting: ['deleteSavedBlock'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
-      // Saved blocks are saved in a collection's list, which is not a document and has no channel.
-      hooks: ['useYValue'],
       operations: ['NoRoom', 'OperationError'],
       outline: ['fieldsFor', 'matchFields', 'matchSlots', 'unfilled'],
       records: ['RefusedChange'],
@@ -90,11 +91,6 @@ describe('the views and panels that read a document only through the channel', (
         'hasCode',
         'newerFor',
         'saverOf',
-        // The list's own reads and writes.
-        'deleteSaved',
-        'saveBlock',
-        'saveOver',
-        'listSaved',
         // Where a block was placed from, and a text block's own words that saving one takes, are not carried by the channel.
         'copyOf',
         'liftBlock',
@@ -109,9 +105,9 @@ describe('the views and panels that read a document only through the channel', (
       blocks: ['blockText', 'hasStructure'].sort(),
       'rich-text': ['fragmentText'],
       channel: ['changeAsking', 'channelOf'],
-      // The collection's list, which is not a document, takes the icon of a template.
-      'collection-list': ['updateListed'],
       colours: ['nobody', 'paint'],
+      // The collection's channel takes the icon of a template.
+      contents: ['contentsOf'],
       // Whether the collection is full, which a document cannot say of itself.
       docs: ['contextFor'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
@@ -120,6 +116,8 @@ describe('the views and panels that read a document only through the channel', (
       highlights: ['GLOW_MS', 'showIn'],
       hooks: ['useGlows'],
       'last-edit': ['useLastEdit'],
+      // Why the collection's channel refused the icon of a template.
+      operations: ['OperationError'],
       outline: ['blocksIn', 'openingBlocks', 'openingOn', 'recordBlockOf'],
       'read-only': ['ReadOnlyProvider', 'useReadOnly'],
       reading: ['readingOf'],
@@ -170,9 +168,8 @@ describe('the views and panels that read a document only through the channel', (
     })
   })
 
-  it('reach no document past the modules: none takes a part of one or listens to it, but for the list of saved blocks', () => {
-    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu', 'BlocksEditor', 'RecordsView', 'StructurePanel', 'HistoryView']) expect(reachesStorage(`./${file}.tsx`)).toEqual([])
-    expect(reachesStorage('./SavedBlocks.tsx')).toEqual(['.getMap(', '.getMap('])
+  it('reach no document past the modules: none takes a part of one or listens to it', () => {
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu', 'BlocksEditor', 'RecordsView', 'StructurePanel', 'HistoryView', 'SavedBlocks']) expect(reachesStorage(`./${file}.tsx`)).toEqual([])
   })
 
   it('work out what they show from what was read with modules that reach no document', () => {

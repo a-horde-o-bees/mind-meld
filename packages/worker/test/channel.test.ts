@@ -12,8 +12,8 @@ const taken = (file: string): string[] => {
 
 const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|save|clear|settle|apply|restore|adopt|touch|update)[A-Z]/.test(name))
 
-// A collection's list names its documents and keeps its saved blocks. It is not a document and has no channel.
-const LIST_WRITES = ['adoptListed', 'deleteSaved', 'saveBlock', 'saveOver', 'touchListed', 'updateListed']
+// A collection's list changes through its own channel, but for the system's own note of when a document last changed.
+const LIST_WRITES = ['touchListed']
 
 describe('the calls an agent makes of a room', () => {
   it('change a document only through the channel: they take nothing else from the typed layer that writes one', () => {

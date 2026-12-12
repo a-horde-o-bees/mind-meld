@@ -120,6 +120,9 @@ function lacking(args: Args, beyond: Beyond): string | null {
       return null
     case 'save_template':
       return beyond.template ? null : 'Saving a document as a template is not offered here.'
+    // Unlisting a document whose storage nothing removes would leave it stored with nothing saying so.
+    case 'delete_document':
+      return beyond.remove ? null : 'Deleting a document is not offered here.'
     default:
       return null
   }

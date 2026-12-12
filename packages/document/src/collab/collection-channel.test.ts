@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { changeAsking, localCollection, type Beyond } from './collection-channel'
-import { contentsWhatIf, makeContents, READ_ONLY_COLLECTION, TITLE_MOST, type CollectionChange } from './contents'
+import { contentsWhatIf, copyTitle, makeContents, READ_ONLY_COLLECTION, TITLE_MOST, type CollectionChange } from './contents'
 import { NeedsAccepting, OperationError } from './operations'
 import type { SavedBlock } from './saved-blocks'
 
@@ -242,6 +242,19 @@ describe("a collection's channel", () => {
     expect(large.reached).toEqual(['copy elsewhere'])
   })
 
+  it('calls a copy by its title and " copy", cutting a long title short so the copy is never refused for its length', async () => {
+    const { data } = collection()
+    const long = 'x'.repeat(TITLE_MOST)
+    const [listed] = await data.change([{ op: 'add_document', title: long }])
+    const [copy] = await data.change([{ op: 'add_document', copy_of: listed!.id }])
+    const called = data.document(copy!.id)!.title
+    expect(called).toBe(`${'x'.repeat(TITLE_MOST - ' copy'.length)} copy`)
+    expect(called).toHaveLength(TITLE_MOST)
+    expect(copyTitle(long)).toBe(called)
+    expect(copyTitle('Groceries')).toBe('Groceries copy')
+    expect(copyTitle('')).toBe('Untitled copy')
+  })
+
   it('takes back the documents it registered when a later one of the same list is refused, and lists none of them', async () => {
     const doc = new Y.Doc()
     const reached: string[] = []
@@ -293,7 +306,10 @@ describe("a collection's channel", () => {
     expect((await refusal(data.change([{ op: 'add_document', title: 'Copy', copy_of: 'elsewhere' }]))).reason).toBe('Copying a document is not offered here.')
     expect((await refusal(data.change([{ op: 'add_document', template: 'tasks' }]))).reason).toBe('Making a document with starting contents is not offered here.')
     expect(data.documents()).toEqual([])
-    await data.change([{ op: 'add_document', title: 'Empty' }])
+    const [empty] = await data.change([{ op: 'add_document', title: 'Empty' }])
+    expect(data.documents().map((each) => each.title)).toEqual(['Empty'])
+    expect((await refusal(data.change([{ op: 'delete_document', document: empty!.id }], { confirm: true }))).reason).toBe('Deleting a document is not offered here.')
+    expect(await data.whatIf([{ op: 'delete_document', document: empty!.id }])).toMatchObject({ would: 'refuse', reason: 'Deleting a document is not offered here.' })
     expect(data.documents().map((each) => each.title)).toEqual(['Empty'])
   })
 })

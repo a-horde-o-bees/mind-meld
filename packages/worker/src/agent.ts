@@ -2,7 +2,7 @@ import type * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
 // When a document last changed is the system's own note, not a change to the collection's contents.
 import { touchListed } from '@mind-meld/document/collab/collection-list'
-import { contentsWhatIf, makeContents, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/document/collab/contents'
+import { contentsWhatIf, makeContents, readDocument, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/document/collab/contents'
 import {
   applyChanges,
   NeedsAccepting,
@@ -46,7 +46,7 @@ export type RoomCall =
   | { call: 'template'; key: string }
   /** A list of changes to a collection's contents, made in its list as its channel readied it (`collection-channel.ts`), or with `what_if` only tried. */
   | { call: 'change_contents'; changes: unknown; prepared: Prepared; confirm?: boolean; what_if?: boolean }
-  /** A collection's contents: its documents with its folders, its saved templates, or its saved blocks, all in brief or one whole. */
+  /** A collection's contents: its documents with its folders or one document, its saved templates, or its saved blocks, all in brief or one whole. */
   | { call: 'read_contents'; of: 'documents' | 'templates' | 'saved'; id?: string }
   | { call: 'touch_listed'; id: string }
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
@@ -176,6 +176,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
 function readContents(doc: Y.Doc, call: Extract<RoomCall, { call: 'read_contents' }>): unknown {
   switch (call.of) {
     case 'documents':
+      if (call.id !== undefined) return readDocument(doc, call.id)
       return { documents: readDocuments(doc), folders: readFolders(doc) }
     case 'templates':
       return readTemplates(doc)

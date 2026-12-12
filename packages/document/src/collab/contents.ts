@@ -85,6 +85,13 @@ function text(args: Args, key: string): string {
 
 const optionalText = (args: Args, key: string): string | undefined => (args[key] === undefined ? undefined : text(args, key))
 
+const COPY = ' copy'
+
+/** What a copy of a document called `of` is called unless it is given a title: its title and " copy", the title cut short where both would not fit. */
+export function copyTitle(of: string): string {
+  return `${(of.trim() || 'Untitled').slice(0, TITLE_MOST - COPY.length).trimEnd()}${COPY}`
+}
+
 function title(value: string): string {
   const cleaned = value.trim()
   if (cleaned === '' || cleaned.length > TITLE_MOST) throw new OperationError(TITLE_RULE)
@@ -176,7 +183,7 @@ function startOf(doc: Y.Doc, args: Args): Start {
     }
     case 'copy_of': {
       const source = list.getListed(doc, text(args, 'copy_of'))
-      return { title: `${source?.title || 'Untitled'} copy`, icon: source?.icon ?? plain.icon, ...(source?.base ? { base: source.base } : {}) }
+      return { title: copyTitle(source?.title ?? ''), icon: source?.icon ?? plain.icon, ...(source?.base ? { base: source.base } : {}) }
     }
   }
 }

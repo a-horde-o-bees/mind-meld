@@ -153,7 +153,7 @@ describe('copying a document', () => {
     richText(source, record.id, notes.id).insert(0, [paragraph])
 
     const copy = new Y.Doc()
-    seedCopy(source, copy)
+    seedCopy(Y.encodeStateAsUpdate(source), copy)
     expect(listFields(copy).map((field) => field.name)).toEqual(['Name', 'Notes'])
     expect(listRecords(copy)[0]!.values[name.id]).toBe('Milk')
     expect(listBlocks(copy).map((block) => block.name)).toEqual(['Mine'])

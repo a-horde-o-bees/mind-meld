@@ -3,6 +3,7 @@ import type { ListedDocument } from '@mind-meld/document/lib/types'
 import type { Base } from '@mind-meld/document/lib/types'
 // Moving to another collection changes who can reach a document, which is not a change to either collection's contents.
 import { adoptListed, deleteFolder, deleteListed, folderContents, plantFolders } from '@mind-meld/document/collab/collection-list'
+import { copyTitle } from '@mind-meld/document/collab/contents'
 import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type SavedTemplate } from '@mind-meld/document/collab/collection-channel'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/document/collab/fullness'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/document/collab/templates'
@@ -85,7 +86,7 @@ export function deviceBeyond(collectionId: string, copiedFrom = collectionId): B
     fill: {
       template: async (id, key) => filling(id, collectionId, (doc) => applyTemplate(doc, TEMPLATES.find((each) => each.key === key)!)),
       structure: async (id, structure) => filling(id, collectionId, (doc) => applyTemplateStructure(doc, JSON.parse(structure) as TemplateStructure)),
-      contents: async (id, contents) => filling(id, collectionId, (doc) => Y.applyUpdate(doc, contents)),
+      contents: async (id, contents) => filling(id, collectionId, (doc) => seedCopy(contents, doc)),
     },
     // Both on the server and in this browser's cache, so a deleted document cannot reappear from an offline copy.
     remove: async (id) => {
@@ -115,10 +116,9 @@ export function contentsOf(list: Y.Doc, changing: Changing): LocalCollection {
   })
 }
 
-
-/** Fill a new, empty document with everything `source` holds now. The two share no room, so they never sync again. */
-export function seedCopy(source: Y.Doc, target: Y.Doc): void {
-  Y.applyUpdate(target, Y.encodeStateAsUpdate(source))
+/** Fill a new, empty document with everything a copied one held, as `Beyond.copy` read it. The two share no room, so they never sync again. */
+export function seedCopy(contents: Uint8Array, target: Y.Doc): void {
+  Y.applyUpdate(target, contents)
 }
 
 /** Have the server hand a document to another collection. Until it has, that collection's members cannot open it. */
@@ -239,7 +239,7 @@ export async function copyDocument(
   const list = acquireDoc(listRoom, targetCollectionId)
   try {
     await synced(list)
-    return await copyInto(contentsOf(list.doc, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId }), listed, `${listed.title || 'Untitled'} copy`)
+    return await copyInto(contentsOf(list.doc, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId }), listed, copyTitle(listed.title))
   } finally {
     releaseDoc(listRoom)
   }

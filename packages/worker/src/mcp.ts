@@ -272,8 +272,7 @@ export const TOOLS = [
       const title = cleanTitle(args.title)
       const role = await collectionRole(access, args.collection, true)
       const [made] = await changeContents(access, args.collection, role, { op: 'add_document', title, ...(args.template ? { template: args.template } : {}) })
-      const { documents } = (await access.rooms(listRoomOf(args.collection), { call: 'read_contents', of: 'documents' })) as { documents: ListedDocument[] }
-      const { id, icon } = documents.find((each) => each.id === made!.id)!
+      const { id, icon } = (await access.rooms(listRoomOf(args.collection), { call: 'read_contents', of: 'documents', id: made!.id })) as ListedDocument
       const listed = { id, title, icon }
       return access.origin ? { ...listed, link: `${access.origin}/#/${encodeURIComponent(args.collection)}/document/${id}` } : listed
     },
