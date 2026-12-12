@@ -69,6 +69,15 @@ export class DocumentSize {
     this.measured = { bytes, since: 0 }
   }
 
+  /**
+   * Take the bytes of the changes a document was loaded from before this was
+   * asked for, which its contents do not pass, give or take a few bytes, as
+   * the bound until it is first measured.
+   */
+  loadedFrom(bytes: number): void {
+    this.measured ??= { bytes: 0, since: bytes }
+  }
+
   /** Whether the contents take at least `bytes`. Never said on a bound alone. */
   reaches(bytes: number): boolean {
     return this.bound() >= bytes && this.exact() >= bytes

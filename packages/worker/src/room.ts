@@ -15,7 +15,8 @@ import { retentionOf } from './retention'
 import type { Env } from './env'
 import { collectionOverStorage, NOT_TAKING, recordDocumentBytes, type NotTaking } from './limits'
 import { SavedDocument } from './saved-document'
-import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT, removesOnly, sizeOf } from '@mind-meld/document/collab/fullness'
+import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT, removesOnly, sizeOf, type DocumentSize } from '@mind-meld/document/collab/fullness'
+import { slim } from '@mind-meld/document/collab/slim'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
 import { SYSTEM_WRITER } from '@mind-meld/document/lib/writers'
 import { writersMessage, COLLECTIONS_MESSAGE, copiesMessage, LOOK_AGAIN_MESSAGE, recheckDue, savingMessage, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
@@ -104,8 +105,12 @@ export class DocRoom extends YServer<Env> {
   private ledger: Ledger = { ...NEW_LEDGER }
   private history = new History(this.ctx.storage)
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
-  /** Asked for while the document is still empty, so it is bounded from the first change it loads. */
-  private size = sizeOf(this.document)
+  /**
+   * Asked for once the document is loaded, and bounded by what it was loaded
+   * from: it listens for changes, and while anything listens Yjs encodes
+   * every change it applies, which would encode the whole snapshot again.
+   */
+  private size!: DocumentSize
   private writers = new RoomWriters(this.document, (client) => this.history.used(client))
   private conflictGuard = new ConflictGuard(this.ctx.storage)
   /** On a collection's list alone, which keeps its saved blocks. */
@@ -134,7 +139,11 @@ export class DocRoom extends YServer<Env> {
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<void> {
     this.ledger = { ...NEW_LEDGER, ...(await this.ctx.storage.get<Ledger>(LEDGER_KEY)) }
-    await this.saved.load(this.document)
+    const loaded = await this.saved.load(this.document)
+    this.size = sizeOf(this.document)
+    if (loaded.exact) this.size.learn(loaded.bytes)
+    else this.size.loadedFrom(loaded.bytes)
+    slim(this.document)
     this.history.watch(
       this.document,
       (origin) => this.writerFor(origin),
