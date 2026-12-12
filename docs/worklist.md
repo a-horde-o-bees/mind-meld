@@ -96,6 +96,8 @@ Nothing here waits on anything above.
 | 59 | Confirm three wordings with the repo owner | none |  | Open: "saved set" for the templates and blocks saved to a collection, `RefusedChange` for the error a refused change raises, and "collaborators" in the legal page's clause about Google. |
 | 60 | Answer an agent only once its change is stored | none |  | A save the library starts on its own timer marks the change saved before it is stored, so a save an agent's write asks for meanwhile finds nothing to do and the agent is answered before its change is stored. Held as a todo test. |
 | 61 | Leave no snapshot chunk that nothing reads | none |  | A room stopped while it lets a snapshot go, between writing the count and deleting the chunks, leaves chunks no load reads or counts. Held as a failing test. |
+| 62 | Bound what a read at a past version may replay | none |  | A room builds a past version by replaying its history up to it, a page at a time, in one request; nothing bounds that but the history's stored bytes, which its collection's 100 MB limits. Not measured past 14 MB of history. A list that restores several versions whole also holds each one's parts until it is made. |
+| 63 | Keep what a user is typing when a record appears above it | none |  | Seen once, not confirmed: text being typed into a row was lost when an agent's restore put a record above that row. Open: whether it happens, and whether for any change that adds a row. |
 
 ## Before the next release
 
