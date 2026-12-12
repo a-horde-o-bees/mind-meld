@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { makeId } from '../lib/id'
-import { clearPlaceConflict, placeConflictsMap, entryAt, conflictEntry, openPlaceConflicts, plain, prefixOf, same, configPartAt, type Held, type Place } from './conflict-entries'
+import { clearPlaceConflict, conflictsMap, entryAt, conflictEntry, openPlaceConflicts, plain, prefixOf, same, configPartAt, type Held, type Place } from './conflict-entries'
 import { CHANGEABLE_KINDS, FIELD_KINDS, getField, setFieldKind, type FieldKind } from './records'
 
 /**
@@ -38,7 +38,7 @@ export function addPlaceConflict(doc: Y.Doc, place: Place, candidates: Held[]): 
   if ([place.map, place.id, place.key].some((part) => part.includes('|')) || !entryAt(doc, place) || candidates.length === 0) return false
   doc.transact(() => {
     // A key of its own for each, so the entries of two combinings never replace one another.
-    for (const each of candidates) placeConflictsMap(doc).set(`${prefixOf(place)}${makeId()}`, conflictEntry(plain(each.value), each.by))
+    for (const each of candidates) conflictsMap(doc).set(`${prefixOf(place)}${makeId()}`, conflictEntry(plain(each.value), each.by))
   })
   return true
 }

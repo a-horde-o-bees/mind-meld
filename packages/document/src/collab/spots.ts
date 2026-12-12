@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { valueOfEntry } from './conflict-entries'
 
 /**
  * Which records and fields a change touched. The app lights them as changes
@@ -65,12 +66,18 @@ export function spotsOf(transaction: Y.Transaction): [string | null, string | nu
         const field = choice instanceof Y.Map ? choice.get('field') : undefined
         if (typeof field === 'string') spots.push([null, field])
       }
-    } else if (name === 'links' || name === 'outcomes' || name === 'counts' || name === 'conflicts') {
+    } else if (name === 'links' || name === 'outcomes' || name === 'counts') {
       // Each of these keys its entries by field, then record.
       const entries = entryId !== null ? [entryId] : [...keys]
       for (const key of entries) {
         const [field, record] = (key ?? '').split('|')
         if (field && record) spots.push([record, field])
+      }
+    } else if (name === 'conflicts') {
+      // Only a record's own value in conflict is a spot: a name, configuration or place in conflict is not.
+      for (const key of keys) {
+        const at = key === null ? null : valueOfEntry(key)
+        if (at) spots.push([at.record, at.field])
       }
     }
   }

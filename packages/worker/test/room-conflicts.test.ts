@@ -104,7 +104,7 @@ describe('a room putting in conflict values set without sight of each other', ()
     await second.write((doc) => {
       const entries = doc.getMap<{ value: unknown }>('conflicts')
       for (const [key, held] of entries) if (held.value === 'from ana') entries.set(key, { value: 'from ana', writer: ben })
-      entries.set(`${field}|${record}|forged`, { value: 'from nobody', writer: ana })
+      entries.set(`records|${record}|${field}|forged`, { value: 'from nobody', writer: ana })
     })
     await second.answer()
     for (const doc of [room.document, second.doc]) {

@@ -1,15 +1,13 @@
 import * as Y from 'yjs'
-import { CONFLICT_MAPS, conflictEntry, entriesOf, placeOfEntry, plain, same, writerOf, type ConflictMap, type Place } from '@mind-meld/document/collab/conflict-entries'
+import { conflictEntry, conflictsMap, isRecordValue, placeOfEntry, plain, prefixOf, same, writerOf, type Place } from '@mind-meld/document/collab/conflict-entries'
 import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 import { addPlaceConflict } from '@mind-meld/document/collab/place-conflicts'
 import { addConflict } from '@mind-meld/document/collab/records'
 import type { HistoryStorage, WrittenAt } from './history'
 import { whereOf } from './history-lost'
 
-/** Where a room keeps each conflict entry it wrote, by the map and key the entry has in the document. */
+/** Where a room keeps each conflict entry it wrote, by the key the entry has in the document. */
 const RECORDED = 'flagged:'
-
-const at = (map: ConflictMap, key: string) => `${map}|${key}`
 
 /**
  * The conflict entries a room wrote into its document, kept where no copy can write.
@@ -27,7 +25,7 @@ const at = (map: ConflictMap, key: string) => `${map}|${key}`
 export class ConflictGuard {
   private recorded = new Map<string, unknown>()
   private unsaved = new Map<string, unknown>()
-  /** Conflict entries someone other than the room changed since the last check, as `map|key`. */
+  /** The keys of conflict entries someone other than the room changed since the last check. */
   private touched = new Set<string>()
   /** The places whose value someone changed since the last check, with who wrote what stands there now. */
   private places = new Map<string, { place: Place; writer: string }>()
@@ -54,24 +52,22 @@ export class ConflictGuard {
    */
   review(doc: Y.Doc, writerAt: (at: WrittenAt) => string): void {
     doc.transact(() => {
-      for (const name of CONFLICT_MAPS) {
-        const map = doc.getMap<unknown>(name)
-        for (const [key, held] of [...map]) {
-          const recorded = this.recorded.get(at(name, key))
-          if (recorded !== undefined) {
-            if (!same(plain(held), recorded)) map.set(key, structuredClone(recorded))
-            continue
-          }
-          const writer = typeof held === 'object' && held !== null ? (held as { writer?: unknown }).writer : undefined
-          if (typeof writer !== 'string') {
-            this.record(name, key, held)
-            continue
-          }
-          const by = writerAt(map._map.get(key)!.id)
-          if (by === SYSTEM_WRITER) this.record(name, key, held)
-          else if (by === UNKNOWN_WRITER) map.set(key, conflictEntry((held as { value?: unknown }).value ?? null, UNKNOWN_WRITER))
-          else map.delete(key)
+      const map = conflictsMap(doc)
+      for (const [key, held] of [...map]) {
+        const recorded = this.recorded.get(key)
+        if (recorded !== undefined) {
+          if (!same(plain(held), recorded)) map.set(key, structuredClone(recorded))
+          continue
         }
+        const writer = typeof held === 'object' && held !== null ? (held as { writer?: unknown }).writer : undefined
+        if (typeof writer !== 'string') {
+          this.record(key, held)
+          continue
+        }
+        const by = writerAt(map._map.get(key)!.id)
+        if (by === SYSTEM_WRITER) this.record(key, held)
+        else if (by === UNKNOWN_WRITER) map.set(key, conflictEntry((held as { value?: unknown }).value ?? null, UNKNOWN_WRITER))
+        else map.delete(key)
       }
     })
   }
@@ -86,19 +82,16 @@ export class ConflictGuard {
   watch(doc: Y.Doc, writer: (origin: unknown) => string, writerAt: (at: WrittenAt) => string, own: (origin: unknown) => boolean): void {
     doc.on('afterTransaction', (tr: Y.Transaction) => {
       const mine = own(tr.origin)
-      for (const map of CONFLICT_MAPS) {
-        const keys = tr.changed.get(doc.getMap(map) as Y.AbstractType<any>)
-        if (!keys) continue
-        for (const key of keys) {
-          if (key === null) continue
-          if (!mine) this.touched.add(at(map, key))
-          else if (doc.getMap(map).has(key)) this.record(map, key, doc.getMap(map).get(key))
-        }
+      const map = conflictsMap(doc)
+      for (const key of tr.changed.get(map as Y.AbstractType<any>) ?? []) {
+        if (key === null) continue
+        if (!mine) this.touched.add(key)
+        else if (map.has(key)) this.record(key, map.get(key))
       }
-      if (mine || CONFLICT_MAPS.every((map) => doc.getMap(map).size === 0)) return
+      if (mine || map.size === 0) return
       const changedBy = writer(tr.origin)
       for (const [type, keys] of tr.changed) {
-        if (CONFLICT_MAPS.some((map) => (doc.getMap(map) as Y.AbstractType<any>) === type)) continue
+        if ((map as Y.AbstractType<any>) === type) continue
         for (const key of keys) {
           const where = key === null ? null : whereOf(type, key)
           if (!where || where.id === null) continue
@@ -125,34 +118,29 @@ export class ConflictGuard {
     this.places = new Map()
     if (touched.size === 0 && places.size === 0) return
     doc.transact(() => {
-      for (const each of touched) {
-        const split = each.indexOf('|')
-        const map = doc.getMap<unknown>(each.slice(0, split))
-        const key = each.slice(split + 1)
+      const map = conflictsMap(doc)
+      for (const key of touched) {
         if (!map.has(key)) continue
-        const recorded = this.recorded.get(each)
+        const recorded = this.recorded.get(key)
         if (recorded === undefined) map.delete(key)
         else if (!same(plain(map.get(key)), recorded)) map.set(key, structuredClone(recorded))
       }
       if (places.size === 0) return
       const entered = new Map<string, unknown[]>()
-      for (const name of CONFLICT_MAPS) {
-        for (const [key, held] of doc.getMap<unknown>(name)) {
-          const place = placeOfEntry(name, key)
-          if (!place) continue
-          const prefix = `${name}|${entriesOf(place).prefix}`
-          entered.set(prefix, [...(entered.get(prefix) ?? []), (held as { value?: unknown } | null)?.value])
-        }
+      for (const [key, held] of map) {
+        const place = placeOfEntry(key)
+        if (!place) continue
+        const prefix = prefixOf(place)
+        entered.set(prefix, [...(entered.get(prefix) ?? []), (held as { value?: unknown } | null)?.value])
       }
       for (const { place, writer } of places.values()) {
-        const { map, prefix } = entriesOf(place)
-        const values = entered.get(`${map}|${prefix}`)
+        const values = entered.get(prefixOf(place))
         const entry = doc.getMap<unknown>(place.map).get(place.id)
         if (!values || !(entry instanceof Y.Map)) continue
         const stands = plain(entry.get(place.key))
         if (values.some((value) => same(plain(value), stands))) continue
         const value = [{ value: stands, by: writer }]
-        if (map === 'conflicts') addConflict(doc, place.id, place.key, value)
+        if (isRecordValue(place)) addConflict(doc, place.id, place.key, value)
         else addPlaceConflict(doc, place, value)
       }
     })
@@ -161,11 +149,9 @@ export class ConflictGuard {
   /** Every writer named by a conflict entry the document holds. */
   writers(doc: Y.Doc): string[] {
     const found = new Set<string>()
-    for (const map of CONFLICT_MAPS) {
-      for (const key of doc.getMap(map).keys()) {
-        const recorded = this.recorded.get(at(map, key))
-        if (recorded !== undefined) found.add(writerOf(recorded))
-      }
+    for (const key of conflictsMap(doc).keys()) {
+      const recorded = this.recorded.get(key)
+      if (recorded !== undefined) found.add(writerOf(recorded))
     }
     return [...found]
   }
@@ -178,10 +164,10 @@ export class ConflictGuard {
     await this.storage.put(puts)
   }
 
-  private record(map: ConflictMap, key: string, held: unknown): void {
+  private record(key: string, held: unknown): void {
     const kept = plain(held)
-    if (same(this.recorded.get(at(map, key)), kept)) return
-    this.recorded.set(at(map, key), kept)
-    this.unsaved.set(at(map, key), kept)
+    if (same(this.recorded.get(key), kept)) return
+    this.recorded.set(key, kept)
+    this.unsaved.set(key, kept)
   }
 }

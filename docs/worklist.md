@@ -4,7 +4,7 @@ The design rules in `CLAUDE.md` state intent, and the app falls short of several
 
 ## How an entry is worked
 
-One entry at a time. The repo owner has picked what comes first: entries 55, 56, 39, 51, 52 and 38, in that order. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
+One entry at a time. The repo owner has picked what comes first: entries 56, 39, 51, 52 and 38, in that order. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
 
 ## The channel and the kinds of data
 
@@ -30,7 +30,6 @@ Needs only the channel.
 | 33 | Flag a conflict over a block's own configuration | Users change a document at the same time, and no change is lost |  | Blocks are not among what is flagged today, so what the merge kept stands unmarked. The block then shows a placeholder. |
 | 34 | Decide how a coded block is told a value is unsettled | Every interface runs sealed off from the rest of the system<br>Users change a document at the same time, and no change is lost |  | Open: a script that reads a value in conflict needs something it can test for. |
 | 35 | Settle every conflict from one reconnect at once | Users change a document at the same time, and no change is lost<br>Every change to a document or a collection can be reviewed |  | Proposed: reviewed in history, keeping one user's side across the places in conflict. It settles those places only: that user's other changes from the same time have already merged and stay. Each candidate records who wrote it today, and would need to record which merge it came from. Open: whether many rows reordered offline are usable without this. |
-| 55 | Store every conflict in one map | Users change a document at the same time, and no change is lost |  | Decided. A document stores conflicts in two maps today: `conflicts` for a record's values and `collisions` for names, configuration and place (`CONFLICT_MAPS` in `conflict-entries.ts`). One map named `conflicts` holds both. `dev` holds one document that can be remade, and the live site has none, so nothing needs converting. |
 | 57 | Show names where a conflict is over what a reference points to | Users change a document at the same time, and no change is lost |  | The conflicts list shows the ids of the records in conflict. |
 
 ## What an interface is
