@@ -39,7 +39,7 @@ export async function resetAccountRetention(): Promise<AccountRetention> {
 
 const ofCollection = (id: string) => `/api/collections/${encodeURIComponent(id)}/history`
 
-/** What a collection's owner set, or null while each document follows its creator's default. */
+/** What a collection's editors set, or null while each document follows its creator's default. */
 export async function readCollectionRetention(id: string): Promise<Retention | null> {
   return ((await request(ofCollection(id), 'GET')) as { retention: Retention | null }).retention
 }

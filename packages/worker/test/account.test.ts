@@ -112,10 +112,11 @@ describe('deleting an account', () => {
     await approve('ana', 'desk')
   })
 
-  it('names the storage that goes with it: only collections nobody else is in', async () => {
+  it('names the storage that goes with it: only collections where no other editor remains', async () => {
     const footprint = await accountFootprint(db, 'ana')
     expect(footprint.rooms.sort()).toEqual(['doc_p', 'doc_s', indexRoomOf(personal), indexRoomOf(solo)].sort())
     expect(footprint.staying).toEqual([shared])
+    expect(footprint.told).toEqual([])
     expect(footprint.googleTokens).toEqual(['refresh'])
   })
 
@@ -148,24 +149,25 @@ describe('deleting an account', () => {
     expect((await listPeople(db, 'ben', shared)).members.map((member) => member.userId)).toEqual(['ben', 'cy'])
   })
 
-  it('hands a collection it alone owned to the member with the highest role', async () => {
+  it('changes nobody’s role where another editor remains', async () => {
     await deleteAccount(db, user('ana'), 'ana@example.com')
-    expect(await roleOf(shared, 'cy')).toBe('owner')
+    expect(await roleOf(shared, 'cy')).toBe('editor')
     expect(await roleOf(shared, 'ben')).toBe('reader')
   })
 
-  it('hands it to the longest-standing member when all have the same role', async () => {
+  it('deletes a collection it was the last editor of, with its documents, though readers remain', async () => {
     await db.prepare(`update "collection_member" set "role" = 'reader' where "userId" = 'cy'`).run()
-    await deleteAccount(db, user('ana'), 'ana@example.com')
-    expect(await roleOf(shared, 'ben')).toBe('owner')
-    expect(await roleOf(shared, 'cy')).toBe('reader')
-  })
+    const told = [indexRoomOf((await listCollections(db, 'ben')).find((each) => each.personal)!.id), indexRoomOf((await listCollections(db, 'cy')).find((each) => each.personal)!.id)]
+    const footprint = await accountFootprint(db, 'ana')
+    expect(footprint.rooms).toContain('doc_h')
+    expect(footprint.rooms).toContain(indexRoomOf(shared))
+    expect(footprint.staying).toEqual([])
+    expect(footprint.told.sort()).toEqual(told.sort())
 
-  it('promotes nobody where another owner remains', async () => {
-    await db.prepare(`update "collection_member" set "role" = 'owner' where "userId" = 'ben'`).run()
     await deleteAccount(db, user('ana'), 'ana@example.com')
-    expect(await roleOf(shared, 'ben')).toBe('owner')
-    expect(await roleOf(shared, 'cy')).toBe('editor')
+    expect(await count('collection', `"id" = '${shared}'`)).toBe(0)
+    expect(await count('document', `"room" = 'doc_h'`)).toBe(0)
+    expect((await listCollections(db, 'ben')).map((each) => each.id)).not.toContain(shared)
   })
 
   it('leaves other accounts as they were', async () => {

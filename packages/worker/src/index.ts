@@ -237,6 +237,7 @@ async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: E
   ctx.waitUntil(
     Promise.allSettled([
       ...footprint.staying.map((collectionId) => recheckRooms(env, collectionId)),
+      tellCollectionsChanged(env, footprint.told),
       ...footprint.googleTokens.map(forgetGoogleGrant),
     ]),
   )
@@ -351,7 +352,7 @@ async function handleCollectionRequest(
     .filter(Boolean)
     .map(decodeURIComponent)
   const body = async () =>
-    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown; order?: unknown; detailDays?: unknown; snapshotDays?: unknown }
+    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown; order?: unknown; detailDays?: unknown; snapshotDays?: unknown; deleteIfLast?: unknown }
   const notAllowed = () => json({ error: 'method not allowed' }, 405)
 
   if (rest.length > 0) return json({ error: 'not found' }, 404)
@@ -377,14 +378,7 @@ async function handleCollectionRequest(
       return json({ ok: true })
     }
     if (request.method === 'DELETE') {
-      // Storage goes before the rows that name it: a failure part-way leaves a
-      // collection the owner can delete again, not rooms nothing points to.
-      const rooms = await roomsToDelete(env.DB, user.id, id)
-      // Read before the delete takes the memberships with it.
-      const members = await personalRoomsOfMembers(env.DB, id)
-      await Promise.all([...rooms, indexRoomOf(id)].map((room) => wipeRoom(env, room)))
-      await deleteCollection(env.DB, user.id, id)
-      ctx.waitUntil(tellCollectionsChanged(env, members))
+      await deleteWholeCollection(env, user.id, id, ctx)
       return json({ ok: true })
     }
     return notAllowed()
@@ -406,7 +400,13 @@ async function handleCollectionRequest(
     if (request.method === 'PATCH') {
       await setRole(env.DB, user.id, id, target, (await body()).role)
     } else if (request.method === 'DELETE') {
-      await removeMember(env.DB, user.id, id, target)
+      if ((await removeMember(env.DB, user.id, id, target)) === 'last editor') {
+        // Asked for by name, so a person who was not shown that the collection
+        // goes, because another editor left after they looked, is told first.
+        if ((await body()).deleteIfLast !== true) throw new CollectionError(409, LAST_EDITOR_LEAVING)
+        await deleteWholeCollection(env, user.id, id, ctx)
+        return json({ ok: true, deleted: true })
+      }
     } else {
       return notAllowed()
     }
@@ -429,6 +429,21 @@ async function handleCollectionRequest(
   }
 
   return json({ error: 'not found' }, 404)
+}
+
+const LAST_EDITOR_LEAVING =
+  'You are the last editor. Leaving deletes this collection and its documents for everyone in it. Make someone else an editor first, or leave and delete it.'
+
+/** Delete a collection with every room it holds, for one of its editors. */
+async function deleteWholeCollection(env: Env, userId: string, id: string, ctx: ExecutionContext): Promise<void> {
+  // Storage goes before the rows that name it: a failure part-way leaves a
+  // collection an editor can delete again, not rooms nothing points to.
+  const rooms = await roomsToDelete(env.DB, userId, id)
+  // Read before the delete takes the memberships with it.
+  const members = await personalRoomsOfMembers(env.DB, id)
+  await Promise.all([...rooms, indexRoomOf(id)].map((room) => wipeRoom(env, room)))
+  await deleteCollection(env.DB, userId, id)
+  ctx.waitUntil(tellCollectionsChanged(env, members))
 }
 
 async function announce(

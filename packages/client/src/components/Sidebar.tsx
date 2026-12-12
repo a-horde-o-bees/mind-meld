@@ -20,6 +20,7 @@ import {
   canWrite,
   createCollection,
   deleteCollection,
+  deletionQuestion,
   orderCollections,
   ordersForMove,
   renameCollection,
@@ -240,7 +241,7 @@ function CollectionSection({
 
   const writable = canWrite(collection)
   useReadOnlyGuard(indexDoc, !writable)
-  const manageable = collection.role === 'owner' && !collection.personal
+  const manageable = writable && !collection.personal
 
   const searching = search.trim() !== ''
   const folderCount = indexDoc ? listFolders(indexDoc).length : 0
@@ -296,14 +297,19 @@ function CollectionSection({
     })
   }
 
+  /** Close and forget, on this device, a collection that was deleted. */
+  const forgetCollection = async () => {
+    const rooms = items.map((item) => roomFor(item.type, item.id))
+    onClosed(collection.id)
+    await onChanged()
+    await Promise.all([...rooms, indexRoomFor(collection.id)].map((room) => forgetDoc(room).catch(() => {})))
+  }
+
   const removeCollection = () => {
-    if (!window.confirm(`Delete “${collection.name}” and everything in it? This cannot be undone.`)) return
+    if (!window.confirm(deletionQuestion(collection, items.length))) return
     void reporting(async () => {
-      const rooms = items.map((item) => roomFor(item.type, item.id))
       await deleteCollection(collection.id)
-      onClosed(collection.id)
-      await onChanged()
-      await Promise.all([...rooms, indexRoomFor(collection.id)].map((room) => forgetDoc(room).catch(() => {})))
+      await forgetCollection()
     })
   }
 
@@ -391,9 +397,14 @@ function CollectionSection({
         <PeopleDialog
           collection={collection}
           self={self}
+          documents={items.length}
           onClose={() => setShowingPeople(false)}
-          onLeft={() => {
+          onLeft={(deleted) => {
             setShowingPeople(false)
+            if (deleted) {
+              void forgetCollection()
+              return
+            }
             onClosed(collection.id)
             void onChanged()
           }}

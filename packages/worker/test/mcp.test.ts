@@ -337,7 +337,7 @@ describe('what an agent may reach', () => {
 
   it('lists the members a person field can name, without their addresses', async () => {
     expect((await call('ben', 'list_members', { collection: shared })).result).toEqual([
-      { id: 'ana', name: 'ana', role: 'owner' },
+      { id: 'ana', name: 'ana', role: 'editor' },
       { id: 'ben', name: 'ben', role: 'reader' },
     ])
   })

@@ -292,7 +292,7 @@ function HistoryDefaults() {
   return (
     <Section title="Change history">
       <p className="detail__hint">
-        How long the documents you create keep their history, unless the owner of their collection set its own limits. History counts
+        How long the documents you create keep their history, unless an editor of their collection set its own limits. History counts
         towards your storage, and shortening it discards what is older for good.
       </p>
       {!limits && !error && <p className="detail__hint">Loading…</p>}
@@ -471,12 +471,11 @@ function DeleteAccount({ self }: { self: Person }) {
         <form className="settings__form" onSubmit={(event) => void remove(event)}>
           <p>
             This deletes your account for good: your sign-in (including the link to Google), every session, every
-            agent approval, your Private collection, and any collection that has no other members, with all their
-            documents. It cannot be undone.
+            agent approval, your Private collection, and every collection where you are the last editor, with all
+            their documents, even where other people can read them. It cannot be undone.
           </p>
           <p>
-            Collections you share with other people stay with them, including what you wrote there. Where you are the
-            only owner, another member becomes the owner.
+            A collection that has another editor stays with the people in it, including what you wrote there.
           </p>
           <label>
             Type <strong>{self.email}</strong> to confirm

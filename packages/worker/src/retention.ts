@@ -1,10 +1,10 @@
-import { CollectionError, membership } from './collections'
+import { canWrite, CollectionError, membership } from './collections'
 import { DEFAULT_RETENTION, RETENTION_MOST_DAYS, type Retention } from './history'
 import { collectionOfIndexRoom } from './routing'
 
 /**
- * How long history is kept, and who says. A collection's owner sets it for
- * every document in the collection. Where no owner has, a document follows
+ * How long history is kept, and who says. A collection's editors set it for
+ * every document in the collection. Where none has, a document follows
  * the default of the account that created it, whose storage its history
  * counts against, and an account that has set none follows the app's.
  *
@@ -74,7 +74,7 @@ export async function setAccountRetention(db: D1Database, userId: string, input:
   return readAccountRetention(db, userId)
 }
 
-/** What a collection's owner set, for any member to see; null while its documents follow their creators' defaults. */
+/** What a collection's editors set, for any member to see; null while its documents follow their creators' defaults. */
 export async function readCollectionRetention(db: D1Database, userId: string, collectionId: string): Promise<Retention | null> {
   if (!(await membership(db, userId, collectionId))) throw new CollectionError(404, 'No such collection.')
   return stored(await db.prepare(OF_COLLECTION).bind(collectionId).first<Row>())
@@ -82,7 +82,7 @@ export async function readCollectionRetention(db: D1Database, userId: string, co
 
 /**
  * Set how long a collection keeps the history of its documents, or with null
- * leave each to its creator's default again. Only an owner may: shortening it
+ * leave each to its creator's default again. Only an editor may: shortening it
  * discards history for everyone, and it cannot be brought back.
  */
 export async function setCollectionRetention(
@@ -93,7 +93,7 @@ export async function setCollectionRetention(
 ): Promise<Retention | null> {
   const member = await membership(db, userId, collectionId)
   if (!member) throw new CollectionError(404, 'No such collection.')
-  if (member.role !== 'owner') throw new CollectionError(403, 'Only an owner can change how long history is kept.')
+  if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can change how long history is kept.')
   const retention = input === null ? null : clean(input)
   await db
     .prepare(`update "collection" set "historyDetailDays" = ?, "historySnapshotDays" = ? where "id" = ?`)

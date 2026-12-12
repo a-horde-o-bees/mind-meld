@@ -42,7 +42,7 @@ const SYNC_STEP_1 = 0
 const SYNC_STEP_2 = 1
 const SYNC_UPDATE = 2
 
-const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
+const ROLES: readonly Role[] = ['editor', 'reader']
 
 /** The author the history gives the flags a room raises itself. */
 export const MERGE_AUTHOR = 'merge'

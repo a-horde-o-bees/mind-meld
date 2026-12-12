@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { onCollectionsChanged } from '../collab/notices'
 import { keyBetween, keysBetween } from '@mind-meld/document/lib/fractional'
 
-export type Role = 'owner' | 'editor' | 'reader'
+export type Role = 'editor' | 'reader'
 
 export interface Collection {
   id: string
@@ -91,7 +91,7 @@ export interface Invite {
   role: Role
 }
 
-export const ROLE_LABELS: Record<Role, string> = { reader: 'Reader', editor: 'Editor', owner: 'Owner' }
+export const ROLE_LABELS: Record<Role, string> = { editor: 'Editor', reader: 'Reader' }
 
 const memberPath = (id: string, userId: string) => `${pathOf(id)}/members/${encodeURIComponent(userId)}`
 
@@ -107,8 +107,39 @@ export async function setRole(id: string, userId: string, role: Role): Promise<v
   await request(memberPath(id, userId), 'PATCH', { role })
 }
 
-export async function removeMember(id: string, userId: string): Promise<void> {
-  await request(memberPath(id, userId), 'DELETE')
+/** `deleteIfLast` says the person was shown that leaving as the last editor deletes the collection, and accepted. */
+export async function removeMember(id: string, userId: string, deleteIfLast = false): Promise<void> {
+  await request(memberPath(id, userId), 'DELETE', deleteIfLast ? { deleteIfLast } : undefined)
+}
+
+const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+
+/** What to ask before an editor deletes a collection. */
+export function deletionQuestion(collection: Pick<Collection, 'name'>, documents: number): string {
+  return `Delete “${collection.name}” and its ${plural(documents, 'document')} for everyone in it? This cannot be undone.`
+}
+
+/**
+ * What to ask before `member` leaves or is removed, and whether it deletes the
+ * collection: it does when the last editor leaves, whoever can still read it.
+ */
+export function removalQuestion(
+  collection: Pick<Collection, 'name'>,
+  members: readonly Pick<Member, 'userId' | 'name' | 'role'>[],
+  member: Pick<Member, 'userId' | 'name' | 'role'>,
+  selfId: string,
+  documents: number,
+): { question: string; deletes: boolean } {
+  if (member.userId !== selfId) return { question: `Remove ${member.name} from “${collection.name}”?`, deletes: false }
+  const lastEditor = member.role === 'editor' && !members.some((other) => other.userId !== selfId && other.role === 'editor')
+  if (!lastEditor) return { question: `Leave “${collection.name}”?`, deletes: false }
+  const readers = members.filter((other) => other.userId !== selfId && other.role === 'reader').length
+  return {
+    question:
+      `You are the last editor of “${collection.name}”. Leaving deletes the collection and its ${plural(documents, 'document')} ` +
+      `for everyone, including ${plural(readers, 'reader')}. This cannot be undone. To keep it, make someone else an editor first.`,
+    deletes: true,
+  }
 }
 
 export async function cancelInvite(id: string, email: string): Promise<void> {

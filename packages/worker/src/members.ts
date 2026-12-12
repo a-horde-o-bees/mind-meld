@@ -1,4 +1,4 @@
-import { CollectionError, membership, type Role } from './collections'
+import { canWrite, CollectionError, membership, type Role } from './collections'
 import { RATES, withinRate } from './limits'
 
 /**
@@ -20,12 +20,12 @@ export interface Invite {
   role: Role
 }
 
-const ROLES: readonly Role[] = ['owner', 'editor', 'reader']
-const LAST_OWNER = 'A collection keeps at least one owner. Make someone else an owner first.'
+const ROLES: readonly Role[] = ['editor', 'reader']
+export const LAST_EDITOR = 'A collection keeps at least one editor. Leave it, or make someone else an editor first.'
 
 function cleanRole(role: unknown): Role {
   if (typeof role !== 'string' || !ROLES.includes(role as Role)) {
-    throw new CollectionError(400, 'A role is owner, editor or reader.')
+    throw new CollectionError(400, 'A role is editor or reader.')
   }
   return role as Role
 }
@@ -44,10 +44,10 @@ async function standing(db: D1Database, userId: string, collectionId: string) {
   return member
 }
 
-async function ownerOfShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
+async function editorOfShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
   const member = await standing(db, userId, collectionId)
   if (member.personal) throw new CollectionError(403, 'The Private collection has no other members.')
-  if (member.role !== 'owner') throw new CollectionError(403, 'Only an owner can do that.')
+  if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can do that.')
 }
 
 export async function listPeople(
@@ -86,7 +86,7 @@ export async function addPerson(
 ): Promise<{ email: string; joined: boolean }> {
   const address = cleanEmail(email)
   const cleanedRole = cleanRole(role)
-  await ownerOfShared(db, userId, collectionId)
+  await editorOfShared(db, userId, collectionId)
   if (!(await withinRate(db, `invite:user:${userId}`, RATES.invite))) {
     throw new CollectionError(429, `An account can add ${RATES.invite.max} people a day. Try again tomorrow.`)
   }
@@ -135,7 +135,7 @@ export async function cancelInvite(
   collectionId: string,
   email: string,
 ): Promise<void> {
-  await ownerOfShared(db, userId, collectionId)
+  await editorOfShared(db, userId, collectionId)
   await db
     .prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ?`)
     .bind(collectionId, email.trim().toLowerCase())
@@ -143,9 +143,9 @@ export async function cancelInvite(
 }
 
 // Each guard below lives inside the one statement that makes the change. Two
-// owners demoting each other at the same moment would both pass a check made
-// in a separate query, and leave the collection with no owner.
-const ANOTHER_OWNER = `(select count(*) from "collection_member" where "collectionId" = ? and "role" = 'owner') > 1`
+// editors leaving or demoting each other at the same moment would both pass a
+// check made in a separate query, and leave the collection with no editor.
+const ANOTHER_EDITOR = `(select count(*) from "collection_member" where "collectionId" = ? and "role" = 'editor') > 1`
 
 export async function setRole(
   db: D1Database,
@@ -155,41 +155,47 @@ export async function setRole(
   role: unknown,
 ): Promise<void> {
   const cleanedRole = cleanRole(role)
-  await ownerOfShared(db, userId, collectionId)
+  await editorOfShared(db, userId, collectionId)
   if (!(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
 
   const changed = await db
     .prepare(
       `update "collection_member" set "role" = ? where "collectionId" = ? and "userId" = ?
-       and ("role" != 'owner' or ? = 'owner' or ${ANOTHER_OWNER})`,
+       and ("role" != 'editor' or ? = 'editor' or ${ANOTHER_EDITOR})`,
     )
     .bind(cleanedRole, collectionId, targetUserId, cleanedRole, collectionId)
     .run()
-  if (changed.meta.changes === 0) throw new CollectionError(400, LAST_OWNER)
+  if (changed.meta.changes === 0) throw new CollectionError(400, LAST_EDITOR)
 }
 
-/** Remove a member. An owner can remove anyone; anyone can remove themselves. */
+/**
+ * Remove a member. An editor can remove anyone; anyone can remove themselves.
+ * The last editor leaving changes nothing here and is answered 'last editor':
+ * their leaving deletes the collection, which is `deleteCollection`'s to do.
+ */
 export async function removeMember(
   db: D1Database,
   userId: string,
   collectionId: string,
   targetUserId: string,
-): Promise<void> {
+): Promise<'removed' | 'last editor'> {
   const member = await standing(db, userId, collectionId)
   if (member.personal) throw new CollectionError(403, 'The Private collection cannot be left.')
-  if (targetUserId !== userId && member.role !== 'owner') {
-    throw new CollectionError(403, 'Only an owner can remove someone else.')
+  if (targetUserId !== userId && !canWrite(member.role)) {
+    throw new CollectionError(403, 'Only an editor can remove someone else.')
   }
   if (!(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
 
   const removed = await db
     .prepare(
       `delete from "collection_member" where "collectionId" = ? and "userId" = ?
-       and ("role" != 'owner' or ${ANOTHER_OWNER})`,
+       and ("role" != 'editor' or ${ANOTHER_EDITOR})`,
     )
     .bind(collectionId, targetUserId, collectionId)
     .run()
-  if (removed.meta.changes === 0) throw new CollectionError(400, LAST_OWNER)
+  if (removed.meta.changes > 0) return 'removed'
+  if (targetUserId === userId) return 'last editor'
+  throw new CollectionError(400, LAST_EDITOR)
 }
 
 /** Every room of a collection, index included, for re-checking open sockets. */
