@@ -106,58 +106,88 @@ export function PeopleDialog({
         {!people && !error && <p className="detail__hint">Loading…</p>}
 
         {people && (
-          <ul className="people">
-            {people.members.map((member) => (
-              <li key={member.userId} className="people__row">
-                <Avatar person={{ ...member, id: member.userId }} size={24} />
-                <span className="people__who">
-                  <span>{member.name}</span>
-                  <span className="people__email">{member.email}</span>
-                </span>
-                {editor ? (
-                  <select
-                    value={member.role}
-                    aria-label={`Role of ${member.name}`}
-                    onChange={(event) =>
-                      void attempt(() => setRole(collection.id, member.userId, event.target.value as Role))
-                    }
-                  >
-                    {ROLES.map((option) => (
-                      <option key={option} value={option}>
-                        {ROLE_LABELS[option]}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="people__role">{ROLE_LABELS[member.role]}</span>
-                )}
-                {(editor || member.userId === self.id) && (
-                  <button type="button" className="button button--ghost" onClick={() => remove(member)}>
-                    {member.userId === self.id ? 'Leave' : 'Remove'}
-                  </button>
-                )}
-              </li>
-            ))}
+          <div className="people__scroll">
+            <table className="people__table">
+              <thead>
+                <tr>
+                  <th scope="col">Person</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {people.members.map((member) => (
+                  <tr key={member.userId}>
+                    <td>
+                      <span className="people__person">
+                        <Avatar person={{ ...member, id: member.userId }} size={24} />
+                        <span className="people__who">
+                          <span>{member.name}</span>
+                          <span className="people__email">{member.email}</span>
+                        </span>
+                      </span>
+                    </td>
+                    <td>
+                      {editor ? (
+                        <select
+                          value={member.role}
+                          aria-label={`Role of ${member.name}`}
+                          onChange={(event) =>
+                            void attempt(() => setRole(collection.id, member.userId, event.target.value as Role))
+                          }
+                        >
+                          {ROLES.map((option) => (
+                            <option key={option} value={option}>
+                              {ROLE_LABELS[option]}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="people__role">{ROLE_LABELS[member.role]}</span>
+                      )}
+                    </td>
+                    <td>
+                      {(editor || member.userId === self.id) && (
+                        <button type="button" className="button button--ghost" onClick={() => remove(member)}>
+                          {member.userId === self.id ? 'Leave' : 'Remove'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
 
-            {people.invites.map((invite) => (
-              <li key={invite.email} className="people__row">
-                <span className="people__who">
-                  <span>{invite.email}</span>
-                  <span className="people__email">Invited, no account yet</span>
-                </span>
-                <span className="people__role">{ROLE_LABELS[invite.role]}</span>
-                {editor && (
-                  <button
-                    type="button"
-                    className="button button--ghost"
-                    onClick={() => void attempt(() => cancelInvite(collection.id, invite.email))}
-                  >
-                    Withdraw
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+                {people.invites.map((invite) => (
+                  <tr key={invite.email}>
+                    <td>
+                      <span className="people__person">
+                        <span className="people__no-avatar" aria-hidden="true" />
+                        <span className="people__who">
+                          <span>{invite.email}</span>
+                          <span className="people__email">Invited, no account yet</span>
+                        </span>
+                      </span>
+                    </td>
+                    <td>
+                      <span className="people__role">{ROLE_LABELS[invite.role]}</span>
+                    </td>
+                    <td>
+                      {editor && (
+                        <button
+                          type="button"
+                          className="button button--ghost"
+                          onClick={() => void attempt(() => cancelInvite(collection.id, invite.email))}
+                        >
+                          Withdraw
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {editor && (
