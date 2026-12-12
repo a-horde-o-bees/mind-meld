@@ -53,8 +53,8 @@ This repo uses no spec framework or planning tool, even when one is installed on
 
 1. **Clarify** what the request leaves open (below).
 2. **Plan.** The session agent describes what is planned, divided into its pieces of work and the order they land in, and builds only after the user signs off. The plan is thrown away once the work lands.
-3. **Instruct.** The session agent hands `implementer` a set of instructions: what to change, each behaviour that must hold, and what should be seen in the app afterwards.
-4. **Build.** `implementer` makes the change with its tests (see Testing), runs the checks for what it changed (see Commands), and checks in the running app that what was meant to change has changed. Where the change can be seen, it saves a screenshot of each case and lists them in its report, and the session agent passes them on when the piece lands. It never commits or pushes.
+3. **Instruct.** The session agent hands `implementer` a set of instructions: what to change, each behaviour that must hold, and how the work is to be verified beyond its tests and checks. The session agent chooses that verification to fit the piece: enough to show what was meant to change has changed and nothing else has, and no more. For example: a check in the running app with a screenshot of each case, on a phone and a desktop where the layout differs; a measurement taken before and after, where the piece is about speed or memory; a randomized comparison with the behaviour before, where the piece rebuilds something that must behave the same. A piece whose tests already show everything is given none.
+4. **Build.** `implementer` makes the change with its tests (see Testing), runs the checks for what it changed (see Commands), and carries out the verification its instructions name. It lists in its report what it verified and how, with any screenshots, and the session agent passes them on when the piece lands. It never commits or pushes.
 5. **Review.** The session agent reads the uncommitted diff, answers what `implementer` raised, and sends adjustments and fixes back to the same `implementer` until the instructions are met and nothing in the diff is one of:
    - a bug fix without a test that failed before it
    - a comment that restates code, tells history or holds a placeholder
@@ -75,7 +75,7 @@ The one planning file the repo may hold is the worklist, `docs/worklist.md`: the
 
 ## Clarify before building
 
-Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Small fixes skip this.
+Before a feature or a change to an interface, ask about anything the request leaves open: one question at a time, each with options to pick from, and never about something the code already answers. Before a piece whose behaviour turns on a rule, work through the cases the rule does not plainly settle, such as two users acting at once, a boundary being crossed or something failing part-way, and ask about each one that could be read two ways. Small fixes skip this.
 
 A request that conflicts with a why-note or a test is flagged before either changes; a note is evidence to weigh, not an order. A conflict with a design rule is handled as that section says.
 
@@ -84,6 +84,7 @@ A request that conflicts with a why-note or a test is flagged before either chan
 - Each settled answer that constrains behaviour becomes a test.
 - Every bug fix lands with a test that failed before the fix.
 - A known gap is recorded as an `it.todo` or `it.fails` test, not as a comment.
+- Whatever verification a piece is given, its report says only what was run and seen; a step that was skipped is said to be skipped.
 
 ## Where the why goes
 
