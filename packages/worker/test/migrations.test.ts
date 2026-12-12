@@ -35,3 +35,35 @@ describe('the editor role migration', () => {
     expect(sqlite.prepare(`select count(*) as "n" from "collection_invite"`).get()).toEqual({ n: 0 })
   })
 })
+
+describe('the history days migration', () => {
+  it('makes each setting the sum of its two periods, up to the most allowed, and drops the two', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    for (const file of files.filter((each) => each < '0013')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values ('ana', 'ana', 'ana@example.com', 1, 0, 0), ('ben', 'ben', 'ben@example.com', 1, 0, 0), ('cy', 'cy', 'cy@example.com', 1, 0, 0);
+      insert into "collection" ("id", "name", "createdAt", "historyDetailDays", "historySnapshotDays") values ('set', 'Set', 0, 7, 90), ('long', 'Long', 0, 3650, 3650), ('unset', 'Unset', 0, null, null);
+      insert into "history_default" ("userId", "detailDays", "snapshotDays") values ('ana', 30, 365), ('ben', 0, 0), ('cy', 2000, 2000);
+    `)
+
+    apply(sqlite, files.find((each) => each.startsWith('0013'))!)
+
+    expect(sqlite.prepare(`select "id", "historyDays" from "collection" order by "id"`).all()).toEqual([
+      { id: 'long', historyDays: 3650 },
+      { id: 'set', historyDays: 97 },
+      { id: 'unset', historyDays: null },
+    ])
+    expect(sqlite.prepare(`select "userId", "days" from "history_default" order by "userId"`).all()).toEqual([
+      { userId: 'ana', days: 395 },
+      { userId: 'ben', days: 0 },
+      { userId: 'cy', days: 3650 },
+    ])
+    const columns = (table: string) => sqlite.prepare(`select "name" from pragma_table_info('${table}')`).all().map((row) => row.name)
+    expect(columns('collection')).not.toContain('historyDetailDays')
+    expect(columns('collection')).not.toContain('historySnapshotDays')
+    expect(columns('history_default')).toEqual(['userId', 'days'])
+
+    sqlite.exec(`delete from "user" where "id" = 'ana'`)
+    expect(sqlite.prepare(`select count(*) as "n" from "history_default"`).get()).toEqual({ n: 2 })
+  })
+})

@@ -4,7 +4,7 @@ import { applyChanges, readRecords, readSchema, type Past } from '@mind-meld/doc
 import { deleteField, deleteRecord, flagConflict, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { answerRoomCall } from '../src/agent'
-import { DEFAULT_RETENTION, History, HistoryError, SESSION_GAP_MS, type Retention } from '../src/history'
+import { DEFAULT_HISTORY_DAYS, History, HistoryError, SESSION_GAP_MS, thinningFor, type Thinning } from '../src/history'
 import { memoryStorage as storage } from './history-storage'
 import type { Seen } from '@mind-meld/document/lib/seen'
 
@@ -14,7 +14,7 @@ const DAY = 24 * 60 * 60 * 1000
  * A room and the copies people hold of its document. A copy sends what the
  * room lacks when told to, as a device does on reconnecting.
  */
-async function room(retention: Retention = DEFAULT_RETENTION) {
+async function room(retention: Thinning = thinningFor(DEFAULT_HISTORY_DAYS)) {
   const store = storage()
   const server = new Y.Doc()
   let now = 1_000_000_000_000
@@ -209,6 +209,15 @@ describe('recording changes', () => {
     await woken.flush()
     expect((await woken.versions()).sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([2, 1])
     expect(values(await woken.at(2))).toEqual([{ [name.id]: 'x' }])
+  })
+})
+
+describe('how a history kept for a number of days is thinned', () => {
+  it('keeps every change for the first 30 days and one a day for the rest', () => {
+    expect(thinningFor(365)).toEqual({ detailDays: 30, snapshotDays: 335 })
+    expect(thinningFor(30)).toEqual({ detailDays: 30, snapshotDays: 0 })
+    expect(thinningFor(10)).toEqual({ detailDays: 10, snapshotDays: 0 })
+    expect(thinningFor(0)).toEqual({ detailDays: 0, snapshotDays: 0 })
   })
 })
 

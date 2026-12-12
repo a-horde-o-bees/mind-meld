@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { parseRetention } from './retention'
 
-describe('typed history limits', () => {
-  it('are whole numbers of days, zero included', () => {
-    expect(parseRetention('30', '365')).toEqual({ detailDays: 30, snapshotDays: 365 })
-    expect(parseRetention(' 0 ', '0')).toEqual({ detailDays: 0, snapshotDays: 0 })
+describe('a typed number of days of history', () => {
+  it('is a whole number of days, zero included', () => {
+    expect(parseRetention('365')).toBe(365)
+    expect(parseRetention(' 0 ')).toBe(0)
+    expect(parseRetention('3650')).toBe(3650)
   })
 
-  it('are refused when empty, fractional, negative or past the most the server keeps', () => {
-    for (const [detail, snapshot] of [['', '1'], ['1.5', '1'], ['-1', '1'], ['1', 'many'], ['3651', '1']]) {
-      expect(parseRetention(detail!, snapshot!)).toBeNull()
-    }
+  it('is refused when empty, fractional, negative or past the most the server keeps', () => {
+    for (const typed of ['', '1.5', '-1', 'many', '3651']) expect(parseRetention(typed)).toBeNull()
   })
 })
