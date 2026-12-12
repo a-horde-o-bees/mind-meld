@@ -62,7 +62,7 @@ describe('conflicts over names, settings and places', () => {
   it('lists them with the shape and settles one by keeping a candidate', () => {
     const doc = tasks()
     flagCollision(doc, { map: 'fields', id: 't-title', key: 'name' }, [{ value: 'Chore', by: 'Ana' }, { value: 'Job', by: 'Ben' }])
-    expect(readOutline(doc).conflicts).toMatchObject([{ map: 'fields', id: 't-title', key: 'name', candidates: [{ value: 'Chore' }, { value: 'Job' }, { by: null }] }])
+    expect(readOutline(doc).conflicts).toMatchObject([{ map: 'fields', id: 't-title', key: 'name', candidates: [{ value: 'Chore' }, { value: 'Job' }, { by: 'unknown' }] }])
     expect(() => applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Other' }])).toThrow(OperationError)
     applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Job' }])
     expect(readSchema(doc).tables[0]!.fields.find((field) => field.id === 't-title')!.name).toBe('Job')
@@ -1038,7 +1038,7 @@ describe('what an agent reads of a value in conflict', () => {
     flagConflict(doc, ids.tea!, ids.cost!, [{ value: 1, by: 'Ben' }])
     const cheap = readPaged(doc, { block: 'cheap', record: ids.diner! }) as ReadList<ReadRecord>
     expect(cheap.records.map((record) => record.id)).toEqual([ids.tea])
-    expect(cheap.unplaced).toEqual([{ id: ids.soup, conflicts: { [ids.cost!]: [{ value: 7, by: 'Ana' }, { value: 4 }] }, values: { [ids.what!]: 'Soup' } }])
+    expect(cheap.unplaced).toEqual([{ id: ids.soup, conflicts: { [ids.cost!]: [{ value: 7, by: 'Ana' }, { value: 4, by: 'unknown' }] }, values: { [ids.what!]: 'Soup' } }])
     expect(readRecords(doc, { block: 'cheap', record: ids.diner! }).map((record) => record.id)).toEqual([ids.tea])
 
     const order = readPaged(doc, { block: 'sorted' }) as ReadList<ReadRecord>
@@ -1068,7 +1068,7 @@ describe('what an agent reads of a value in conflict', () => {
     flagConflict(doc, ids.soup!, ids.again!, [{ value: null, by: 'Ana' }])
     const coming = readPaged(doc, { block: 'coming' }) as ReadList<ReadRecord>
     expect(coming.records.map((record) => record.id)).toEqual([ids.tea])
-    expect(coming.unplaced).toEqual([{ id: ids.soup, conflicts: { [ids.again!]: [{ value: null, by: 'Ana' }, { value: expect.any(String) }] }, unsettled: [ids.again], values: { [ids.what!]: 'Soup' } }])
+    expect(coming.unplaced).toEqual([{ id: ids.soup, conflicts: { [ids.again!]: [{ value: null, by: 'Ana' }, { value: expect.any(String), by: 'unknown' }] }, unsettled: [ids.again], values: { [ids.what!]: 'Soup' } }])
   })
 
   it('lists every field whose value is unsettled, a calculation over a reference in conflict among them, with none of them in values', () => {

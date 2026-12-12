@@ -3,6 +3,7 @@ import { question } from '@mind-meld/document/lib/delete-prompt'
 import { changeAsking, type Change, type Channel } from '@mind-meld/document/collab/channel'
 import { OperationError, type Created, type FieldShape, type ReadRecord } from '@mind-meld/document/collab/operations'
 import type { FieldKind } from '@mind-meld/document/collab/records'
+import { UNKNOWN_NAME } from '@mind-meld/document/lib/writers'
 
 /**
  * What a coded block's script reaches a document through. The script names
@@ -47,6 +48,8 @@ export interface CodedContext {
   readOnly?: boolean
   /** Put a question to the person in front of the block and say whether they agreed. Without it nobody is there to agree. */
   ask?: (question: string) => boolean
+  /** What to call a writer the document records, as the app calls them. Without it every writer reads as unknown. */
+  nameOf?: (writer: string) => string
 }
 
 interface WiredTable {
@@ -128,7 +131,9 @@ export function codedChannel(data: Channel, uses: Record<string, Wire>, context:
       for (const [called, field] of table.fields) if (held[field.id] !== undefined) kept[called] = held[field.id]!
       return Object.keys(kept).length > 0 ? kept : undefined
     }
-    const extra = { due: named(record.due), outcomes: named(record.outcomes), unfit: named(record.unfit), conflicts: named(record.conflicts) }
+    // A candidate carries its writer's name beside the id, as an agent reads it.
+    const conflicts = record.conflicts && Object.fromEntries(Object.entries(record.conflicts).map(([field, candidates]) => [field, candidates.map((each) => ({ ...each, name: context.nameOf?.(each.by) ?? UNKNOWN_NAME }))]))
+    const extra = { due: named(record.due), outcomes: named(record.outcomes), unfit: named(record.unfit), conflicts: named(conflicts) }
     return { id: record.id, values: named(record.values) ?? {}, ...Object.fromEntries(Object.entries(extra).filter(([, held]) => held !== undefined)) }
   }
 

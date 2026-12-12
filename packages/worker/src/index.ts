@@ -22,6 +22,7 @@ import { readAccountRetention, readCollectionRetention, setAccountRetention, set
 import { CAPS, storageOfCollections } from './limits'
 import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
+import { accountOf } from '@mind-meld/document/lib/writers'
 import { inviteEmail, sendMail } from './mailer'
 import {
   addPerson,
@@ -267,10 +268,12 @@ async function forgetGoogleGrant(token: string): Promise<void> {
 }
 
 const HISTORY_SUFFIX = '/history'
+const WRITERS_SUFFIX = '/writers'
 async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const path = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
   const wantsHistory = path.endsWith(HISTORY_SUFFIX)
-  const name = wantsHistory ? path.slice(0, -HISTORY_SUFFIX.length) : path
+  const wantsWriters = path.endsWith(WRITERS_SUFFIX)
+  const name = wantsHistory ? path.slice(0, -HISTORY_SUFFIX.length) : wantsWriters ? path.slice(0, -WRITERS_SUFFIX.length) : path
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
@@ -291,6 +294,20 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
     } catch (err) {
       console.error(`[history ${name}] could not name who made it:`, err)
       return json({ ...whole, people: {}, unnamed: true })
+    }
+  }
+
+  if (wantsWriters) {
+    if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405)
+    if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
+    // Only the accounts the document's flags name, so a reader learns no name the document does not already point at.
+    const writers = (await askRoom(env, name, { call: 'writers' }, user.id)) as string[]
+    const accounts = [...new Set(writers.map(accountOf).filter((account) => account !== null))]
+    try {
+      return json({ accounts, people: await namesOf(env.DB, accounts) })
+    } catch (err) {
+      console.error(`[writers ${name}] could not name them:`, err)
+      return json({ accounts, people: {}, unnamed: true })
     }
   }
 

@@ -5,8 +5,8 @@ import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall }
 import { History, HistoryError, UNKNOWN_AUTHOR } from './history'
 import { RoomWriters } from './room-writers'
 import type { Found } from './history-flags'
-import { namesOf } from './history-names'
 import { flagCollisions } from './conflicts'
+import { FlagRecords } from './flag-records'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
@@ -89,6 +89,7 @@ export class DocRoom extends YServer<Env> {
   private history = new History(this.ctx.storage)
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
   private writers = new RoomWriters(this.document, (client) => this.history.writerOf(client) !== UNKNOWN_AUTHOR)
+  private flags = new FlagRecords(this.ctx.storage)
   /** What merges have chosen between since the room last flagged any. */
   private collided: Found[] = []
   /**
@@ -115,9 +116,32 @@ export class DocRoom extends YServer<Env> {
       (origin) => (origin as Connection<ConnState> | null)?.state?.seen ?? null,
     )
     this.writers.watch((origin) => this.authorOf(origin))
+    await this.flags.load()
+    this.flags.watch(
+      this.document,
+      (origin) => this.authorOf(origin),
+      (client) => this.history.writerOf(client),
+      (origin) => this.authorOf(origin) === MERGE_AUTHOR,
+    )
     this.document.on('update', () => {
       this.unsaved = true
     })
+  }
+
+  /**
+   * Hold the flags to the room's record before anyone is served: after the
+   * library starts sending each change to open copies and saving it, so a
+   * flag put right here reaches every copy and is kept.
+   */
+  override async onStart(): Promise<void> {
+    await super.onStart()
+    // A document still opens when its flags cannot be reviewed; the next wake reviews them again.
+    try {
+      this.writeAs(MERGE_AUTHOR, () => this.flags.review(this.document, (client) => this.history.writerOf(client)))
+      await this.flags.flush()
+    } catch (err) {
+      console.error(`[room ${this.name}] flags not reviewed:`, err)
+    }
   }
 
   /** Who sent a change: whoever the room is writing for, or the person behind the socket it came over. */
@@ -210,33 +234,34 @@ export class DocRoom extends YServer<Env> {
       if (update) this.history.arriving(this.document, update)
     }
     super.onMessage(connection, message)
-    if (this.collided.length > 0) await this.flagCollided()
+    await this.flagCollided()
   }
 
   /**
-   * Flag, in the document, the values a merge just chose between. A merge
-   * forgets the one it dropped, so this is the only moment both are known. A
-   * failure costs the flag in the document; the history has its own.
+   * Flag, in the document, the values a merge just chose between, each under
+   * the writer the history recorded sending it. A merge forgets the one it
+   * dropped, so this is the only moment both are known. Then hold every flag
+   * to what the room wrote. A failure costs the flag in the document; the
+   * history has its own.
    */
   private async flagCollided(): Promise<void> {
     const found = this.collided
     this.collided = []
     try {
-      const writers = new Map<number, string>()
-      for (const each of found) {
-        if (each.kind !== 'conflict') continue
-        for (const written of [each.dropped, each.kept]) if (written) writers.set(written.client, this.history.writerOf(written.client))
-      }
-      const authors = [...new Set(writers.values())].filter((author) => author !== UNKNOWN_AUTHOR && author !== 'agent' && author !== MERGE_AUTHOR)
-      let names: Record<string, string> = {}
-      try {
-        names = await namesOf(this.env.DB, authors)
-      } catch (err) {
-        console.error(`[room ${this.name}] could not name who collided:`, err)
-      }
-      this.writeAs(MERGE_AUTHOR, () => flagCollisions(this.document, found, (client) => writerName(writers.get(client), names)))
+      if (found.length > 0) this.writeAs(MERGE_AUTHOR, () => flagCollisions(this.document, found, (client) => this.history.writerOf(client)))
     } catch (err) {
       console.error(`[room ${this.name}] conflict not flagged:`, err)
+    }
+    await this.checkFlags()
+  }
+
+  /** Undo what anyone but the room wrote to a flag, and keep a record of what the room wrote. */
+  private async checkFlags(): Promise<void> {
+    try {
+      this.writeAs(MERGE_AUTHOR, () => this.flags.check(this.document))
+      await this.flags.flush()
+    } catch (err) {
+      console.error(`[room ${this.name}] flags not checked:`, err)
     }
   }
 
@@ -286,7 +311,9 @@ export class DocRoom extends YServer<Env> {
         const client = this.writers.numberOf(writer)
         this.broadcastCustomMessage(authorsMessage([agentAuthor(client, await this.nameOf(userId))]))
       }
+      if (call.call === 'writers') return Response.json({ result: this.flags.writers(this.document) })
       const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write))
+      if (writes(call)) await this.checkFlags()
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
       if (writes(call)) await this.onSave()
@@ -449,17 +476,6 @@ export class DocRoom extends YServer<Env> {
     )
     return closed
   }
-}
-
-const AGENT_PREFIX = 'agent:'
-
-/** What to call the author of a value in conflict, or null when nobody can say. */
-function writerName(author: string | undefined, names: Record<string, string>): string | null {
-  if (author === undefined || author === UNKNOWN_AUTHOR || author === MERGE_AUTHOR) return null
-  if (author === 'agent') return 'An agent'
-  const agent = author.startsWith(AGENT_PREFIX)
-  const name = names[agent ? author.slice(AGENT_PREFIX.length) : author]
-  return name === undefined ? null : agent ? `Agent of ${name}` : name
 }
 
 function firstByte(message: ArrayBuffer | ArrayBufferView): number | undefined {

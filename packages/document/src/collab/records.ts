@@ -9,7 +9,8 @@ import { makeId } from '../lib/id'
 import { nest } from '../lib/nest'
 import type { Loss } from '../lib/delete-prompt'
 import { UNSETTLED, isUnsettled, type Placing, type Unsettled, type Verdict } from '../lib/unsettled'
-import { clearCollision, unsettledSettings, type FieldSetting, type TableSetting } from './collision-flags'
+import { clearCollision, flagEntry, unsettledSettings, writerOf, type FieldSetting, type TableSetting } from './collision-flags'
+import { UNKNOWN_WRITER } from '../lib/writers'
 
 export type { FieldSetting, TableSetting }
 
@@ -124,10 +125,10 @@ export interface RecordItem {
   unsettled?: string[]
 }
 
-/** One of the values a field in conflict could hold, with who set it when the room knew. */
+/** One of the values a field in conflict could hold, with the writer the room recorded setting it: see `lib/writers.ts`. */
 export interface Candidate {
   value: Value
-  by: string | null
+  by: string
 }
 
 export class SchemaError extends Error {}
@@ -535,7 +536,7 @@ function standing(doc: Y.Doc, flagged: Flagged, field: Field, id: string, entry:
   // since without having seen the flag: a candidate like the others.
   const stored = value === undefined ? null : value
   const candidates: Candidate[] = []
-  for (const each of [...rivals, { value: stored, by: null }]) {
+  for (const each of [...rivals, { value: stored, by: UNKNOWN_WRITER }]) {
     if (fits(doc, field, each.value) && !candidates.some((other) => other.value === each.value)) candidates.push(each as Candidate)
   }
   if (candidates.length > 1) return { candidates }
@@ -633,10 +634,10 @@ function flaggedValues(doc: Y.Doc): Map<string, Candidate[]> {
   for (const [key, held] of conflictsMap(doc)) {
     const [field, record] = key.split('|')
     if (!field || !record || typeof held !== 'object' || held === null) continue
-    const { value, by } = held as { value?: unknown; by?: unknown }
+    const { value } = held as { value?: unknown }
     if (!isStored(value)) continue
     const at = `${field}|${record}`
-    flagged.set(at, [...(flagged.get(at) ?? []), { value, by: typeof by === 'string' ? by : null }])
+    flagged.set(at, [...(flagged.get(at) ?? []), { value, by: writerOf(held) }])
   }
   return flagged
 }
@@ -807,7 +808,7 @@ export function listConflicts(doc: Y.Doc): { record: RecordItem; field: Field; c
  * The room calls this as it merges them, the one moment both are known.
  * Answers false when there is nothing here to flag them on.
  */
-export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, candidates: { value: unknown; by: string | null }[]): boolean {
+export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, candidates: { value: unknown; by: string }[]): boolean {
   const field = allFields(doc).get(fieldId)
   const entry = recordsMap(doc).get(recordId)
   if (!field || !entry || field.several || ['richtext', 'counter', 'calculated'].includes(field.kind)) return false
@@ -816,7 +817,7 @@ export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, cand
   if (held.length === 0) return false
   doc.transact(() => {
     // A key of its own for each, so flags raised for two merges never replace one another.
-    for (const each of held) conflictsMap(doc).set(`${conflictPrefix(fieldId, recordId)}${makeId()}`, { value: each.value, by: each.by })
+    for (const each of held) conflictsMap(doc).set(`${conflictPrefix(fieldId, recordId)}${makeId()}`, flagEntry(each.value, each.by))
   })
   return true
 }

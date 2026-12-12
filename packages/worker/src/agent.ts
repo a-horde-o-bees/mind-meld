@@ -60,6 +60,8 @@ export type RoomCall =
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
+  /** The writers the document's flags name, which only the room itself keeps a record of. */
+  | { call: 'writers' }
 
 const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item', 'touch_item', 'keep', 'drop_kept', 'adopt']
 
@@ -73,7 +75,7 @@ export { NeedsAccepting, OperationError }
  * Answer a call, reading from the document's history where the call asks for the past.
  * Everything the call writes is written inside `writing`, in one synchronous run after its last await.
  */
-export async function answerRoomCall(doc: Y.Doc, call: RoomCall, history: History, writing: <T>(write: () => T) => T = (write) => write()): Promise<unknown> {
+export async function answerRoomCall(doc: Y.Doc, call: Exclude<RoomCall, { call: 'writers' }>, history: History, writing: <T>(write: () => T) => T = (write) => write()): Promise<unknown> {
   switch (call.call) {
     case 'versions':
       return history.versions(call)

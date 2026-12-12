@@ -1,4 +1,7 @@
 import { createFolder, moveItem } from '@mind-meld/document/collab/collection-index'
+import { FLAG_MAPS, writerOf } from '@mind-meld/document/collab/collision-flags'
+import { flagCollision } from '@mind-meld/document/collab/collisions'
+import { flagConflict } from '@mind-meld/document/collab/records'
 import { originOf } from '@mind-meld/document/collab/saved-blocks'
 import { openWalk, type Download } from '@mind-meld/document/collab/history-walk'
 import { FRAME_EVENTS } from '@mind-meld/document/lib/coded-markup'
@@ -28,6 +31,8 @@ function rooms() {
       await histories.get(room)!.open(null, Date.now())
       histories.get(room)!.watch(docs.get(room)!, () => said.writer)
     }
+    // A room answers who its flags name from its own record, which a flag written only by the room matches.
+    if (call.call === 'writers') return [...new Set(FLAG_MAPS.flatMap((map) => [...docs.get(room)!.getMap(map).values()].map(writerOf)))]
     try {
       return await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
     } catch (err) {
@@ -430,6 +435,38 @@ describe('reading the past', () => {
       merge: 'Mind Meld',
       unknown: 'Unknown',
     })
+  })
+})
+
+describe('what an agent reads of who set each value in conflict', () => {
+  it('gives each candidate the writer id the room recorded and what that writer is called today', async () => {
+    const id = await newTasks()
+    const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { id: string; fields: { id: string; kind: string }[] }[] }
+    const table = schema.tables[0]!
+    const text = table.fields.find((field) => field.kind === 'text')!.id
+    const made = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: table.id, values: { [text]: 'Sweep' } }] })).result as unknown as { id: string }[]
+    const record = made[0]!.id
+    const doc = world.docs.get(`doc_${id}`)!
+    flagConflict(doc, record, text, [
+      { value: 'Mop', by: 'ben' },
+      { value: 'Dust', by: 'agent:ben' },
+      { value: 'Wipe', by: 'gone' },
+    ])
+    flagCollision(doc, { map: 'fields', id: text, key: 'name' }, [{ value: 'Chore', by: 'agent' }])
+    await db.prepare(`update "user" set "name" = 'Benjamin' where "id" = 'ben'`).run()
+
+    const read = (await call('ana', 'read_records', { document: id, record })).result as unknown as { conflicts: Record<string, unknown[]> }
+    expect(read.conflicts[text]).toEqual([
+      { value: 'Mop', by: 'ben', name: 'Benjamin' },
+      { value: 'Dust', by: 'agent:ben', name: 'Agent of Benjamin' },
+      { value: 'Wipe', by: 'gone', name: 'Deleted account' },
+      { value: 'Sweep', by: 'unknown', name: 'Unknown' },
+    ])
+    const shape = (await call('ana', 'read_schema', { document: id })).result as unknown as { conflicts: { candidates: unknown[] }[] }
+    expect(shape.conflicts[0]!.candidates).toEqual([
+      { value: 'Chore', by: 'agent', name: 'An agent' },
+      { value: expect.any(String), by: 'unknown', name: 'Unknown' },
+    ])
   })
 })
 

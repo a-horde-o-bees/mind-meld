@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { flagCollision, listCollisions, settleCollision, type Place } from './collisions'
+import { flagsOf, placeOfFlag } from './collision-flags'
 import { addTable, deleteField, deleteRecord, duplicates, getField, getRecord, inTable, listTables, lossOf, moveRecord, referringFields, renameField, setCalculation, setFieldHidden, setFieldListed, setFieldOwned, setFieldRules, setFieldTarget, setFieldUnique, setNameField, type Value } from './records'
 import { recordName, recordTitle } from './rows'
 import { addField, addRecord, listFields, listRecords, things, THINGS } from './things'
@@ -42,7 +43,7 @@ describe('names, settings and places set without sight of each other', () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, {})
-    const two = [{ value: 'a', by: null }, { value: 'b', by: null }]
+    const two = [{ value: 'a', by: 'unknown' }, { value: 'b', by: 'unknown' }]
     expect(flagCollision(doc, { map: 'records', id: record.id, key: '$order' }, two)).toBe(true)
     expect(flagCollision(doc, { map: 'records', id: record.id, key: '$under' }, two)).toBe(false)
     expect(flagCollision(doc, { map: 'records', id: record.id, key: field.id }, two)).toBe(false)
@@ -312,4 +313,36 @@ describe('a name, a place, a kind and what a reference points at in conflict, wh
   it.todo('gives a place in conflict no value: what the merge kept stands for a record’s place and a field’s, a choice’s and a table’s order')
   it.todo('gives a kind in conflict no value: what the merge kept stands for a field’s kind, what a reference points at, whether it holds several, the table a field belongs to and the field a choice belongs to')
   it.todo('names, among what deleting a field stops, a calculation that would read it once its sources in conflict are settled')
+})
+
+describe('who a flag says set each value', () => {
+  it('is the writer id the flag stores, and nobody known for a flag stored with a name, which nothing recorded', () => {
+    const doc = new Y.Doc()
+    const field = addField(doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(doc, { values: { [field.id]: 'first' } })
+    flagCollision(doc, { map: 'fields', id: field.id, key: 'name' }, [{ value: 'Title', by: 'u-ana' }])
+    doc.getMap('collisions').set(`fields|${field.id}|name|old`, { value: 'Label', by: 'Ben' })
+    doc.getMap('conflicts').set(`${field.id}|${record.id}|old`, { value: 'second', by: 'Ben' })
+    doc.getMap('conflicts').set(`${field.id}|${record.id}|new`, { value: 'third', writer: 'agent:u-ana' })
+    expect(listCollisions(doc)[0]!.candidates).toEqual([
+      { value: 'Title', by: 'u-ana' },
+      { value: 'Label', by: 'unknown' },
+      { value: 'Name', by: 'unknown' },
+    ])
+    expect(listRecords(doc)[0]!.conflicts?.[field.id]).toEqual([
+      { value: 'second', by: 'unknown' },
+      { value: 'third', by: 'agent:u-ana' },
+      { value: 'first', by: 'unknown' },
+    ])
+  })
+
+  it('is kept by the place it was flagged at, read back from its key', () => {
+    const place = { map: 'fields', id: 'f1', key: 'name' }
+    expect(flagsOf(place)).toEqual({ map: 'collisions', prefix: 'fields|f1|name|' })
+    expect(placeOfFlag('collisions', 'fields|f1|name|x1')).toEqual(place)
+    expect(flagsOf({ map: 'records', id: 'r1', key: 'f1' })).toEqual({ map: 'conflicts', prefix: 'f1|r1|' })
+    expect(placeOfFlag('conflicts', 'f1|r1|x1')).toEqual({ map: 'records', id: 'r1', key: 'f1' })
+    expect(flagsOf({ map: 'records', id: 'r1', key: '$order' })).toEqual({ map: 'collisions', prefix: 'records|r1|$order|' })
+    expect(placeOfFlag('conflicts', 'f1|r1')).toBeNull()
+  })
 })

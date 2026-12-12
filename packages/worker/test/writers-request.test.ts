@@ -1,0 +1,72 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createCollection, resolveRoomAccess } from '../src/collections'
+import type { Env } from '../src/env'
+import worker from '../src/index'
+import { addUser, migratedDatabase } from './d1'
+
+const lookup = vi.hoisted(() => ({ fails: false }))
+
+vi.mock('../src/auth', async (original) => ({
+  ...(await original<typeof import('../src/auth')>()),
+  getSessionUser: async () => ({ id: 'ana', name: 'ana', email: 'ana@example.com', image: null }),
+}))
+
+vi.mock('../src/history-names', async (original) => {
+  const real = await original<typeof import('../src/history-names')>()
+  return {
+    namesOf: async (...args: Parameters<typeof real.namesOf>) => {
+      if (lookup.fails) throw new Error('D1 is unavailable')
+      return real.namesOf(...args)
+    },
+  }
+})
+
+let env: Env
+const asked: unknown[] = []
+
+beforeEach(async () => {
+  const db = migratedDatabase()
+  await addUser(db, 'ana')
+  const collection = await createCollection(db, 'ana', 'Household')
+  await resolveRoomAccess(db, 'ana', 'doc_first', collection.id)
+  lookup.fails = false
+  asked.length = 0
+  env = {
+    DB: db,
+    APP_URL: 'https://planner.example.com',
+    DocRoom: {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: async (request: Request) => {
+          asked.push(await request.json())
+          return Response.json({ result: ['ana', 'agent:ana', 'agent:gone', 'agent', 'merge', 'unknown'] })
+        },
+      }),
+    },
+  } as unknown as Env
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+const writers = (room = 'doc_first') => worker.fetch(new Request(`https://planner.example.com/api/rooms/${room}/writers`), env, { waitUntil: () => {} } as unknown as ExecutionContext)
+
+describe('the writers a person asks a document to name', () => {
+  it('names each account its flags name, and leaves out one that is gone', async () => {
+    const response = await writers()
+    expect(response.status).toBe(200)
+    expect(asked).toEqual([{ call: 'writers' }])
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: { ana: 'ana' } })
+  })
+
+  it('still answers when names cannot be looked up, saying so, so nobody reads as deleted', async () => {
+    lookup.fails = true
+    const response = await writers()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: {}, unnamed: true })
+  })
+
+  it('answers nothing of a document the person cannot open', async () => {
+    const response = await writers('doc_other')
+    expect(response.status).toBe(404)
+    expect(asked).toEqual([])
+  })
+})

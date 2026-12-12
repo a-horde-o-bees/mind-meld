@@ -4,6 +4,7 @@ import { codedChannel } from '../collab/coded'
 import type { CodeBlock } from '@mind-meld/document/lib/block'
 import { frameDocument, workerSource, type FrameStart } from '../lib/coded-frame'
 import { makeId } from '@mind-meld/document/lib/id'
+import { useWriterName } from '../lib/writer-names'
 
 // A script that asks this much this fast is stuck in a loop, and every change it makes is one everybody receives.
 const MOST_CHANGES = 60
@@ -18,6 +19,10 @@ const WITHIN_MS = 10_000
  */
 export function CodedBlock({ block, data, record, readOnly }: { block: CodeBlock; data: Channel; /** The record it is handed inside a record block. */ record?: string; readOnly: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null)
+  // Read as the script asks, so names learned later do not start the block again.
+  const nameOf = useWriterName()
+  const naming = useRef(nameOf)
+  naming.current = nameOf
   const [height, setHeight] = useState(0)
   const [failed, setFailed] = useState<string | null>(null)
   const [run, setRun] = useState(0)
@@ -29,7 +34,7 @@ export function CodedBlock({ block, data, record, readOnly }: { block: CodeBlock
   useEffect(() => {
     setFailed(null)
     setHeight(0)
-    const coded = codedChannel(data, JSON.parse(uses) as NonNullable<CodeBlock['uses']>, { record, readOnly, ask: (question) => window.confirm(question) })
+    const coded = codedChannel(data, JSON.parse(uses) as NonNullable<CodeBlock['uses']>, { record, readOnly, ask: (question) => window.confirm(question), nameOf: (writer) => naming.current(writer) })
     const asked: { at: number; change: boolean }[] = []
     let stopped = false
     // What the script asks and is told goes over a port handed to the frame's first document alone.

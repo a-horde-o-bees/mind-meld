@@ -100,7 +100,7 @@ function recordOf(table: string, fields: ReadonlyMap<string, Field>, read: ReadR
     values,
     ...(Object.keys(links).length > 0 ? { links } : {}),
     ...(read.unfit ? { unfit: read.unfit } : {}),
-    ...(read.conflicts ? { conflicts: Object.fromEntries(Object.entries(read.conflicts).map(([field, rivals]) => [field, rivals.map(({ value, by }) => ({ value, by: by ?? null }))])) } : {}),
+    ...(read.conflicts ? { conflicts: Object.fromEntries(Object.entries(read.conflicts).map(([field, rivals]) => [field, rivals.map(({ value, by }) => ({ value, by }))])) } : {}),
     ...(read.unsettled ? { unsettled: read.unsettled } : {}),
   }
 }
