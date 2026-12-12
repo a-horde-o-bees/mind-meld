@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import v8 from 'node:v8'
 import vm from 'node:vm'
 import * as Y from 'yjs'
+import { DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { History } from '../src/history'
 import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
@@ -83,8 +84,9 @@ async function roomOver(storage: ReturnType<typeof memoryStorage>, db: ReturnTyp
 const change = (changes: object[], confirm?: boolean) => ({ call: 'change', changes, people: {}, ...(confirm ? { confirm } : {}) })
 
 /**
- * A table of records worked on by an agent, `large` holding a record of a
- * value too large for the document to fit twice: a record and a value as
+ * A table of records worked on by an agent, `large` holding a record whose
+ * value was rewritten until the history is too large for the document to fit
+ * twice, its contents well within their limit: a record and a value as
  * they were at `then` and at the version before it, `earlier`, since changed
  * and deleted. Answers what is stored, for rooms to wake over.
  */
@@ -95,7 +97,7 @@ async function worked(large: boolean) {
   await resolveRoomAccess(db, ana, 'document_second', collection.id)
   const storage = memoryStorage()
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
-  const { ask } = await roomOver(storage, db, ana)
+  const { room, ask } = await roomOver(storage, db, ana)
   const made = await ask(
     change([
       { op: 'add_table', name: 'Tasks', as: 'table' },
@@ -107,7 +109,16 @@ async function worked(large: boolean) {
   const ids = Object.fromEntries((made.body.result as { as: string; id: string }[]).map(({ as, id }) => [as, id])) as Record<'table' | 'title' | 'notes' | 'extra', string>
   const add = async (values: object) => ((await ask(change([{ op: 'add_record', table: ids.table, values }]))).body.result as { id: string }[])[0]!.id
   const one = await add({ [ids.title]: 'one', [ids.notes]: 'first notes', [ids.extra]: 'kept extra' })
-  if (large) await add({ [ids.title]: 'large', [ids.notes]: 'x'.repeat(TWICE_MOST_BYTES) })
+  if (large) {
+    const part = DOCUMENT_LIMIT / 4
+    const record = await add({ [ids.title]: 'large', [ids.notes]: 'x'.repeat(part) })
+    for (let written = part; written <= TWICE_MOST_BYTES; written += part) {
+      const rewritten = await ask(change([{ op: 'set_values', record, values: { [ids.notes]: String.fromCharCode(97 + ((written / part) % 26)).repeat(part) } }]))
+      expect(rewritten.status).toBe(200)
+    }
+    expect(Y.encodeStateAsUpdate(room.document).byteLength).toBeLessThan(DOCUMENT_LIMIT / 2)
+    expect((room as unknown as { saved: SavedDocument }).saved.fitsTwice).toBe(false)
+  }
   await ask(change([{ op: 'set_values', record: one, values: { [ids.title]: 'one, as it was' } }]))
   const two = await add({ [ids.title]: 'two', [ids.notes]: 'second notes' })
   const head = async () => ((await ask({ call: 'history_page', limit: 1 })).body.result as { sessions: { steps: { version: number }[] }[] }).sessions[0]!.steps[0]!.version
