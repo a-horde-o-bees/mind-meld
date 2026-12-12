@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type * as Y from 'yjs'
-import { deleteListed, updateListed, type Folder } from '@mind-meld/document/collab/collection-list'
-import { forgetDoc, roomFor } from '../collab/docs'
+import type { Folder, LocalCollection } from '@mind-meld/document/collab/collection-channel'
+import { deleteDocument } from '../collab/deleting'
+import { OperationError } from '@mind-meld/document/collab/operations'
+import { useContents } from '../collab/contents'
 import { copyDocument, moveDocument, saveAsTemplate, transferFolder } from '../collab/transfer'
 import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
@@ -16,6 +18,8 @@ export async function reporting(action: () => Promise<void>): Promise<void> {
     await action()
   } catch (err) {
     if (err instanceof Refused) showRefusal(err)
+    // A refusal says why without saying which change of the list it was.
+    else if (err instanceof OperationError) window.alert(err.reason)
     else window.alert(err instanceof Error ? err.message : 'That did not work.')
   }
 }
@@ -44,15 +48,10 @@ export function useDocumentActions(selfId: string) {
         const shown = kind === 'move' ? arrived.find((listed) => listed.id === route.id) : undefined
         if (shown) open(target.id, shown)
       }),
-    remove: async (listed: ListedDocument, list: Y.Doc) => {
-      if (!window.confirm(`Delete “${listed.title}”? This cannot be undone.`)) return
-      const room = roomFor(listed.type, listed.id)
-      deleteListed(list, listed.id)
-      // Drop the document itself, both on the server and in this browser's cache,
-      // so a deleted document cannot reappear from an offline copy.
-      await fetch(`/api/rooms/${encodeURIComponent(room)}`, { method: 'DELETE' }).catch(() => {})
-      await forgetDoc(room).catch(() => {})
-    },
+    remove: (listed: ListedDocument, contents: LocalCollection) =>
+      reporting(async () => {
+        await deleteDocument(contents, listed)
+      }),
   }
 }
 
@@ -79,6 +78,7 @@ export function DocumentMenu(props: Props) {
 
 function DocumentActions({ listed, collection, collections, listDoc, selfId, onRename, close }: Props & { close: () => void }) {
   const actions = useDocumentActions(selfId)
+  const contents = useContents(listDoc, { id: collection.id, role: collection.role, writer: selfId })!
   return (
     <>
       <div className="menu__hint">Updated {relativeTime(listed.updatedAt) || 'just now'}</div>
@@ -95,7 +95,7 @@ function DocumentActions({ listed, collection, collections, listDoc, selfId, onR
         type="button"
         onClick={() => {
           const icon = window.prompt('Icon (an emoji)', listed.icon)
-          if (icon !== null && icon.trim()) updateListed(listDoc, listed.id, { icon: icon.trim() })
+          if (icon !== null && icon.trim()) void reporting(async () => { await contents.change([{ op: 'change_document', document: listed.id, icon }]) })
           close()
         }}
       >
@@ -133,7 +133,7 @@ function DocumentActions({ listed, collection, collections, listDoc, selfId, onR
         type="button"
         className="is-danger"
         onClick={() => {
-          void actions.remove(listed, listDoc)
+          void actions.remove(listed, contents)
           close()
         }}
       >

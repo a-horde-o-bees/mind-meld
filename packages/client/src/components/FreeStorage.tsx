@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { deleteListed, listedMap, listFolders, listedDocuments } from '@mind-meld/document/collab/collection-list'
+import type { Folder } from '@mind-meld/document/collab/collection-channel'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
+import { contentsOf, useContentsValue } from '../collab/contents'
 import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
-import { useDoc, useYValue } from '../collab/hooks'
+import { useDoc } from '../collab/hooks'
 import type { Collection } from '../lib/collections'
 import {
   ACROSS_MIDNIGHT,
@@ -153,15 +155,18 @@ type Progress =
   | { stage: 'running'; done: number; of: number; doing: string }
   | { stage: 'failed'; message: string }
 
+const NOTHING_LISTED: { documents: ListedDocument[]; folders: Folder[] } = { documents: [], folders: [] }
+
 /** The screen where an editor frees a collection's storage by cutting its documents' history back to a date, or deleting them. */
 export function FreeStorage({ collection, onClose }: { collection: Collection; onClose: () => void }) {
   const handle = useDoc(listRoomFor(collection.id), collection.id)
   const listDoc = handle?.doc ?? null
-  const listing = useYValue(
-    listDoc ? listedMap(listDoc) : null,
-    () => (listDoc ? { documents: listedDocuments(listDoc), folders: listFolders(listDoc) } : { documents: [], folders: [] }),
-    [listDoc],
+  // Each document chosen is deleted on the server first, so the channel only forgets it on this device once it is unlisted.
+  const contents = useMemo(
+    () => (listDoc ? contentsOf(listDoc, { id: collection.id, role: collection.role, beyond: { remove: (id) => forgetDoc(roomFor('document', id)).catch(() => {}) } }) : null),
+    [listDoc, collection.id, collection.role],
   )
+  const listing = useContentsValue(contents, (read) => ({ documents: read.documents(), folders: read.folders() }), NOTHING_LISTED)
 
   const [storage, setStorage] = useState<CollectionStorage | null>(null)
   const [storageError, setStorageError] = useState<string | null>(null)
@@ -258,8 +263,9 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
             const payload = (await response.json().catch(() => ({}))) as { error?: string }
             throw new Error(payload.error ?? 'The server refused that.')
           }
-          if (listDoc && row.listedId) deleteListed(listDoc, row.listedId)
-          await forgetDoc(row.room).catch(() => {})
+          // Chosen and accepted on this screen, so what the deletion takes is accepted with it.
+          if (contents && row.listedId && contents.document(row.listedId)) await contents.change([{ op: 'delete_document', document: row.listedId }], { confirm: true })
+          else await forgetDoc(row.room).catch(() => {})
         } else {
           if ((await discardHistory(row.room, beforeOf(cutFor(row.measured, cutOf(choices, row.room)), Date.now()))).underway) unfinished.push(row.title)
         }

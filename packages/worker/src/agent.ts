@@ -1,6 +1,8 @@
 import type * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
-import { adoptListed, DEFAULT_ICONS, getListed, listFolders, listedDocuments, touchListed, updateListed } from '@mind-meld/document/collab/collection-list'
+// When a document last changed is the system's own note, not a change to the collection's contents.
+import { touchListed } from '@mind-meld/document/collab/collection-list'
+import { contentsWhatIf, makeContents, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/document/collab/contents'
 import {
   applyChanges,
   NeedsAccepting,
@@ -16,22 +18,10 @@ import {
   type Past,
 } from '@mind-meld/document/collab/operations'
 import { sizeOf } from '@mind-meld/document/collab/fullness'
-import {
-  calledAs,
-  deleteSaved,
-  hasCode,
-  saveBlock,
-  saveOver,
-  liftBlock,
-  listSaved,
-  originOf,
-  readSaved,
-  type Origin,
-} from '@mind-meld/document/collab/saved-blocks'
+import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/document/collab/saved-blocks'
 import { getBlock } from '@mind-meld/document/collab/blocks'
 import { RefusedChange } from '@mind-meld/document/collab/records'
 import { TEMPLATES } from '@mind-meld/document/collab/templates'
-import type { Base } from '@mind-meld/document/lib/types'
 import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 
 /**
@@ -54,25 +44,21 @@ export type RoomCall =
   /** What the same `change` would do, with nothing made. */
   | { call: 'what_if'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
-  /** A collection's listed documents, and the entry of one in the list. */
-  | { call: 'listed' }
-  | { call: 'list_document'; id: string; title: string; createdBy: string; icon?: string; base?: Base }
-  | { call: 'rename_listed'; id: string; title: string }
+  /** A list of changes to a collection's contents, made in its list as its channel readied it (`collection-channel.ts`), or with `what_if` only tried. */
+  | { call: 'change_contents'; changes: unknown; prepared: Prepared; confirm?: boolean; what_if?: boolean }
+  /** A collection's contents: its documents with its folders, its saved templates, or its saved blocks, all in brief or one whole. */
+  | { call: 'read_contents'; of: 'documents' | 'templates' | 'saved'; id?: string }
   | { call: 'touch_listed'; id: string }
-  /** A collection's saved blocks: all of them in brief, or one whole. */
-  | { call: 'saved'; id?: string }
-  | { call: 'save'; saved: unknown; over?: string }
-  | { call: 'delete_saved'; id: string }
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
   /** The writers the document's history and conflict entries name, which only the room itself keeps a record of. */
   | { call: 'writers' }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'list_document', 'rename_listed', 'touch_listed', 'save', 'delete_saved', 'adopt']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'change_contents', 'touch_listed', 'adopt']
 
 export function writes(call: RoomCall): boolean {
-  return WRITES.includes(call.call)
+  return WRITES.includes(call.call) && !(call.call === 'change_contents' && call.what_if === true)
 }
 
 export { NeedsAccepting, OperationError }
@@ -166,49 +152,12 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
     case 'template':
       applyOne(doc, { op: 'apply_template', template: call.key })
       return null
-    case 'listed': {
-      const folders = new Map(listFolders(doc).map((folder) => [folder.id, folder]))
-      // `listFolders` has already broken any loop, so this walk ends.
-      const path = (id: string | null): string[] => {
-        const folder = id === null ? undefined : folders.get(id)
-        return folder ? [...path(folder.parent), folder.title] : []
-      }
-      return listedDocuments(doc).map(({ id, title, icon, folder }) => ({
-        id,
-        title,
-        icon,
-        ...(path(folder).length > 0 ? { folder: path(folder).join(' / ') } : {}),
-      }))
-    }
-    case 'list_document': {
-      const now = Date.now()
-      const icon = call.icon ?? DEFAULT_ICONS.document
-      // Listed under an id the Worker chose, because the document is
-      // registered against its collection's storage before it is listed.
-      adoptListed(doc, { id: call.id, type: 'document', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.createdBy, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
-      return { id: call.id, title: call.title, icon }
-    }
+    case 'change_contents':
+      return call.what_if ? contentsWhatIf(doc, call.changes, call.prepared) : makeContents(doc, call.changes, call.prepared, { confirm: call.confirm === true })
+    case 'read_contents':
+      return readContents(doc, call)
     case 'touch_listed':
       touchListed(doc, call.id)
-      return null
-    case 'saved': {
-      const entries = listSaved(doc)
-      // Who saved one is the writer the room recorded, for the Worker to name.
-      if (call.id === undefined) return entries.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
-      const one = entries.find((each) => each.id === call.id)
-      if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
-      return one
-    }
-    case 'save': {
-      const saved = readSaved(call.saved)
-      if (!saved) throw new OperationError('that is not a saved block')
-      return withRefusal(() => {
-        const { id, version } = call.over === undefined ? saveBlock(doc, saved) : saveOver(doc, call.over, saved)
-        return { id, version, name: saved.name, needs: saved.slots }
-      })
-    }
-    case 'delete_saved':
-      deleteSaved(doc, call.id)
       return null
     case 'lift':
       return withRefusal(() => {
@@ -220,22 +169,27 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
     case 'adopt':
       applyOne(doc, { op: 'set_origin', block: call.block, origin: call.origin })
       return null
-    case 'rename_listed':
-      if (!getListed(doc, call.id)) throw new OperationError('That document is not listed in its collection.')
-      updateListed(doc, call.id, { title: call.title })
-      return null
+  }
+}
+
+/** What a `read_contents` call answers. Who saved a saved block is the writer the room recorded, for the Worker to name. */
+function readContents(doc: Y.Doc, call: Extract<RoomCall, { call: 'read_contents' }>): unknown {
+  switch (call.of) {
+    case 'documents':
+      return { documents: readDocuments(doc), folders: readFolders(doc) }
+    case 'templates':
+      return readTemplates(doc)
+    case 'saved': {
+      const entries = readSaved(doc)
+      if (call.id === undefined) return entries.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
+      const one = entries.find((each) => each.id === call.id)
+      if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
+      return one
+    }
   }
 }
 
 export const TEMPLATE_KEYS = TEMPLATES.map((template) => template.key)
-
-export function templateIcon(key: string): string | undefined {
-  return TEMPLATES.find((template) => template.key === key)?.icon
-}
-
-export function templateBase(key: string): Base | undefined {
-  return TEMPLATES.find((template) => template.key === key)?.base
-}
 
 /** Make one change that the agent asked for as a call of its own, not in a list of changes, so a refusal says why without a place in a list. */
 function applyOne(doc: Y.Doc, change: Record<string, unknown>): void {

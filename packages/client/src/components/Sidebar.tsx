@@ -1,17 +1,10 @@
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { useEffect, useMemo, useState, type ComponentProps, type DragEvent } from 'react'
-import type * as Y from 'yjs'
-import {
-  createFolder,
-  deleteFolder,
-  listFolders,
-  listedMap,
-  listedDocuments,
-  TYPE_LABELS,
-} from '@mind-meld/document/collab/collection-list'
+import { TYPE_LABELS } from '@mind-meld/document/collab/contents'
+import { useContents, useContentsValue } from '../collab/contents'
 import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
-import { useDoc, useYValue } from '../collab/hooks'
+import { useDoc } from '../collab/hooks'
 import { createDocument } from '../collab/transfer'
 import { NewDocumentItems } from './NewDocumentMenu'
 import { useReadOnlyGuard } from '../collab/read-only'
@@ -41,6 +34,8 @@ import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActio
 import { CollectionSettingsDialog } from './CollectionSettingsDialog'
 import { Avatar, Menu } from './ui'
 
+
+const NOTHING_LISTED: { documents: ListedDocument[]; folderCount: number } = { documents: [], folderCount: 0 }
 
 export function Sidebar({
   collections,
@@ -389,9 +384,8 @@ function CollectionSection({
 }) {
   const handle = useDoc(listRoomFor(collection.id), collection.id)
   const listDoc = handle?.doc ?? null
-  const documents = useYValue(listDoc ? listedMap(listDoc) : null, () => (listDoc ? listedDocuments(listDoc) : []), [
-    listDoc,
-  ])
+  const contents = useContents(listDoc, { id: collection.id, role: collection.role, writer: self.id })
+  const { documents, folderCount } = useContentsValue(contents, (read) => ({ documents: read.documents(), folderCount: read.folders().length }), NOTHING_LISTED)
   const [collapsed, setCollapsed] = useState(false)
   const [showingSettings, setShowingSettings] = useState(false)
 
@@ -400,16 +394,16 @@ function CollectionSection({
   const manageable = writable && !collection.personal
 
   const searching = search.trim() !== ''
-  const folderCount = listDoc ? listFolders(listDoc).length : 0
   const visible = useMemo(() => {
     const query = parseQuery(search)
     return documents.filter((listed) => matchesText(query, `${listed.title} ${TYPE_LABELS[listed.type]}`))
   }, [documents, search])
 
   const newDocumentItems = (folder: string | null, close: () => void) =>
+    contents &&
     listDoc && (
       <NewDocumentItems
-        listDoc={listDoc}
+        contents={contents}
         onPick={(starter) => {
           close()
           void reporting(async () => onOpen(collection, await createDocument(listDoc, collection.id, starter, self.id, folder)))
@@ -490,8 +484,8 @@ function CollectionSection({
           <Menu label="+" title={`New in ${collection.name}`} align="right">
             {(close) => (
               <>
-                {listDoc && (
-                  <button type="button" onClick={() => { createFolder(listDoc, 'New folder'); setCollapsed(false); close() }}>
+                {contents && (
+                  <button type="button" onClick={() => { void reporting(async () => { await contents.change([{ op: 'add_folder', title: 'New folder' }]) }); setCollapsed(false); close() }}>
                     <span aria-hidden="true">📁</span> Folder
                   </button>
                 )}
@@ -546,9 +540,10 @@ function CollectionSection({
         ))
       )}
 
-      {!collapsed && listDoc && !searching && (
+      {!collapsed && listDoc && contents && !searching && (
         <CollectionTree
           doc={listDoc}
+          contents={contents}
           label={`Documents in ${collection.name}`}
           writable={writable}
           activeId={activeId}
@@ -571,7 +566,7 @@ function CollectionSection({
                   <button type="button" onClick={() => { rename(); close() }}>
                     Rename
                   </button>
-                  <button type="button" onClick={() => { createFolder(listDoc, 'New folder', folder.id); close() }}>
+                  <button type="button" onClick={() => { void reporting(async () => { await contents.change([{ op: 'add_folder', title: 'New folder', in: folder.id }]) }); close() }}>
                     New folder here
                   </button>
                   <Destinations
@@ -581,7 +576,7 @@ function CollectionSection({
                     onMove={(target) => void actions.transferFolder('move', folder, listDoc, collection.id, target)}
                     onCopy={(target) => void actions.transferFolder('copy', folder, listDoc, collection.id, target)}
                   />
-                  <button type="button" className="is-danger" title="What is inside moves up a level" onClick={() => { deleteFolder(listDoc, folder.id); close() }}>
+                  <button type="button" className="is-danger" title="What is inside moves up a level" onClick={() => { void reporting(async () => { await contents.change([{ op: 'delete_folder', folder: folder.id }]) }); close() }}>
                     Delete folder
                   </button>
                   <div className="menu__label">New document here</div>

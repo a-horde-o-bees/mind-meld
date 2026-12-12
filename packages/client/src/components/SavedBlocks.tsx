@@ -3,13 +3,15 @@ import type * as Y from 'yjs'
 import type { Block } from '@mind-meld/document/collab/blocks'
 import { changeAsking, type Channel } from '@mind-meld/document/collab/channel'
 import { useRefusing } from '../collab/fullness'
-import { useYValue } from '../collab/hooks'
 import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { fieldsFor, matchFields, matchSlots, unfilled } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
 import { RefusedChange } from '@mind-meld/document/collab/records'
 import { question } from '@mind-meld/document/lib/delete-prompt'
-import { calledAs, canMake, codeSavedBy, copyOf, deleteSaved, hasCode, saveBlock, saveOver, liftBlock, listSaved, exactFilling, newerFor, originOf, saverOf, type Filling, type SavedEntry, type From, type SavedBlock, type TableSlot } from '@mind-meld/document/collab/saved-blocks'
+import { calledAs, canMake, codeSavedBy, copyOf, hasCode, liftBlock, exactFilling, newerFor, originOf, saverOf, type Filling, type SavedEntry, type From, type SavedBlock, type TableSlot } from '@mind-meld/document/collab/saved-blocks'
+import type { LocalCollection } from '@mind-meld/document/collab/collection-channel'
+import { deleteSavedBlock } from '../collab/deleting'
+import { contentsOf, useContents, useContentsValue } from '../collab/contents'
 import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 import type { Member } from '../lib/collections'
 import { addable } from '../lib/fullness'
@@ -48,12 +50,17 @@ const NOBODY: readonly Member[] = []
  */
 export function useSavedSets(sources: SavedSetSource[], members: readonly Member[] | null): SavedSet[] {
   const [first, second] = sources
-  const one = useYValue(first?.list.getMap('blocks'), () => (first ? listSaved(first.list) : []), [first?.list])
-  const two = useYValue(second?.list.getMap('blocks'), () => (second ? listSaved(second.list) : []), [second?.list])
+  const one = useContentsValue(useContents(first?.list ?? null, { id: first?.collection ?? '' }), (read) => read.saved(), NONE_SAVED)
+  const two = useContentsValue(useContents(second?.list ?? null, { id: second?.collection ?? '' }), (read) => read.saved(), NONE_SAVED)
   const nameOne = useWriterNames(first?.room ?? '', members, savers(one))
   const nameTwo = useWriterNames(second?.room ?? '', NOBODY, savers(two))
   return [...(first ? [{ ...first, entries: one, nameOf: nameOne }] : []), ...(second ? [{ ...second, entries: two, nameOf: nameTwo }] : [])]
 }
+
+const NONE_SAVED: SavedEntry[] = []
+
+/** The channel onto a saved set's collection, as whoever is looking may change it. */
+const contentsOfSet = (savedSet: SavedSetSource): LocalCollection => contentsOf(savedSet.list, { id: savedSet.collection, role: savedSet.canSave ? 'editor' : 'reader' })
 
 const savers = (entries: SavedEntry[]) => entries.flatMap((each) => (each.by === undefined ? [] : [each.by]))
 
@@ -62,12 +69,21 @@ function attempt(change: () => unknown): boolean {
   try {
     return change() !== false
   } catch (err) {
-    if (err instanceof NoRoom) throw err
-    if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
-    else if (err instanceof RefusedChange) window.alert(`That cannot be done: ${err.message}.`)
-    else throw err
+    told(err)
     return false
   }
+}
+
+function told(err: unknown): void {
+  if (err instanceof NoRoom) throw err
+  if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
+  else if (err instanceof RefusedChange) window.alert(`That cannot be done: ${err.message}.`)
+  else throw err
+}
+
+/** As `attempt`, for a change that reaches a collection's list, which answers later. */
+function attemptLater(change: () => Promise<unknown>): void {
+  void change().catch(told)
 }
 
 /** Place a copy of a saved block with exactly the filling given, asking first where that loses what was changed in a copy it replaces. Says whether it was placed. */
@@ -101,6 +117,10 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
     attempt(change)
     close()
   }
+  const runLater = (change: () => Promise<void>) => {
+    attemptLater(change)
+    close()
+  }
   return (
     <>
       <button
@@ -122,11 +142,11 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
             type="button"
             {...addable(full, 'Save it to place in other documents. It is saved without data: each table and field it uses is filled in where it is placed')}
             onClick={() =>
-              run(() => {
+              runLater(async () => {
                 const { saved, wired, pieces } = liftBlock(doc, block.id)
-                const entry = saveBlock(savedSet.list, calledAs(saved, shown))
+                const [entry] = await contentsOfSet(savedSet).change([{ op: 'save_block', block: calledAs(saved, shown) }])
                 // This block is the first copy of what was just saved, so it can be saved over it later.
-                data.change([{ op: 'set_origin', block: block.id, origin: { ...from(savedSet, entry), filling: wired, pieces } }])
+                data.change([{ op: 'set_origin', block: block.id, origin: { collection: savedSet.collection, block: entry!.id, version: entry!.version!, filling: wired, pieces } }])
               })
             }
           >
@@ -138,11 +158,11 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
           type="button"
           {...addable(full, 'Replace the saved block with this one. Every copy placed from it then offers the newer version')}
           onClick={() =>
-            run(() => {
+            runLater(async () => {
               if (!window.confirm(`Save this over “${original.saved.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
               const { saved, wired, pieces } = liftBlock(doc, block.id, origin.filling)
-              const entry = saveOver(home.list, original.id, calledAs(saved, original.saved.name || shown))
-              data.change([{ op: 'set_origin', block: block.id, origin: { ...from(home, entry), filling: wired, pieces } }])
+              const [entry] = await contentsOfSet(home).change([{ op: 'save_over', saved: original.id, block: calledAs(saved, original.saved.name || shown) }])
+              data.change([{ op: 'set_origin', block: block.id, origin: { collection: home.collection, block: entry!.id, version: entry!.version!, filling: wired, pieces } }])
             })
           }
         >
@@ -202,9 +222,9 @@ export function SavedOffers({ reach, holder, close, onAsk }: { reach: Reach; hol
                       className="menu__remove"
                       title="Delete this saved block"
                       aria-label={`Delete the saved block ${entry.saved.name || 'Untitled'}`}
-                      onClick={() => {
-                        if (window.confirm(`Delete the saved block “${entry.saved.name || 'Untitled'}” from ${savedSet.label}? Copies already placed stay.`)) deleteSaved(savedSet.list, entry.id)
-                      }}
+                      onClick={() =>
+                        attemptLater(() => deleteSavedBlock(contentsOfSet(savedSet), entry, savedSet.label))
+                      }
                     >
                       ✕
                     </button>

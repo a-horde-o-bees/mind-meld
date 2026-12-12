@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
-import type { Folder } from '@mind-meld/document/collab/collection-list'
+import type { Folder } from '@mind-meld/document/collab/collection-channel'
 import type { ListedDocument } from '@mind-meld/document/lib/types'
 
 /**

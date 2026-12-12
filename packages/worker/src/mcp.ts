@@ -1,11 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { TEMPLATE_KEYS, templateBase, templateIcon, type RoomCall } from './agent'
-import { canWrite, CollectionError, listCollections, membership, registerDocument, resolveRoomAccess, type RoomAccess } from './collections'
+import { NeedsAccepting, OperationError, TEMPLATE_KEYS, type RoomCall } from './agent'
+import { canWrite, CollectionError, listCollections, membership, registerDocument, resolveRoomAccess, type Role, type RoomAccess } from './collections'
+import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsCreated, type ContentsWhatIf, type Folder, type SavedTemplate } from '@mind-meld/document/collab/collection-channel'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
+import type { SavedBlock } from '@mind-meld/document/collab/saved-blocks'
 import { listMembers } from './members'
 import { listRoomOf, isValidRoom } from './routing'
 import { DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
-import { makeId } from '@mind-meld/document/lib/id'
 import { writerName } from '@mind-meld/document/lib/writers'
 import { namesOf } from './history-names'
 
@@ -70,17 +72,59 @@ async function prepared(access: AgentAccess, collectionId: string, given: Record
       if (change.op !== 'place_block' || typeof change.saved !== 'string') return change
       const from = typeof change.collection === 'string' ? change.collection : collectionId
       await collectionRole(access, from, false)
-      const entry = (await access.rooms(listRoomOf(from), { call: 'saved', id: change.saved })) as { id: string; version: string; saved: unknown }
+      const entry = (await access.rooms(listRoomOf(from), { call: 'read_contents', of: 'saved', id: change.saved })) as { id: string; version: string; saved: unknown }
       return { ...change, saved: entry.saved, from: { collection: from, block: entry.id, version: entry.version } }
     }),
   )
   return { changes, people }
 }
 
-async function collectionRole(access: AgentAccess, id: string, write: boolean): Promise<void> {
+async function collectionRole(access: AgentAccess, id: string, write: boolean): Promise<Role> {
   const member = await membership(access.db, access.userId, id)
   if (!member) throw new ToolError('No such collection.')
   if (write && !canWrite(member.role)) throw new ToolError('This account can only read that collection.')
+  return member.role
+}
+
+/**
+ * The channel onto a collection's contents, as the account changes them: its
+ * list is a room, a new document is registered against the collection before
+ * it is listed, and its starting contents are written in its own room.
+ */
+function contentsOf(access: AgentAccess, collectionId: string, role: Role): CollectionChannel {
+  const room = listRoomOf(collectionId)
+  return collectionChannel(
+    {
+      whatIf: async (changes, prepared) => (await access.rooms(room, { call: 'change_contents', changes, prepared, what_if: true })) as ContentsWhatIf,
+      make: async (changes, prepared, accepting) => (await access.rooms(room, { call: 'change_contents', changes, prepared, ...(accepting.confirm ? { confirm: true } : {}) })) as ContentsCreated[],
+      templates: async () => (await access.rooms(room, { call: 'read_contents', of: 'templates' })) as SavedTemplate[],
+    },
+    {
+      role,
+      writer: access.userId,
+      beyond: {
+        register: async (id) => {
+          await registerDocument(access.db, access.userId, documentRoom(id), collectionId)
+        },
+        fill: {
+          template: async (id, key) => {
+            await access.rooms(documentRoom(id), { call: 'template', key })
+          },
+        },
+      },
+    },
+  )
+}
+
+/** Make one change to a collection's contents that a tool asked for, saying why in words when it is refused. */
+async function changeContents(access: AgentAccess, collectionId: string, role: Role, change: CollectionChange, confirm = false): Promise<ContentsCreated[]> {
+  try {
+    return await contentsOf(access, collectionId, role).change([change], { confirm })
+  } catch (err) {
+    if (err instanceof NeedsAccepting) throw new ToolError(err.message, err.consequences)
+    if (err instanceof OperationError) throw new ToolError(err.reason)
+    throw err
+  }
 }
 
 function cleanTitle(title: string): string {
@@ -204,7 +248,14 @@ export const TOOLS = [
     readOnly: true,
     run: async (access, args) => {
       await collectionRole(access, args.collection, false)
-      return access.rooms(listRoomOf(args.collection), { call: 'listed' })
+      const { documents, folders } = (await access.rooms(listRoomOf(args.collection), { call: 'read_contents', of: 'documents' })) as { documents: ListedDocument[]; folders: Folder[] }
+      const byId = new Map(folders.map((folder) => [folder.id, folder]))
+      // The folders as read have already had any loop broken, so this walk ends.
+      const path = (id: string | null): string[] => {
+        const folder = id === null ? undefined : byId.get(id)
+        return folder ? [...path(folder.parent), folder.title] : []
+      }
+      return documents.map(({ id, title, icon, folder }) => ({ id, title, icon, ...(path(folder).length > 0 ? { folder: path(folder).join(' / ') } : {}) }))
     },
   }),
   tool({
@@ -219,15 +270,12 @@ export const TOOLS = [
     readOnly: false,
     run: async (access, args) => {
       const title = cleanTitle(args.title)
-      await collectionRole(access, args.collection, true)
-      const id = makeId()
-      const room = documentRoom(id)
-      // Registering counts it against the collection, so it comes before the
-      // document is listed: a refusal then leaves nothing behind.
-      await registerDocument(access.db, access.userId, room, args.collection)
-      const listed = await access.rooms(listRoomOf(args.collection), { call: 'list_document', id, title, createdBy: access.userId, ...(args.template ? { icon: templateIcon(args.template), base: templateBase(args.template) } : {}) })
-      if (args.template) await access.rooms(room, { call: 'template', key: args.template })
-      return access.origin ? { ...(listed as object), link: `${access.origin}/#/${encodeURIComponent(args.collection)}/document/${id}` } : listed
+      const role = await collectionRole(access, args.collection, true)
+      const [made] = await changeContents(access, args.collection, role, { op: 'add_document', title, ...(args.template ? { template: args.template } : {}) })
+      const { documents } = (await access.rooms(listRoomOf(args.collection), { call: 'read_contents', of: 'documents' })) as { documents: ListedDocument[] }
+      const { id, icon } = documents.find((each) => each.id === made!.id)!
+      const listed = { id, title, icon }
+      return access.origin ? { ...listed, link: `${access.origin}/#/${encodeURIComponent(args.collection)}/document/${id}` } : listed
     },
   }),
   tool({
@@ -238,8 +286,9 @@ export const TOOLS = [
     readOnly: false,
     run: async (access, args) => {
       const title = cleanTitle(args.title)
-      const { collectionId } = await documentAccess(access, args.document, true)
-      return access.rooms(listRoomOf(collectionId), { call: 'rename_listed', id: args.document, title })
+      const { collectionId, role } = await documentAccess(access, args.document, true)
+      await changeContents(access, collectionId, role, { op: 'change_document', document: args.document, title })
+      return null
     },
   }),
   tool({
@@ -341,21 +390,22 @@ export const TOOLS = [
     input: z.object({ collection, save: z.object({ document: z.string(), block: z.string(), name: z.string().optional(), over: z.string().optional() }).optional(), delete: z.string().optional() }),
     readOnly: false,
     run: async (access, args) => {
-      await collectionRole(access, args.collection, args.save !== undefined || args.delete !== undefined)
+      const role = await collectionRole(access, args.collection, args.save !== undefined || args.delete !== undefined)
       const list = listRoomOf(args.collection)
-      if (args.delete !== undefined) await access.rooms(list, { call: 'delete_saved', id: args.delete })
+      // Asked for by name, so what goes with it is accepted with the call.
+      if (args.delete !== undefined) await changeContents(access, args.collection, role, { op: 'delete_saved', saved: args.delete }, true)
       if (args.save) {
         const { document, block, over } = args.save
         const { room } = await documentAccess(access, document, true)
         // Saved over another, it keeps what that one is called unless it is given a name.
-        const name = args.save.name ? cleanTitle(args.save.name) : over ? ((await access.rooms(list, { call: 'saved', id: over })) as { saved: { name: string } }).saved.name : undefined
-        const lifted = (await access.rooms(room, { call: 'lift', block, ...(name ? { name } : {}), ...(over ? { over: { collection: args.collection, block: over } } : {}) })) as { saved: unknown; wired: Record<string, string>; pieces: string[] }
+        const name = args.save.name ? cleanTitle(args.save.name) : over ? ((await access.rooms(list, { call: 'read_contents', of: 'saved', id: over })) as { saved: { name: string } }).saved.name : undefined
+        const lifted = (await access.rooms(room, { call: 'lift', block, ...(name ? { name } : {}), ...(over ? { over: { collection: args.collection, block: over } } : {}) })) as { saved: SavedBlock; wired: Record<string, string>; pieces: string[] }
         // The room records who saved it: the person's agent, as history says it.
-        const added = (await access.rooms(list, { call: 'save', saved: lifted.saved, ...(over ? { over } : {}) })) as { id: string; version: string }
+        const [added] = await changeContents(access, args.collection, role, over ? { op: 'save_over', saved: over, block: lifted.saved } : { op: 'save_block', block: lifted.saved })
         // The block is the first copy of what was saved, so it can be saved over it later.
-        await access.rooms(room, { call: 'adopt', block, origin: { collection: args.collection, block: added.id, version: added.version, filling: lifted.wired, pieces: lifted.pieces } })
+        await access.rooms(room, { call: 'adopt', block, origin: { collection: args.collection, block: added!.id, version: added!.version!, filling: lifted.wired, pieces: lifted.pieces } })
       }
-      const listed = (await access.rooms(list, { call: 'saved' })) as { saver?: { by: string; name?: string } }[]
+      const listed = (await access.rooms(list, { call: 'read_contents', of: 'saved' })) as { saver?: { by: string; name?: string } }[]
       const savers = listed.flatMap((each) => (each.saver ? [each.saver] : []))
       if (savers.length === 0) return listed
       const names = await namesFor(access, savers.map((each) => each.by))

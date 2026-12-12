@@ -158,6 +158,9 @@ export function consequenceSaid(said: Consequence): string {
     ...(said.inside ? [`${count(said.inside, 'block')} inside it deleted too`] : []),
     ...(said.openedBy?.length ? [`rows of ${said.openedBy.join(', ')}, which open it, left opening nothing`] : []),
     ...(said.replaced ? ['what was changed in the copy since it was placed is lost'] : []),
+    ...(said.op === 'delete_document' ? ['everything in it is deleted with it, for good'] : []),
+    ...(said.op === 'delete_template' ? ['documents made from it stay'] : []),
+    ...(said.op === 'delete_saved' ? ['copies already placed stay'] : []),
   ]
   return `${lead}: ${parts.length > 0 ? parts.join('; ') : 'nothing anyone filled in is lost'}`
 }

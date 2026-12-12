@@ -372,7 +372,7 @@ export function listTemplates(doc: Y.Doc): SavedTemplate[] {
   return templates.sort(byOrder)
 }
 
-export function saveTemplate(doc: Y.Doc, input: { title: string; icon: string; base: Base; structure: string }): SavedTemplate {
+export function saveTemplate(doc: Y.Doc, input: { id?: string; title: string; icon: string; base: Base; structure: string }): SavedTemplate {
   const template: SavedTemplate = { id: makeId(), ...input, order: keyBetween(listTemplates(doc).at(-1)?.order ?? null, null) }
   doc.transact(() => {
     const entry = new Y.Map<unknown>()

@@ -1,15 +1,17 @@
 import * as Y from 'yjs'
 import type { ListedDocument } from '@mind-meld/document/lib/types'
 import type { Base } from '@mind-meld/document/lib/types'
-import { adoptListed, listDocument, deleteFolder, deleteListed, folderContents, plantFolders, saveTemplate, updateListed, type SavedTemplate } from '@mind-meld/document/collab/collection-list'
-import { applyTemplateStructure, applyTemplate, inferBase, readTemplateStructure, type Template, type TemplateStructure } from '@mind-meld/document/collab/templates'
+// Moving to another collection changes who can reach a document, which is not a change to either collection's contents.
+import { adoptListed, deleteFolder, deleteListed, folderContents, plantFolders } from '@mind-meld/document/collab/collection-list'
+import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type SavedTemplate } from '@mind-meld/document/collab/collection-channel'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/document/collab/fullness'
+import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/document/collab/templates'
 import { Refused } from '../lib/saving'
-import { acquireDoc, listRoomFor, makeId, releaseDoc, roomFor, type DocHandle } from './docs'
+import { acquireDoc, forgetDoc, listRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
 
 const SYNC_WAIT_MS = 10_000
 
-/** Both moving and copying decide on what the server holds, so neither works from the local cache alone. */
+/** Copying and saving as a template decide on what the server holds, so neither works from the local cache alone. */
 async function synced(handle: DocHandle): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_resolve, reject) => {
@@ -19,24 +21,6 @@ async function synced(handle: DocHandle): Promise<void> {
     await Promise.race([handle.whenSynced, late])
   } finally {
     clearTimeout(timer)
-  }
-}
-
-/** Fill a new, empty document with everything `source` holds now. The two share no room, so they never sync again. */
-export function seedCopy(source: Y.Doc, target: Y.Doc): void {
-  Y.applyUpdate(target, Y.encodeStateAsUpdate(source))
-}
-
-/** Have the server hand a document to another collection. Until it has, that collection's members cannot open it. */
-async function repoint(listed: ListedDocument, targetCollectionId: string): Promise<void> {
-  const response = await fetch(`/api/rooms/${encodeURIComponent(roomFor(listed.type, listed.id))}`, {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ collectionId: targetCollectionId }),
-  })
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => ({}))) as { error?: string }
-    throw new Error(payload.error ?? 'The server refused that.')
   }
 }
 
@@ -61,6 +45,93 @@ async function register(room: string, collectionId: string): Promise<void> {
   const payload = (await response.json().catch(() => ({}))) as { error?: string }
   if (response.status === 409 && payload.error) throw new Refused(payload.error, collectionId)
   throw new Error(payload.error ?? 'The server refused that.')
+}
+
+/** Read a document as the server holds it, and let it go. */
+async function reading<T>(id: string, collectionId: string, read: (doc: Y.Doc) => T): Promise<T> {
+  const room = roomFor('document', id)
+  const handle = acquireDoc(room, collectionId)
+  try {
+    await synced(handle)
+    return read(handle.doc)
+  } finally {
+    releaseDoc(room)
+  }
+}
+
+/** Write a new document's starting contents into it as this device holds it. */
+function filling(id: string, collectionId: string, fill: (doc: Y.Doc) => void): void {
+  const room = roomFor('document', id)
+  fill(acquireDoc(room, collectionId).doc)
+  releaseDoc(room)
+}
+
+/**
+ * What a change to a collection's contents reaches beyond its list, from this
+ * device: the server, which registers a new document and removes a deleted
+ * one, and the documents themselves, read and written as this device holds
+ * them. `copiedFrom` is the collection a copied document is in.
+ */
+export function deviceBeyond(collectionId: string, copiedFrom = collectionId): Beyond {
+  return {
+    register: (id) => register(roomFor('document', id), collectionId),
+    copy: (source) =>
+      reading(source, copiedFrom, (doc) => {
+        if (sizeOf(doc).wouldPass(0, DOCUMENT_LIMIT)) throw new Error(COPY_TOO_LARGE)
+        return Y.encodeStateAsUpdate(doc)
+      }),
+    template: (source) => reading(source, collectionId, (doc) => ({ structure: JSON.stringify(readTemplateStructure(doc)), base: inferBase(doc) })),
+    // Written locally before the document is first opened: a template's fixed ids make that safe without the server.
+    fill: {
+      template: async (id, key) => filling(id, collectionId, (doc) => applyTemplate(doc, TEMPLATES.find((each) => each.key === key)!)),
+      structure: async (id, structure) => filling(id, collectionId, (doc) => applyTemplateStructure(doc, JSON.parse(structure) as TemplateStructure)),
+      contents: async (id, contents) => filling(id, collectionId, (doc) => Y.applyUpdate(doc, contents)),
+    },
+    // Both on the server and in this browser's cache, so a deleted document cannot reappear from an offline copy.
+    remove: async (id) => {
+      const room = roomFor('document', id)
+      await fetch(`/api/rooms/${encodeURIComponent(room)}`, { method: 'DELETE' }).catch(() => {})
+      await forgetDoc(room).catch(() => {})
+    },
+  }
+}
+
+/** Who changes a collection here: the collection, with this account's role in it, and the account. */
+export interface Changing {
+  id: string
+  role?: 'editor' | 'reader'
+  writer?: string
+  /** What to reach beyond the list in place of what `deviceBeyond` reaches. */
+  beyond?: Partial<Beyond>
+  copiedFrom?: string
+}
+
+/** The channel onto a collection's list this device holds. */
+export function contentsOf(list: Y.Doc, changing: Changing): LocalCollection {
+  return localCollection(list, {
+    role: changing.role ?? 'editor',
+    writer: changing.writer ?? '',
+    beyond: { ...deviceBeyond(changing.id, changing.copiedFrom), ...changing.beyond },
+  })
+}
+
+
+/** Fill a new, empty document with everything `source` holds now. The two share no room, so they never sync again. */
+export function seedCopy(source: Y.Doc, target: Y.Doc): void {
+  Y.applyUpdate(target, Y.encodeStateAsUpdate(source))
+}
+
+/** Have the server hand a document to another collection. Until it has, that collection's members cannot open it. */
+async function repoint(listed: ListedDocument, targetCollectionId: string): Promise<void> {
+  const response = await fetch(`/api/rooms/${encodeURIComponent(roomFor(listed.type, listed.id))}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ collectionId: targetCollectionId }),
+  })
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { error?: string }
+    throw new Error(payload.error ?? 'The server refused that.')
+  }
 }
 
 /**
@@ -100,61 +171,61 @@ export async function transferFolder(
   const target = acquireDoc(room, targetCollectionId)
   try {
     await synced(target)
+    if (kind === 'copy') return await copyFolder(folderId, fromList, fromCollectionId, target.doc, targetCollectionId, writerId)
     const { folders, documents } = folderContents(fromList, folderId)
     const ids = plantFolders(target.doc, folders)
     const arrived: ListedDocument[] = []
     for (const listed of documents) {
       const place = { folder: ids.get(listed.folder!)!, order: listed.order }
-      if (kind === 'move') {
-        await repoint(listed, targetCollectionId)
-        adoptListed(target.doc, listed, place)
-        deleteListed(fromList, listed.id)
-        arrived.push({ ...listed, ...place })
-      } else {
-        try {
-          arrived.push(await copyInto(target.doc, listed, fromCollectionId, targetCollectionId, writerId, listed.title, place))
-        } catch (err) {
-          // A copy refused before any of its documents arrived leaves no empty folders looking copied.
-          if (err instanceof Refused && arrived.length === 0) for (const planted of [...ids.values()].reverse()) deleteFolder(target.doc, planted)
-          throw err
-        }
-      }
+      await repoint(listed, targetCollectionId)
+      adoptListed(target.doc, listed, place)
+      deleteListed(fromList, listed.id)
+      arrived.push({ ...listed, ...place })
     }
     // Deepest first, so no folder is lifted out of one that is about to go.
-    if (kind === 'move') for (const folder of [...folders].reverse()) deleteFolder(fromList, folder.id)
+    for (const folder of [...folders].reverse()) deleteFolder(fromList, folder.id)
     return arrived
   } finally {
     releaseDoc(room)
   }
 }
 
-/** List a new document in `list` and fill it with what `listed` holds now. */
-async function copyInto(
-  list: Y.Doc,
-  listed: ListedDocument,
-  fromCollectionId: string,
-  targetCollectionId: string,
-  writerId: string,
-  title: string,
-  place?: { folder: string; order: string },
-): Promise<ListedDocument> {
-  const sourceRoom = roomFor(listed.type, listed.id)
-  const source = acquireDoc(sourceRoom, fromCollectionId)
-  try {
-    await synced(source)
-    if (sizeOf(source.doc).wouldPass(0, DOCUMENT_LIMIT)) throw new Error(COPY_TOO_LARGE)
-    const id = makeId()
-    await register(roomFor(listed.type, id), targetCollectionId)
-    const created = listDocument(list, listed.type, title, writerId, place?.folder ?? null, listed.icon, listed.base, id)
-    if (place) updateListed(list, created.id, { order: place.order })
-    const copyRoom = roomFor(created.type, created.id)
-    const copy = acquireDoc(copyRoom, targetCollectionId)
-    seedCopy(source.doc, copy.doc)
-    releaseDoc(copyRoom)
-    return { ...created, ...(place ? { order: place.order } : {}) }
-  } finally {
-    releaseDoc(sourceRoom)
+/** Copy a folder with what is under it, each folder and document where it stands among the others there. */
+async function copyFolder(folderId: string, fromList: Y.Doc, fromCollectionId: string, targetList: Y.Doc, targetCollectionId: string, writerId: string): Promise<ListedDocument[]> {
+  const from = contentsOf(fromList, { id: fromCollectionId })
+  const into = contentsOf(targetList, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId })
+  const root = from.folders().find((folder) => folder.id === folderId)
+  if (!root) return []
+  // Each folder after the one it is in, each named for the folder it copies.
+  const planting: CollectionChange[] = [{ op: 'add_folder', title: root.title || 'Untitled', as: root.id }]
+  const documents: { listed: ListedDocument; folder: string; index: number }[] = []
+  for (let at = 0; at < planting.length; at += 1) {
+    const parent = (planting[at] as { as: string }).as
+    from.children(parent).forEach((child, index) => {
+      if (child.kind === 'folder') planting.push({ op: 'add_folder', title: child.folder.title || 'Untitled', in: `@${parent}`, as: child.id })
+      else documents.push({ listed: child.listed, folder: parent, index })
+    })
   }
+  const planted = new Map((await into.change(planting)).map((made) => [made.as!, made.id]))
+  const arrived: ListedDocument[] = []
+  for (const { listed, folder, index } of documents) {
+    try {
+      arrived.push(await copyInto(into, listed, listed.title || 'Untitled', planted.get(folder)!, index))
+    } catch (err) {
+      // A copy refused before any of its documents arrived leaves no empty folders looking copied.
+      if (err instanceof Refused && arrived.length === 0) await into.change([...planted.values()].reverse().map((id) => ({ op: 'delete_folder', folder: id })))
+      throw err
+    }
+  }
+  return arrived
+}
+
+/** List a new document through `into` that starts as a copy of what `listed` holds now. */
+async function copyInto(into: LocalCollection, listed: ListedDocument, title: string, folder: string | null = null, index?: number): Promise<ListedDocument> {
+  const [created] = await into.change([
+    { op: 'add_document', title, icon: listed.icon, ...(listed.base ? { base: listed.base } : {}), copy_of: listed.id, in: folder, ...(index === undefined ? {} : { index }) },
+  ])
+  return into.document(created!.id)!
 }
 
 /** Make a separate document in `targetCollectionId` that starts as a copy of `listed`. */
@@ -168,7 +239,7 @@ export async function copyDocument(
   const list = acquireDoc(listRoom, targetCollectionId)
   try {
     await synced(list)
-    return await copyInto(list.doc, listed, fromCollectionId, targetCollectionId, writerId, `${listed.title || 'Untitled'} copy`)
+    return await copyInto(contentsOf(list.doc, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId }), listed, `${listed.title || 'Untitled'} copy`)
   } finally {
     releaseDoc(listRoom)
   }
@@ -187,8 +258,7 @@ export function starterOfSaved(template: SavedTemplate): Starter {
 
 /**
  * Make a document that already has its template, so nothing is ever
- * listed without one. The template is written locally before the document is
- * first opened; its fixed ids make that safe to do without the server.
+ * listed without one.
  */
 export async function createDocument(
   list: Y.Doc,
@@ -197,25 +267,15 @@ export async function createDocument(
   writerId: string,
   folder: string | null = null,
 ): Promise<ListedDocument> {
-  const id = makeId()
-  await register(roomFor('document', id), collectionId)
-  const created = listDocument(list, 'document', starter.title, writerId, folder, starter.icon, starter.base, id)
-  const room = roomFor(created.type, created.id)
-  const doc = acquireDoc(room, collectionId).doc
-  if ('template' in starter.from) applyTemplate(doc, starter.from.template)
-  else applyTemplateStructure(doc, JSON.parse(starter.from.structure) as TemplateStructure)
-  releaseDoc(room)
-  return created
+  const contents = contentsOf(list, { id: collectionId, writer: writerId })
+  const from = 'template' in starter.from ? { template: starter.from.template.key } : { structure: starter.from.structure }
+  const [created] = await contents.change([{ op: 'add_document', title: starter.title, icon: starter.icon, base: starter.base, in: folder, ...from }])
+  return contents.document(created!.id)!
 }
 
 /** Offer a document's structure and blocks, without its data, as a template to everyone in its collection. */
 export async function saveAsTemplate(listed: ListedDocument, collectionId: string, list: Y.Doc): Promise<SavedTemplate> {
-  const room = roomFor(listed.type, listed.id)
-  const source = acquireDoc(room, collectionId)
-  try {
-    await synced(source)
-    return saveTemplate(list, { title: listed.title || 'Untitled', icon: listed.icon, base: listed.base ?? inferBase(source.doc), structure: JSON.stringify(readTemplateStructure(source.doc)) })
-  } finally {
-    releaseDoc(room)
-  }
+  const contents = contentsOf(list, { id: collectionId })
+  const [created] = await contents.change([{ op: 'save_template', document: listed.id }])
+  return contents.templates().find((template) => template.id === created!.id)!
 }

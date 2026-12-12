@@ -20,7 +20,7 @@ export interface Consequence {
   change: number
   op: string
   /** What the change names. */
-  of: { kind: 'table' | 'field' | 'choice' | 'block' | 'record'; id: string; name: string }
+  of: { kind: 'table' | 'field' | 'choice' | 'block' | 'record' | 'document' | 'template' | 'saved block'; id: string; name: string }
   /** It deletes part of the document's structure, which is asked about whatever else goes with it. */
   structure?: true
   /** Filled-in records deleted with it, not counting a record the change names. */

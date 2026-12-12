@@ -142,10 +142,10 @@ describe('who saved a saved block', () => {
   it('is the person’s agent where their agent saved it', async () => {
     const { ana, ben, open, agent } = await scene()
     const bens = await open(ben)
-    const { id } = (await agent(ana, { call: 'save', saved: coded() })) as { id: string }
+    const [{ id }] = (await agent(ana, { call: 'change_contents', changes: [{ op: 'save_block', block: coded() }], prepared: {} })) as [{ id: string }]
     await bens.answer()
     expect(listSaved(bens.doc)).toMatchObject([{ id, by: `agent:${ana}` }])
-    expect(await agent(ana, { call: 'saved' })).toMatchObject([{ id, code: true, saver: { by: `agent:${ana}` } }])
+    expect(await agent(ana, { call: 'read_contents', of: 'saved' })).toMatchObject([{ id, code: true, saver: { by: `agent:${ana}` } }])
   })
 
   it('is recorded as the room wakes for a saved block it holds with none, from who its history says sent it', async () => {
