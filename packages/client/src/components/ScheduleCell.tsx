@@ -145,7 +145,7 @@ export function ScheduleCell({
                     />
                   </label>
                   {schedule.zone !== undefined && (
-                    <p className="schedule__history" title="Everyone sees this at the same moment, in their own time">
+                    <p className="schedule__history" title="Every user sees this at the same moment, in their own time">
                       {zoneLabel(schedule.zone)}
                     </p>
                   )}

@@ -545,7 +545,7 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
   } else if (block.kind === 'text') {
     wiring = (
       <>
-        {check(block.editable === true, (next) => set({ editable: next ? true : undefined }), 'Editable in use', 'People type into it while using the document. Unticked, it is fixed wording, written here.')}
+        {check(block.editable === true, (next) => set({ editable: next ? true : undefined }), 'Editable in use', 'Users type into it while using the document. Unticked, it is fixed wording, written here.')}
         {check(block.plain === true, (next) => set({ plain: next ? true : undefined }), 'Plain text', 'Typed and shown without formatting.')}
       </>
     )
@@ -635,7 +635,7 @@ export function AllBlocks({ reach, onOpen }: { reach: Reach; onOpen: (block: str
   const standing = standings(reach.shown)
   return (
     <div className="shape">
-      <p className="shape__hint">Every block in this document. Choosing one shows it where it stands, ready to change. Changes apply at once, for everyone.</p>
+      <p className="shape__hint">Every block in this document. Choosing one shows it where it stands, ready to change. Changes apply at once, for every user.</p>
       <ul className="blocks__all">
         {all.map((block) => (
           <li key={block.id} style={{ paddingLeft: depth(block) * 20 }}>
@@ -658,7 +658,7 @@ export function BlocksEditor({ reach, handle }: { reach: Reach; handle?: DocHand
   const standing = standings(reach.shown)
   return (
     <>
-      <p className="shape__hint">Everything this document shows is a block. The document opens on the first block at its top that no row opens, and its menu offers the others like it. Changes apply at once, for everyone.</p>
+      <p className="shape__hint">Everything this document shows is a block. The document opens on the first block at its top that no row opens, and its menu offers the others like it. Changes apply at once, for every user.</p>
       {top.map((block, at) => (
         <BlockCard key={block.id} reach={reach} handle={handle} block={block} index={at} count={top.length} standing={standing(block)} />
       ))}

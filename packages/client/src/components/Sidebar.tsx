@@ -19,17 +19,17 @@ import { signOut } from '../lib/auth-client'
 import {
   canWrite,
   createCollection,
-  declineInvitation,
+  declineInvite,
   deleteCollection,
   deletionQuestion,
   groupCollections,
-  invitationText,
+  inviteText,
   joinCollection,
   orderCollections,
   ordersForMove,
   renameCollection,
   type Collection,
-  type Invitation,
+  type ReceivedInvite,
 } from '../lib/collections'
 import { dropVerdict, getTreeDrag, useTreeDrag, type TreeDrag } from '../lib/document-drag'
 import { matchesText, parseQuery } from '../lib/query'
@@ -44,7 +44,7 @@ import { Avatar, Menu, RenameInput } from './ui'
 
 export function Sidebar({
   collections,
-  invitations,
+  invites,
   self,
   activeId,
   onOpen,
@@ -54,7 +54,7 @@ export function Sidebar({
 }: {
   collections: Collection[]
   /** Collections this account is invited to and has not answered. */
-  invitations: Invitation[]
+  invites: ReceivedInvite[]
   self: Person
   activeId: string | null
   onOpen: (collection: Collection, item: CollectionItem) => void
@@ -153,8 +153,8 @@ export function Sidebar({
         {personal.map((collection) => (
           <CollectionSection key={collection.id} {...sectionProps(collection)} />
         ))}
-        {invitations.map((invitation) => (
-          <InvitationEntry key={invitation.collectionId} invitation={invitation} onChanged={onChanged} />
+        {invites.map((invite) => (
+          <InviteEntry key={invite.collectionId} invite={invite} onChanged={onChanged} />
         ))}
         <DragDropProvider sensors={DRAG_SENSORS} onDragEnd={onDragEnd(editing)}>
           {editing.map((collection, index) => (
@@ -213,31 +213,31 @@ export function Sidebar({
 }
 
 /** A collection this account is invited to: not yet its own, so drawn subdued, and opened to join or decline. */
-function InvitationEntry({ invitation, onChanged }: { invitation: Invitation; onChanged: () => Promise<void> }) {
+function InviteEntry({ invite, onChanged }: { invite: ReceivedInvite; onChanged: () => Promise<void> }) {
   const [open, setOpen] = useState(false)
   return (
     <>
       <button
         type="button"
-        className="sidebar__invitation"
+        className="sidebar__invite"
         aria-haspopup="dialog"
-        title={invitationText(invitation)}
+        title={inviteText(invite)}
         onClick={() => setOpen(true)}
       >
-        <span className="sidebar__item-title">{invitation.name}</span>
-        <span className="sidebar__invitation-tag">Invitation</span>
+        <span className="sidebar__item-title">{invite.name}</span>
+        <span className="sidebar__invite-tag">Invite</span>
       </button>
-      {open && <InvitationDialog invitation={invitation} onChanged={onChanged} onClose={() => setOpen(false)} />}
+      {open && <InviteDialog invite={invite} onChanged={onChanged} onClose={() => setOpen(false)} />}
     </>
   )
 }
 
-function InvitationDialog({
-  invitation,
+function InviteDialog({
+  invite,
   onChanged,
   onClose,
 }: {
-  invitation: Invitation
+  invite: ReceivedInvite
   onChanged: () => Promise<void>
   onClose: () => void
 }) {
@@ -256,7 +256,7 @@ function InvitationDialog({
     setBusy(true)
     setError(null)
     try {
-      await action(invitation.collectionId)
+      await action(invite.collectionId)
       onClose()
       await onChanged()
     } catch (err) {
@@ -266,12 +266,12 @@ function InvitationDialog({
   }
 
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-label={`Invitation to ${invitation.name}`}>
+    <div className="modal" role="dialog" aria-modal="true" aria-label={`Invite to ${invite.name}`}>
       <div className="modal__panel">
-        <h2>Invitation to “{invitation.name}”</h2>
-        <p className="invitation__text">{invitationText(invitation)}</p>
+        <h2>Invite to “{invite.name}”</h2>
+        <p className="invite__text">{inviteText(invite)}</p>
         <p className="detail__hint">
-          Join to see its documents and the people in it. Decline to remove the invitation; you can be invited again.
+          Join to see its documents and its members. Decline to remove the invite; you can be invited again.
         </p>
         {error && (
           <p className="people__error" role="alert">
@@ -282,7 +282,7 @@ function InvitationDialog({
           <button type="button" className="button" onClick={onClose}>
             Not now
           </button>
-          <button type="button" className="button" disabled={busy} onClick={() => void answer(declineInvitation)}>
+          <button type="button" className="button" disabled={busy} onClick={() => void answer(declineInvite)}>
             Decline
           </button>
           <button type="button" className="button button--primary" disabled={busy} onClick={() => void answer(joinCollection)}>

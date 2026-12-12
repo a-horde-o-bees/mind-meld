@@ -58,7 +58,7 @@ beforeEach(async () => {
 })
 
 describe('an open app hearing that its collections changed', () => {
-  it('is told, with the members, when its account is invited or the invitation withdrawn', async () => {
+  it('is told, with the members, when its account is invited or the invite withdrawn', async () => {
     // An account has a personal collection from the first time its app loads.
     const bens = await personalRoom('ben')
     const anas = await personalRoom('ana')
@@ -71,7 +71,7 @@ describe('an open app hearing that its collections changed', () => {
     expect(told.sort()).toEqual([anas, bens].sort())
   })
 
-  it('tells only the members of an invitation for an address with no account', async () => {
+  it('tells only the members of an invite for an address with no account', async () => {
     const anas = await personalRoom('ana')
     await asAna(`/api/collections/${household}/members`, 'POST', { email: 'dee@example.com', role: 'editor' })
     expect(told).toEqual([anas])
@@ -95,7 +95,7 @@ describe('an open app hearing that its collections changed', () => {
     expect(told.sort()).toEqual([anas, bens].sort())
   })
 
-  it('hears its waiting invitations with its collections, and joins one there', async () => {
+  it('hears its waiting invites with its collections, and joins one there', async () => {
     await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
     signedIn.id = 'ben'
     const listed = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string }[]; invitations: unknown[] }
@@ -156,7 +156,7 @@ describe('the last editor leaving', () => {
     expect((await listCollections(db, 'ben')).map((each) => each.id)).toContain(household)
   })
 
-  it('deletes the collection and its documents for everyone, and tells the readers left', async () => {
+  it('deletes the collection and its documents for every member, and tells the readers left', async () => {
     const bens = await personalRoom('ben')
     const response = await asAna(`/api/collections/${household}/members/ana`, 'DELETE', { deleteIfLast: true })
     expect(response.status).toBe(200)

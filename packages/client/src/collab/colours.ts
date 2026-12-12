@@ -17,8 +17,8 @@ export interface Colours {
  * one (`lib/appearance.ts`), and it holds for every document on the page.
  */
 export const PALETTES = [
-  { id: 'standard', name: 'Standard', hint: 'Colours spread around the whole wheel, a new one for every person.' },
-  { id: 'safe', name: 'Colour-blind safe', hint: 'Eight colours that differ in lightness as well as hue. A ninth person shares the first colour.' },
+  { id: 'standard', name: 'Standard', hint: 'Colours spread around the whole wheel, a new one for every user.' },
+  { id: 'safe', name: 'Colour-blind safe', hint: 'Eight colours that differ in lightness as well as hue. A ninth user shares the first colour.' },
 ] as const
 export type Palette = (typeof PALETTES)[number]['id']
 

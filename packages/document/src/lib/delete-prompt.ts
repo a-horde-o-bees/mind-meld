@@ -83,7 +83,7 @@ function fieldSaid(said: Consequence): string[] {
   const unpointed = n(said.unpointed)
   const { required = 0, unique = 0, limits = 0 } = said.flagged ?? {}
   return [
-    ...(unfit > 0 ? [`${count(unfit, 'value does', 'values do')} not fit its new type. ${unfit === 1 ? 'It is' : 'They are'} kept, and flagged in the table until someone enters a value that fits or discards ${unfit === 1 ? 'it' : 'them'}.`] : []),
+    ...(unfit > 0 ? [`${count(unfit, 'value does', 'values do')} not fit its new type. ${unfit === 1 ? 'It is' : 'They are'} kept, and flagged in the table until a user enters a value that fits or discards ${unfit === 1 ? 'it' : 'them'}.`] : []),
     ...(trimmed > 0 ? [`${count(trimmed, 'record points', 'records point')} at more than one through it. Each keeps the first and loses the rest.`] : []),
     ...(unpointed > 0 ? [`${count(unpointed, 'record points', 'records point')} at a record of the table it pointed at before, and ${be(unpointed)} left empty.`] : []),
     ...(required > 0 ? [`${count(required, 'record has', 'records have')} nothing in it and ${be(required)} flagged.`] : []),

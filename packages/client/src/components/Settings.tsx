@@ -123,7 +123,7 @@ function Profile({ self }: { self: Person }) {
           Email
           <input value={self.email} readOnly disabled />
         </label>
-        <p className="detail__hint">Your name is what other people in your collections see. Your email cannot be changed.</p>
+        <p className="detail__hint">Your name is what the other members of your collections see. Your email cannot be changed.</p>
         <Outcome error={error} notice={saved ? 'Name saved.' : null} />
         <div>
           <button type="submit" className="button button--primary" disabled={!changed || busy}>
@@ -375,8 +375,8 @@ function Look() {
       )}
       {appearance && (
         <>
-          <p className="detail__hint">The colours other people's changes are outlined in. Each person in a document gets the next colour as they appear.</p>
-          <div className="marks" role="radiogroup" aria-label="Colours for other people">
+          <p className="detail__hint">The colours other users' changes are outlined in. Each user in a document gets the next colour as they appear.</p>
+          <div className="marks" role="radiogroup" aria-label="Colours for other users">
             {PALETTES.map((palette) => (
               <label key={palette.id} className="marks__choice">
                 <input
@@ -494,10 +494,10 @@ function DeleteAccount({ self }: { self: Person }) {
           <p>
             This deletes your account for good: your sign-in (including the link to Google), every session, every
             agent approval, your Private collection, and every collection where you are the last editor, with all
-            their documents, even where other people can read them. It cannot be undone.
+            their documents, even where other members can read them. It cannot be undone.
           </p>
           <p>
-            A collection that has another editor stays with the people in it, including what you wrote there.
+            A collection that has another editor stays with its members, including what you wrote there.
           </p>
           <label>
             Type <strong>{self.email}</strong> to confirm

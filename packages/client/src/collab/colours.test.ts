@@ -58,7 +58,7 @@ describe('the colours people show in', () => {
     expect(colours.hueOf(person('ada'))).toBe(ada)
   })
 
-  it('tells the eight colour-blind safe colours apart by hue and tone together, and starts again at the ninth person', () => {
+  it('tells the eight colour-blind safe colours apart by hue and tone together, and starts again at the ninth user', () => {
     const drawn = Array.from({ length: 8 }, (_, position) => `${hueAt(position, 'safe')}/${shadeOf(hueAt(position, 'safe'), 'safe')}`)
     expect(new Set(drawn).size).toBe(8)
     expect(hueAt(8, 'safe')).toBe(hueAt(0, 'safe'))

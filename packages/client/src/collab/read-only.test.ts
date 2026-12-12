@@ -39,7 +39,7 @@ describe('guardReadOnly', () => {
     expect(row.get('title')).toBe('kept')
   })
 
-  it('lets changes from other people through', () => {
+  it('lets changes from other users through', () => {
     const theirs = new Y.Doc()
     const mine = new Y.Doc()
     guardReadOnly(mine)

@@ -448,8 +448,8 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
   const ownIndex = useDoc(own ? indexRoomFor(own.id) : null, own?.id ?? null)?.doc ?? null
   const shelves = useMemo(
     (): ShelfSource[] => [
-      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Only me' : collection.name, index: indexDoc, room: indexRoomFor(collection.id), canSave: canWrite(collection), me: selfId }] : []),
-      ...(own && ownIndex ? [{ collection: own.id, label: 'Only me', index: ownIndex, room: indexRoomFor(own.id), canSave: true, me: selfId }] : []),
+      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Private' : collection.name, index: indexDoc, room: indexRoomFor(collection.id), canSave: canWrite(collection), me: selfId }] : []),
+      ...(own && ownIndex ? [{ collection: own.id, label: 'Private', index: ownIndex, room: indexRoomFor(own.id), canSave: true, me: selfId }] : []),
     ],
     [collection, indexDoc, own, ownIndex, selfId],
   )

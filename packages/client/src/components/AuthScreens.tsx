@@ -82,7 +82,7 @@ export function AuthScreens() {
         <h1 className="auth__brand">
           <span aria-hidden="true">⬡</span> Mind Meld
         </h1>
-        <p className="auth__tagline">Shared notes, task lists and tables that update as you type.</p>
+        <p className="auth__tagline">Shared documents for notes, task lists and tables, updating live as you type.</p>
 
         {googleAvailable && (
           <>
