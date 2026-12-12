@@ -52,7 +52,7 @@ function Workspace({ self }: { self: Person }) {
     // Offline, what this device last knew stands.
     readAppearance().catch(() => {})
   }, [self.id])
-  const { collections, invitations, refresh } = useCollections(self.id)
+  const { collections, invites, refresh } = useCollections(self.id)
   const collection = collections?.find((candidate) => candidate.id === route.collectionId) ?? null
   const collectionId = collection?.id ?? null
 
@@ -95,7 +95,7 @@ function Workspace({ self }: { self: Person }) {
     <div className={phone ? `shell shell--phone shell--${phone}` : 'shell'} style={{ '--sidebar-width': `${sidebar.width}px` } as React.CSSProperties}>
       <Sidebar
         collections={collections}
-        invitations={invitations}
+        invites={invites}
         self={self}
         activeId={active?.id ?? null}
         onOpen={open}

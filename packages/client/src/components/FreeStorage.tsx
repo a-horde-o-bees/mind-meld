@@ -714,7 +714,7 @@ function Confirm({
           whole, so a little history from just before it can stay.
         </p>
         <p className="modal__note">
-          This cannot be undone, and it applies for everyone in {collectionName}: nobody will be able to review or restore changes from
+          This cannot be undone, and it applies for every member of {collectionName}: nobody will be able to review or restore changes from
           before each date, or open a deleted document again.
         </p>
         {progress.stage === 'running' && (

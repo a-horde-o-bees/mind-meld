@@ -627,7 +627,7 @@ function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading
 }
 
 const CONFLICT_NOTE = 'These were entered at the same time, each without seeing the other. Neither counts until one is kept.'
-const CONFIGURATION_NOTE = 'This was set at the same time by different people, each without seeing the other. It takes no effect until one is kept.'
+const CONFIGURATION_NOTE = 'This was set at the same time by different users, each without seeing the other. It takes no effect until one is kept.'
 
 /**
  * What stands for something unsettled because it, or something it is worked

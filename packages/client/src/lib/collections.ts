@@ -32,11 +32,11 @@ export function groupCollections<C extends Collection>(collections: readonly C[]
 }
 
 /** A collection this account is invited to and has neither joined nor declined. */
-export interface Invitation {
+export interface ReceivedInvite {
   collectionId: string
   name: string
   role: Role
-  /** Who invited the account, first inviter first; empty for an invitation older than the record of who made it. */
+  /** Who invited the account, first inviter first; empty for an invite older than the record of who made it. */
   invitedBy: string[]
 }
 
@@ -45,11 +45,11 @@ function listOfNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-/** What opening an invitation says it is. */
-export function invitationText(invitation: Pick<Invitation, 'name' | 'role' | 'invitedBy'>): string {
-  const what = `${invitation.role === 'editor' ? 'edit' : 'read'} “${invitation.name}”`
-  return invitation.invitedBy.length > 0
-    ? `${listOfNames(invitation.invitedBy)} invited you to ${what}.`
+/** What opening an invite says it is. */
+export function inviteText(invite: Pick<ReceivedInvite, 'name' | 'role' | 'invitedBy'>): string {
+  const what = `${invite.role === 'editor' ? 'edit' : 'read'} “${invite.name}”`
+  return invite.invitedBy.length > 0
+    ? `${listOfNames(invite.invitedBy)} invited you to ${what}.`
     : `You are invited to ${what}.`
 }
 
@@ -57,7 +57,7 @@ export async function joinCollection(id: string): Promise<void> {
   await request(`${pathOf(id)}/join`, 'POST')
 }
 
-export async function declineInvitation(id: string): Promise<void> {
+export async function declineInvite(id: string): Promise<void> {
   await request(`${pathOf(id)}/decline`, 'POST')
 }
 
@@ -137,7 +137,7 @@ export interface Invite {
   hasAccount: boolean
 }
 
-/** How an invitation waiting in the people table is described. */
+/** How an invite waiting in the members table is described. */
 export function waitingInvite(invite: Pick<Invite, 'hasAccount'>): string {
   return invite.hasAccount ? 'Invited, not joined yet' : 'Invited, no account yet'
 }
@@ -174,7 +174,7 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '
 
 /** What to ask before an editor deletes a collection. */
 export function deletionQuestion(collection: Pick<Collection, 'name'>, documents: number): string {
-  return `Delete “${collection.name}” and its ${plural(documents, 'document')} for everyone in it? This cannot be undone.`
+  return `Delete “${collection.name}” and its ${plural(documents, 'document')} for all its members? This cannot be undone.`
 }
 
 /**
@@ -195,7 +195,7 @@ export function removalQuestion(
   return {
     question:
       `You are the last editor of “${collection.name}”. Leaving deletes the collection and its ${plural(documents, 'document')} ` +
-      `for everyone, including ${plural(readers, 'reader')}. This cannot be undone. To keep it, make someone else an editor first.`,
+      `for every member, including ${plural(readers, 'reader')}. This cannot be undone. To keep it, make another member an editor first.`,
     deletes: true,
   }
 }
@@ -210,24 +210,24 @@ export async function cancelInvite(id: string, email: string): Promise<void> {
  * The last list of collections is kept on the device, because it decides
  * which documents the sidebar can show at all: without it an offline start
  * would open onto nothing. `null` means no answer has ever arrived here.
- * Invitations are not kept: one can only be answered online.
+ * Invites are not kept: one can only be answered online.
  */
 export function useCollections(userId: string): {
   collections: Collection[] | null
-  invitations: Invitation[]
+  invites: ReceivedInvite[]
   refresh: () => Promise<void>
 } {
   const [collections, setCollections] = useState<Collection[] | null>(() =>
     readCachedCollections(localStorage, userId),
   )
-  const [invitations, setInvitations] = useState<Invitation[]>([])
+  const [invites, setInvites] = useState<ReceivedInvite[]>([])
 
   const refresh = useCallback(async () => {
     try {
-      const payload = (await request('/api/collections', 'GET')) as { collections: Collection[]; invitations: Invitation[] }
+      const payload = (await request('/api/collections', 'GET')) as { collections: Collection[]; invitations: ReceivedInvite[] }
       localStorage.setItem(cacheKey(userId), JSON.stringify(payload.collections))
       setCollections(payload.collections)
-      setInvitations(payload.invitations)
+      setInvites(payload.invitations)
     } catch {
       setCollections((current) => current ?? readCachedCollections(localStorage, userId))
     }
@@ -248,5 +248,5 @@ export function useCollections(userId: string): {
     }
   }, [refresh])
 
-  return { collections, invitations, refresh }
+  return { collections, invites, refresh }
 }

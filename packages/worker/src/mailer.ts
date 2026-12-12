@@ -78,8 +78,8 @@ export function inviteEmail(
 ): Pick<Mail, 'subject' | 'html' | 'text'> {
   const heading = `${inviter} invited you to ${role === 'editor' ? 'edit' : 'read'} “${collection}”`
   const body = hasAccount
-    ? 'The invitation waits in your list of collections in Mind Meld. Open it there to join or decline.'
-    : 'Create a Mind Meld account with this email address. The invitation then waits in your list of collections, to join or decline.'
+    ? 'The invite waits in your list of collections in Mind Meld. Open it there to join or decline.'
+    : 'Create a Mind Meld account with this email address. The invite then waits in your list of collections, to join or decline.'
   const cta = hasAccount ? 'Open Mind Meld' : 'Create an account'
   return {
     subject: `${heading} on Mind Meld`,

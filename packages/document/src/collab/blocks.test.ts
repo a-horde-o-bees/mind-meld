@@ -360,7 +360,7 @@ describe('moving and removing blocks', () => {
     expect(() => blockText(doc, page.id)).toThrow('not a text block')
   })
 
-  it('keeps what two people typed into a text block before hearing of each other', () => {
+  it('keeps what two users typed into a text block before hearing of each other', () => {
     const a = eatery()
     const text = addBlock(a, { kind: 'text', name: 'Text' })
     const b = new Y.Doc()

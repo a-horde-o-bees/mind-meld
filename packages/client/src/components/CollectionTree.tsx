@@ -28,8 +28,8 @@ const INDENT = 16
 type Node = Child | { kind: 'root' } | { kind: 'gone' }
 
 const FLAG_TITLES = {
-  loop: 'Two people moved folders into each other. This one is shown here until someone moves it.',
-  orphan: 'The folder this was in has been deleted. It is shown here until someone moves it.',
+  loop: 'Two users moved folders into each other. This one is shown here until a user moves it.',
+  orphan: 'The folder this was in has been deleted. It is shown here until a user moves it.',
 }
 
 /** Everything the tree asks about, read once for each change to the index. */

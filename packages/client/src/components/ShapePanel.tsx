@@ -113,7 +113,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
   }
   return (
     <div className="shape">
-      <p className="shape__hint">What this document holds. Changes apply at once, for everyone, and never remove what is stored unless a field or a table is deleted.</p>
+      <p className="shape__hint">What this document holds. Changes apply at once, for every user, and never remove what is stored unless a field or a table is deleted.</p>
       {tables.map((table) => (
         <ShapeLevel key={table.id} shown={shown} data={data} table={table} />
       ))}
@@ -324,7 +324,7 @@ function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Chan
             {KIND_LABELS[field.kind]}
           </span>
         )}
-        {unfit > 0 && <small className="shape__unfit">These kept what they held before the type changed. They are flagged in the table until someone enters a value that fits or discards them.</small>}
+        {unfit > 0 && <small className="shape__unfit">These kept what they held before the type changed. They are flagged in the table until a user enters a value that fits or discards them.</small>}
       </label>
       {DEFAULTABLE.includes(field.kind) &&
         (field.kind === 'checkbox' ? (

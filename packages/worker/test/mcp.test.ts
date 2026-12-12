@@ -361,7 +361,7 @@ describe('what an agent may reach', () => {
     expect((await call('ben', 'read_records', { document: id, table: 't-tasks' })).error).toBe('No such document.')
   })
 
-  it('treats someone invited as outside the collection until they join, and lists no invitation as a member', async () => {
+  it('treats someone invited as outside the collection until they join, and lists no invite as a member', async () => {
     const id = await newTasks()
     await addPerson(db, 'ana', shared, 'cy@example.com', 'editor')
     expect((await call('cy', 'list_collections')).result).toMatchObject([{ name: 'Private' }])

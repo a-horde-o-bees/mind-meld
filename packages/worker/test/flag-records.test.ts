@@ -148,7 +148,7 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
     ])
   })
 
-  it('puts back the writer a copy wrote over, for everyone', async () => {
+  it('puts back the writer a copy wrote over, for every user', async () => {
     const at = await room()
     await inConflict(at)
     const key = flagKeys(at.ben).find((each) => (at.ben.getMap('conflicts').get(each) as { value: string }).value === 'from ana')!

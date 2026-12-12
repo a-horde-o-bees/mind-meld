@@ -52,7 +52,7 @@ describe('two people setting one value without seeing each other’s', () => {
     }
   })
 
-  it('is settled for everyone by whoever keeps one', async () => {
+  it('is settled for every user by whoever keeps one', async () => {
     const { server, ana, ben, name, record, send, receive } = await room()
     setValue(ana, record.id, name.id, 'from ana')
     setValue(ben, record.id, name.id, 'from ben')

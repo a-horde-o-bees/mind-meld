@@ -69,7 +69,7 @@ describe('the history days migration', () => {
 })
 
 describe('the invitations migration', () => {
-  it('keeps every waiting invitation with no inviter, keeps inviters with their invitation, and drops the creator index', () => {
+  it('keeps every waiting invite with no inviter, keeps inviters with their invite, and drops the creator index', () => {
     const sqlite = new DatabaseSync(':memory:')
     for (const file of files.filter((each) => each < '0014')) apply(sqlite, file)
     sqlite.exec(`
