@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { richText, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { PENDING_ROWS } from '../src/compaction'
+import { normalize } from '@mind-meld/document/collab/normalize'
 import { History, SESSION_GAP_MS } from '../src/history'
 import { SavedDocument, type HistorySizes } from '../src/saved-document'
 import { memoryStorage } from './history-storage'
@@ -58,6 +59,12 @@ async function worked(days = 4) {
     made.push(room.now())
   }
   return { room, name, record, made }
+}
+
+/** What a document takes laid out the one way its state decides, as every measured encoding is. */
+const encodedLength = (doc: Y.Doc) => {
+  normalize(doc)
+  return Y.encodeStateAsUpdate(doc).byteLength
 }
 
 const stepsOf = async (history: History) => (await history.versions()).sessions.flatMap((session) => session.steps).reverse()
@@ -269,15 +276,17 @@ async function holdsExactly(room: ReturnType<typeof world>) {
   return sizes
 }
 
-/** Make the room's storage as a history kept before days were recorded left it. */
-async function predateRecords(room: ReturnType<typeof world>) {
+/** Lose the days' records, as for a fill to measure them again. */
+async function loseRecords(room: ReturnType<typeof world>) {
   await room.settle()
   for (const key of [...room.store.data.keys()]) if (key.startsWith('history:day:')) room.store.data.delete(key)
-  const { changedAt: _changedAt, closed: _closed, recorded: _recorded, ...meta } = room.store.data.get('history:meta') as Record<string, unknown>
-  room.store.data.set('history:meta', meta)
 }
 
-const records = (room: ReturnType<typeof world>) => [...room.store.data.keys()].filter((key) => key.startsWith('history:day:')).map((key) => new Date(Number(key.slice('history:day:'.length))).toISOString().slice(0, 10))
+const records = (room: ReturnType<typeof world>) =>
+  [...room.store.data.keys()]
+    .filter((key) => key.startsWith('history:day:'))
+    .map((key) => new Date(Number(key.slice('history:day:'.length))).toISOString().slice(0, 10))
+    .sort()
 
 /** The keys a room writes from here on. */
 function writes(room: ReturnType<typeof world>) {
@@ -327,38 +336,45 @@ describe('what a document’s history adds each day', () => {
     const { room, name, record } = await worked(6)
     const before = await holdsExactly(room)
     room.pass(DAY)
-    const woken = await room.wake()
     const keys = writes(room)
+    const woken = await room.wake()
     setValue(woken.doc, record.id, name.id, 'a new day')
     await woken.save()
     await woken.saved.startFill()
-    // The day before the new change is recorded as it ends, and nothing else is measured again.
+    // The day before the new change is recorded as the room wakes on the next, and nothing else is measured again.
     expect(keys.filter((key) => key.startsWith('history:day:'))).toHaveLength(1)
     const after = await holdsExactly(room)
     const settled = before.days.length - 1
     expect(after.days.slice(0, settled).map((day) => day.frees)).toEqual(before.days.slice(0, settled).map((day) => day.frees))
   })
 
-  it('follows a step that grows past midnight, which changes what a discard before that midnight folds', async () => {
+  it('keeps one writer’s run across midnight one step, with the day it began in: a discard before that midnight folds it whole', async () => {
     const room = world()
-    room.pass(DAY - SESSION_GAP_MS / 2)
+    room.pass(DAY - SESSION_GAP_MS / 4)
     const woken = await room.wake()
     const name = addField(woken.doc, { name: 'Name', kind: 'text' })
+    const other = addField(woken.doc, { name: 'Other', kind: 'text' })
     const record = addRecord(woken.doc, {})
     await woken.save()
     setValue(woken.doc, record.id, name.id, 'before midnight')
     await woken.save()
+    room.pass(SESSION_GAP_MS / 2)
+    setValue(woken.doc, record.id, name.id, 'after midnight')
+    await woken.save()
+    const across = (await stepsOf(woken.history)).pop()!
+    expect(across.from).toBeLessThan(room.start + DAY)
+    expect(across.to).toBeGreaterThan(room.start + DAY)
+    // The day closes at the first change once the run has ended: its writer's hour has passed.
     room.pass(SESSION_GAP_MS)
-    const earlier = await holdsExactly(room)
-    const evening = await room.wake()
-    setValue(evening.doc, record.id, name.id, 'after midnight')
-    await evening.save()
-    const later = await holdsExactly(room)
-    expect(later.days.map((day) => day.start)).toEqual(earlier.days.map((day) => day.start))
+    setValue(woken.doc, record.id, other.id, 'the next step')
+    await woken.save()
+    const next = (await stepsOf(woken.history)).pop()!
+    const sizes = await holdsExactly(room)
+    expect(sizes.days.map((day) => day.start)).toEqual([room.start, room.start + DAY])
     const cutting = await room.wake()
-    await cutting.saved.discardHistory(cutting.doc, later.days[1]!.start, room.now())
-    // The step that ran past midnight is kept whole, though it began before it.
-    expect((await stepsOf(cutting.history)).at(-1)!.to).toBeGreaterThan(later.days[1]!.start)
+    await cutting.saved.discardHistory(cutting.doc, room.start + DAY, room.now())
+    expect(cutting.history.oldest).toBe(across.version)
+    expect(await stepsOf(cutting.history)).toEqual([next])
   })
 
   it('stays exact after an ordinary thinning, a new snapshot and a discard', async () => {
@@ -390,9 +406,9 @@ describe('what a document’s history adds each day', () => {
     await holdsExactly(room)
   })
 
-  it('answers a history kept before days were recorded at once, with the days not yet recorded unknown, and fills them in the room meanwhile', async () => {
+  it('answers a history whose days’ records are lost at once, with those days unknown, and fills them in the room meanwhile', async () => {
     const { room } = await worked(8)
-    await predateRecords(room)
+    await loseRecords(room)
     const woken = await room.wake()
     const first = await woken.saved.historySizes(woken.doc, room.now())
     expect(first.complete).toBe(false)
@@ -404,7 +420,7 @@ describe('what a document’s history adds each day', () => {
   it('lists no day once every step is discarded', async () => {
     const { room } = await worked()
     const woken = await room.wake()
-    await woken.saved.discardHistory(woken.doc, room.now() + 1)
+    await woken.saved.discardHistory(woken.doc, room.now() + 1, room.now())
     expect(await woken.saved.historySizes(woken.doc, room.now())).toEqual({ stored: woken.saved.bytes, contents: woken.saved.bytes, days: [], complete: true })
   })
 })
@@ -584,19 +600,19 @@ describe('the record each day that had changes leaves', () => {
     return { room, awake }
   }
 
-  /** What a discard before each midnight leaves, built afresh from the history as it is now. */
+  /** What a discard before each midnight leaves, built afresh from the history as it is now: every step that began before it folded. */
   async function built(history: History, befores: number[]) {
     const { steps } = await history.whole()
     const answers = []
     for (const before of befores) {
-      const end = steps.findIndex((step) => step.to >= before)
+      const end = steps.findIndex((step) => step.from >= before)
       const folded = end === -1 ? steps : steps.slice(0, end)
       if (folded.length === 0) {
         answers.push({ reach: history.oldest, bytes: history.sizes.bytes, base: history.sizes.base })
         continue
       }
       const reach = folded.at(-1)!.version
-      const base = Y.encodeStateAsUpdate(await history.at(reach)).byteLength
+      const base = encodedLength(await history.at(reach))
       answers.push({ reach, bytes: history.sizes.bytes - history.sizes.base - folded.reduce((sum, step) => sum + step.update.byteLength, 0) + base, base })
     }
     return answers
@@ -607,7 +623,7 @@ describe('the record each day that had changes leaves', () => {
       const { room, awake } = await daily(45, across)
       const midnights = Array.from({ length: 45 }, (_, index) => room.start + (index + 1) * DAY)
       await awake.saved.startFill()
-      const before = (await awake.history.cutsBefore(midnights, room.now())).answers
+      const before = (await awake.history.cutsBefore(midnights, room.now(), encodedLength(awake.doc))).answers
       expect(before).toEqual(await built(awake.history, midnights))
 
       // Kept 40 days: the oldest ten merged into a step a day, and older ones folded.
@@ -615,7 +631,7 @@ describe('the record each day that had changes leaves', () => {
       await awake.saved.discardHistory(awake.doc, midnights[8]!, room.now())
       const reads = writes(room)
       await awake.saved.startFill()
-      const after = (await awake.history.cutsBefore(midnights, room.now())).answers
+      const after = (await awake.history.cutsBefore(midnights, room.now(), encodedLength(awake.doc))).answers
       expect(reads.filter((key) => key.startsWith('history:day:'))).toEqual([])
       expect(after).toEqual(await built(awake.history, midnights))
       const surviving = midnights.map((_, index) => index).filter((index) => after[index]!.reach > awake.history.oldest)
@@ -642,9 +658,9 @@ describe('the record each day that had changes leaves', () => {
     expect(new Set(quiet.map((day) => day.frees)).size).toBe(1)
   })
 
-  it('follows an older step that grows past midnight after a newer one was made', async () => {
+  it('divides neither run when a second writer begins a step after midnight while the first is mid-run: both belong to the earlier day, which closes at the next step begun once both have ended', async () => {
     const room = world()
-    room.pass(DAY - 2 * SESSION_GAP_MS / 3)
+    room.pass(DAY - SESSION_GAP_MS / 3)
     let who = 'ana'
     const doc = new Y.Doc()
     const history = new History(room.store)
@@ -653,36 +669,51 @@ describe('the record each day that had changes leaves', () => {
     history.watch(doc, () => who, () => room.now())
     const name = addField(doc, { name: 'Name', kind: 'text' })
     const other = addField(doc, { name: 'Other', kind: 'text' })
+    const later = addField(doc, { name: 'Later', kind: 'text' })
     const record = addRecord(doc, {})
     await saved.save(doc)
-    setValue(doc, record.id, name.id, 'ana before midnight')
-    await saved.save(doc)
-    room.pass(SESSION_GAP_MS / 6)
-    who = 'ben'
-    setValue(doc, record.id, other.id, 'ben before midnight')
-    await saved.save(doc)
-    room.pass(SESSION_GAP_MS / 2)
-    who = 'cal'
-    setValue(doc, record.id, other.id, 'cal after midnight')
-    await saved.save(doc)
-    await saved.startFill()
-    const first = (await history.cutsBefore([room.start + DAY], room.now())).answers
-    who = 'ana'
-    room.pass(SESSION_GAP_MS / 6)
-    setValue(doc, record.id, name.id, 'ana still going')
-    await saved.save(doc)
-    await saved.startFill()
-    const second = (await history.cutsBefore([room.start + DAY], room.now())).answers
-    expect(second[0]!.reach).toBeLessThan(first[0]!.reach)
+    const write = async (writer: string, field: string, value: string, after: number) => {
+      room.pass(after)
+      who = writer
+      setValue(doc, record.id, field, value)
+      await saved.save(doc)
+      return (await stepsOf(history)).length
+    }
+    const steps = await write('ana', name.id, 'ana at 23:40', 0)
+    // Ben begins after midnight while Ana's run goes on; Ana carries on after midnight too.
+    expect(await write('ben', other.id, 'ben at 00:10', SESSION_GAP_MS / 2)).toBe(steps + 1)
+    expect(await write('ana', name.id, 'ana at 00:15', SESSION_GAP_MS / 12)).toBe(steps + 1)
+    expect(await write('ben', other.id, 'ben at 00:20', SESSION_GAP_MS / 12)).toBe(steps + 1)
+    const [ana, ben] = (await stepsOf(history)).slice(-2)
+    expect(ana!.from).toBeLessThan(room.start + DAY)
+    expect(ana!.to).toBeGreaterThan(room.start + DAY)
+    expect(ben!.from).toBeGreaterThan(room.start + DAY)
+    expect(records(room)).toEqual([])
+    // Within the hour of Ben's last change his step is still in progress, so the day stays open.
+    await write('cal', later.id, 'cal at 01:05', (3 * SESSION_GAP_MS) / 4)
+    expect(records(room)).toEqual([])
+    // Nor at Cal's next change while his own step is: only once nothing is in progress.
+    await write('cal', name.id, 'cal at 01:30', SESSION_GAP_MS / 2.4)
+    expect(records(room)).toEqual([])
+    const closing = await write('dan', other.id, 'dan at 02:35', SESSION_GAP_MS + SESSION_GAP_MS / 12)
+    expect(records(room)).toEqual(['2026-11-02'])
+    const reach = (await stepsOf(history))[closing - 2]!.version
+    expect(room.store.data.get(`history:day:${String(room.start).padStart(12, '0')}`)).toEqual({ reach, base: encodedLength(await history.at(reach)) })
     room.pass(DAY)
-    await holdsExactly(room)
+    const sizes = await holdsExactly(room)
+    const cutting = await room.wake()
+    await cutting.saved.discardHistory(cutting.doc, sizes.days[1]!.start, room.now())
+    // Both runs went whole with the earlier day, and so did Cal's steps, made while a step was in progress.
+    expect(cutting.history.oldest).toBe(reach)
+    expect((await stepsOf(cutting.history)).map((step) => step.by)).toEqual([['dan']])
   })
 
   it('fills every day that ended without one, oldest first, from one change', async () => {
     const { room, awake } = await daily(6, false)
     await awake.saved.startFill()
-    expect(records(room)).toHaveLength(6)
-    await predateRecords(room)
+    // The last day has not closed: no step has begun after it.
+    expect(records(room)).toHaveLength(5)
+    await loseRecords(room)
     const woken = await room.wake()
     setValue(woken.doc, addRecord(woken.doc, {}).id, addField(woken.doc, { name: 'New', kind: 'text' }).id, 'one change')
     await woken.save()
@@ -692,7 +723,7 @@ describe('the record each day that had changes leaves', () => {
 
   it('runs one fill at a time, however many changes come while it runs, and measures each day once', async () => {
     const { room } = await daily(6, false)
-    await predateRecords(room)
+    await loseRecords(room)
     const keys = writes(room)
     const woken = await room.wake()
     const field = addField(woken.doc, { name: 'New', kind: 'text' }).id
@@ -712,7 +743,7 @@ describe('the record each day that had changes leaves', () => {
 
   it('takes a change sent while it runs before it ends', async () => {
     const { room } = await daily(12, false)
-    await predateRecords(room)
+    await loseRecords(room)
     const woken = await room.wake()
     const field = addField(woken.doc, { name: 'New', kind: 'text' }).id
     const record = addRecord(woken.doc, {}).id
@@ -729,7 +760,7 @@ describe('the record each day that had changes leaves', () => {
 
   it('leaves nothing pending once it ends, so it keeps no room awake that nobody changes', async () => {
     const { room } = await daily(6, false)
-    await predateRecords(room)
+    await loseRecords(room)
     const woken = await room.wake()
     const real = globalThis.setTimeout
     let pending = 0
@@ -753,16 +784,16 @@ describe('the record each day that had changes leaves', () => {
     }
   })
 
-  // A document of many small records takes more memory per encoded byte than plain text, and the fill's
-  // replay sits beside the room's own copy; near 10 MB the two may pass the 128 MB an isolate may hold.
-  it.todo('fills the day records of a record-heavy document near 10 MB within the 128 MB an isolate may hold')
+  // A document of many small records takes more memory per encoded byte than plain text, and a discard's
+  // fold sits beside the room's own copy; near 10 MB the two may pass the 128 MB an isolate may hold.
+  it.todo('discards the history of a record-heavy document near 10 MB within the 128 MB an isolate may hold')
 
   it('is completed after a room stopped part-way, with no day skipped or measured twice', async () => {
     const { room } = await daily(6, false)
     const woken0 = await room.wake()
     await woken0.saved.startFill()
     const all = records(room)
-    await predateRecords(room)
+    await loseRecords(room)
     const keys = writes(room)
     // A room that stops for good after its second day's record.
     let days = 0

@@ -4,6 +4,7 @@ import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import type { Collection } from '../lib/collections'
 import {
+  ACROSS_MIDNIGHT,
   axisOf,
   beforeOf,
   beginsFrom,
@@ -11,6 +12,7 @@ import {
   chartPaths,
   chartScale,
   cutAt,
+  cutFor,
   cutForTyped,
   cutLabel,
   cutOf,
@@ -18,6 +20,7 @@ import {
   DROP_ALL,
   fullness,
   hasOwnCut,
+  hasUnmeasured,
   KEEP_ALL,
   measure,
   NO_CHOICES,
@@ -45,7 +48,7 @@ import { formatBytes } from '../lib/usage'
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'That did not work.')
 
 /** A document as listed here: what the server counts it as storing, and what the collection's list calls it. */
-interface Listed extends Row {
+export interface Listed extends Row {
   title: string
   path: string
   listedId: string | null
@@ -257,7 +260,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
           if (listDoc && row.listedId) deleteListed(listDoc, row.listedId)
           await forgetDoc(row.room).catch(() => {})
         } else {
-          await discardHistory(row.room, beforeOf(cutOf(choices, row.room), Date.now()))
+          await discardHistory(row.room, beforeOf(cutFor(row.measured, cutOf(choices, row.room)), Date.now()))
         }
         done.push(row.room)
       } catch (err) {
@@ -410,7 +413,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
   )
 }
 
-function DocumentRow({
+export function DocumentRow({
   row,
   loaded,
   axis,
@@ -431,6 +434,7 @@ function DocumentRow({
 }) {
   const figure = rowFigure(row, choices)
   const cut = cutOf(choices, row.room)
+  const at = cutFor(row.measured, cut)
   const own = hasOwnCut(choices, row.room)
   const deleted = figure.deleted
 
@@ -441,7 +445,7 @@ function DocumentRow({
         <div className="free__title">{row.title}</div>
       </div>
       <div className="free__chart-cell">
-        <Chart measured={row.measured} axis={axis} scale={scale} cut={deleted ? DROP_ALL : cut} deleted={deleted} />
+        <Chart measured={row.measured} axis={axis} scale={scale} cut={deleted ? DROP_ALL : at} deleted={deleted} />
         {!row.measured && (
           <div className="free__loading">
             {loaded?.error ? (
@@ -478,6 +482,12 @@ function DocumentRow({
           {!deleted && ` of ${formatBytes(figure.of)}`}
         </div>
         {row.measured && !row.measured.complete && <div className="free__note">Still measuring some of its days…</div>}
+        {hasUnmeasured(row.measured) && (
+          <div className="free__note">
+            What some of its days hold is not measured, as the document is too large to measure them, so it is not cut before those days
+            {at !== cut && (at === KEEP_ALL ? ': here it keeps all its history' : `: here it is cut before ${cutLabel(at, axis)} instead`)}.
+          </div>
+        )}
         <div className="free__doc-actions">
           {own && !deleted && (
             <button type="button" className="free__link" onClick={() => onChoices((current) => rejoined(current, row.room))}>
@@ -643,7 +653,7 @@ function CutTrack({
   )
 }
 
-function Confirm({
+export function Confirm({
   rows,
   choices,
   freed,
@@ -693,10 +703,11 @@ function Confirm({
         <h2>Discard this for good?</h2>
         {list('History cut back', cut, (row) => {
           const figure = rowFigure(row, choices)
+          const at = cutFor(row.measured, cutOf(choices, row.room))
           return (
             <>
               <strong>{row.title}</strong>{' '}
-              {cutOf(choices, row.room) === DROP_ALL ? 'keeps none of its history' : `keeps its history from ${beginsFrom(cutOf(choices, row.room))}`},{' '}
+              {at === DROP_ALL ? 'keeps none of its history' : at === KEEP_ALL ? 'keeps all its history' : `keeps its history from ${beginsFrom(at)}`},{' '}
               freeing {formatBytes(figure.frees ?? 0)}.
             </>
           )
@@ -710,8 +721,7 @@ function Confirm({
           This frees <strong>{formatBytes(freed)}</strong>, and {collectionName} will store {formatBytes(after)} of {formatBytes(limit)}.
         </p>
         <p className="modal__note">
-          Each date begins at midnight UTC, shown above as the time it is where you are. A change that runs across that moment is kept
-          whole, so a little history from just before it can stay.
+          Each date begins at midnight UTC, shown above as the time it is where you are. {ACROSS_MIDNIGHT}
         </p>
         <p className="modal__note">
           This cannot be undone, and it applies for every member of {collectionName}: nobody will be able to review or restore changes from

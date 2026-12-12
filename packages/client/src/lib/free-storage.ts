@@ -17,6 +17,7 @@ export interface HistorySizes {
   contents: number
   /** Each UTC day, oldest first: what a discard before `start` frees, and what the day's history adds. Null until measured. */
   days: { day: string; start: number; frees: number | null; bytes: number | null }[]
+  /** True once nothing more will be measured: a day still null then never will be, as for a document too large to measure it. */
   complete: boolean
 }
 
@@ -73,8 +74,9 @@ export interface Measured {
 
 export function measure(sizes: HistorySizes): Measured {
   const last = sizes.days[sizes.days.length - 1]
-  // A day's bytes is what the cut after it frees beyond its own, so the last day's ends at dropping everything.
-  const dropAll = !last ? 0 : last.frees === null || last.bytes === null ? null : last.frees + last.bytes
+  // A day's bytes is what the cut after it frees beyond its own, so the last day's ends at dropping everything,
+  // which the room always measures: what is left of a document with no history is its contents.
+  const dropAll = !last ? 0 : last.frees !== null && last.bytes !== null ? last.frees + last.bytes : sizes.complete ? sizes.stored - sizes.contents : null
   return {
     stored: sizes.stored,
     first: sizes.days[0]?.start ?? null,
@@ -88,6 +90,26 @@ export function measure(sizes: HistorySizes): Measured {
 export function cutsInto(measured: Measured, cut: Cut): boolean {
   return measured.first !== null && cut > measured.first
 }
+
+/**
+ * The cut a document follows when `cut` is chosen: `cut` itself, unless it
+ * falls before a day whose figure will never be measured. A document is not
+ * cut there, since what that would free is not known; it is cut at the
+ * nearest earlier day whose figure is, or not at all.
+ */
+export function cutFor(measured: Measured | null, cut: Cut): Cut {
+  if (!measured?.complete || cut === KEEP_ALL || cut === DROP_ALL || !cutsInto(measured, cut)) return cut
+  let index = Math.min(Math.round((cut - measured.first!) / DAY), measured.frees.length - 1)
+  while (index > 0 && measured.frees[index] === null) index--
+  return index <= 0 ? KEEP_ALL : measured.first! + index * DAY
+}
+
+/** Whether a document holds days whose figure will never be measured. */
+export const hasUnmeasured = (measured: Measured | null): boolean => measured !== null && measured.complete && measured.frees.some((frees) => frees === null)
+
+/** What the last step of freeing says of changes still being made at a cut's midnight. */
+export const ACROSS_MIDNIGHT =
+  'Changes still being made at that moment are kept with the day they began in, so discarding history before a date can also discard what was changed shortly after its midnight.'
 
 /** What a cut frees of a document, or null while that day is not yet measured. */
 export function freesAt(measured: Measured, cut: Cut): number | null {
@@ -166,7 +188,7 @@ export interface RowFigure {
 export function rowFigure(row: Row, choices: Choices): RowFigure {
   const of = row.measured?.stored ?? row.bytes
   if (choices.deleted.has(row.room)) return { of, frees: of, pending: true, deleted: true }
-  const cut = cutOf(choices, row.room)
+  const cut = cutFor(row.measured, cutOf(choices, row.room))
   if (cut === KEEP_ALL) return { of, frees: 0, pending: false, deleted: false }
   if (!row.measured) return { of, frees: null, pending: null, deleted: false }
   if (!cutsInto(row.measured, cut)) return { of, frees: 0, pending: false, deleted: false }
@@ -294,14 +316,26 @@ export function chartScale(all: Iterable<Measured>): number {
  * A document's chart over the axis, in a box `days` wide and 100 high: what
  * each day's history frees, at the middle of its day, as a line and as the
  * area under it, with `scale` bytes at full height. Days not yet measured,
- * and a day that frees nothing, sit on the baseline.
+ * and a day that frees nothing, sit on the baseline; a day that will never be
+ * measured is left out, the line broken there.
  */
 export function chartPaths(measured: Measured, axis: Axis, scale: number): { line: string; area: string } {
   if (measured.first === null || measured.added.length === 0) return { line: '', area: '' }
   const offset = Math.round((measured.first - axis.first) / DAY)
-  const heights = measured.added.map((bytes) => Math.max(0, bytes ?? 0))
-  const points = heights.map((bytes, index) => `${offset + index + 0.5},${(100 - (scale > 0 ? (Math.min(bytes, scale) / scale) * 96 : 0)).toFixed(2)}`)
-  const line = `M${points.join(' L')}`
-  const right = offset + heights.length
-  return { line, area: `M${offset},100 L${offset},${points[0]!.split(',')[1]} L${points.join(' L')} L${right},${points[points.length - 1]!.split(',')[1]} L${right},100 Z` }
+  const point = (bytes: number, index: number) => `${offset + index + 0.5},${(100 - (scale > 0 ? (Math.min(Math.max(0, bytes), scale) / scale) * 96 : 0)).toFixed(2)}`
+  const runs: { from: number; points: string[] }[] = []
+  measured.added.forEach((bytes, index) => {
+    if (bytes === null && measured.complete) return
+    const last = runs[runs.length - 1]
+    if (last && last.from + last.points.length === index) last.points.push(point(bytes ?? 0, index))
+    else runs.push({ from: index, points: [point(bytes ?? 0, index)] })
+  })
+  const line = runs.map((run) => `M${run.points.join(' L')}`).join(' ')
+  const area = runs
+    .map((run) => {
+      const [left, right] = [offset + run.from, offset + run.from + run.points.length]
+      return `M${left},100 L${left},${run.points[0]!.split(',')[1]} L${run.points.join(' L')} L${right},${run.points[run.points.length - 1]!.split(',')[1]} L${right},100 Z`
+    })
+    .join(' ')
+  return { line, area }
 }
