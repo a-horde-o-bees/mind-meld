@@ -10,8 +10,12 @@ import { useEffect, useRef, useState } from 'react'
 import { ySyncPlugin, yUndoPlugin } from 'y-prosemirror'
 import type * as Y from 'yjs'
 import type { DocHandle } from '../collab/docs'
+import { useRoomWatch } from '../collab/fullness'
 import { useReadOnly } from '../collab/read-only'
+import { refusing } from '../lib/fullness'
+import { onlyRemoving } from './editor-full'
 import { glowPlugin } from './editor-glow'
+import { typingIn } from './RefusalNotice'
 import { editorKeymap, markdownInputRules, marks, nodes, plainKeymap, schema } from '@mind-meld/document/collab/editor-schema'
 
 interface Props {
@@ -31,6 +35,9 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
   const [view, setView] = useState<EditorView | null>(null)
   const [version, setVersion] = useState(0)
   const readOnly = useReadOnly()
+  const roomWatch = useRoomWatch()
+  const watch = useRef(roomWatch)
+  watch.current = roomWatch
 
   useEffect(() => {
     if (!mount.current) return
@@ -38,6 +45,11 @@ export function RichTextEditor({ fragment, handle, placeholder, compact, autoFoc
     const state = EditorState.create({
       schema,
       plugins: [
+        // Typing writes straight to the document, not through the channel, so a full document is kept to removing here.
+        ...onlyRemoving(
+          () => (watch.current ? refusing(watch.current.current()) : null),
+          (reason) => typingIn(watch.current).tell(reason),
+        ),
         ySyncPlugin(fragment),
         yUndoPlugin(),
         glowPlugin(handle.highlights),

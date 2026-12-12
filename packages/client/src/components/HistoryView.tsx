@@ -3,6 +3,7 @@ import type * as Y from 'yjs'
 import { channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
 import { touchItem } from '@mind-meld/document/collab/collection-index'
 import { contextFor, roomFor } from '../collab/docs'
+import { useRefusing } from '../collab/fullness'
 import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Download, type Session, type Walk } from '@mind-meld/document/collab/history-walk'
 import { createColours, paint, type Colours } from '../collab/colours'
@@ -10,7 +11,8 @@ import type { Author } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
 import { readingOf, type Reading } from '@mind-meld/document/collab/reading'
 import { rememberedName } from '@mind-meld/document/collab/records'
-import { OperationError, type Past } from '@mind-meld/document/collab/operations'
+import { NoRoom, OperationError, type Past } from '@mind-meld/document/collab/operations'
+import { addable } from '../lib/fullness'
 import { diffWords } from '../lib/text-diff'
 import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
@@ -103,6 +105,7 @@ export function HistoryView({
   const [shown, setShown] = useState<Shown | null>(null)
   const [picking, setPicking] = useState(false)
   const [restoring, setRestoring] = useState(false)
+  const full = useRefusing()
   const [picked, setPicked] = useState<Picked | null>(null)
   // Whether the version shows its shape in place of its blocks.
   const [shape, setShape] = useState(false)
@@ -406,7 +409,7 @@ export function HistoryView({
           </Stepper>
           <span className="history__spacer" />
           {canRestore && (
-            <button type="button" className="button" title="Put the whole document back the way this version had it" onClick={() => setRestoring(true)}>
+            <button type="button" className="button" {...addable(full, 'Put the whole document back the way this version had it')} onClick={() => setRestoring(true)}>
               Restore version
             </button>
           )}
@@ -633,14 +636,14 @@ function ConflictMark() {
   )
 }
 
-/** Make one restore through the channel, answering whether the document took anything from it. One refused, or that finds nothing to change, leaves everything as it was. */
-function restored(data: Channel, change: Change): boolean {
+/** Make one restore through the channel, answering whether the document took anything from it. One refused, or that finds nothing to change, leaves everything as it was; one refused for want of room is said as every such refusal is. */
+export function restored(data: Channel, change: Change): boolean {
   let took = false
   const stop = data.watch(() => (took = true))
   try {
     data.change([change])
   } catch (error) {
-    if (!(error instanceof OperationError)) throw error
+    if (!(error instanceof OperationError) || error instanceof NoRoom) throw error
   } finally {
     stop()
   }

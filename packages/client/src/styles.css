@@ -632,6 +632,10 @@ button:focus-visible {
   background: var(--danger);
 }
 
+.status--filling .status__dot {
+  background: var(--warn);
+}
+
 .saving {
   position: relative;
 }
@@ -645,6 +649,11 @@ button:focus-visible {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+.saving__trigger--filling {
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 .saving__panel {

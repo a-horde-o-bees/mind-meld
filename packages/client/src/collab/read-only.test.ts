@@ -69,7 +69,3 @@ describe('guardReadOnly', () => {
     expect(doc.getMap('items').toJSON()).toEqual({ a: 1 })
   })
 })
-
-describe('a document or collection that is full', () => {
-  it.todo('a text editor takes no typing while its document or collection is full')
-})

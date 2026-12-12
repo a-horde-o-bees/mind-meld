@@ -2,6 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import type { Block } from '@mind-meld/document/collab/blocks'
 import { changeAsking, type Channel } from '@mind-meld/document/collab/channel'
+import { useRefusing } from '../collab/fullness'
 import { useYValue } from '../collab/hooks'
 import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { fieldsFor, matchFields, matchSlots, unfilled } from '@mind-meld/document/collab/outline'
@@ -11,6 +12,7 @@ import { question } from '@mind-meld/document/lib/delete-prompt'
 import { calledAs, canMake, codeSavedBy, copyOf, deleteKept, hasCode, keepBlock, keepOver, liftBlock, listKept, exactFilling, newerFor, originOf, saverOf, type Filling, type Kept, type From, type SavedBlock, type TableSlot } from '@mind-meld/document/collab/saved-blocks'
 import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 import type { Member } from '../lib/collections'
+import { addable } from '../lib/fullness'
 import { nameWriter, useWriterNames } from '../lib/writer-names'
 import type { Reach } from './RecordsView'
 
@@ -94,6 +96,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
   const origin = originOf(doc, block.id)
   const home = origin ? shelves.find((shelf) => shelf.collection === origin.collection && shelf.canSave) : undefined
   const original = home?.kept.find((kept) => kept.id === origin!.block)
+  const full = useRefusing()
   const run = (change: () => void) => {
     attempt(change)
     close()
@@ -102,7 +105,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
     <>
       <button
         type="button"
-        title="A second copy beside this one, wired to the same tables and fields"
+        {...addable(full, 'A second copy beside this one, wired to the same tables and fields')}
         onClick={() =>
           run(() => {
             data.change([{ op: 'duplicate_block', block: block.id }])
@@ -117,7 +120,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
           <button
             key={shelf.collection}
             type="button"
-            title="Keep it to place in other documents. It is saved without data: each table and field it uses is filled in where it is placed"
+            {...addable(full, 'Keep it to place in other documents. It is saved without data: each table and field it uses is filled in where it is placed')}
             onClick={() =>
               run(() => {
                 const { saved, wired, pieces } = liftBlock(doc, block.id)
@@ -133,7 +136,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
       {home && original && origin && (
         <button
           type="button"
-          title="Replace the saved block with this one. Every copy placed from it then offers the newer version"
+          {...addable(full, 'Replace the saved block with this one. Every copy placed from it then offers the newer version')}
           onClick={() =>
             run(() => {
               if (!window.confirm(`Save this over “${original.saved.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
@@ -358,6 +361,7 @@ function FillSlots({
 export function NewerNotice({ reach, block }: { reach: Reach; block: Block }) {
   const shelves = useContext(Shelves)
   const [asking, setAsking] = useState(false)
+  const full = useRefusing()
   const { doc, data, shown } = reach
   const origin = originOf(doc, block.id)
   const shelf = origin ? shelves.find((each) => each.collection === origin.collection) : undefined
@@ -371,7 +375,7 @@ export function NewerNotice({ reach, block }: { reach: Reach; block: Block }) {
       <button
         type="button"
         className="button"
-        title={`“${newer.saved.name || 'Untitled'}” in ${shelf.label} was saved again after this copy was placed`}
+        {...addable(full, `“${newer.saved.name || 'Untitled'}” in ${shelf.label} was saved again after this copy was placed`)}
         onClick={() => {
           if (unfilled(shown, newer.saved, start).length > 0) setAsking(true)
           else take(start)
