@@ -98,14 +98,14 @@ describe('an open app hearing that its collections changed', () => {
   it('hears its waiting invites with its collections, and joins one there', async () => {
     await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
     signedIn.id = 'ben'
-    const listed = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string }[]; invitations: unknown[] }
+    const listed = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string }[]; invites: unknown[] }
     expect(listed.collections.map((collection) => collection.name)).toEqual(['Private'])
-    expect(listed.invitations).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }])
+    expect(listed.invites).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }])
 
     await asAna(`/api/collections/${household}/join`, 'POST')
-    const after = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string; role: string }[]; invitations: unknown[] }
+    const after = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string; role: string }[]; invites: unknown[] }
     expect(after.collections.map((collection) => [collection.name, collection.role])).toEqual([['Private', 'editor'], ['Household', 'editor']])
-    expect(after.invitations).toEqual([])
+    expect(after.invites).toEqual([])
   })
 
   it('answers a refusal at the limit in words', async () => {

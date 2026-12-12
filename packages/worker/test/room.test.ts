@@ -106,7 +106,7 @@ describe('an agent asking a room whose collection is full', () => {
       body: { error: 'This document’s collection is full: it stores more than 100 MB, the most a collection can, so only removals are saved. Free some of the collection’s storage to add to it again.' },
     })
     expect(await ask({ call: 'what_if', changes, people: {} })).toEqual({ status: 200, body: { result: { would: 'refuse', message: refused.body.error, reason: refused.body.error } } })
-    expect((await ask({ call: 'schema' })).body.result).toMatchObject({ tables: [] })
+    expect((await ask({ call: 'structure' })).body.result).toMatchObject({ tables: [] })
   })
 
   it.each([null, 'Work', 'Private'] as const)('takes changes while the full collection, if any, is another: %s', async (full) => {

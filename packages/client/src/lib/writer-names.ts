@@ -18,7 +18,7 @@ export type Learned = Record<string, string | null>
 /** What the server answers for the accounts a document's history and conflicts name. `unnamed` says nobody could look them up. */
 export interface WritersAnswer {
   accounts: string[]
-  people: Record<string, string>
+  names: Record<string, string>
   unnamed?: boolean
 }
 
@@ -44,7 +44,7 @@ export function keepLearned(learned: Learned, storage: Pick<Storage, 'setItem'> 
 export function learn(learned: Learned, members: readonly Pick<Member, 'userId' | 'name'>[], answer?: WritersAnswer): Learned {
   const next = { ...learned }
   for (const member of members) next[member.userId] = member.name
-  if (answer && !answer.unnamed) for (const account of answer.accounts) next[account] = Object.hasOwn(answer.people, account) ? answer.people[account]! : null
+  if (answer && !answer.unnamed) for (const account of answer.accounts) next[account] = Object.hasOwn(answer.names, account) ? answer.names[account]! : null
   return next
 }
 

@@ -41,31 +41,32 @@ import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
  * tests.
  */
 export type RoomCall =
-  | { call: 'schema'; full?: boolean; version?: number }
+  | { call: 'structure'; full?: boolean; version?: number }
   | { call: 'records'; query: PageQuery; version?: number }
-  | { call: 'versions'; before?: number; limit?: number }
-  | { call: 'flags'; cursor?: string; limit?: number }
+  | { call: 'history_page'; before?: number; limit?: number }
+  | { call: 'lost'; cursor?: string; limit?: number }
   | { call: 'history' }
   /** `confirm` accepts everything the changes do beyond what they name. */
   | { call: 'change'; changes: unknown; people: Record<string, string>; confirm?: boolean }
   /** What the same `change` would do, with nothing made. */
   | { call: 'what_if'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
-  | { call: 'items' }
-  | { call: 'create_item'; id: string; title: string; author: string; icon?: string; base?: Base }
-  | { call: 'rename_item'; id: string; title: string }
-  | { call: 'touch_item'; id: string }
+  /** A collection's listed documents, and the entry of one in the list. */
+  | { call: 'listed' }
+  | { call: 'list_document'; id: string; title: string; createdBy: string; icon?: string; base?: Base }
+  | { call: 'rename_listed'; id: string; title: string }
+  | { call: 'touch_listed'; id: string }
   /** A collection's saved blocks: all of them in brief, or one whole. */
-  | { call: 'kept'; id?: string }
-  | { call: 'keep'; saved: unknown; over?: string }
-  | { call: 'drop_kept'; id: string }
+  | { call: 'saved'; id?: string }
+  | { call: 'save'; saved: unknown; over?: string }
+  | { call: 'delete_saved'; id: string }
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
   /** The writers the document's history and conflict entries name, which only the room itself keeps a record of. */
   | { call: 'writers' }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item', 'touch_item', 'keep', 'drop_kept', 'adopt']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'list_document', 'rename_listed', 'touch_listed', 'save', 'delete_saved', 'adopt']
 
 export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call)
@@ -86,15 +87,15 @@ export async function answerRoomCall(
   collectionFull?: string,
 ): Promise<unknown> {
   switch (call.call) {
-    case 'versions':
+    case 'history_page':
       return history.versions(call)
-    case 'flags':
+    case 'lost':
       return history.lost(call)
     case 'history': {
       const whole = await history.whole()
       return { ...whole, base: toBase64(whole.base), steps: whole.steps.map((step) => ({ ...step, update: toBase64(step.update) })) }
     }
-    case 'schema':
+    case 'structure':
       if (call.version === undefined) return { ...(answerNow(doc, call) as object), size: sizeOf(doc).fullness() }
       return answerNow(await history.at(call.version), call)
     case 'records':
@@ -117,9 +118,9 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' | 'history' }>, context: ChangeContext = {}): unknown {
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'history' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
-    case 'schema':
+    case 'structure':
       return call.full ? readStructure(doc) : readStructureSummary(doc)
     case 'records':
       return readPaged(doc, call.query)
@@ -130,7 +131,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
     case 'template':
       applyOne(doc, { op: 'apply_template', template: call.key })
       return null
-    case 'items': {
+    case 'listed': {
       const folders = new Map(listFolders(doc).map((folder) => [folder.id, folder]))
       // `listFolders` has already broken any loop, so this walk ends.
       const path = (id: string | null): string[] => {
@@ -144,18 +145,18 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
         ...(path(folder).length > 0 ? { folder: path(folder).join(' / ') } : {}),
       }))
     }
-    case 'create_item': {
+    case 'list_document': {
       const now = Date.now()
       const icon = call.icon ?? DEFAULT_ICONS.doc
       // Listed under an id the Worker chose, because the document is
       // registered against its collection's storage before it is listed.
-      adoptListed(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
+      adoptListed(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.createdBy, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
       return { id: call.id, title: call.title, icon }
     }
-    case 'touch_item':
+    case 'touch_listed':
       touchListed(doc, call.id)
       return null
-    case 'kept': {
+    case 'saved': {
       const entries = listSaved(doc)
       // Who saved one is the writer the room recorded, for the Worker to name.
       if (call.id === undefined) return entries.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
@@ -163,7 +164,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
       return one
     }
-    case 'keep': {
+    case 'save': {
       const saved = readSaved(call.saved)
       if (!saved) throw new OperationError('that is not a saved block')
       return withRefusal(() => {
@@ -171,7 +172,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
         return { id, version, name: saved.name, needs: saved.slots }
       })
     }
-    case 'drop_kept':
+    case 'delete_saved':
       deleteSaved(doc, call.id)
       return null
     case 'lift':
@@ -184,7 +185,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
     case 'adopt':
       applyOne(doc, { op: 'set_origin', block: call.block, origin: call.origin })
       return null
-    case 'rename_item':
+    case 'rename_listed':
       if (!getListed(doc, call.id)) throw new OperationError('That document is not listed in its collection.')
       updateListed(doc, call.id, { title: call.title })
       return null

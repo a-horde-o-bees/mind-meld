@@ -298,14 +298,14 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
 
   if (suffix === HISTORY) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
-    const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; flags: { kept?: { by: string } | null; dropped: { by: string } }[] }
-    const ids = [...whole.steps.flatMap((step) => step.by), ...whole.flags.flatMap((flag) => [flag.dropped.by, ...(flag.kept ? [flag.kept.by] : [])])]
+    const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; lost: { kept?: { by: string } | null; dropped: { by: string } }[] }
+    const ids = [...whole.steps.flatMap((step) => step.by), ...whole.lost.flatMap((lost) => [lost.dropped.by, ...(lost.kept ? [lost.kept.by] : [])])]
     // History is still worth reading with nobody named; the client words them as unknown, not gone.
     try {
-      return json({ ...whole, people: await namesOf(env.DB, ids) })
+      return json({ ...whole, names: await namesOf(env.DB, ids) })
     } catch (err) {
       console.error(`[history ${name}] could not name who made it:`, err)
-      return json({ ...whole, people: {}, unnamed: true })
+      return json({ ...whole, names: {}, unnamed: true })
     }
   }
 
@@ -317,10 +317,10 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
     const writers = (await askRoom(env, name, { call: 'writers' }, user.id)) as string[]
     const accounts = [...new Set(writers.map(accountOf).filter((account) => account !== null))]
     try {
-      return json({ accounts, people: await namesOf(env.DB, accounts) })
+      return json({ accounts, names: await namesOf(env.DB, accounts) })
     } catch (err) {
       console.error(`[writers ${name}] could not name them:`, err)
-      return json({ accounts, people: {}, unnamed: true })
+      return json({ accounts, names: {}, unnamed: true })
     }
   }
 
@@ -438,7 +438,7 @@ async function handleCollectionRequest(
         listCollections(env.DB, user.id),
         listReceivedInvites(env.DB, user.id),
       ])
-      return json({ collections, invitations: invites })
+      return json({ collections, invites })
     }
     if (request.method === 'POST') {
       return json({ collection: await createCollection(env.DB, user.id, (await body()).name) }, 201)

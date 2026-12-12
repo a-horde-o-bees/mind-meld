@@ -32,7 +32,7 @@ export interface FrameStart {
   html: string
   look: FrameLook
   /** What the script is told of the document before it runs. */
-  shape: unknown
+  structure: unknown
 }
 
 /**
@@ -175,7 +175,7 @@ export function frameMain(tags: string[], events: string[], keep: (tag: string, 
       else if (said.listen && typeof said.listen.id === 'number' && typeof said.listen.type === 'string' && typeof said.listen.selector === 'string') listen(said.listen.type, said.listen.id, said.listen.selector)
       else say(sent.data)
     })
-    worker.postMessage({ begin: start.shape })
+    worker.postMessage({ begin: start.structure })
   })
 
   host.postMessage({ ready: true }, '*')

@@ -56,20 +56,20 @@ describe('the writers a person asks a document to name', () => {
     const response = await writers()
     expect(response.status).toBe(200)
     expect(asked).toEqual([{ call: 'writers' }])
-    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: { ana: 'ana' } })
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: { ana: 'ana' } })
   })
 
   it('still answers when names cannot be looked up, saying so, so nobody reads as deleted', async () => {
     lookup.fails = true
     const response = await writers()
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: {}, unnamed: true })
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: {}, unnamed: true })
   })
 
   it('names who a collection’s list records, for a member of the collection, as it names who saved a saved block', async () => {
     const response = await writers(`index_${household}`)
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: { ana: 'ana' } })
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: { ana: 'ana' } })
   })
 
   it('answers nothing of a collection’s list the person is not a member of', async () => {

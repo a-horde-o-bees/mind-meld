@@ -159,11 +159,11 @@ export function HistoryView({
         const writers = new Map<string, NamedWriter>()
         const colours = createColours()
         for (const changeset of walk.changesets) {
-          const writer = namedWriters(download.people, changeset.by, !download.unnamed)
+          const writer = namedWriters(download.names, changeset.by, !download.unnamed)
           if (writer && !writers.has(writer.name)) writers.set(writer.name, writer)
           colours.hueOf(writer)
         }
-        const next = { walk, people: download.people, looked: !download.unnamed, writers: [...writers.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
+        const next = { walk, people: download.names, looked: !download.unnamed, writers: [...writers.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
         setHistory(next)
         if (walk.changesets.length > 0) go(next, walk.changesets.length - 1)
       },
