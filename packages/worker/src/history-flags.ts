@@ -19,8 +19,9 @@ export interface Where {
 }
 
 export interface Written {
-  /** The number its author's copy writes under; the history names the person. */
+  /** The number and clock it was written at; the history names who sent it. */
   client: number
+  clock: number
   value: unknown
 }
 
@@ -89,7 +90,7 @@ function valueOf(item: Y.Item): unknown {
   }
 }
 
-const written = (item: Y.Item): Written => ({ client: item.id.client, value: valueOf(item) })
+const written = (item: Y.Item): Written => ({ client: item.id.client, clock: item.id.clock, value: valueOf(item) })
 
 const same = (a: Y.ID | null, b: Y.ID | null) => (a === null || b === null ? a === b : Y.compareIDs(a, b))
 
@@ -191,7 +192,7 @@ export function lateValues(doc: Y.Doc, update: Uint8Array): Found[] {
     // Record values are plain values; text typed into a removed field is not looked for.
     if (!(struct instanceof Y.Item) || !(struct.content instanceof Y.ContentAny)) continue
     if (struct.id.clock < Y.getState(doc.store, struct.id.client)) continue
-    const dropped: Written = { client: struct.id.client, value: struct.content.arr[0] ?? null }
+    const dropped: Written = { client: struct.id.client, clock: struct.id.clock, value: struct.content.arr[0] ?? null }
     const parent = struct.parent as unknown
     if (parent instanceof Y.ID) {
       const holder = known(doc, parent)

@@ -82,7 +82,7 @@ async function scene(names = true) {
     return { first, second, field, record }
   }
 
-  return { room, ana, ben, conflict, ask }
+  return { room, ana, ben, open, conflict, ask }
 }
 
 const byValue = <T extends { value: unknown }>(each: readonly T[] | undefined) => [...(each ?? [])].sort((a, b) => String(a.value).localeCompare(String(b.value)))
@@ -115,7 +115,28 @@ describe('a room flagging values set without sight of each other', () => {
     }
   })
 
-  it.todo('names a value a copy wrote under a number another account wrote under first as that copy’s, not as the first writer')
+  it('names a value a copy wrote under a number another account wrote under first as that copy’s, not as the first writer', async () => {
+    const { room, ana, ben, open } = await scene()
+    const first = await open(ana)
+    const second = await open(ben)
+    let field = ''
+    let record = ''
+    await first.write((doc) => {
+      field = addField(doc, { name: 'Name', kind: 'text' }).id
+      record = addRecord(doc, { values: { [field]: 'first' } }).id
+    })
+    await second.answer()
+    // Ben's app takes the number Ana's wrote under, and Ana's moves to another.
+    const anas = first.doc.clientID
+    first.doc.clientID = anas + 1
+    second.doc.clientID = anas
+    await first.write((doc) => setValue(doc, record, field, 'from ana'))
+    await second.write((doc) => setValue(doc, record, field, 'from ben'))
+    expect(byValue(listRecords(room.document)[0]!.conflicts?.[field])).toEqual([
+      { value: 'from ana', by: ana },
+      { value: 'from ben', by: ben },
+    ])
+  })
 
   it('tells the Worker which writers its flags name', async () => {
     const { ana, ben, conflict, ask } = await scene()

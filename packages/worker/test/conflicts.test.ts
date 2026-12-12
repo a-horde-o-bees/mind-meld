@@ -22,7 +22,7 @@ async function room() {
   }
   const send = (doc: Y.Doc, by: string) => {
     Y.applyUpdate(server, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server)), by)
-    flagCollisions(server, collided.splice(0), (client) => history.writerOf(client))
+    flagCollisions(server, collided.splice(0), (at) => history.writerOf(at))
   }
   const receive = (doc: Y.Doc) => Y.applyUpdate(doc, Y.encodeStateAsUpdate(server, Y.encodeStateVector(doc)))
   const ana = copy()

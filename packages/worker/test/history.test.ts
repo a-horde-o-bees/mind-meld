@@ -363,8 +363,78 @@ describe('where a merge lost something', () => {
     ])
   })
 
+  it('names each value by who sent it, when a copy wrote under a number someone else wrote under first', async () => {
+    const { world, ana, ben, name, record } = await shared()
+    const anas = ana.clientID
+    ana.clientID = anas + 1
+    ben.clientID = anas
+    setValue(ana, record.id, name.id, 'from ana')
+    setValue(ben, record.id, name.id, 'from ben')
+    await world.send(ana, 'ana')
+    await world.send(ben, 'ben')
+    const [flag] = (await world.history.flags()).flags
+    expect([flag!.kept!, flag!.dropped].map(({ by, value }) => `${value} ${by}`).sort()).toEqual(['from ana ana', 'from ben ben'])
+  })
+
   it.todo('flags a value cleared by one person and set by another at once')
   it.todo('flags text typed into a rich text field that was removed meanwhile')
+})
+
+describe('who sent what is written under a number', () => {
+  const AUTHORS = 'history:authors'
+
+  it('keeps one writer for each number while only one sends under it', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, {})
+    await world.send(ana, 'ana')
+    const ben = world.copy()
+    for (const value of ['one', 'two', 'three']) {
+      setValue(ana, record.id, name.id, `${value} from ana`)
+      await world.send(ana, 'ana')
+      Y.applyUpdate(ben, Y.encodeStateAsUpdate(world.server, Y.encodeStateVector(ben)))
+      setValue(ben, record.id, name.id, `${value} from ben`)
+      await world.send(ben, 'ben')
+      Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server, Y.encodeStateVector(ana)))
+    }
+    expect(world.store.data.get(AUTHORS)).toEqual({ [ana.clientID]: 'ana', [ben.clientID]: 'ben' })
+  })
+
+  it('names each part of a number by who sent it, and keeps the first part as it was', async () => {
+    const world = await room()
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const record = addRecord(ana, {})
+    await world.send(ana, 'ana')
+    const anas = { client: ana.clientID, clock: Y.getState(ana.store, ana.clientID) - 1 }
+    const ben = world.copy()
+    ben.clientID = ana.clientID
+    setValue(ben, record.id, name.id, 'from ben')
+    await world.send(ben, 'ben')
+    const bens = { client: ben.clientID, clock: Y.getState(ben.store, ben.clientID) - 1 }
+    // Yjs moves a copy that sees its number used by another to a new one: Ana's goes back.
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server, Y.encodeStateVector(ana)))
+    ana.clientID = anas.client
+    setValue(ana, record.id, name.id, 'from ana')
+    await world.send(ana, 'ana')
+    expect(Object.values(world.store.data.get(AUTHORS) as object)).toEqual([[[0, 'ana'], [bens.clock, 'ben'], [bens.clock + 1, 'ana']]])
+    expect([world.history.writerOf({ client: anas.client, clock: 0 }), world.history.writerOf(anas), world.history.writerOf(bens)]).toEqual(['ana', 'ana', 'ben'])
+    expect(world.history.writerOf({ client: anas.client, clock: Y.getState(world.server.store, anas.client) - 1 })).toBe('ana')
+    expect(world.history.writers().sort()).toEqual(['ana', 'ben'])
+  })
+
+  it('reads a number stored with one writer as theirs from its first clock', async () => {
+    const store = storage()
+    await store.put({ [AUTHORS]: { 7: 'ana' } })
+    const history = new History(store)
+    await history.open(null, 0)
+    expect([0, 40].map((clock) => history.writerOf({ client: 7, clock }))).toEqual(['ana', 'ana'])
+    expect(history.writerOf({ client: 8, clock: 0 })).toBe('unknown')
+    expect(history.used(7)).toBe(true)
+    expect(history.writers()).toEqual(['ana'])
+  })
 })
 
 describe('handing the whole history to a device', () => {
