@@ -14,7 +14,7 @@ import type { Env } from './env'
 import { collectionOverStorage, documentFull, recordDocumentBytes } from './limits'
 import { SavedDocument } from './saved-document'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
-import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, recheckDue, type Author, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
+import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -68,8 +68,6 @@ interface ConnState {
   user: SessionUser
   cookie: string
   role: Role
-  /** The number this copy writes its changes under, when it said. */
-  client: number | null
   /** What this copy last said it has on screen. Nothing until it says, so what it wrote while away is not taken as made there. */
   seen?: Seen | null
 }
@@ -116,6 +114,11 @@ export class DocRoom extends YServer<Env> {
    * for what it lacks. Forgotten in sleep: a room asks every copy as it wakes.
    */
   private heldBack = false
+  /**
+   * The writer each open copy was last told writes under each number, by
+   * socket. Forgotten in sleep, after which a copy is told each again once.
+   */
+  private told = new Map<string, Map<number, string>>()
 
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<void> {
@@ -129,6 +132,8 @@ export class DocRoom extends YServer<Env> {
       (origin) => (origin as Connection<ConnState> | null)?.state?.seen ?? null,
     )
     this.writers.watch((origin) => this.authorOf(origin))
+    // Before the change goes out to the copies.
+    this.document.on('afterTransaction', (tr: Y.Transaction) => this.announceWriters(tr))
     await this.flags.load()
     this.flags.watch(
       this.document,
@@ -340,14 +345,7 @@ export class DocRoom extends YServer<Env> {
     }
     const writer = userId ? `agent:${userId}` : 'agent'
     try {
-      // An agent's change is written by the room itself, under the number it
-      // keeps for that person's agent, so the room says whose agent it is
-      // before each one.
-      if (writes(call)) {
-        const client = this.writers.numberOf(writer)
-        this.broadcastCustomMessage(authorsMessage([agentAuthor(client, await this.nameOf(userId))]))
-      }
-      if (call.call === 'writers') return Response.json({ result: this.flags.writers(this.document) })
+      if (call.call === 'writers') return Response.json({ result: [...new Set([...this.history.writers(), ...this.flags.writers(this.document)])] })
       const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write))
       if (writes(call)) await this.checkFlags()
       // Saved before answering, so an agent is never told a change was made
@@ -359,17 +357,6 @@ export class DocRoom extends YServer<Env> {
       if (err instanceof NeedsAccepting) return Response.json({ error: err.message, consequences: err.consequences }, { status: 400 })
       if (err instanceof OperationError || err instanceof HistoryError) return Response.json({ error: err.message }, { status: 400 })
       throw err
-    }
-  }
-
-  private async nameOf(userId: string | null): Promise<{ id: string; name: string } | null> {
-    if (!userId) return null
-    try {
-      const found = await this.env.DB.prepare('select "name", "email" from "user" where "id" = ?').bind(userId).first<{ name: string | null; email: string }>()
-      return found ? { id: userId, name: found.name || found.email } : null
-    } catch (err) {
-      console.error(`[room ${this.name}] could not name an agent's account:`, err)
-      return null
     }
   }
 
@@ -387,7 +374,6 @@ export class DocRoom extends YServer<Env> {
       user,
       cookie: sessionCookies(ctx.request.headers.get('cookie') ?? ''),
       role,
-      client: readClient(ctx.request.url),
     })
     // Nothing is saved while a room is closed for storage, so a save cannot be
     // what reopens it after something elsewhere in its collection is deleted.
@@ -396,7 +382,6 @@ export class DocRoom extends YServer<Env> {
     this.askAgainIfTaking(connection)
     await super.onConnect(connection, ctx)
     this.announceCopies()
-    this.announceAuthors()
   }
 
   /** A copy says what it has on screen, for the history to keep with the changes it makes there. */
@@ -409,6 +394,7 @@ export class DocRoom extends YServer<Env> {
 
   override onClose(connection: Connection<ConnState>, code: number, reason: string, wasClean: boolean): void {
     super.onClose(connection, code, reason, wasClean)
+    this.told.delete(connection.id)
     this.announceCopies(connection)
   }
 
@@ -422,17 +408,28 @@ export class DocRoom extends YServer<Env> {
   }
 
   /**
-   * Tell every open copy who is behind each editor here. Sent only as someone
-   * arrives: a copy keeps the names it has heard, so a change that lands just
-   * as its author leaves still shows whose it was.
+   * Tell each open copy, ahead of a change it is about to be sent, who sent
+   * it: the socket it came over, or who the room wrote it for, as the history
+   * credits it. Never what a copy says of itself, nor who first wrote under
+   * its numbers, since any copy can write under any number. A copy keeps
+   * what it is told, so each is told again only when a number's sender
+   * differs from what it last heard.
    */
-  private announceAuthors(): void {
-    const authors: Author[] = []
+  private announceWriters(tr: Y.Transaction): void {
+    const moved = [...tr.afterState].filter(([client, clock]) => clock > (tr.beforeState.get(client) ?? 0)).map(([client]) => client)
+    if (moved.length === 0) return
+    const writer = this.authorOf(tr.origin)
+    // The copy a change came from has it already.
+    const from = (tr.origin as Connection<ConnState> | null)?.id
     for (const connection of this.getConnections<ConnState>()) {
-      const state = connection.state
-      if (state && state.client !== null) authors.push({ client: state.client, id: state.user.id, name: state.user.name })
+      if (connection.id === from) continue
+      const told = this.told.get(connection.id) ?? new Map<number, string>()
+      this.told.set(connection.id, told)
+      const fresh = moved.filter((client) => told.get(client) !== writer)
+      if (fresh.length === 0) continue
+      for (const client of fresh) told.set(client, writer)
+      this.sendCustomMessage(connection, authorsMessage(fresh.map((client) => ({ client, writer }))))
     }
-    this.broadcastCustomMessage(authorsMessage(authors))
   }
 
   /**

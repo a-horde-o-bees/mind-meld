@@ -6,7 +6,7 @@ import { schema } from '@mind-meld/document/collab/editor-schema'
 const text = (...paragraphs: string[]) =>
   schema.node('doc', null, paragraphs.map((each) => schema.node('paragraph', null, each ? [schema.text(each)] : [])))
 
-const ADA = { id: 'u-ada', name: 'Ada' }
+const ADA = 7
 
 describe('finding what a change to a text touched', () => {
   it('finds text typed into a paragraph', () => {
@@ -29,17 +29,17 @@ describe('finding what a change to a text touched', () => {
 })
 
 describe('keeping highlights through later changes', () => {
-  const earlier = [{ from: 10, to: 14, author: ADA, at: 1000 }]
+  const earlier = [{ from: 10, to: 14, client: ADA, writer: 'u-ada', at: 1000 }]
 
   it('moves a highlight along when text arrives ahead of it, and adds the new one', () => {
-    expect(nextGlows(earlier, { from: 2, was: 2, to: 5 }, 2000, { author: null })).toEqual([
-      { from: 13, to: 17, author: ADA, at: 1000 },
-      { from: 2, to: 5, author: null, at: 2000 },
+    expect(nextGlows(earlier, { from: 2, was: 2, to: 5 }, 2000, { client: 9, writer: null })).toEqual([
+      { from: 13, to: 17, client: ADA, writer: 'u-ada', at: 1000 },
+      { from: 2, to: 5, client: 9, writer: null, at: 2000 },
     ])
   })
 
   it('moves a highlight without adding one for a change nobody else made', () => {
-    expect(nextGlows(earlier, { from: 2, was: 4, to: 2 }, 2000)).toEqual([{ from: 8, to: 12, author: ADA, at: 1000 }])
+    expect(nextGlows(earlier, { from: 2, was: 4, to: 2 }, 2000)).toEqual([{ from: 8, to: 12, client: ADA, writer: 'u-ada', at: 1000 }])
   })
 
   it('drops a highlight once it has faded', () => {

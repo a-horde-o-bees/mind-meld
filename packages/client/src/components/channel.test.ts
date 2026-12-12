@@ -105,7 +105,7 @@ describe('the views and panels that read a document only through the channel', (
       channel: ['changeAsking', 'channelOf'],
       // The collection's index, which is not a document, takes the icon of a starting shape.
       'collection-index': ['updateItem'],
-      colours: ['paint'],
+      colours: ['nobody', 'paint'],
       // Who just changed what, and when the document was last edited, come with each change as it arrives, not from a read.
       highlights: ['GLOW_MS', 'showIn'],
       hooks: ['useGlows'],

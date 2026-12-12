@@ -1,13 +1,16 @@
 import * as Y from 'yjs'
+import { accountOf, UNKNOWN_WRITER, writerName } from '@mind-meld/document/lib/writers'
 import { createColours, type Colours } from './colours'
 import { spotsOf, type Author, type Glow } from '@mind-meld/document/collab/spots'
 
 /**
  * Which parts of a document someone else just changed, and who it was.
  *
- * Nothing is sent to learn this. A change says which editor wrote it, the
- * server says once, as each person arrives, which editor is whose, and a
- * highlight lasts only as long as changes keep landing on the same spot.
+ * Nothing is sent to learn this. A change says which number it was written
+ * under, the server says who sent changes under that number before it sends
+ * one from someone new, and a highlight lasts only as long as changes keep
+ * landing on the same spot. A highlight keeps the writer it arrived under,
+ * since any copy can write under any number.
  */
 
 /** How long a highlight takes to fade once changes to its spot stop. */
@@ -16,45 +19,61 @@ export const GLOW_MS = 10_000
 export type { Author, Glow }
 
 export interface Highlights {
-  /** Every live highlight; a new map each time one starts, moves or ends. */
+  /** Every live highlight; a new map each time one starts, moves, ends or is named anew. */
   glows(): ReadonlyMap<string, Glow>
+  /** Hear each new map of highlights, each writer heard of, and each change to what writers are called. */
   subscribe(listener: () => void): () => void
-  /** While someone else's change is being applied: who made it. Null at any other time. */
-  arriving(): { author: Author | null } | null
+  /** While someone else's change is being applied: the number it was written under, and who the server last said sent changes under it. Null at any other time. */
+  arriving(): { client: number; writer: string | null } | null
+  /** Who the server last said sent changes under a number, or null when it has not said. */
+  writerOf(client: number): string | null
+  /** A writer as called here now: unknown for null. */
+  authorOf(writer: string | null): Author
   /** The colour a person's changes show in here. */
   hueOf(author: Author | null): number
+  /** Every writer the server has said writes here, by writer id; a new list each time one is added. */
+  writers(): readonly string[]
+  /** Call writers this from now on, and the highlights already showing with them. */
+  nameWith(name: (writer: string) => string): void
   hearAuthors(message: string): void
   destroy(): void
 }
 
 const AUTHORS_PREFIX = 'authors:'
 
-/** Who the server says is behind each editor, or null when the message is about something else. */
-export function readAuthors(message: string): Map<number, Author> | null {
+/** Who the server says writes under each number, by writer id, or null when the message is about something else. */
+export function readAuthors(message: string): Map<number, string> | null {
   if (!message.startsWith(AUTHORS_PREFIX)) return null
-  const authors = new Map<number, Author>()
+  const writers = new Map<number, string>()
   try {
     const listed: unknown = JSON.parse(message.slice(AUTHORS_PREFIX.length))
-    if (!Array.isArray(listed)) return authors
-    for (const each of listed as { client?: unknown; id?: unknown; name?: unknown }[]) {
-      if (typeof each?.client === 'number' && typeof each.id === 'string' && typeof each.name === 'string') {
-        authors.set(each.client, { id: each.id, name: each.name })
-      }
+    if (!Array.isArray(listed)) return writers
+    for (const each of listed as { client?: unknown; writer?: unknown }[]) {
+      if (typeof each?.client === 'number' && typeof each.writer === 'string') writers.set(each.client, each.writer)
     }
   } catch {
     // A message this copy cannot read names nobody.
   }
-  return authors
+  return writers
 }
 
 const spot = (record: string | null, field: string | null) => `${record ?? ''}|${field ?? ''}`
 
-/** The editor whose changes a transaction carried: the one, other than this copy, that wrote something new. */
+/** The number whose changes a transaction carried: the one, other than this copy's, that wrote something new. */
 function writerOf(transaction: Y.Transaction): number | null {
   for (const [client, clock] of transaction.afterState) {
     if (client !== transaction.doc.clientID && clock > (transaction.beforeState.get(client) ?? 0)) return client
   }
   return null
+}
+
+/** A highlight as kept here: by its writer, or while the server has not said who sent it, by the number it was written under. */
+interface Lit {
+  record: string | null
+  field: string | null
+  client: number
+  writer: string | null
+  at: number
 }
 
 export function createHighlights(
@@ -63,35 +82,71 @@ export function createHighlights(
   isLive: (origin: unknown) => boolean,
   now: () => number = Date.now,
   colours: Colours = createColours(),
+  /** What writers are called until `nameWith` says otherwise. */
+  name: (writer: string) => string = (writer) => writerName(writer, {}, false),
 ): Highlights {
-  const authors = new Map<number, Author>()
+  const numbers = new Map<number, string>()
+  let named = name
+  let heard: readonly string[] = []
   const listeners = new Set<() => void>()
+  let lit = new Map<string, Lit>()
   let glows: ReadonlyMap<string, Glow> = new Map()
-  let arriving: { author: Author | null } | null = null
+  let arriving: { client: number; writer: string | null } | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  const publish = (next: Map<string, Glow>) => {
-    glows = next
+  const authorOf = (writer: string | null): Author => {
+    const id = writer ?? UNKNOWN_WRITER
+    // An agent's changes take its person's colour.
+    return { id: accountOf(id) ?? id, name: named(id) }
+  }
+
+  const tell = () => {
+    for (const listener of [...listeners]) listener()
+  }
+
+  const draw = (): Map<string, Glow> => {
+    const drawn = new Map<string, Glow>()
+    for (const [key, { record, field, writer, at }] of lit) {
+      const author = authorOf(writer)
+      drawn.set(key, { record, field, author, hue: colours.hueOf(author), at })
+    }
+    return drawn
+  }
+
+  const publish = (next: Map<string, Lit>) => {
+    lit = next
+    glows = draw()
     if (timer !== null) clearTimeout(timer)
     timer = null
     if (next.size > 0) {
-      const first = Math.min(...[...next.values()].map((glow) => glow.at))
+      const first = Math.min(...[...next.values()].map((each) => each.at))
       timer = setTimeout(expire, Math.max(0, first + GLOW_MS - now()))
     }
-    for (const listener of [...listeners]) listener()
+    tell()
   }
 
   const expire = () => {
     const cutoff = now() - GLOW_MS
-    publish(new Map([...glows].filter(([, glow]) => glow.at > cutoff)))
+    publish(new Map([...lit].filter(([, each]) => each.at > cutoff)))
+  }
+
+  /** Draw the live highlights again where what they are called changed. */
+  const rename = () => {
+    const drawn = draw()
+    const changed = [...drawn].some(([key, glow]) => {
+      const was = glows.get(key)
+      return was?.author?.id !== glow.author?.id || was?.author?.name !== glow.author?.name || was?.hue !== glow.hue
+    })
+    if (changed) glows = drawn
+    tell()
   }
 
   // Set before the document's observers run, so an editor redrawing for this
   // change can ask who made it.
   const onBefore = (transaction: Y.Transaction) => {
     if (!isLive(transaction.origin)) return
-    const writer = writerOf(transaction)
-    if (writer !== null) arriving = { author: authors.get(writer) ?? null }
+    const client = writerOf(transaction)
+    if (client !== null) arriving = { client, writer: numbers.get(client) ?? null }
   }
 
   const onAfter = (transaction: Y.Transaction) => {
@@ -100,10 +155,9 @@ export function createHighlights(
     if (!current) return
     const spots = spotsOf(transaction)
     if (spots.length === 0) return
-    const next = new Map(glows)
+    const next = new Map(lit)
     const at = now()
-    const hue = colours.hueOf(current.author)
-    for (const [record, field] of spots) next.set(spot(record, field), { record, field, author: current.author, hue, at })
+    for (const [record, field] of spots) next.set(spot(record, field), { record, field, ...current, at })
     publish(next)
   }
 
@@ -119,10 +173,26 @@ export function createHighlights(
       }
     },
     arriving: () => arriving,
+    writerOf: (client) => numbers.get(client) ?? null,
+    authorOf,
     hueOf: colours.hueOf,
+    writers: () => heard,
+    nameWith(name) {
+      if (name === named) return
+      named = name
+      rename()
+    },
     hearAuthors(message) {
-      const heard = readAuthors(message)
-      if (heard) for (const [client, author] of heard) authors.set(client, author)
+      const told = readAuthors(message)
+      if (!told || told.size === 0) return
+      for (const [client, writer] of told) numbers.set(client, writer)
+      // A change shown before the server said who sent it takes the first it says; one already named keeps its writer.
+      if ([...lit.values()].some((each) => each.writer === null && told.has(each.client))) {
+        lit = new Map([...lit].map(([key, each]) => [key, each.writer === null ? { ...each, writer: told.get(each.client) ?? null } : each]))
+      }
+      const fresh = [...new Set(told.values())].filter((writer) => !heard.includes(writer))
+      if (fresh.length > 0) heard = [...heard, ...fresh]
+      rename()
     },
     destroy() {
       if (timer !== null) clearTimeout(timer)

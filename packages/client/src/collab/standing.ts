@@ -1,4 +1,5 @@
 import type * as Y from 'yjs'
+import { UNKNOWN_NAME, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 import type { DocHandle } from './docs'
 import type { Colours } from './colours'
 import type { Glow } from './highlights'
@@ -23,7 +24,11 @@ export function standingHandle(room: string, doc: Y.Doc, colours: Colours): { ha
         }
       },
       arriving: () => null,
+      writerOf: () => null,
+      authorOf: () => ({ id: UNKNOWN_WRITER, name: UNKNOWN_NAME }),
       hueOf: colours.hueOf,
+      writers: () => [],
+      nameWith() {},
       hearAuthors() {},
       destroy() {},
     },

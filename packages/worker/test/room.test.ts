@@ -4,7 +4,7 @@ import { CAPS, recordDocumentBytes } from '../src/limits'
 import { AGENT_PATH, DocRoom, syncUpdate, USER_HEADERS } from '../src/room'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
-import { agentAuthor, authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, readClient, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
+import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
 
 describe('what keeps a room billed', () => {
   it('sleeps between messages', () => {
@@ -49,20 +49,7 @@ describe('telling open copies how many there are', () => {
 
 describe('telling open copies whose changes are whose', () => {
   it('uses the message the client reads', () => {
-    expect(authorsMessage([{ client: 7, id: 'u1', name: 'Ada' }])).toBe('authors:[{"client":7,"id":"u1","name":"Ada"}]')
-  })
-
-  it('shows an agent’s change under the person it acts for', () => {
-    expect(agentAuthor(9, { id: 'u1', name: 'Ada' })).toEqual({ client: 9, id: 'u1', name: 'Agent of Ada' })
-    expect(agentAuthor(9, null)).toEqual({ client: 9, id: 'agent', name: 'An agent' })
-    expect(agentAuthor(9, { id: 'u1', name: '' }).name).toBe('An agent')
-  })
-
-  it('reads the number a copy writes under from its address, and nothing else as one', () => {
-    expect(readClient('https://example.test/parties/doc-room/a?collection=c&client=4021')).toBe(4021)
-    expect(readClient('https://example.test/parties/doc-room/a?collection=c')).toBeNull()
-    expect(readClient('https://example.test/parties/doc-room/a?client=me')).toBeNull()
-    expect(readClient('https://example.test/parties/doc-room/a?client=1.5')).toBeNull()
+    expect(authorsMessage([{ client: 7, writer: 'agent:u1' }])).toBe('authors:[{"client":7,"writer":"agent:u1"}]')
   })
 })
 

@@ -60,7 +60,7 @@ export type RoomCall =
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
-  /** The writers the document's flags name, which only the room itself keeps a record of. */
+  /** The writers the document's history and flags name, which only the room itself keeps a record of. */
   | { call: 'writers' }
 
 const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item', 'touch_item', 'keep', 'drop_kept', 'adopt']

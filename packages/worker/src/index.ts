@@ -309,7 +309,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
 
   if (suffix === WRITERS) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
-    // Only the accounts the document's flags name, so a reader learns no name the document does not already point at.
+    // Only the accounts the document records writing it, so a reader learns no name the document does not already point at.
     const writers = (await askRoom(env, name, { call: 'writers' }, user.id)) as string[]
     const accounts = [...new Set(writers.map(accountOf).filter((account) => account !== null))]
     try {

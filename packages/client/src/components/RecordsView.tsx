@@ -11,7 +11,8 @@ import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topO
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
 import type { ReadRecord } from '@mind-meld/document/collab/operations'
 import { readingOf, type Reading } from '@mind-meld/document/collab/reading'
-import { paint } from '../collab/colours'
+import { nobody, paint } from '../collab/colours'
+import { UNKNOWN_NAME } from '@mind-meld/document/lib/writers'
 import type { DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
@@ -232,12 +233,15 @@ export function useReach(doc: Y.Doc): Reach {
   return useMemo(() => ({ doc, data, shown }), [doc, data, shown])
 }
 
-/** Hand the views inside what they read a document through, who is in its collection, and what to call who wrote what it records. */
-function Reads({ room, doc, data, shown, asked, children }: { room: string; doc: Y.Doc; data: Channel; shown: Reading; asked: Member[] | null; children: ReactNode }) {
+/** Hand the views inside what they read a document through, who is in its collection, and what to call who wrote what it records, there and on what lights up as it changes. */
+function Reads({ handle, data, shown, asked, children }: { handle: DocHandle; data: Channel; shown: Reading; asked: Member[] | null; children: ReactNode }) {
+  const { room, doc, highlights } = handle
   const members = asked ?? NO_MEMBERS
   const personNames = useCallback((id: string) => personName(doc, members, id), [doc, members])
-  const writers = useMemo(() => [...shown.conflicts().flatMap(({ candidates }) => candidates), ...shown.collisions().flatMap(({ candidates }) => candidates)].map((each) => each.by), [shown])
+  const lighting = useSyncExternalStore(highlights.subscribe, highlights.writers, highlights.writers)
+  const writers = useMemo(() => [...shown.conflicts().flatMap(({ candidates }) => candidates), ...shown.collisions().flatMap(({ candidates }) => candidates)].map((each) => each.by).concat(lighting), [shown, lighting])
   const writerNames = useWriterNames(room, asked, writers)
+  useEffect(() => highlights.nameWith(writerNames), [highlights, writerNames])
   return (
     <Members.Provider value={members}>
       <Data.Provider value={data}>
@@ -315,7 +319,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   }
 
   return (
-    <Reads room={handle.room} doc={doc} data={data} shown={shown} asked={members}>
+    <Reads handle={handle} data={data} shown={shown} asked={members}>
       <div className="doc">
         <div className="doc__body doc__body--table">
           <DocMeta editedAt={editedAt} handle={handle}>
@@ -415,7 +419,7 @@ export function DocumentBody(props: BodyProps) {
   const data = useChannel(props.handle.doc, members ?? NO_MEMBERS)
   const shown = useReading(data)
   return (
-    <Reads room={props.handle.room} doc={props.handle.doc} data={data} shown={shown} asked={members}>
+    <Reads handle={props.handle} data={data} shown={shown} asked={members}>
       <DocumentPage {...props} />
     </Reads>
   )
@@ -495,20 +499,21 @@ function Lit({
 }) {
   const version = useVersion()
   if (!glow) return null
-  const label = glow.author ? (note ? `${glow.author.name} · ${note}` : glow.author.name) : ''
+  const name = glow.author?.name ?? UNKNOWN_NAME
+  const label = note ? `${name} · ${note}` : name
   // At a version, the name on a changed field, or on a record or a field the changeset took away, opens the restoring of that change.
   const pick = version?.pick && exact && (gone || (glow.record !== null && glow.field !== null)) ? version.pick : null
   return (
     <span
       // A further change starts the fade again.
       key={glow.at}
-      className={`lit${glow.author ? '' : ' lit--unnamed'}${part ? ` lit--part lit--${part}` : ''}`}
+      className={`lit${nobody(glow.author) ? ' lit--unnamed' : ''}${part ? ` lit--part lit--${part}` : ''}`}
       // What a version's steps through its changes find them by.
       data-change={`${glow.record ?? ''}|${glow.field ?? ''}`}
       data-exact={exact ? '' : undefined}
       style={{ ...paint(glow.hue), animationDuration: `${GLOW_MS}ms`, animationDelay: `${glow.at - Date.now()}ms` } as CSSProperties}
     >
-      {named && glow.author && pick ? (
+      {named && pick ? (
         <button type="button" className="lit__tag lit__tag--pick" title="Restore change" onClick={() => pick(glow.record, glow.field)}>
           {label}
           <svg viewBox="0 0 10 10" aria-hidden="true">
@@ -516,7 +521,7 @@ function Lit({
           </svg>
         </button>
       ) : (
-        named && glow.author && <span className="lit__tag">{label}</span>
+        named && <span className="lit__tag">{label}</span>
       )}
     </span>
   )

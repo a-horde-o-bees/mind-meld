@@ -115,9 +115,11 @@ describe('a room flagging values set without sight of each other', () => {
     }
   })
 
+  it.todo('names a value a copy wrote under a number another account wrote under first as that copy’s, not as the first writer')
+
   it('tells the Worker which writers its flags name', async () => {
     const { ana, ben, conflict, ask } = await scene()
     await conflict()
-    expect(((await ask({ call: 'writers' })) as string[]).sort()).toEqual([ana, ben].sort())
+    expect(((await ask({ call: 'writers' })) as string[]).sort()).toEqual([ana, ben, 'merge'].sort())
   })
 })

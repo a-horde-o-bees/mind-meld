@@ -12,6 +12,13 @@ describe('the colours people show in', () => {
     expect(colours.hueOf({ id: 'ada', name: 'Ada Lovelace' })).toBe(first)
   })
 
+  it('gives no person’s colour to changes nobody can be named for, or to the system’s own', () => {
+    const colours = createColours()
+    expect(colours.hueOf({ id: 'unknown', name: 'Unknown' })).toBe(0)
+    expect(colours.hueOf({ id: 'merge', name: 'Mind Meld' })).toBe(0)
+    expect(colours.hueOf(person('ada'))).toBe(hueAt(0))
+  })
+
   it('hands colours out in the order people appear, not by who they are', () => {
     const one = createColours()
     const other = createColours()

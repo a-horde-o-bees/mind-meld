@@ -72,22 +72,13 @@ async function scene() {
     return moved
   }
 
-  // Held calls wait where the room awaits: naming an agent's account, and finding the versions a change restores from.
-  const names = new Map<string, Gate>()
-  const nameOf = (room as unknown as { nameOf: (id: string | null) => Promise<unknown> }).nameOf.bind(room)
-  ;(room as unknown as { nameOf: typeof nameOf }).nameOf = async (id) => {
-    const gate = id === null ? undefined : names.get(id)
-    if (gate) await gate.pass()
-    return nameOf(id)
-  }
+  // Held calls wait where the room awaits: finding the versions a change restores from.
   const pastsHeld: Gate[] = []
   const pasts = history.pasts.bind(history)
   history.pasts = async (versions) => {
     await pastsHeld.shift()?.pass()
     return pasts(versions)
   }
-  /** Hold the next naming of `user`'s agent until released. */
-  const holdName = (user: string) => names.set(user, gate()).get(user)!
   /** Hold the next search for past versions until released. */
   const holdPasts = () => pastsHeld[pastsHeld.push(gate()) - 1]!
 
@@ -95,9 +86,9 @@ async function scene() {
   const announced = (copy: { socket: FakeSocket }) =>
     copy.socket.received
       .filter((message): message is string => typeof message === 'string' && message.startsWith('__YPS:authors:'))
-      .flatMap((message) => JSON.parse(message.slice('__YPS:authors:'.length)) as { client: number; id: string; name: string }[])
+      .flatMap((message) => JSON.parse(message.slice('__YPS:authors:'.length)) as { client: number; writer: string }[])
 
-  return { room, open, agent, writersOf, holdName, holdPasts, announced }
+  return { room, open, agent, writersOf, holdPasts, announced }
 }
 
 interface Gate {
@@ -151,40 +142,19 @@ describe('the numbers a room writes under itself', () => {
   })
 
   it('names each of two agent calls that overlap in one room rightly', async () => {
+    const { open, agent, writersOf, holdPasts, announced } = await scene()
+    const copy = await open('ana')
+    const first = holdPasts()
     // The second call finishes while the first waits inside its answer.
-    {
-      const { open, agent, writersOf, holdPasts, announced } = await scene()
-      const copy = await open('ana')
-      const first = holdPasts()
-      const written = await writersOf(async () => {
-        const anas = agent('ana', 'Chores')
-        await first.reached
-        await agent('ben', 'Shopping')
-        first.release()
-        await anas
-      })
-      expect([...written.values()].sort()).toEqual(['agent:ana', 'agent:ben'])
-      for (const [client, writer] of written) expect(announced(copy)).toContainEqual(expect.objectContaining({ client, id: writer.slice('agent:'.length) }))
-    }
-    // The first is named and answered while the second waits inside its answer.
-    {
-      const { open, agent, writersOf, holdName, holdPasts, announced } = await scene()
-      const copy = await open('ana')
-      const name = holdName('ana')
-      const second = holdPasts()
-      const written = await writersOf(async () => {
-        const anas = agent('ana', 'Chores')
-        await name.reached
-        const bens = agent('ben', 'Shopping')
-        await second.reached
-        name.release()
-        await anas
-        second.release()
-        await bens
-      })
-      expect([...written.values()].sort()).toEqual(['agent:ana', 'agent:ben'])
-      for (const [client, writer] of written) expect(announced(copy)).toContainEqual(expect.objectContaining({ client, id: writer.slice('agent:'.length) }))
-    }
+    const written = await writersOf(async () => {
+      const anas = agent('ana', 'Chores')
+      await first.reached
+      await agent('ben', 'Shopping')
+      first.release()
+      await anas
+    })
+    expect([...written.values()].sort()).toEqual(['agent:ana', 'agent:ben'])
+    for (const [client, writer] of written) expect(announced(copy)).toContainEqual({ client, writer })
   })
 
   it('tells open copies the number an agent writes under', async () => {
@@ -193,7 +163,7 @@ describe('the numbers a room writes under itself', () => {
     await writersOf(() => agent('ana', 'Chores'))
     const bens = await writersOf(() => agent('ben', 'Shopping'))
     const told = copy.socket.received.filter((message): message is string => typeof message === 'string' && message.startsWith('__YPS:authors:'))
-    const announced = JSON.parse(told.at(-1)!.slice('__YPS:authors:'.length)) as { client: number; id: string; name: string }[]
-    expect(announced).toEqual([{ client: [...bens.keys()][0], id: 'ben', name: 'Agent of ben' }])
+    const announced = JSON.parse(told.at(-1)!.slice('__YPS:authors:'.length)) as { client: number; writer: string }[]
+    expect(announced).toEqual([{ client: [...bens.keys()][0], writer: 'agent:ben' }])
   })
 })
