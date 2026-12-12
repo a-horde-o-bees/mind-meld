@@ -191,9 +191,9 @@ describe('discarding a document’s history before an instant', () => {
     const before = { stored: awake.saved.bytes, ...kinds() }
     expect(before.snapshot).toBe(0)
 
-    await awake.saved.discardHistory(awake.doc, room.start + 3 * DAY, room.now())
+    expect(await awake.saved.discardHistory(awake.doc, room.start + 3 * DAY, room.now())).toBe(true)
 
-    const after = { stored: awake.saved.bytes, ...kinds() }
+    const after = { stored: (await room.wake()).saved.bytes, ...kinds() }
     expect(after.stored).toBeLessThanOrEqual(before.stored)
     // The history alone still makes the whole document: no snapshot was written beside it.
     expect(after.snapshot).toBe(0)
@@ -372,9 +372,11 @@ describe('what a document’s history adds each day', () => {
     const sizes = await holdsExactly(room)
     expect(sizes.days.map((day) => day.start)).toEqual([room.start, room.start + DAY])
     const cutting = await room.wake()
-    await cutting.saved.discardHistory(cutting.doc, room.start + DAY, room.now())
-    expect(cutting.history.oldest).toBe(across.version)
-    expect(await stepsOf(cutting.history)).toEqual([next])
+    // A cut before a past day is carried out as the room loads again.
+    expect(await cutting.saved.discardHistory(cutting.doc, room.start + DAY, room.now())).toBe(true)
+    const cut = await room.wake()
+    expect(cut.history.oldest).toBe(across.version)
+    expect(await stepsOf(cut.history)).toEqual([next])
   })
 
   it('stays exact after an ordinary thinning, a new snapshot and a discard', async () => {
@@ -628,13 +630,15 @@ describe('the record each day that had changes leaves', () => {
 
       // Kept 40 days: the oldest ten merged into a step a day, and older ones folded.
       await awake.saved.thinHistory(room.now(), 40)
-      await awake.saved.discardHistory(awake.doc, midnights[8]!, room.now())
+      expect(await awake.saved.discardHistory(awake.doc, midnights[8]!, room.now())).toBe(true)
+      // Both folds are carried out as the room loads again.
+      const cut = await room.wake()
       const reads = writes(room)
-      await awake.saved.startFill()
-      const after = (await awake.history.cutsBefore(midnights, room.now(), encodedLength(awake.doc))).answers
+      await cut.saved.startFill()
+      const after = (await cut.history.cutsBefore(midnights, room.now(), encodedLength(cut.doc))).answers
       expect(reads.filter((key) => key.startsWith('history:day:'))).toEqual([])
-      expect(after).toEqual(await built(awake.history, midnights))
-      const surviving = midnights.map((_, index) => index).filter((index) => after[index]!.reach > awake.history.oldest)
+      expect(after).toEqual(await built(cut.history, midnights))
+      const surviving = midnights.map((_, index) => index).filter((index) => after[index]!.reach > cut.history.oldest)
       // Among them the days thinning merged into one step each.
       expect(surviving.length).toBeGreaterThan(30)
       for (const index of surviving) expect(after[index]!.base).toBe(before[index]!.base)
@@ -702,10 +706,11 @@ describe('the record each day that had changes leaves', () => {
     room.pass(DAY)
     const sizes = await holdsExactly(room)
     const cutting = await room.wake()
-    await cutting.saved.discardHistory(cutting.doc, sizes.days[1]!.start, room.now())
+    expect(await cutting.saved.discardHistory(cutting.doc, sizes.days[1]!.start, room.now())).toBe(true)
+    const cut = await room.wake()
     // Both runs went whole with the earlier day, and so did Cal's steps, made while a step was in progress.
-    expect(cutting.history.oldest).toBe(reach)
-    expect((await stepsOf(cutting.history)).map((step) => step.by)).toEqual([['dan']])
+    expect(cut.history.oldest).toBe(reach)
+    expect((await stepsOf(cut.history)).map((step) => step.by)).toEqual([['dan']])
   })
 
   it('fills every day that ended without one, oldest first, from one change', async () => {
@@ -783,10 +788,6 @@ describe('the record each day that had changes leaves', () => {
       globalThis.setTimeout = real
     }
   })
-
-  // A document of many small records takes more memory per encoded byte than plain text, and a discard's
-  // fold sits beside the room's own copy; near 10 MB the two may pass the 128 MB an isolate may hold.
-  it.todo('discards the history of a record-heavy document near 10 MB within the 128 MB an isolate may hold')
 
   it('is completed after a room stopped part-way, with no day skipped or measured twice', async () => {
     const { room } = await daily(6, false)

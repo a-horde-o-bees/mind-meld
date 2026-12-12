@@ -65,6 +65,10 @@ describe('what the history holds between its turns', () => {
 })
 
 describe('reading a long history', () => {
+  // A document of many small records takes more memory per encoded byte than plain text, and a version read
+  // is built beside the room's own copy; near 10 MB the two pass the 128 MB an isolate may hold.
+  it.todo('reads a past version of a record-heavy document near 10 MB within the 128 MB an isolate may hold')
+
   const pages = Math.ceil((3 * ENTRIES_PER_PAGE + 10) / 3)
 
   it('brings a document up to date a page of entries at a time, applying each as it is read', async () => {
@@ -107,7 +111,8 @@ describe('reading a long history', () => {
     const merged = (await history.versions()).sessions.flatMap((session) => session.steps)
     expect(merged).toHaveLength(4)
     expect(values(await history.at(ends[2]!)).map((each) => each[name.id])).toHaveLength(3 * pages)
-    await history.discard(now() - DAY / 2, history.head)
+    expect(await history.discard(now() - DAY / 2, history.head, now())).toBe('at load')
+    await history.foldInStages()
     expect(history.oldest).toBe(ends[2])
 
     const counts = await entriesListed(listed)

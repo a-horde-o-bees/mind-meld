@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ACROSS_MIDNIGHT,
   axisOf,
@@ -13,6 +13,8 @@ import {
   cutLabel,
   cutOf,
   DAY,
+  discardHistory,
+  DISCARD_ROUNDS,
   DROP_ALL,
   fullness,
   hasUnmeasured,
@@ -300,5 +302,33 @@ describe('a document’s chart', () => {
   it('draws a day not yet measured on the baseline', () => {
     const measured = measure(sizes({ stored: 100, complete: false, days: [{ day: '2026-12-01', start: D1, frees: 0, bytes: null }, { day: '2026-12-02', start: D2, frees: null, bytes: 10 }] }))
     expect(chartPaths(measured, axis, 10).line).toBe('M0.5,100.00 L1.5,4.00')
+  })
+})
+
+describe('discarding a document’s history', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  /** A room answering each discard in turn with `answers`, the last again once they run out. */
+  function room(answers: { storedBefore: number; storedAfter: number; underway?: boolean }[]) {
+    const asked: unknown[] = []
+    vi.stubGlobal('fetch', async (_path: string, init: { body: string }) => {
+      asked.push(JSON.parse(init.body))
+      return new Response(JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]), { status: 200 })
+    })
+    return asked
+  }
+
+  it('asks again with the same instant while the room says part of it is still to be carried out, and answers from the first stored to the last', async () => {
+    const asked = room([{ storedBefore: 900, storedAfter: 700, underway: true }, { storedBefore: 700, storedAfter: 500, underway: true }, { storedBefore: 500, storedAfter: 400 }])
+    expect(await discardHistory('document_a', D2)).toEqual({ storedBefore: 900, storedAfter: 400, underway: false })
+    expect(asked).toEqual([{ before: D2 }, { before: D2 }, { before: D2 }])
+  })
+
+  it('stops asking after a bounded number of times, saying part is still to go', async () => {
+    const asked = room([{ storedBefore: 900, storedAfter: 800, underway: true }])
+    expect(await discardHistory('document_a', D2)).toEqual({ storedBefore: 900, storedAfter: 800, underway: true })
+    expect(asked).toHaveLength(DISCARD_ROUNDS)
   })
 })

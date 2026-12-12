@@ -43,7 +43,11 @@ async function room(retention: Thinning = thinningFor(DEFAULT_HISTORY_DAYS)) {
     show: (by: string, seen: Seen | null) => (seen ? screens.set(by, seen) : screens.delete(by)),
     pass: (ms: number) => (now += ms),
     now: () => now,
-    compact: (through = history.head) => history.compact(now, retention, through),
+    /** Thin the history as a room does, and carry out at once a fold it leaves to the next load, as that load would. */
+    compact: async (through = history.head) => {
+      await history.compact(now, retention, through, server)
+      await history.foldInStages()
+    },
     steps: async () => (await history.versions()).sessions.flatMap((session) => session.steps),
   }
 }
@@ -808,5 +812,35 @@ describe('building several versions in one pass', () => {
 })
 
 describe('a thinning after an older step grew past a newer one', () => {
-  it.todo('folds every step it passes, leaving none stored that nothing reads')
+  it('folds only the run of steps from the oldest that have all aged, leaving no step stored that nothing reads or counts', async () => {
+    const world = await room({ detailDays: 1, snapshotDays: 0 })
+    const ana = world.copy()
+    const name = addField(ana, { name: 'Name', kind: 'text' })
+    const other = addField(ana, { name: 'Other', kind: 'text' })
+    const record = addRecord(ana, {})
+    await world.send(ana, 'ana')
+    const ben = world.copy()
+    setValue(ana, record.id, name.id, 'a1')
+    await world.send(ana, 'ana')
+    world.pass(60 * 1000)
+    setValue(ben, record.id, other.id, 'b1')
+    await world.send(ben, 'ben')
+    // Ana's run grows past Ben's step, which ages first.
+    world.pass(49 * 60 * 1000)
+    setValue(ana, record.id, name.id, 'a2')
+    await world.send(ana, 'ana')
+    world.pass(DAY - 20 * 60 * 1000)
+    await world.compact()
+
+    expect((await world.steps()).map((step) => step.by)).toEqual([['ben'], ['ana']])
+    const entries = [...world.store.data].filter(([key]) => key.startsWith('history:entry:')).map(([, entry]) => entry as { version: number; bytes: number })
+    expect(entries.every((entry) => entry.version > world.history.oldest)).toBe(true)
+    expect(world.history.bytes).toBe(world.history.oldestBytes + entries.reduce((sum, entry) => sum + entry.bytes, 0))
+
+    world.pass(DAY)
+    await world.compact()
+    expect(await world.steps()).toEqual([])
+    expect(values(await world.history.at(world.history.oldest))).toEqual([{ [name.id]: 'a2', [other.id]: 'b1' }])
+  })
+
 })

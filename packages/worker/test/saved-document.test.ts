@@ -392,3 +392,23 @@ function snapshotBytes(store: ReturnType<typeof world>['store']): number {
   const count = (store.data.get(SNAPSHOT_COUNT_KEY) as number | undefined) ?? 0
   return Array.from({ length: count }, (_, index) => (store.data.get(snapshotKey(index)) as ArrayBuffer).byteLength).reduce((sum, each) => sum + each, 0)
 }
+
+describe('letting a snapshot go', () => {
+  // The count is written before the chunks go: a room stopped between the two leaves chunks no load reads or counts.
+  it.fails('leaves no chunk that nothing reads or counts, stopped part-way', async () => {
+    const old = new Y.Doc()
+    addRecord(old, { values: { [addField(old, { name: 'Name', kind: 'text' }).id]: 'old' } })
+    const room = world()
+    const parts = splitSnapshot(Y.encodeStateAsUpdate(old))
+    await room.store.put({ [SNAPSHOT_COUNT_KEY]: parts.length, ...Object.fromEntries(parts.map((part, index) => [snapshotKey(index), part.buffer])) })
+    const remove = room.store.delete
+    room.store.delete = async (keys) => {
+      if (keys.some((key) => key === snapshotKey(0))) throw new Error('room stopped')
+      return remove(keys)
+    }
+    await expect(room.wake()).rejects.toThrow('room stopped')
+    room.store.delete = remove
+    await room.wake()
+    expect([...room.store.data.keys()].filter((key) => /^snapshot:\d+$/.test(key))).toEqual([])
+  })
+})
