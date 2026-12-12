@@ -2,14 +2,14 @@ import { createFolder, moveItem } from '@mind-meld/document/collab/collection-in
 import { FLAG_MAPS, writerOf } from '@mind-meld/document/collab/collision-flags'
 import { flagCollision } from '@mind-meld/document/collab/collisions'
 import { flagConflict } from '@mind-meld/document/collab/records'
-import { originOf } from '@mind-meld/document/collab/saved-blocks'
+import { originOf, recordSavers } from '@mind-meld/document/collab/saved-blocks'
 import { openWalk, type Download } from '@mind-meld/document/collab/history-walk'
 import { FRAME_EVENTS } from '@mind-meld/document/lib/coded-markup'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { answerRoomCall, NeedsAccepting, OperationError, type RoomCall } from '../src/agent'
+import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall } from '../src/agent'
 import { createCollection } from '../src/collections'
 import { History, HistoryError } from '../src/history'
 import { memoryStorage } from './history-storage'
@@ -34,7 +34,10 @@ function rooms() {
     // A room answers who its flags name from its own record, which a flag written only by the room matches.
     if (call.call === 'writers') return [...new Set(FLAG_MAPS.flatMap((map) => [...docs.get(room)!.getMap(map).values()].map(writerOf)))]
     try {
-      return await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
+      const answer = await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
+      // A collection's room records who saved each saved block after every change, from its history.
+      if (writes(call) && room.startsWith('index_')) recordSavers(docs.get(room)!, (at) => histories.get(room)!.writerOf(at))
+      return answer
     } catch (err) {
       if (err instanceof NeedsAccepting) throw new ToolError(err.message, err.consequences)
       if (err instanceof OperationError || err instanceof HistoryError) throw new ToolError(err.message)
@@ -680,16 +683,35 @@ describe('blocks saved to place again', () => {
     const chores = await newTasks()
     const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render(String((await data.read('tasks')).length))" }
     const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
-    const saved = (await save('ana', { document: chores, block: made })) as unknown as { id: string; code?: boolean; by?: string }
+    const saved = (await save('ana', { document: chores, block: made })) as unknown as { id: string; code?: boolean; saver?: { by: string; name: string } }
     expect(saved).toMatchObject({ code: true })
-    expect(saved.by).toBe('Agent of ana')
+    expect(saved.saver).toEqual({ by: 'agent:ana', name: 'Agent of ana' })
     // A saved block with no code says nothing of who saved it.
     const food = await newFood()
     expect(await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })).not.toHaveProperty('code')
 
     const other = await newTasks()
     const [{ id: copy }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: saved.id }] })).result as unknown as [{ id: string }]
-    expect(originOf(world.docs.get(`doc_${other}`)!, copy)!.by).toMatchObject({ id: 'agent:ana' })
+    // The copy says which saved block and version it came from, and who saved that is read from the collection's record.
+    expect(originOf(world.docs.get(`doc_${other}`)!, copy)).toMatchObject({ collection: shared, block: saved.id })
+    expect(originOf(world.docs.get(`doc_${other}`)!, copy)).not.toHaveProperty('by')
+  })
+
+  it('names as a saved block’s saver who the room recorded sending it, saved over by someone else or saved before any was recorded', async () => {
+    const chores = await newTasks()
+    const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render('0')" }
+    const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
+    const first = (await save('ana', { document: chores, block: made })) as unknown as { id: string }
+    // Ben's agent saves it over: the room records its sender as Ben's agent, whoever the call is made for.
+    world.said.writer = 'agent:ben'
+    const over = (await save('ana', { document: chores, block: made, over: first.id })) as unknown as { saver?: { by: string; name: string } }
+    expect(over.saver).toEqual({ by: 'agent:ben', name: 'Agent of ben' })
+    // A saved block whose saver the room never recorded, as one saved before it did, said who saved it as an app wrote it.
+    const index = world.docs.get(indexRoomOf(shared))!
+    index.getMap<Y.Map<unknown>>('blocks').get(first.id)!.delete('saver')
+    index.getMap<Y.Map<unknown>>('blocks').get(first.id)!.set('by', JSON.stringify({ id: 'ana', name: 'Ana' }))
+    const listed = (await call('ana', 'saved_blocks', { collection: shared })).result as unknown as { saver?: { by: string; name: string } }[]
+    expect(listed[0]!.saver).toEqual({ by: 'unknown', name: 'Unknown' })
   })
 
   it('names who saved a block by their address when they have no name, never by a blank', async () => {
@@ -697,7 +719,7 @@ describe('blocks saved to place again', () => {
     const chores = await newTasks()
     const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render('0')" }
     const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
-    expect(((await save('ana', { document: chores, block: made })) as unknown as { by?: string }).by).toBe('Agent of ana@example.com')
+    expect(((await save('ana', { document: chores, block: made })) as unknown as { saver?: { name: string } }).saver?.name).toBe('Agent of ana@example.com')
   })
 
   it('places a saved block lacking what the document has none of when asked to, says what each block lacks, and wires it when it is placed again', async () => {

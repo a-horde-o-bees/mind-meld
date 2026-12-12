@@ -4,7 +4,7 @@ The design rules in `CLAUDE.md` state intent, and the app falls short of several
 
 ## How an entry is worked
 
-One entry at a time. The repo owner has picked what comes first: entries 41, 37, 39 and 38, in that order. Entry 26 is worked beside them. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
+One entry at a time. The repo owner has picked what comes first: entries 37, 39 and 38, in that order. Entry 26 is worked beside them. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
 
 ## The channel and the kinds of data
 
@@ -56,7 +56,6 @@ A standard difference needs the kinds of data settled, and for interface changes
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 41 | Name who made every change, wherever one is shown | 14, 15 |  | A name goes missing today in these ways. The value standing where a conflict was flagged is read as a candidate with no name, though the document records which device wrote it and history which person that device was. A device history has no record of is unknown; which cases cause that is not yet known. A writer whose account is gone, or whose name could not be looked up as the conflict was flagged, is left blank, though the document remembers the names of people who have left. An agent with no person behind it reads as "An agent". Who saved a block is written by the saver's own app or agent, so another member of the collection could write a different one. Proposed: survey every place a writer is shown, among them a conflict's candidates, history's steps, the glow on a recent edit and saved blocks; record each way a name is missing as a failing test; then name the writer from what the system recorded, and say "Unknown" where nobody can be named, never nothing. |
 | 22 | Show every change in history as a standard difference, old beside new, the same for a person's change and an agent's | 14 | 3, 9 | Needs a difference display for every field kind, for structure changes and for interface changes. Choice fields cannot show old beside new today. Decided: an agent reads what a step changed with one read that takes the step and answers its difference, worked out by the system as it is for a person. Today a step says who made it and when, and an agent compares two versions itself. |
 | 23 | Show one agent call as one reviewable step in history | 14 | 22 | History already names an agent's step after its person. |
 | 24 | Remove showing a change in the block it was made in, as its author saw it | 14 | 22 | Built and held by tests today. To be removed on purpose, once the standard difference replaces it. |

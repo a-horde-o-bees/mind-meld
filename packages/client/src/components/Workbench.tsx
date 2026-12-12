@@ -440,7 +440,7 @@ function Thumbnail({ userId, tab }: { userId: string; tab: Tab }) {
 }
 
 function DocPane({ params }: IDockviewPanelProps<Tab>) {
-  const { collection, collections, selfId, selfName, indexDoc, item } = useItem(params)
+  const { collection, collections, selfId, indexDoc, item } = useItem(params)
   const handle = useDoc(item ? roomFor(item.type, item.id) : null, collection?.id ?? null)
   const readOnly = collection !== null && !canWrite(collection)
   // A block is saved for everyone to the document's collection, and for this person alone to their own.
@@ -448,10 +448,10 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
   const ownIndex = useDoc(own ? indexRoomFor(own.id) : null, own?.id ?? null)?.doc ?? null
   const shelves = useMemo(
     (): ShelfSource[] => [
-      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Only me' : collection.name, index: indexDoc, canSave: canWrite(collection), me: { id: selfId, name: selfName } }] : []),
-      ...(own && ownIndex ? [{ collection: own.id, label: 'Only me', index: ownIndex, canSave: true, me: { id: selfId, name: selfName } }] : []),
+      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Only me' : collection.name, index: indexDoc, room: indexRoomFor(collection.id), canSave: canWrite(collection), me: selfId }] : []),
+      ...(own && ownIndex ? [{ collection: own.id, label: 'Only me', index: ownIndex, room: indexRoomFor(own.id), canSave: true, me: selfId }] : []),
     ],
-    [collection, indexDoc, own, ownIndex, selfId, selfName],
+    [collection, indexDoc, own, ownIndex, selfId],
   )
   useReadOnlyGuard(handle?.doc ?? null, readOnly)
   const history = useHistoryOpen(item?.id ?? null)

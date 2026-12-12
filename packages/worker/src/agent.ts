@@ -29,6 +29,7 @@ import { getBlock } from '@mind-meld/document/collab/blocks'
 import { SchemaError } from '@mind-meld/document/collab/records'
 import { TEMPLATES } from '@mind-meld/document/collab/templates'
 import type { Base } from '@mind-meld/document/lib/types'
+import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 
 /**
  * What an agent can ask of one room, and the answer. The Worker decides who
@@ -55,7 +56,7 @@ export type RoomCall =
   | { call: 'touch_item'; id: string }
   /** A collection's saved blocks: all of them in brief, or one whole. */
   | { call: 'kept'; id?: string }
-  | { call: 'keep'; saved: unknown; over?: string; by?: { id: string; name: string } }
+  | { call: 'keep'; saved: unknown; over?: string }
   | { call: 'drop_kept'; id: string }
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
@@ -146,7 +147,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       return null
     case 'kept': {
       const kept = listKept(doc)
-      if (call.id === undefined) return kept.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, ...(by ? { by: by.name } : {}) } : {}) }))
+      // Who saved one is the writer the room recorded, for the Worker to name.
+      if (call.id === undefined) return kept.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
       const one = kept.find((each) => each.id === call.id)
       if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
       return one
@@ -155,7 +157,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       const saved = readSaved(call.saved)
       if (!saved) throw new OperationError('that is not a saved block')
       return shaped(() => {
-        const { id, version } = call.over === undefined ? keepBlock(doc, saved, call.by) : keepOver(doc, call.over, saved, call.by)
+        const { id, version } = call.over === undefined ? keepBlock(doc, saved) : keepOver(doc, call.over, saved)
         return { id, version, name: saved.name, needs: saved.slots }
       })
     }
