@@ -4,7 +4,7 @@ import { setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import type { History } from '../src/history'
-import { ACCESS_HEADERS, AGENT_PATH, DocRoom, USER_HEADERS } from '../src/room'
+import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import { addMember, addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
@@ -17,13 +17,13 @@ async function scene() {
   const ben = await addUser(db, 'ben')
   const collection = await createCollection(db, ana, 'Household')
   await addMember(db, collection.id, ben, 'editor')
-  await resolveRoomAccess(db, ana, 'doc_shared', collection.id)
+  await resolveRoomAccess(db, ana, 'document_shared', collection.id)
   const storage = memoryStorage()
   // Checked just now, so no change sets off a session check this harness has no auth for.
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
   const sockets: FakeSocket[] = []
-  const ctx = { id: { name: 'doc_shared' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
-  const room = new DocRoom(ctx as never, { DB: db } as never)
+  const ctx = { id: { name: 'document_shared' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
+  const room = new Room(ctx as never, { DB: db } as never)
   await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
 
   async function open(user: string) {
@@ -31,7 +31,7 @@ async function scene() {
     socket.attachment = { __pk: { id: user, tags: [user] }, __user: null }
     sockets.push(socket)
     const connection = [...room.getConnections()].find((each) => each.id === user)!
-    const request = new Request(`https://room.internal/parties/doc-room/doc_shared`, {
+    const request = new Request(`https://room.internal/parties/room/document_shared`, {
       headers: { [USER_HEADERS.id]: user, [USER_HEADERS.email]: `${user}@example.com`, [ACCESS_HEADERS.role]: 'editor' },
     })
     await room.onConnect(connection as never, { request } as never)
@@ -85,8 +85,8 @@ async function scene() {
   /** Every writer a copy has been told of. */
   const announced = (copy: { socket: FakeSocket }) =>
     copy.socket.received
-      .filter((message): message is string => typeof message === 'string' && message.startsWith('__YPS:authors:'))
-      .flatMap((message) => JSON.parse(message.slice('__YPS:authors:'.length)) as { client: number; writer: string }[])
+      .filter((message): message is string => typeof message === 'string' && message.startsWith('__YPS:writers:'))
+      .flatMap((message) => JSON.parse(message.slice('__YPS:writers:'.length)) as { client: number; writer: string }[])
 
   return { room, open, agent, writersOf, holdPasts, announced }
 }
@@ -135,7 +135,7 @@ describe('the numbers a room writes under itself', () => {
     await first.write((doc) => setValue(doc, record, field, 'from ana'))
     const entries = await writersOf(() => second.write((doc) => setValue(doc, record, field, 'from ben')), [first.doc, second.doc])
     expect(listRecords(room.document)[0]!.conflicts?.[field]).toHaveLength(2)
-    expect([...entries.values()]).toEqual(['merge'])
+    expect([...entries.values()]).toEqual(['system'])
 
     // Each writes under the same number for as long as the room is awake.
     expect([...(await writersOf(() => agent('ana', 'Errands'))).keys()]).toEqual([...anas.keys()])
@@ -162,8 +162,8 @@ describe('the numbers a room writes under itself', () => {
     const copy = await open('ana')
     await writersOf(() => agent('ana', 'Chores'))
     const bens = await writersOf(() => agent('ben', 'Shopping'))
-    const told = copy.socket.received.filter((message): message is string => typeof message === 'string' && message.startsWith('__YPS:authors:'))
-    const announced = JSON.parse(told.at(-1)!.slice('__YPS:authors:'.length)) as { client: number; writer: string }[]
+    const told = copy.socket.received.filter((message): message is string => typeof message === 'string' && message.startsWith('__YPS:writers:'))
+    const announced = JSON.parse(told.at(-1)!.slice('__YPS:writers:'.length)) as { client: number; writer: string }[]
     expect(announced).toEqual([{ client: [...bens.keys()][0], writer: 'agent:ben' }])
   })
 })

@@ -32,11 +32,11 @@ describe('forgetting an account on this device', () => {
     }
     const deleted: string[] = []
     await forgetThisDevice(storage, {
-      databases: async () => [{ name: 'mind-meld:doc_a' }, { name: 'someone-else' }],
+      databases: async () => [{ name: 'mind-meld:document_a' }, { name: 'someone-else' }],
       deleteDatabase: (name: string) => (deleted.push(name), {} as IDBOpenDBRequest),
     })
     expect([...kept.keys()]).toEqual(['other-app'])
-    expect(deleted).toEqual(['mind-meld:doc_a'])
+    expect(deleted).toEqual(['mind-meld:document_a'])
   })
 })
 

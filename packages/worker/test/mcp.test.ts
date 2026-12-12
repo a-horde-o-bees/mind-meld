@@ -36,7 +36,7 @@ function rooms() {
     try {
       const answer = await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
       // A collection's room records who saved each saved block after every change, from its history.
-      if (writes(call) && room.startsWith('index_')) recordSavers(docs.get(room)!, (at) => histories.get(room)!.writerOf(at))
+      if (writes(call) && room.startsWith('collection_')) recordSavers(docs.get(room)!, (at) => histories.get(room)!.writerOf(at))
       return answer
     } catch (err) {
       if (err instanceof NeedsAccepting) throw new ToolError(err.message, err.consequences)
@@ -227,7 +227,7 @@ describe('the tools an agent has', () => {
     const text = await response.text()
     const message = JSON.parse(text.startsWith('{') ? text : text.slice(text.indexOf('data: ') + 6)) as { result: { content: { text: string }[] } }
     const made = JSON.parse(message.result.content[0]!.text) as { id: string; link: string; icon: string }
-    expect(made.link).toBe(`https://planner.example.com/#/${shared}/doc/${made.id}`)
+    expect(made.link).toBe(`https://planner.example.com/#/${shared}/document/${made.id}`)
     expect(made.icon).toBe('🍽️')
   })
 
@@ -294,9 +294,9 @@ describe('the tools an agent has', () => {
 
   it("counts a new document against its collection, and lists none once that collection's storage is used up, while another collection still takes one", async () => {
     const id = await newTasks()
-    expect(await db.prepare(`select "createdBy", "collectionId" from "document" where "room" = ?`).bind(`doc_${id}`).first()).toEqual({ createdBy: 'ana', collectionId: shared })
+    expect(await db.prepare(`select "createdBy", "collectionId" from "document" where "room" = ?`).bind(`document_${id}`).first()).toEqual({ createdBy: 'ana', collectionId: shared })
 
-    await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(CAPS.storageBytesPerCollection, `doc_${id}`).run()
+    await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(CAPS.storageBytesPerCollection, `document_${id}`).run()
     const refused = await call('ana', 'create_document', { collection: shared, title: 'One more' })
     expect(refused.error).toBe(
       'This collection has no room for another document: it has used the 100 MB a collection can store. Free some of its storage to make one.',
@@ -310,7 +310,7 @@ describe('the tools an agent has', () => {
   it('refuses a new document in a collection that holds 1,000, saying that is why', async () => {
     await db.batch(
       Array.from({ length: CAPS.documentsPerCollection }, (_, index) =>
-        db.prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, 'ben')`).bind(`doc_fill${index}`, shared),
+        db.prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, 'ben')`).bind(`document_fill${index}`, shared),
       ),
     )
     expect((await call('ana', 'create_document', { collection: shared, title: 'One more' })).error).toBe(
@@ -336,7 +336,7 @@ describe('what an agent may reach', () => {
     expect((await call('ben', 'read_structure', { document: id })).result).toBeDefined()
     expect((await call('ben', 'read_records', { document: id, table: 't-tasks' })).result).toEqual({ records: [], total: 0 })
 
-    const before = Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)
+    const before = Y.encodeStateAsUpdate(world.docs.get(`document_${id}`)!)
     for (const [name, args] of [
       ['change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] }],
       ['rename_document', { document: id, title: 'Mine' }],
@@ -344,7 +344,7 @@ describe('what an agent may reach', () => {
     ] as const) {
       expect((await call('ben', name, args)).error).toMatch(/can only read/)
     }
-    expect(Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)).toEqual(before)
+    expect(Y.encodeStateAsUpdate(world.docs.get(`document_${id}`)!)).toEqual(before)
     expect((await call('ana', 'list_documents', { collection: shared })).result).toHaveLength(1)
   })
 
@@ -358,7 +358,7 @@ describe('what an agent may reach', () => {
     }
     expect((await call('cy', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })).error).toBe('No such document.')
     expect((await call('cy', 'read_structure', { document: 'never-made' })).error).toBe('No such document.')
-    expect((await call('cy', 'read_structure', { document: '../index_x' })).error).toBe('No such document.')
+    expect((await call('cy', 'read_structure', { document: '../collection_x' })).error).toBe('No such document.')
   })
 
   it('follows a change of role at once', async () => {
@@ -400,11 +400,11 @@ describe('reading the past', () => {
     expect(JSON.parse(refused.error!)).toMatchObject({ consequences: [{ change: 0, op: 'delete_field', emptied: 1 }] })
     await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_field', field: dish }, { op: 'add_field', table, name: 'Meal', kind: 'text' }], confirm: true })
 
-    const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[]; shape: boolean; steps: { version: number; shape: boolean; by: string[] }[] }[]; oldest: number }
+    const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[]; structure: boolean; steps: { version: number; structure: boolean; by: string[] }[] }[]; oldest: number }
     expect(read.sessions).toHaveLength(1)
-    expect(read.sessions[0]).toMatchObject({ by: ['agent:ana'], shape: true })
+    expect(read.sessions[0]).toMatchObject({ by: ['agent:ana'], structure: true })
     const history = { versions: read.sessions[0]!.steps }
-    expect(history.versions.map((step) => step.shape)).toEqual([true, false, true])
+    expect(history.versions.map((step) => step.structure)).toEqual([true, false, true])
     expect(history.versions[0]!.by).toEqual(['agent:ana'])
     const before = history.versions[1]!.version
 
@@ -429,7 +429,7 @@ describe('reading the past', () => {
     const id = await newTasks()
     await addUser(db, 'dee')
     await addMember(db, shared, 'dee', 'editor')
-    for (const writer of ['dee', 'agent:dee', 'gone', 'agent:gone', 'agent', 'merge', 'unknown']) {
+    for (const writer of ['dee', 'agent:dee', 'gone', 'agent:gone', 'agent', 'system', 'unknown']) {
       world.said.writer = writer
       await call('ana', 'change_document', { document: id, changes: [{ op: 'add_table', name: `By ${writer}` }] })
     }
@@ -445,7 +445,7 @@ describe('reading the past', () => {
       gone: 'Deleted account',
       'agent:gone': 'Agent of deleted account',
       agent: 'An agent',
-      merge: 'Mind Meld',
+      system: 'Mind Meld',
       unknown: 'Unknown',
     })
   })
@@ -459,7 +459,7 @@ describe('what an agent reads of who set each value in conflict', () => {
     const text = table.fields.find((field) => field.kind === 'text')!.id
     const made = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: table.id, values: { [text]: 'Sweep' } }] })).result as unknown as { id: string }[]
     const record = made[0]!.id
-    const doc = world.docs.get(`doc_${id}`)!
+    const doc = world.docs.get(`document_${id}`)!
     addConflict(doc, record, text, [
       { value: 'Mop', by: 'ben' },
       { value: 'Dust', by: 'agent:ben' },
@@ -527,7 +527,7 @@ describe('what an agent is told a change would do, before it is made', () => {
 
   it('answers what change_document would do with a list, making nothing in the document or its collection', async () => {
     const { id, ids } = await kitchen()
-    const held = () => [`doc_${id}`, listRoomOf(shared)].map((room) => Y.encodeStateAsUpdate(world.docs.get(room)!))
+    const held = () => [`document_${id}`, listRoomOf(shared)].map((room) => Y.encodeStateAsUpdate(world.docs.get(room)!))
     const before = held()
     const asked = async (changes: unknown[]) => (await call('ana', 'what_if', { document: id, changes })).result as unknown as Record<string, unknown>
 
@@ -580,7 +580,7 @@ describe('putting the past back', () => {
     await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_version', version: then.version }] })
     expect(await titles()).toEqual(['Kept', 'Gone'])
 
-    const whole = (await world.ask(`doc_${id}`, { call: 'history' })) as Omit<Download, 'names'>
+    const whole = (await world.ask(`document_${id}`, { call: 'history' })) as Omit<Download, 'names'>
     const walk = openWalk({ ...whole, names: {} })
     const [record, version] = walk.changesets.slice(-2)
     expect(record).toMatchObject({ by: ['agent:ana'] })
@@ -595,11 +595,11 @@ describe('putting the past back', () => {
     const then = await latest(id)
     expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_version', version: then.version }] })).result).toEqual({ would: 'change_nothing' })
     await call('ana', 'change_document', { document: id, changes: [{ op: 'delete_record', record: gone }] })
-    const before = Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)
+    const before = Y.encodeStateAsUpdate(world.docs.get(`document_${id}`)!)
     expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_record', version: then.version, record: gone }] })).result).toEqual({ would: 'go_through', created: [] })
     expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_field', version: then.version, record: gone, field: 't-title' }] })).result).toMatchObject({ would: 'refuse', reason: 'This record has since been deleted.' })
     expect((await call('ana', 'what_if', { document: id, changes: [{ op: 'restore_record', version: 9999, record: gone }] })).result).toMatchObject({ would: 'refuse', message: 'change 0 (restore_record): there is no version 9999 to restore from' })
-    expect(Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)).toEqual(before)
+    expect(Y.encodeStateAsUpdate(world.docs.get(`document_${id}`)!)).toEqual(before)
   })
 
   it('refuses a version history does not keep, and the oldest state as a whole version, saying why', async () => {
@@ -631,14 +631,14 @@ describe('putting the past back', () => {
   })
 
   it('tells an agent asking for a template that does not exist just that, with no place in a list of changes', async () => {
-    await expect(world.ask('doc_none', { call: 'template', key: 'nope' })).rejects.toThrow(/^no template "nope"$/)
+    await expect(world.ask('document_none', { call: 'template', key: 'nope' })).rejects.toThrow(/^no template "nope"$/)
   })
 })
 
 describe('when a document last changed', () => {
   it('is recorded in the collection’s list when an agent changes it', async () => {
     const id = await newTasks()
-    const entry = () => (world.docs.get(listRoomOf(shared))!.getMap('items').get(id) as Y.Map<unknown>)
+    const entry = () => (world.docs.get(listRoomOf(shared))!.getMap('documents').get(id) as Y.Map<unknown>)
     entry().set('updatedAt', 1)
     await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })
     expect(entry().get('updatedAt')).toBeGreaterThan(Date.now() - 60_000)
@@ -705,8 +705,8 @@ describe('blocks saved to place again', () => {
     const other = await newTasks()
     const [{ id: copy }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: saved.id }] })).result as unknown as [{ id: string }]
     // The copy says which saved block and version it came from, and who saved that is read from the collection's record.
-    expect(originOf(world.docs.get(`doc_${other}`)!, copy)).toMatchObject({ collection: shared, block: saved.id })
-    expect(originOf(world.docs.get(`doc_${other}`)!, copy)).not.toHaveProperty('by')
+    expect(originOf(world.docs.get(`document_${other}`)!, copy)).toMatchObject({ collection: shared, block: saved.id })
+    expect(originOf(world.docs.get(`document_${other}`)!, copy)).not.toHaveProperty('by')
   })
 
   it('names as a saved block’s saver who the room recorded sending it, saved over by someone else or saved before any was recorded', async () => {
@@ -782,7 +782,7 @@ describe('blocks saved to place again', () => {
     const food = await newFood()
     const top = opening(await structureOf(food)).id
     const saved = await save('ana', { document: food, block: top })
-    const origin = originOf(world.docs.get(`doc_${food}`)!, top)!
+    const origin = originOf(world.docs.get(`document_${food}`)!, top)!
     expect(origin).toMatchObject({ collection: shared, block: saved.id, version: saved.version })
     expect(origin.pieces[0]).toBe(top)
     expect(Object.keys(origin.filling).sort()).toEqual(saved.needs.flatMap((slot) => [slot.id, ...slot.fields.map((field) => field.id)]).sort())
@@ -792,7 +792,7 @@ describe('blocks saved to place again', () => {
     const food = await newFood()
     expect((await call('ana', 'saved_blocks', { collection: shared, save: { document: food, block: 'nowhere' } })).error).toBe('no block nowhere')
     const origin = { collection: shared, block: 'saved', version: 'v', filling: {}, pieces: ['nowhere'] }
-    await expect(world.ask(`doc_${food}`, { call: 'adopt', block: 'nowhere', origin })).rejects.toThrow(new ToolError('no block nowhere'))
+    await expect(world.ask(`document_${food}`, { call: 'adopt', block: 'nowhere', origin })).rejects.toThrow(new ToolError('no block nowhere'))
   })
 
   it('duplicates a block beside it', async () => {

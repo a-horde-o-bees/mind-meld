@@ -14,7 +14,7 @@ function dock(panes: Record<string, string[]>) {
       id,
       panels: tabs.map((tab) => {
         const [collectionId, doc] = tab.split(':')
-        return { id: tab, params: { collectionId, type: 'doc', id: doc } }
+        return { id: tab, params: { collectionId, type: 'document', id: doc } }
       }),
     })),
     getTabGroups: ({ groupId }) => groups[groupId] ?? [],
@@ -101,7 +101,7 @@ describe('tabs under their collection', () => {
   })
 
   it('reads a tab back from what a panel was opened with', () => {
-    const tab = { collectionId: 'home', type: 'doc' as const, id: 'a' }
+    const tab = { collectionId: 'home', type: 'document' as const, id: 'a' }
     expect(tabOf({ ...tab })).toEqual(tab)
     expect(tabOf({ collectionId: 'home' })).toBeNull()
     expect(panelId(tab)).toBe('home:a')
@@ -117,7 +117,7 @@ describe('arrangementOf', () => {
 
 describe('byCollection', () => {
   it('gathers open documents under their collections, in the order the collections first appear', () => {
-    const tab = (collectionId: string, id: string) => ({ collectionId, type: 'doc' as const, id })
+    const tab = (collectionId: string, id: string) => ({ collectionId, type: 'document' as const, id })
     expect(byCollection([tab('b', '1'), tab('a', '2'), tab('b', '3')])).toEqual([
       { collectionId: 'b', tabs: [tab('b', '1'), tab('b', '3')] },
       { collectionId: 'a', tabs: [tab('a', '2')] },

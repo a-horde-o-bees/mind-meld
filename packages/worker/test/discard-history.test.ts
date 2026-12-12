@@ -27,7 +27,7 @@ function world() {
     const paused = () => (mine !== current ? new Promise<void>(() => {}) : (pause ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0))))())
     const doc = new Y.Doc()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', (line) => logs.push(JSON.parse(line)), paused)
+    const saved = new SavedDocument(store, history, () => 'document_a', (line) => logs.push(JSON.parse(line)), paused)
     await saved.load(doc, () => now)
     history.watch(doc, () => 'ana', () => now)
     previous = saved
@@ -648,7 +648,7 @@ describe('the record each day that had changes leaves', () => {
     let who = 'ana'
     const doc = new Y.Doc()
     const history = new History(room.store)
-    const saved = new SavedDocument(room.store, history, () => 'doc_a', () => {})
+    const saved = new SavedDocument(room.store, history, () => 'document_a', () => {})
     await saved.load(doc, () => room.now())
     history.watch(doc, () => who, () => room.now())
     const name = addField(doc, { name: 'Name', kind: 'text' })

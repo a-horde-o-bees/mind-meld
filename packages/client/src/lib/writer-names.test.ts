@@ -20,7 +20,7 @@ describe('what the app calls a writer a document records', () => {
 
   it('names an agent for nobody, the system itself, and a writer nobody recorded', () => {
     expect(nameWriter('agent', {})).toBe('An agent')
-    expect(nameWriter('merge', {})).toBe('Mind Meld')
+    expect(nameWriter('system', {})).toBe('Mind Meld')
     expect(nameWriter('unknown', {})).toBe('Unknown')
   })
 

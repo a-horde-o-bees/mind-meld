@@ -97,7 +97,7 @@ describe('deleting an account', () => {
     shared = (await createCollection(db, 'ana', 'Household')).id
     await addMember(db, shared, 'ben', 'reader')
     await addMember(db, shared, 'cy', 'editor')
-    for (const [room, collection] of [['doc_p', personal], ['doc_s', solo], ['doc_h', shared]] as const) {
+    for (const [room, collection] of [['document_p', personal], ['document_s', solo], ['document_h', shared]] as const) {
       expect(await resolveRoomAccess(db, 'ana', room, collection)).not.toBeNull()
     }
     await db
@@ -114,7 +114,7 @@ describe('deleting an account', () => {
 
   it('names the storage that goes with it: only collections where no other editor remains', async () => {
     const footprint = await accountFootprint(db, 'ana')
-    expect(footprint.rooms.sort()).toEqual(['doc_p', 'doc_s', listRoomOf(personal), listRoomOf(solo)].sort())
+    expect(footprint.rooms.sort()).toEqual(['document_p', 'document_s', listRoomOf(personal), listRoomOf(solo)].sort())
     expect(footprint.staying).toEqual([shared])
     expect(footprint.told).toEqual([])
     expect(footprint.googleTokens).toEqual(['refresh'])
@@ -140,12 +140,12 @@ describe('deleting an account', () => {
   it('takes the collections nobody else is in, and their documents, with it', async () => {
     await deleteAccount(db, user('ana'), 'ana@example.com')
     expect(await count('collection', `"id" in ('${personal}', '${solo}')`)).toBe(0)
-    expect(await count('document', `"room" in ('doc_p', 'doc_s')`)).toBe(0)
+    expect(await count('document', `"room" in ('document_p', 'document_s')`)).toBe(0)
   })
 
   it('leaves a shared collection and its documents to the people still in it', async () => {
     await deleteAccount(db, user('ana'), 'ana@example.com')
-    expect(await resolveRoomAccess(db, 'ben', 'doc_h', null)).toEqual({ collectionId: shared, role: 'reader' })
+    expect(await resolveRoomAccess(db, 'ben', 'document_h', null)).toEqual({ collectionId: shared, role: 'reader' })
     expect((await listMembers(db, 'ben', shared)).members.map((member) => member.userId)).toEqual(['ben', 'cy'])
   })
 
@@ -159,14 +159,14 @@ describe('deleting an account', () => {
     await db.prepare(`update "collection_member" set "role" = 'reader' where "userId" = 'cy'`).run()
     const told = [listRoomOf((await listCollections(db, 'ben')).find((each) => each.personal)!.id), listRoomOf((await listCollections(db, 'cy')).find((each) => each.personal)!.id)]
     const footprint = await accountFootprint(db, 'ana')
-    expect(footprint.rooms).toContain('doc_h')
+    expect(footprint.rooms).toContain('document_h')
     expect(footprint.rooms).toContain(listRoomOf(shared))
     expect(footprint.staying).toEqual([])
     expect(footprint.told.sort()).toEqual(told.sort())
 
     await deleteAccount(db, user('ana'), 'ana@example.com')
     expect(await count('collection', `"id" = '${shared}'`)).toBe(0)
-    expect(await count('document', `"room" = 'doc_h'`)).toBe(0)
+    expect(await count('document', `"room" = 'document_h'`)).toBe(0)
     expect((await listCollections(db, 'ben')).map((each) => each.id)).not.toContain(shared)
   })
 
@@ -187,7 +187,7 @@ describe('the account routes', () => {
       APP_URL: 'https://planner.example.com',
       BETTER_AUTH_SECRET: SECRET,
       DB: db,
-      DocRoom: {
+      Room: {
         idFromName: (room: string) => room,
         get: (room: string) => ({
           fetch: async (request: Request) => {
@@ -302,10 +302,10 @@ describe('the account routes', () => {
     const shared = (await createCollection(db, 'ben', 'Household')).id
     await addMember(db, shared, 'ana', 'reader')
     const work = (await createCollection(db, 'ana', 'Work')).id
-    await resolveRoomAccess(db, 'ben', 'doc_bens', shared)
-    await resolveRoomAccess(db, 'ana', 'doc_work', work)
-    await db.prepare(`update "document" set "bytes" = 1500 where "room" = 'doc_bens'`).run()
-    await db.prepare(`update "document" set "bytes" = 700 where "room" = 'doc_work'`).run()
+    await resolveRoomAccess(db, 'ben', 'document_bens', shared)
+    await resolveRoomAccess(db, 'ana', 'document_work', work)
+    await db.prepare(`update "document" set "bytes" = 1500 where "room" = 'document_bens'`).run()
+    await db.prepare(`update "document" set "bytes" = 700 where "room" = 'document_work'`).run()
     const cookie = await signIn(given, 'ana')
     const personal = (await listCollections(db, 'ana')).find((collection) => collection.personal)!.id
     // In the order of ana's own panel, where she keeps Work above Household.
@@ -336,8 +336,8 @@ describe('the account routes', () => {
     const personal = (await listCollections(db, 'ana')).find((each) => each.personal)!.id
     const shared = (await createCollection(db, 'ana', 'Household')).id
     await addMember(db, shared, 'ben', 'editor')
-    await resolveRoomAccess(db, 'ana', 'doc_p', personal)
-    await resolveRoomAccess(db, 'ana', 'doc_h', shared)
+    await resolveRoomAccess(db, 'ana', 'document_p', personal)
+    await resolveRoomAccess(db, 'ana', 'document_h', shared)
     await db
       .prepare(
         `insert into "account" ("id", "accountId", "providerId", "userId", "refreshToken", "createdAt", "updatedAt")
@@ -354,8 +354,8 @@ describe('the account routes', () => {
     expect(response.status).toBe(200)
     await Promise.all(background)
 
-    expect(asked.filter((each) => each.method === 'DELETE').map((each) => each.room).sort()).toEqual(['doc_p', listRoomOf(personal)].sort())
-    expect(asked.filter((each) => each.method === 'POST').map((each) => each.room).sort()).toEqual(['doc_h', listRoomOf(shared)].sort())
+    expect(asked.filter((each) => each.method === 'DELETE').map((each) => each.room).sort()).toEqual(['document_p', listRoomOf(personal)].sort())
+    expect(asked.filter((each) => each.method === 'POST').map((each) => each.room).sort()).toEqual(['document_h', listRoomOf(shared)].sort())
     expect(toGoogle).toEqual(['https://oauth2.googleapis.com/revoke token=google-refresh'])
     expect(await count('user', `"id" = 'ana'`)).toBe(0)
     expect(await count('session')).toBe(0)

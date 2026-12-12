@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { History } from '../src/history'
 import { CAPS } from '../src/limits'
-import { AGENT_PATH, DocRoom, USER_HEADERS } from '../src/room'
+import { AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { SavedDocument } from '../src/saved-document'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
@@ -16,7 +16,7 @@ function world() {
   const wake = async () => {
     const doc = new Y.Doc()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', () => {})
+    const saved = new SavedDocument(store, history, () => 'document_a', () => {})
     await saved.load(doc)
     history.watch(doc, () => 'ana')
     return { doc, history, saved }
@@ -44,17 +44,17 @@ describe('what one document may hold', () => {
     const db = migratedDatabase()
     const ana = await addUser(db, 'ana')
     const household = await createCollection(db, ana, 'Household')
-    await resolveRoomAccess(db, ana, 'doc_a', household.id)
+    await resolveRoomAccess(db, ana, 'document_a', household.id)
     const room = world()
     const before = await room.wake()
     await rewrite(before, 2 * MB, 7)
-    const ctx = { id: { name: 'doc_a' }, storage: room.store, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
-    const docRoom = new DocRoom(ctx as never, { DB: db } as never)
-    const response = await docRoom.fetch(
+    const ctx = { id: { name: 'document_a' }, storage: room.store, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
+    const server = new Room(ctx as never, { DB: db } as never)
+    const response = await server.fetch(
       new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify({ call: 'change', changes: [{ op: 'add_table', name: 'Chores' }], people: {} }), headers: { [USER_HEADERS.id]: ana } }),
     )
     expect(response.status).toBe(200)
-    const charged = (await db.prepare(`select "bytes" from "document" where "room" = ?`).bind('doc_a').first<{ bytes: number }>())!.bytes
+    const charged = (await db.prepare(`select "bytes" from "document" where "room" = ?`).bind('document_a').first<{ bytes: number }>())!.bytes
     expect(charged).toBeGreaterThan(CAPS.documentBytes)
     // Charged as the room woke, before the change, which moved it too little to report at once.
     expect(charged).toBe(before.history.bytes)

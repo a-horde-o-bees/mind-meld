@@ -1,7 +1,7 @@
-import type { DocRoom } from './room'
+import type { Room } from './room'
 
 export interface Env {
-  DocRoom: DurableObjectNamespace<DocRoom>
+  Room: DurableObjectNamespace<Room>
   DB: D1Database
   ASSETS: Fetcher
 

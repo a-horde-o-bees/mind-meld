@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { createCollection, resolveRoomAccess } from '../src/collections'
-import { ACCESS_HEADERS, AGENT_PATH, DocRoom, USER_HEADERS } from '../src/room'
+import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import { addMember, addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
@@ -16,7 +16,7 @@ async function scene(names = true) {
   const ben = await addUser(db, 'ben')
   const collection = await createCollection(db, ana, 'Household')
   await addMember(db, collection.id, ben, 'editor')
-  await resolveRoomAccess(db, ana, 'doc_shared', collection.id)
+  await resolveRoomAccess(db, ana, 'document_shared', collection.id)
   const lookups = Object.create(db) as D1Database
   lookups.prepare = (query: string) => {
     if (!names && /from "user"/.test(query)) throw new Error('D1 is unavailable')
@@ -25,8 +25,8 @@ async function scene(names = true) {
   const storage = memoryStorage()
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
   const sockets: FakeSocket[] = []
-  const ctx = { id: { name: 'doc_shared' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
-  const room = new DocRoom(ctx as never, { DB: lookups } as never)
+  const ctx = { id: { name: 'document_shared' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
+  const room = new Room(ctx as never, { DB: lookups } as never)
   await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
 
   async function open(user: string) {
@@ -34,7 +34,7 @@ async function scene(names = true) {
     socket.attachment = { __pk: { id: user, tags: [user] }, __user: null }
     sockets.push(socket)
     const connection = [...room.getConnections()].find((each) => each.id === user)!
-    const request = new Request(`https://room.internal/parties/doc-room/doc_shared`, {
+    const request = new Request(`https://room.internal/parties/room/document_shared`, {
       headers: { [USER_HEADERS.id]: user, [USER_HEADERS.email]: `${user}@example.com`, [ACCESS_HEADERS.role]: 'editor' },
     })
     await room.onConnect(connection as never, { request } as never)
@@ -141,6 +141,6 @@ describe('a room putting in conflict values set without sight of each other', ()
   it('tells the Worker which writers its conflict entries name', async () => {
     const { ana, ben, conflict, ask } = await scene()
     await conflict()
-    expect(((await ask({ call: 'writers' })) as string[]).sort()).toEqual([ana, ben, 'merge'].sort())
+    expect(((await ask({ call: 'writers' })) as string[]).sort()).toEqual([ana, ben, 'system'].sort())
   })
 })

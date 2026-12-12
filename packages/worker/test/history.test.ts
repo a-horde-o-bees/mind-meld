@@ -381,7 +381,7 @@ describe('where combining changes lost something', () => {
 })
 
 describe('who sent what is written under a number', () => {
-  const WRITERS = 'history:authors'
+  const WRITERS = 'history:writers'
 
   it('keeps one writer for each number while only one sends under it', async () => {
     const world = await room()
@@ -519,9 +519,9 @@ describe('compacting', () => {
     const versions = await world.steps()
     const oldest = world.history.oldest
     // The first step changed the structure, so it stays apart from the two after it.
-    expect(versions.map(({ version, by, shape }) => ({ version, by, shape }))).toEqual([
-      { version: 3, by: ['ben', 'ana'], shape: false },
-      { version: 1, by: ['ana'], shape: true },
+    expect(versions.map(({ version, by, structure }) => ({ version, by, structure }))).toEqual([
+      { version: 3, by: ['ben', 'ana'], structure: false },
+      { version: 1, by: ['ana'], structure: true },
     ])
     expect(oldest).toBe(0)
     expect(values(await world.history.at(3))).toEqual([{ [name.id]: 'v2' }])
@@ -553,7 +553,7 @@ describe('compacting', () => {
     expect((await world.history.lost()).lost).toEqual([])
     const keys = [...world.store.data.keys()]
     expect(keys.filter((key) => key.startsWith('history:entry:'))).toHaveLength(1)
-    expect(keys.filter((key) => key.startsWith('history:flag:'))).toHaveLength(0)
+    expect(keys.filter((key) => key.startsWith('history:lost:'))).toHaveLength(0)
   })
 
   it('keeps nothing but the current state when both periods are zero', async () => {
@@ -687,9 +687,9 @@ describe('reading the history as stretches of work', () => {
     await world.send(ana, 'ana')
 
     const { sessions } = await world.history.versions()
-    expect(sessions.map(({ by, shape, steps }) => ({ by, shape, steps: steps.map((step) => step.version) }))).toEqual([
-      { by: ['ana'], shape: false, steps: [3] },
-      { by: ['ben', 'ana'], shape: true, steps: [2, 1] },
+    expect(sessions.map(({ by, structure, steps }) => ({ by, structure, steps: steps.map((step) => step.version) }))).toEqual([
+      { by: ['ana'], structure: false, steps: [3] },
+      { by: ['ben', 'ana'], structure: true, steps: [2, 1] },
     ])
     expect(sessions[1]!.from).toBe(sessions[1]!.steps[1]!.from)
     expect(sessions[1]!.to).toBe(sessions[1]!.steps[0]!.to)

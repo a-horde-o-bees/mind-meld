@@ -20,7 +20,7 @@ function recorded(options: { base?: (doc: Y.Doc) => void } = {}) {
     const before = Y.encodeStateVector(doc)
     doc.transact(change)
     at += step.after ?? 1000
-    download.steps.push({ version: download.steps.length + 1, from: at, to: at, by: step.by ?? ['u-ada'], shape: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
+    download.steps.push({ version: download.steps.length + 1, from: at, to: at, by: step.by ?? ['u-ada'], structure: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
   }
   return { doc, download, edit }
 }
@@ -128,7 +128,7 @@ describe('walking a history', () => {
     edit(() => addRecord(doc))
     const before = Y.encodeStateVector(doc)
     restoreInto(doc, version, { id: 'r1', of: 777 })
-    download.steps.push({ version: 3, from: 2_000_000, to: 2_000_000, by: ['u-ada'], shape: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
+    download.steps.push({ version: 3, from: 2_000_000, to: 2_000_000, by: ['u-ada'], structure: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
 
     const walk = openWalk(download)
     expect(walk.changesets.map((changeset) => changeset.restored)).toEqual([undefined, undefined, 777])
@@ -202,7 +202,7 @@ describe('naming who made a change', () => {
 
   it('says "Unknown" where nobody can be named, never a deleted account', () => {
     expect(namedWriter(people, 'unknown')).toEqual({ id: 'unknown', name: 'Unknown' })
-    expect(namedWriter(people, 'merge')).toEqual({ id: 'merge', name: 'Mind Meld' })
+    expect(namedWriter(people, 'system')).toEqual({ id: 'system', name: 'Mind Meld' })
   })
 
   it('names nobody as deleted when names could not be looked up', () => {

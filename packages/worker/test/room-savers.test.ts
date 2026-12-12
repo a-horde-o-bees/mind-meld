@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { addBlock } from '@mind-meld/document/collab/blocks'
 import { saveBlock, saveOver, liftBlock, listSaved, type SavedBlock } from '@mind-meld/document/collab/saved-blocks'
 import { createCollection, resolveRoomAccess } from '../src/collections'
-import { ACCESS_HEADERS, AGENT_PATH, DocRoom, USER_HEADERS } from '../src/room'
+import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -32,10 +32,10 @@ async function scene() {
   let sockets: FakeSocket[] = []
   let room = await wake()
 
-  async function wake(): Promise<DocRoom> {
+  async function wake(): Promise<Room> {
     sockets = []
     const ctx = { id: { name }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
-    const woken = new DocRoom(ctx as never, { DB: db } as never)
+    const woken = new Room(ctx as never, { DB: db } as never)
     await woken.fetch(new Request('https://room.internal/', { method: 'GET' }))
     return woken
   }
@@ -46,7 +46,7 @@ async function scene() {
     socket.attachment = { __pk: { id, tags: [id] }, __user: null }
     sockets.push(socket)
     const connection = [...room.getConnections()].find((each) => each.id === id)!
-    const request = new Request(`https://room.internal/parties/doc-room/${name}`, {
+    const request = new Request(`https://room.internal/parties/room/${name}`, {
       headers: { [USER_HEADERS.id]: user, [USER_HEADERS.email]: `${user}@example.com`, [ACCESS_HEADERS.role]: 'editor' },
     })
     await room.onConnect(connection as never, { request } as never)

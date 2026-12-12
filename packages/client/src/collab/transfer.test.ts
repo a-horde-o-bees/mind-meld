@@ -55,7 +55,7 @@ describe('making a document with its starting contents', () => {
   it('fills only the document the call makes, from one of the app\'s templates, registered in its collection first', async () => {
     const list = new Y.Doc()
     const created = await createDocument(list, 'c1', starterOf(TASKS), 'u1')
-    const room = roomFor('doc', created.id)
+    const room = roomFor('document', created.id)
     expect(registering).toEqual([`${room} c1`])
     expect(made).toEqual([room])
     expect(readTemplateStructure(rooms.get(room)!)).toEqual(structured((doc) => applyTemplate(doc, TASKS)))
@@ -64,15 +64,15 @@ describe('making a document with its starting contents', () => {
 
   it('fills only the document the call makes, from a template saved in the collection', async () => {
     const structure = structured((doc) => applyTemplate(doc, TASKS))
-    const created = await createDocument(new Y.Doc(), 'c1', starterOfSaved({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, shape: JSON.stringify(structure), order: 'a0' }), 'u1')
-    const room = roomFor('doc', created.id)
+    const created = await createDocument(new Y.Doc(), 'c1', starterOfSaved({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, structure: JSON.stringify(structure), order: 'a0' }), 'u1')
+    const room = roomFor('document', created.id)
     expect(made).toEqual([room])
     expect(readTemplateStructure(rooms.get(room)!)).toEqual(structure)
   })
 
   it('fills a new document as a copy, and leaves the one it copies as it was', async () => {
-    const listed = listDocument(new Y.Doc(), 'doc', 'Groceries', 'u1')
-    const sourceRoom = roomFor('doc', listed.id)
+    const listed = listDocument(new Y.Doc(), 'document', 'Groceries', 'u1')
+    const sourceRoom = roomFor('document', listed.id)
     const source = new Y.Doc()
     rooms.set(sourceRoom, source)
     const name = addField(source, { name: 'Name', kind: 'text' })
@@ -80,7 +80,7 @@ describe('making a document with its starting contents', () => {
     const before = Y.encodeStateVector(source)
 
     const copied = await copyDocument(listed, 'c1', 'c2', 'u1')
-    const copyRoom = roomFor('doc', copied.id)
+    const copyRoom = roomFor('document', copied.id)
     expect(copied.id).not.toBe(listed.id)
     expect(made).toContain(copyRoom)
     expect(made).not.toContain(sourceRoom)
@@ -91,14 +91,14 @@ describe('making a document with its starting contents', () => {
 
 describe('a document too large to copy', () => {
   it('is refused saying why, before anything is registered, listed or made', async () => {
-    const listed = listDocument(new Y.Doc(), 'doc', 'Archive', 'u1')
+    const listed = listDocument(new Y.Doc(), 'document', 'Archive', 'u1')
     const source = new Y.Doc()
-    rooms.set(roomFor('doc', listed.id), source)
+    rooms.set(roomFor('document', listed.id), source)
     source.getText('filler').insert(0, 'a'.repeat(DOCUMENT_LIMIT))
     await expect(copyDocument(listed, 'c1', 'c2', 'u1')).rejects.toEqual(new Error(COPY_TOO_LARGE))
     expect(registering).toEqual([])
-    expect(listedDocuments(rooms.get('index_c2')!)).toEqual([])
-    expect(made.filter((room) => room.startsWith('doc_'))).toEqual([])
+    expect(listedDocuments(rooms.get('collection_c2')!)).toEqual([])
+    expect(made.filter((room) => room.startsWith('document_'))).toEqual([])
   })
 })
 
@@ -116,19 +116,19 @@ describe('a collection that has no room for another document', () => {
   })
 
   it('refuses a copy saying why, and lists nothing in the collection it was to go to', async () => {
-    const listed = listDocument(new Y.Doc(), 'doc', 'Groceries', 'u1')
+    const listed = listDocument(new Y.Doc(), 'document', 'Groceries', 'u1')
     await expect(copyDocument(listed, 'c1', 'c2', 'u1')).rejects.toEqual(new Refused(FULL, 'c2'))
-    expect(listedDocuments(rooms.get('index_c2')!)).toEqual([])
-    expect(made.filter((room) => room.startsWith('doc_'))).toEqual([roomFor('doc', listed.id)])
+    expect(listedDocuments(rooms.get('collection_c2')!)).toEqual([])
+    expect(made.filter((room) => room.startsWith('document_'))).toEqual([roomFor('document', listed.id)])
   })
 
   it('refuses a folder’s copy saying why, leaving no empty folder looking copied', async () => {
     const from = new Y.Doc()
     const folder = createFolder(from, 'Trips')
-    listDocument(from, 'doc', 'Packing', 'u1', folder.id)
+    listDocument(from, 'document', 'Packing', 'u1', folder.id)
     await expect(transferFolder('copy', folder.id, from, 'c1', 'c2', 'u1')).rejects.toBeInstanceOf(Refused)
-    expect(listFolders(rooms.get('index_c2')!)).toEqual([])
-    expect(listedDocuments(rooms.get('index_c2')!)).toEqual([])
+    expect(listFolders(rooms.get('collection_c2')!)).toEqual([])
+    expect(listedDocuments(rooms.get('collection_c2')!)).toEqual([])
   })
 
   it.todo('tells the person when a document made offline is refused once its room connects')
@@ -168,8 +168,8 @@ describe('moving a document between sidebar lists', () => {
   it('keeps its id, title and icon, and goes to the end of the new list', () => {
     const from = new Y.Doc()
     const to = new Y.Doc()
-    listDocument(to, 'doc', 'Already here', 'u1')
-    const moved = listDocument(from, 'doc', 'Budget', 'u1')
+    listDocument(to, 'document', 'Already here', 'u1')
+    const moved = listDocument(from, 'document', 'Budget', 'u1')
     adoptListed(to, moved)
     adoptListed(to, moved)
     const listed = listedDocuments(to)

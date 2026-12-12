@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { createCollection, listCollections, resolveRoomAccess } from '../src/collections'
 import { CAPS, recordDocumentBytes } from '../src/limits'
-import { AGENT_PATH, DocRoom, syncUpdate, USER_HEADERS } from '../src/room'
+import { AGENT_PATH, Room, syncUpdate, USER_HEADERS } from '../src/room'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
 import { writersMessage, COLLECTIONS_MESSAGE, copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
 
 describe('what keeps a room billed', () => {
   it('sleeps between messages', () => {
-    expect(DocRoom.options.hibernate).toBe(true)
+    expect(Room.options.hibernate).toBe(true)
   })
 
   it('holds no timer worth billing for between a change and its save', () => {
-    expect(DocRoom.callbackOptions.debounceWait).toBeLessThanOrEqual(10)
-    expect(DocRoom.callbackOptions.debounceMaxWait).toBeLessThanOrEqual(10)
+    expect(Room.callbackOptions.debounceWait).toBeLessThanOrEqual(10)
+    expect(Room.callbackOptions.debounceMaxWait).toBeLessThanOrEqual(10)
   })
 
   it('never wakes itself on a timer', () => {
-    expect(Object.hasOwn(DocRoom.prototype, 'onAlarm')).toBe(false)
+    expect(Object.hasOwn(Room.prototype, 'onAlarm')).toBe(false)
   })
 })
 
@@ -49,7 +49,7 @@ describe('telling open copies how many there are', () => {
 
 describe('telling open copies whose changes are whose', () => {
   it('uses the message the client reads', () => {
-    expect(writersMessage([{ client: 7, writer: 'agent:u1' }])).toBe('authors:[{"client":7,"writer":"agent:u1"}]')
+    expect(writersMessage([{ client: 7, writer: 'agent:u1' }])).toBe('writers:[{"client":7,"writer":"agent:u1"}]')
   })
 })
 
@@ -86,13 +86,13 @@ describe('an agent asking a room whose collection is full', () => {
     const household = await createCollection(db, ana, 'Household')
     const work = await createCollection(db, ana, 'Work')
     const filled = { Household: household.id, Work: work.id, Private: personal.id }
-    await resolveRoomAccess(db, ana, 'doc_first', full ? filled[full] : household.id)
-    await resolveRoomAccess(db, ana, 'doc_second', household.id)
-    if (full) await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection + 1)
-    const ctx = { id: { name: 'doc_second' }, storage: memoryStorage(), blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
-    const docRoom = new DocRoom(ctx as never, { DB: db } as never)
+    await resolveRoomAccess(db, ana, 'document_first', full ? filled[full] : household.id)
+    await resolveRoomAccess(db, ana, 'document_second', household.id)
+    if (full) await recordDocumentBytes(db, 'document_first', CAPS.storageBytesPerCollection + 1)
+    const ctx = { id: { name: 'document_second' }, storage: memoryStorage(), blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
+    const room = new Room(ctx as never, { DB: db } as never)
     return async (call: unknown) => {
-      const response = await docRoom.fetch(new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: ana } }))
+      const response = await room.fetch(new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: ana } }))
       return { status: response.status, body: (await response.json()) as { result?: unknown; error?: string } }
     }
   }

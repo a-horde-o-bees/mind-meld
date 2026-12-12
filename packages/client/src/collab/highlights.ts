@@ -39,7 +39,7 @@ export interface Highlights {
   destroy(): void
 }
 
-const WRITERS_PREFIX = 'authors:'
+const WRITERS_PREFIX = 'writers:'
 
 /** Who the server says writes under each number, by writer id, or null when the message is about something else. */
 export function readWriters(message: string): Map<number, string> | null {

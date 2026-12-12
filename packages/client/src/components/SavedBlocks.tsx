@@ -120,7 +120,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
           <button
             key={savedSet.collection}
             type="button"
-            {...addable(full, 'Keep it to place in other documents. It is saved without data: each table and field it uses is filled in where it is placed')}
+            {...addable(full, 'Save it to place in other documents. It is saved without data: each table and field it uses is filled in where it is placed')}
             onClick={() =>
               run(() => {
                 const { saved, wired, pieces } = liftBlock(doc, block.id)

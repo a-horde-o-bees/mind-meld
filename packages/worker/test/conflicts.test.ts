@@ -8,7 +8,7 @@ import { History } from '../src/history'
 import type { Loss } from '../src/history-lost'
 import { memoryStorage as storage } from './history-storage'
 
-/** A room that adds as conflicts what its combining chose between, as `DocRoom` does after each message, and the copies people hold. */
+/** A room that adds as conflicts what its combining chose between, as `Room` does after each message, and the copies people hold. */
 async function room() {
   const server = new Y.Doc()
   const history = new History(storage())

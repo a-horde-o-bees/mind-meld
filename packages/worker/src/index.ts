@@ -45,7 +45,7 @@ import { agentServer, ToolError } from './mcp'
 import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
 import { collectionOfListRoom, listRoomOf, isValidRoom } from './routing'
 
-export { DocRoom } from './room'
+export { Room } from './room'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -175,7 +175,7 @@ function serveAgents(request: Request, env: Env): Promise<Response> {
 }
 
 async function askRoom(env: Env, room: string, call: RoomCall, userId: string): Promise<unknown> {
-  const response = await env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+  const response = await env.Room.get(env.Room.idFromName(room)).fetch(
     new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: userId } }),
   )
   if (response.status === 400) {
@@ -196,7 +196,7 @@ async function answering(handle: () => Promise<Response>): Promise<Response> {
 }
 
 async function wipeRoom(env: Env, name: string): Promise<void> {
-  const stub = env.DocRoom.get(env.DocRoom.idFromName(name))
+  const stub = env.Room.get(env.Room.idFromName(name))
   await stub.fetch(new Request('https://room.internal/', { method: 'DELETE' }))
 }
 
@@ -368,7 +368,7 @@ async function recheck(env: Env, rooms: string[]): Promise<void> {
 }
 
 function roomAt(env: Env, room: string): DurableObjectStub {
-  return env.DocRoom.get(env.DocRoom.idFromName(room))
+  return env.Room.get(env.Room.idFromName(room))
 }
 
 /**
@@ -402,7 +402,7 @@ async function tellCollectionsChanged(env: Env, rooms: Promise<string[]> | strin
   try {
     await Promise.allSettled(
       (await rooms).map((room) =>
-        env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+        env.Room.get(env.Room.idFromName(room)).fetch(
           new Request(`https://room.internal${COLLECTIONS_PATH}`, { method: 'POST' }),
         ),
       ),

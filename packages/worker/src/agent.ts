@@ -147,10 +147,10 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
     }
     case 'list_document': {
       const now = Date.now()
-      const icon = call.icon ?? DEFAULT_ICONS.doc
+      const icon = call.icon ?? DEFAULT_ICONS.document
       // Listed under an id the Worker chose, because the document is
       // registered against its collection's storage before it is listed.
-      adoptListed(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.createdBy, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
+      adoptListed(doc, { id: call.id, type: 'document', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.createdBy, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
       return { id: call.id, title: call.title, icon }
     }
     case 'touch_listed':

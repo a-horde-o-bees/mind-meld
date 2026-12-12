@@ -20,7 +20,7 @@ function world() {
   const wake = async () => {
     const doc = new Y.Doc()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', (line) => logs.push(JSON.parse(line)))
+    const saved = new SavedDocument(store, history, () => 'document_a', (line) => logs.push(JSON.parse(line)))
     await saved.load(doc, () => now)
     history.watch(doc, () => 'ana', () => now)
     return { doc, history, saved, save: () => saved.save(doc) }

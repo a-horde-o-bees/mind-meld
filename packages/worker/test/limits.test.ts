@@ -252,7 +252,7 @@ describe('per-account caps', () => {
 
 describe('per-collection storage', () => {
   /** Register `count` documents in a collection at once, created by `userId`, each storing `bytes`. */
-  const fill = (collectionId: string, userId: string, count: number, bytes = 0, prefix = 'doc_fill') =>
+  const fill = (collectionId: string, userId: string, count: number, bytes = 0, prefix = 'document_fill') =>
     db.batch(
       Array.from({ length: count }, (_, index) =>
         db
@@ -278,12 +278,12 @@ describe('per-collection storage', () => {
     const shared = await createCollection(db, ana, 'shared')
     const bens = await createCollection(db, ben, 'bens')
     await addMember(db, shared.id, ben, 'editor')
-    await resolveRoomAccess(db, ana, 'doc_a', shared.id)
-    await resolveRoomAccess(db, ben, 'doc_b', shared.id)
-    await resolveRoomAccess(db, ben, 'doc_elsewhere', bens.id)
-    await recordDocumentBytes(db, 'doc_a', 3_000_000)
-    await recordDocumentBytes(db, 'doc_b', 5_000_000)
-    await recordDocumentBytes(db, 'doc_elsewhere', 7_000_000)
+    await resolveRoomAccess(db, ana, 'document_a', shared.id)
+    await resolveRoomAccess(db, ben, 'document_b', shared.id)
+    await resolveRoomAccess(db, ben, 'document_elsewhere', bens.id)
+    await recordDocumentBytes(db, 'document_a', 3_000_000)
+    await recordDocumentBytes(db, 'document_b', 5_000_000)
+    await recordDocumentBytes(db, 'document_elsewhere', 7_000_000)
 
     expect(await storageOfCollections(db, ana)).toEqual(new Map([[shared.id, 8_000_000]]))
     expect(await storageOfCollections(db, ben)).toEqual(new Map([[shared.id, 8_000_000], [bens.id, 7_000_000]]))
@@ -296,17 +296,17 @@ describe('per-collection storage', () => {
     const shared = await createCollection(db, ana, 'shared')
     const elsewhere = await createCollection(db, ana, 'elsewhere')
     await addMember(db, shared.id, ben, 'reader')
-    await resolveRoomAccess(db, ana, 'doc_small', shared.id)
-    await resolveRoomAccess(db, ana, 'doc_large', shared.id)
-    await resolveRoomAccess(db, ana, 'doc_elsewhere', elsewhere.id)
-    await recordDocumentBytes(db, 'doc_small', 2_000)
-    await recordDocumentBytes(db, 'doc_large', 9_000)
-    await recordDocumentBytes(db, 'doc_elsewhere', 5_000)
+    await resolveRoomAccess(db, ana, 'document_small', shared.id)
+    await resolveRoomAccess(db, ana, 'document_large', shared.id)
+    await resolveRoomAccess(db, ana, 'document_elsewhere', elsewhere.id)
+    await recordDocumentBytes(db, 'document_small', 2_000)
+    await recordDocumentBytes(db, 'document_large', 9_000)
+    await recordDocumentBytes(db, 'document_elsewhere', 5_000)
 
     expect(await storageOfDocuments(db, ana, shared.id)).toEqual({
       used: 11_000,
       limit: CAPS.storageBytesPerCollection,
-      documents: [{ room: 'doc_large', bytes: 9_000 }, { room: 'doc_small', bytes: 2_000 }],
+      documents: [{ room: 'document_large', bytes: 9_000 }, { room: 'document_small', bytes: 2_000 }],
     })
     await expect(storageOfDocuments(db, ben, shared.id)).rejects.toMatchObject({ status: 403 })
     await expect(storageOfDocuments(db, cal, shared.id)).rejects.toMatchObject({ status: 404 })
@@ -320,27 +320,27 @@ describe('per-collection storage', () => {
     await addMember(db, shared.id, ben, 'editor')
     await fill(shared.id, ben, CAPS.documentsPerCollection - 1)
 
-    expect(await resolveRoomAccess(db, ana, 'doc_last', shared.id)).not.toBeNull()
-    expect(await resolveRoomAccess(db, ana, 'doc_more', shared.id)).toBeNull()
-    expect(await resolveRoomAccess(db, ben, 'doc_bens', shared.id)).toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'document_last', shared.id)).not.toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'document_more', shared.id)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, 'document_bens', shared.id)).toBeNull()
     // The same account goes on making documents in another collection.
-    expect(await resolveRoomAccess(db, ana, 'doc_other', other.id)).not.toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'document_other', other.id)).not.toBeNull()
 
-    await unregisterDocument(db, ana, 'doc_fill0')
-    expect(await resolveRoomAccess(db, ana, 'doc_more', shared.id)).not.toBeNull()
+    await unregisterDocument(db, ana, 'document_fill0')
+    expect(await resolveRoomAccess(db, ana, 'document_more', shared.id)).not.toBeNull()
   })
 
   it('registers nothing new in a collection at exactly its storage limit, and still opens what it holds', async () => {
     const ana = await addUser(db, 'ana')
     const shared = await createCollection(db, ana, 'shared')
-    await resolveRoomAccess(db, ana, 'doc_a', shared.id)
-    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerCollection - 1)
-    expect(await resolveRoomAccess(db, ana, 'doc_b', shared.id)).not.toBeNull()
+    await resolveRoomAccess(db, ana, 'document_a', shared.id)
+    await recordDocumentBytes(db, 'document_a', CAPS.storageBytesPerCollection - 1)
+    expect(await resolveRoomAccess(db, ana, 'document_b', shared.id)).not.toBeNull()
 
-    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerCollection)
-    expect(await collectionOverStorage(db, 'doc_a')).toBe(false)
-    expect(await resolveRoomAccess(db, ana, 'doc_more', shared.id)).toBeNull()
-    expect(await resolveRoomAccess(db, ana, 'doc_a', null)).not.toBeNull()
+    await recordDocumentBytes(db, 'document_a', CAPS.storageBytesPerCollection)
+    expect(await collectionOverStorage(db, 'document_a')).toBe(false)
+    expect(await resolveRoomAccess(db, ana, 'document_more', shared.id)).toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'document_a', null)).not.toBeNull()
   })
 
   it('lets two documents be registered at once only within the cap', async () => {
@@ -348,8 +348,8 @@ describe('per-collection storage', () => {
     const shared = await createCollection(db, ana, 'shared')
     await fill(shared.id, ana, CAPS.documentsPerCollection - 1)
     const outcomes = await Promise.all([
-      resolveRoomAccess(db, ana, 'doc_x', shared.id),
-      resolveRoomAccess(db, ana, 'doc_y', shared.id),
+      resolveRoomAccess(db, ana, 'document_x', shared.id),
+      resolveRoomAccess(db, ana, 'document_y', shared.id),
     ])
     expect(outcomes.filter((outcome) => outcome !== null)).toHaveLength(1)
   })
@@ -361,38 +361,38 @@ describe('per-collection storage', () => {
     const shared = await createCollection(db, ana, 'shared')
     const other = await createCollection(db, ana, 'other')
     await addMember(db, shared.id, ben, 'editor')
-    await resolveRoomAccess(db, ana, 'doc_a', shared.id)
-    await resolveRoomAccess(db, ben, 'doc_bens', shared.id)
-    await resolveRoomAccess(db, ana, 'doc_other', other.id)
-    await resolveRoomAccess(db, ana, 'doc_private', personal!.id)
+    await resolveRoomAccess(db, ana, 'document_a', shared.id)
+    await resolveRoomAccess(db, ben, 'document_bens', shared.id)
+    await resolveRoomAccess(db, ana, 'document_other', other.id)
+    await resolveRoomAccess(db, ana, 'document_private', personal!.id)
 
-    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerCollection + 1)
-    expect(await collectionOverStorage(db, 'doc_a')).toBe(true)
+    await recordDocumentBytes(db, 'document_a', CAPS.storageBytesPerCollection + 1)
+    expect(await collectionOverStorage(db, 'document_a')).toBe(true)
     // Someone else's document in the full collection closes with it.
-    expect(await collectionOverStorage(db, 'doc_bens')).toBe(true)
+    expect(await collectionOverStorage(db, 'document_bens')).toBe(true)
     // The same account's documents elsewhere, Private included, keep working.
-    expect(await collectionOverStorage(db, 'doc_other')).toBe(false)
-    expect(await collectionOverStorage(db, 'doc_private')).toBe(false)
+    expect(await collectionOverStorage(db, 'document_other')).toBe(false)
+    expect(await collectionOverStorage(db, 'document_private')).toBe(false)
 
-    await unregisterDocument(db, ana, 'doc_a')
-    expect(await collectionOverStorage(db, 'doc_bens')).toBe(false)
+    await unregisterDocument(db, ana, 'document_a')
+    expect(await collectionOverStorage(db, 'document_bens')).toBe(false)
   })
 
   it('fills the Private collection like any other', async () => {
     const ana = await addUser(db, 'ana')
     const [personal] = await listCollections(db, ana)
-    await resolveRoomAccess(db, ana, 'doc_a', personal!.id)
-    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerCollection + 1)
-    expect(await collectionOverStorage(db, 'doc_a')).toBe(true)
-    expect(await resolveRoomAccess(db, ana, 'doc_more', personal!.id)).toBeNull()
+    await resolveRoomAccess(db, ana, 'document_a', personal!.id)
+    await recordDocumentBytes(db, 'document_a', CAPS.storageBytesPerCollection + 1)
+    expect(await collectionOverStorage(db, 'document_a')).toBe(true)
+    expect(await resolveRoomAccess(db, ana, 'document_more', personal!.id)).toBeNull()
   })
 
   it('never closes a collection index, which counts nothing', async () => {
     const ana = await addUser(db, 'ana')
     const shared = await createCollection(db, ana, 'shared')
     await fill(shared.id, ana, 1, CAPS.storageBytesPerCollection + 1)
-    expect(await collectionOverStorage(db, `index_${shared.id}`)).toBe(false)
-    await recordDocumentBytes(db, `index_${shared.id}`, 1)
+    expect(await collectionOverStorage(db, `collection_${shared.id}`)).toBe(false)
+    await recordDocumentBytes(db, `collection_${shared.id}`, 1)
     expect(await storageOfCollections(db, ana)).toEqual(new Map([[shared.id, CAPS.storageBytesPerCollection + 1]]))
   })
 
@@ -400,28 +400,28 @@ describe('per-collection storage', () => {
     const ana = await addUser(db, 'ana')
     const from = await createCollection(db, ana, 'from')
     const to = await createCollection(db, ana, 'to')
-    await resolveRoomAccess(db, ana, 'doc_a', from.id)
-    await resolveRoomAccess(db, ana, 'doc_there', to.id)
-    await recordDocumentBytes(db, 'doc_a', 1000)
-    await recordDocumentBytes(db, 'doc_there', CAPS.storageBytesPerCollection - 1000)
-    await moveDocument(db, ana, 'doc_a', to.id)
-    await moveDocument(db, ana, 'doc_a', from.id)
+    await resolveRoomAccess(db, ana, 'document_a', from.id)
+    await resolveRoomAccess(db, ana, 'document_there', to.id)
+    await recordDocumentBytes(db, 'document_a', 1000)
+    await recordDocumentBytes(db, 'document_there', CAPS.storageBytesPerCollection - 1000)
+    await moveDocument(db, ana, 'document_a', to.id)
+    await moveDocument(db, ana, 'document_a', from.id)
 
-    await recordDocumentBytes(db, 'doc_a', 1001)
-    expect(await refusal(moveDocument(db, ana, 'doc_a', to.id))).toEqual({
+    await recordDocumentBytes(db, 'document_a', 1001)
+    expect(await refusal(moveDocument(db, ana, 'document_a', to.id))).toEqual({
       status: 409,
       message: 'That collection has no room for this document: it would store more than 100 MB. Free some of its storage, or move the document somewhere else.',
     })
-    expect(await db.prepare(`select "collectionId" from "document" where "room" = 'doc_a'`).first()).toEqual({ collectionId: from.id })
+    expect(await db.prepare(`select "collectionId" from "document" where "room" = 'document_a'`).first()).toEqual({ collectionId: from.id })
   })
 
   it('refuses, in words, to move a document into a collection that holds 1,000 documents', async () => {
     const ana = await addUser(db, 'ana')
     const from = await createCollection(db, ana, 'from')
     const to = await createCollection(db, ana, 'to')
-    await resolveRoomAccess(db, ana, 'doc_a', from.id)
+    await resolveRoomAccess(db, ana, 'document_a', from.id)
     await fill(to.id, ana, CAPS.documentsPerCollection)
-    expect(await refusal(moveDocument(db, ana, 'doc_a', to.id))).toEqual({
+    expect(await refusal(moveDocument(db, ana, 'document_a', to.id))).toEqual({
       status: 409,
       message: 'That collection holds 1,000 documents, the most a collection can. Delete one there, or move the document somewhere else.',
     })
@@ -431,23 +431,23 @@ describe('per-collection storage', () => {
     const ana = await addUser(db, 'ana')
     const full = await createCollection(db, ana, 'full')
     const roomy = await createCollection(db, ana, 'roomy')
-    await resolveRoomAccess(db, ana, 'doc_big', full.id)
-    await resolveRoomAccess(db, ana, 'doc_rest', full.id)
-    await recordDocumentBytes(db, 'doc_big', 20_000_000)
-    await fill(full.id, ana, 1, CAPS.storageBytesPerCollection, 'doc_huge')
-    expect(await collectionOverStorage(db, 'doc_rest')).toBe(true)
+    await resolveRoomAccess(db, ana, 'document_big', full.id)
+    await resolveRoomAccess(db, ana, 'document_rest', full.id)
+    await recordDocumentBytes(db, 'document_big', 20_000_000)
+    await fill(full.id, ana, 1, CAPS.storageBytesPerCollection, 'document_huge')
+    expect(await collectionOverStorage(db, 'document_rest')).toBe(true)
 
-    await moveDocument(db, ana, 'doc_big', roomy.id)
-    expect(await collectionOverStorage(db, 'doc_big')).toBe(false)
+    await moveDocument(db, ana, 'document_big', roomy.id)
+    expect(await collectionOverStorage(db, 'document_big')).toBe(false)
     // Back to exactly its limit, at which it takes changes.
-    expect(await collectionOverStorage(db, 'doc_rest')).toBe(false)
+    expect(await collectionOverStorage(db, 'document_rest')).toBe(false)
   })
 
   it('moves a document to the collection it is already in without counting it twice', async () => {
     const ana = await addUser(db, 'ana')
     const shared = await createCollection(db, ana, 'shared')
-    await resolveRoomAccess(db, ana, 'doc_a', shared.id)
-    await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerCollection)
-    await moveDocument(db, ana, 'doc_a', shared.id)
+    await resolveRoomAccess(db, ana, 'document_a', shared.id)
+    await recordDocumentBytes(db, 'document_a', CAPS.storageBytesPerCollection)
+    await moveDocument(db, ana, 'document_a', shared.id)
   })
 })

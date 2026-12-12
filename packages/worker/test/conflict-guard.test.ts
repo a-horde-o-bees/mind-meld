@@ -11,7 +11,7 @@ import type { Loss } from '../src/history-lost'
 import { memoryStorage } from './history-storage'
 
 /**
- * A room as `DocRoom` runs one: it adds as conflicts what its combining chose between and
+ * A room as `Room` runs one: it adds as conflicts what its combining chose between and
  * then checks every conflict entry, writing both as itself. Copies send their changes
  * under their person's id. `wake` starts the room again from what it stored.
  */
@@ -24,7 +24,7 @@ async function room() {
   const conflictsFound: Loss[] = []
   const writerFor = (origin: unknown) => writing ?? (typeof origin === 'string' ? origin : 'unknown')
   const asRoom = (work: () => void) => {
-    writing = 'merge'
+    writing = 'system'
     try {
       work()
     } finally {
@@ -39,7 +39,7 @@ async function room() {
     history.watch(server, writerFor, () => 0, (found) => conflictsFound.push(...found))
     guard = new ConflictGuard(storage)
     await guard.load()
-    guard.watch(server, writerFor, (at) => history.writerOf(at), (origin) => writerFor(origin) === 'merge')
+    guard.watch(server, writerFor, (at) => history.writerOf(at), (origin) => writerFor(origin) === 'system')
     asRoom(() => guard.review(server, (at) => history.writerOf(at)))
     await guard.flush()
   }

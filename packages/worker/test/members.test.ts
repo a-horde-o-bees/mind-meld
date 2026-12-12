@@ -91,9 +91,9 @@ describe('inviting people', () => {
   })
 
   it('tells nothing else about the collection to someone invited until they join', async () => {
-    await resolveRoomAccess(db, ana, 'doc_a', household)
+    await resolveRoomAccess(db, ana, 'document_a', household)
     await addPerson(db, ana, household, 'ben@example.com', 'editor')
-    expect(await resolveRoomAccess(db, ben, 'doc_a', null)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, 'document_a', null)).toBeNull()
     expect(await resolveRoomAccess(db, ben, listRoomOf(household), null)).toBeNull()
     expect(await status(listMembers(db, ben, household))).toBe(404)
     expect((await listCollections(db, ben)).map((collection) => collection.name)).toEqual(['Private'])
@@ -307,7 +307,7 @@ describe('roles', () => {
 describe('removing people', () => {
   beforeEach(async () => {
     await addMember(db, household, ben, 'editor')
-    await resolveRoomAccess(db, ana, 'doc_a', household)
+    await resolveRoomAccess(db, ana, 'document_a', household)
   })
 
   it('lets any editor remove anyone, another editor included, who then loses every room', async () => {
@@ -316,7 +316,7 @@ describe('removing people', () => {
     expect(await removeMember(db, ben, household, cy)).toBe('removed')
     expect(await removeMember(db, ben, household, ana)).toBe('removed')
     expect(await roleOf(ana)).toBeNull()
-    expect(await resolveRoomAccess(db, ana, 'doc_a', null)).toBeNull()
+    expect(await resolveRoomAccess(db, ana, 'document_a', null)).toBeNull()
     expect(await resolveRoomAccess(db, ana, listRoomOf(household), null)).toBeNull()
   })
 

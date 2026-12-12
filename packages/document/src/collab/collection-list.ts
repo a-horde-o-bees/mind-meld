@@ -11,15 +11,15 @@ import { makeId } from '../lib/id'
  */
 
 export const DEFAULT_ICONS: Record<ListedType, string> = {
-  doc: '🗂️',
+  document: '🗂️',
 }
 
 export const TYPE_LABELS: Record<ListedType, string> = {
-  doc: 'Document',
+  document: 'Document',
 }
 
 export function listedMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
-  return doc.getMap<Y.Map<unknown>>('items')
+  return doc.getMap<Y.Map<unknown>>('documents')
 }
 
 // Folders are entries of their own beside the documents, each pointing at the
@@ -32,7 +32,7 @@ function foldersMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
 function toListed(doc: Y.Doc, entry: Y.Map<unknown>): ListedDocument | null {
   const id = entry.get('id')
   const type = entry.get('type')
-  if (typeof id !== 'string' || type !== 'doc') return null
+  if (typeof id !== 'string' || type !== 'document') return null
   const folder = entry.get('folder')
   const base = BASES.find((each) => each === entry.get('base'))
   return {
@@ -352,7 +352,7 @@ export interface SavedTemplate {
   /** The plain kind it is a customized version of. */
   base: Base
   /** The document's structure and blocks as JSON. It holds no data, so the list stays small. */
-  shape: string
+  structure: string
   order: string
 }
 
@@ -364,15 +364,15 @@ export function listTemplates(doc: Y.Doc): SavedTemplate[] {
   const templates: SavedTemplate[] = []
   for (const [id, entry] of templatesMap(doc)) {
     const base = BASES.find((each) => each === entry.get('base'))
-    const shape = entry.get('shape')
+    const structure = entry.get('structure')
     const order = entry.get('order')
-    if (!base || typeof shape !== 'string' || typeof order !== 'string') continue
-    templates.push({ id, base, shape, order, title: (entry.get('title') as string) || 'Untitled', icon: (entry.get('icon') as string) || DEFAULT_ICONS.doc })
+    if (!base || typeof structure !== 'string' || typeof order !== 'string') continue
+    templates.push({ id, base, structure, order, title: (entry.get('title') as string) || 'Untitled', icon: (entry.get('icon') as string) || DEFAULT_ICONS.document })
   }
   return templates.sort(byOrder)
 }
 
-export function saveTemplate(doc: Y.Doc, input: { title: string; icon: string; base: Base; shape: string }): SavedTemplate {
+export function saveTemplate(doc: Y.Doc, input: { title: string; icon: string; base: Base; structure: string }): SavedTemplate {
   const template: SavedTemplate = { id: makeId(), ...input, order: keyBetween(listTemplates(doc).at(-1)?.order ?? null, null) }
   doc.transact(() => {
     const entry = new Y.Map<unknown>()

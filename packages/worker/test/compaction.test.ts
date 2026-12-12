@@ -36,9 +36,9 @@ describe('when a loading room saves a new snapshot', () => {
 
 describe('what a room logs when it saves a new snapshot', () => {
   it('is one line naming the rule and what was pending', () => {
-    expect(JSON.parse(compactionLog('doc_a', 'pending rows', { rows: 212, bytes: 3400 }, 20_000))).toEqual({
+    expect(JSON.parse(compactionLog('document_a', 'pending rows', { rows: 212, bytes: 3400 }, 20_000))).toEqual({
       event: 'compaction',
-      room: 'doc_a',
+      room: 'document_a',
       rule: 'pending rows',
       pendingRows: 212,
       pendingBytes: 3400,
