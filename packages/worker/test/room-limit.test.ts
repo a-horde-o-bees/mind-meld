@@ -15,16 +15,20 @@ vi.mock('../src/auth', async (original) => ({
 }))
 
 const MB = 1024 * 1024
+/** What a copy may start a document with, well short of its limit. */
+const START = DOCUMENT_LIMIT / 2
+/** What takes a document from `START` past its backstop. */
+const OVERSHOOT = DOCUMENT_BACKSTOP - START + 1000
 const TOLD = /^__YPS:saving:/
 
 /** A room for a second document of ana's, whose first document fills the collection when `refuse` is called, with copies of it open as a browser's provider holds them. */
-async function scene() {
+async function scene(stored?: ReturnType<typeof memoryStorage>) {
   const db = migratedDatabase()
   const ana = await addUser(db, 'ana')
   const collection = await createCollection(db, ana, 'Household')
   await resolveRoomAccess(db, ana, 'document_first', collection.id)
   await resolveRoomAccess(db, ana, 'document_second', collection.id)
-  const storage = memoryStorage()
+  const storage = stored ?? memoryStorage()
   // Checked just now, so no change sets off a session check of its own.
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
   const sockets: FakeSocket[] = []
@@ -80,6 +84,7 @@ async function scene() {
 
   return {
     room,
+    storage,
     open,
     agent,
     text: () => room.document.getText('t').toString(),
@@ -95,10 +100,10 @@ describe('a room short of its backstop', () => {
     const { open, text, bytes } = await scene()
     const ana = await open()
     const other = await open()
-    await ana.type('a'.repeat(5 * MB))
-    expect(text().length).toBe(5 * MB)
-    await ana.type('b'.repeat(DOCUMENT_BACKSTOP - 5 * MB + 1000))
-    expect(text().length).toBe(5 * MB)
+    await ana.type('a'.repeat(START))
+    expect(text().length).toBe(START)
+    await ana.type('b'.repeat(OVERSHOOT))
+    expect(text().length).toBe(START)
     expect(bytes()).toBeLessThanOrEqual(DOCUMENT_BACKSTOP)
     expect(ana.told()).toEqual([told('change')])
     expect(other.told()).toEqual([])
@@ -107,20 +112,20 @@ describe('a room short of its backstop', () => {
   it('asks a copy it turned away for what it lacks once that copy removes something, and takes what is left', async () => {
     const { open, text } = await scene()
     const ana = await open()
-    await ana.type('a'.repeat(5 * MB))
-    await ana.type('b'.repeat(DOCUMENT_BACKSTOP - 5 * MB + 1000))
-    await ana.remove(5 * MB, DOCUMENT_BACKSTOP - 5 * MB + 1000)
+    await ana.type('a'.repeat(START))
+    await ana.type('b'.repeat(OVERSHOOT))
+    await ana.remove(START, OVERSHOOT)
     await ana.answer()
     await ana.type('c')
-    expect(text()).toBe(`${'a'.repeat(5 * MB)}c`)
+    expect(text()).toBe(`${'a'.repeat(START)}c`)
     expect(ana.told()).toEqual([told('change'), { taking: true }])
   })
 
   it('asks a copy it turned away for what it lacks when its tab comes back into view', async () => {
     const { open } = await scene()
     const ana = await open()
-    await ana.type('a'.repeat(5 * MB))
-    await ana.type('b'.repeat(DOCUMENT_BACKSTOP - 5 * MB + 1000))
+    await ana.type('a'.repeat(START))
+    await ana.type('b'.repeat(OVERSHOOT))
     const asked = ana.asks()
     await ana.lookAgain()
     expect(ana.asks()).toBe(asked + 1)
@@ -129,11 +134,12 @@ describe('a room short of its backstop', () => {
   it('takes every change of copies that each stayed within the limit while apart, past the limit, and tells nobody it is not saving', async () => {
     const { open, text, room } = await scene()
     const ana = await open()
-    await ana.type('a'.repeat(DOCUMENT_LIMIT - MB))
+    const apart = (DOCUMENT_BACKSTOP - DOCUMENT_LIMIT) / 2
+    await ana.type('a'.repeat(DOCUMENT_LIMIT - apart))
     const ben = await open()
-    await ana.type('b'.repeat(MB))
-    await ben.type('c'.repeat(MB))
-    expect(text().length).toBe(DOCUMENT_LIMIT + MB)
+    await ana.type('b'.repeat(apart))
+    await ben.type('c'.repeat(apart))
+    expect(text().length).toBe(DOCUMENT_LIMIT + apart)
     expect(sizeOf(room.document).fullness().full).toBe(true)
     expect(ana.told()).toEqual([])
     expect(ben.told()).toEqual([])
@@ -145,6 +151,21 @@ describe('a room short of its backstop', () => {
     await ana.type('a'.repeat(DOCUMENT_LIMIT + 1000))
     expect(text()).toBe('')
     expect(ana.told()).toEqual([told('change')])
+  })
+})
+
+describe('a room woken with a document stored past its limit and short of its backstop', () => {
+  it('takes every change, reads full, and tells nobody it is not saving', async () => {
+    const before = await scene()
+    before.room.document.getText('t').insert(0, 'a'.repeat((DOCUMENT_LIMIT + DOCUMENT_BACKSTOP) / 2))
+    await before.room.onSave()
+    const { room, open, text } = await scene(before.storage)
+    expect(sizeOf(room.document).fullness().full).toBe(true)
+    const ana = await open()
+    await ana.remove(0, MB)
+    await ana.type('b')
+    expect(text()).toBe(`${'a'.repeat((DOCUMENT_LIMIT + DOCUMENT_BACKSTOP) / 2 - MB)}b`)
+    expect(ana.told()).toEqual([])
   })
 })
 
@@ -161,6 +182,21 @@ describe('a room at its backstop', () => {
     expect(ana.told()).toEqual([told('document'), { taking: true }])
     await ana.answer()
     expect(text().endsWith('held')).toBe(true)
+  })
+
+  it('wakes with a document stored past its backstop, as one kept under larger numbers is, and takes a removal from it', async () => {
+    const before = await scene()
+    before.room.document.getText('t').insert(0, 'a'.repeat(DOCUMENT_BACKSTOP + 1000))
+    await before.room.onSave()
+    const { room, open, text, storage } = await scene(before.storage)
+    expect(text().length).toBe(DOCUMENT_BACKSTOP + 1000)
+    const ana = await open()
+    expect(ana.told()).toEqual([told('document')])
+    await ana.type('held')
+    await ana.remove(0, MB)
+    expect(text()).toBe('a'.repeat(DOCUMENT_BACKSTOP + 1000 - MB))
+    await room.onSave()
+    expect((await scene(storage)).text()).toBe('a'.repeat(DOCUMENT_BACKSTOP + 1000 - MB))
   })
 
   it('shrinks at once by what a removal takes away', async () => {
