@@ -5,6 +5,7 @@ import { accountFootprint, agentApproved, deleteAccount, listAgentApps, revokeAg
 import type { RoomCall } from './agent'
 import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
 import {
+  canWrite,
   CollectionError,
   createCollection,
   deleteCollection,
@@ -39,8 +40,8 @@ import {
   setRole,
 } from './members'
 import { agentServer, ToolError } from './mcp'
-import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, USER_HEADERS } from './room'
-import { indexRoomOf, isValidRoom } from './routing'
+import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
+import { collectionOfIndexRoom, indexRoomOf, isValidRoom } from './routing'
 
 export { DocRoom } from './room'
 
@@ -99,7 +100,7 @@ export default {
     }
 
     if (url.pathname.startsWith('/api/rooms/')) {
-      return answering(() => handleRoomRequest(request, env, url))
+      return answering(() => handleRoomRequest(request, env, url, ctx))
     }
 
     if (url.pathname === '/api/collections' || url.pathname.startsWith('/api/collections/')) {
@@ -267,24 +268,33 @@ async function forgetGoogleGrant(token: string): Promise<void> {
   })
 }
 
-const HISTORY_SUFFIX = '/history'
-const WRITERS_SUFFIX = '/writers'
-async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<Response> {
+const HISTORY = '/history'
+const DISCARD = '/history/discard'
+const SIZES = '/history/sizes'
+const WRITERS = '/writers'
+
+async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const path = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
-  const wantsHistory = path.endsWith(HISTORY_SUFFIX)
-  const wantsWriters = path.endsWith(WRITERS_SUFFIX)
-  const name = wantsHistory ? path.slice(0, -HISTORY_SUFFIX.length) : wantsWriters ? path.slice(0, -WRITERS_SUFFIX.length) : path
+  const suffix = [DISCARD, SIZES, HISTORY, WRITERS].find((each) => path.endsWith(each)) ?? ''
+  const name = path.slice(0, path.length - suffix.length)
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  if (!['DELETE', 'GET', 'PATCH'].includes(request.method)) {
+  const methods = suffix === DISCARD ? ['POST'] : suffix === '' ? ['DELETE', 'GET', 'PATCH'] : ['GET']
+  if (!methods.includes(request.method)) {
     return json({ error: 'method not allowed' }, 405)
   }
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
 
-  if (wantsHistory) {
-    if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405)
+  if (suffix === DISCARD) return discardHistory(request, env, ctx, user.id, name)
+
+  if (suffix === SIZES) {
+    if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
+    return roomAt(env, name).fetch(new Request(`https://room.internal${SIZES_PATH}`))
+  }
+
+  if (suffix === HISTORY) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
     const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; flags: { kept?: { by: string } | null; dropped: { by: string } }[] }
     const ids = [...whole.steps.flatMap((step) => step.by), ...whole.flags.flatMap((flag) => [flag.dropped.by, ...(flag.kept ? [flag.kept.by] : [])])]
@@ -297,8 +307,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
     }
   }
 
-  if (wantsWriters) {
-    if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405)
+  if (suffix === WRITERS) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
     // Only the accounts the document's flags name, so a reader learns no name the document does not already point at.
     const writers = (await askRoom(env, name, { call: 'writers' }, user.id)) as string[]
@@ -320,9 +329,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
     const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown }
     await moveDocument(env.DB, user.id, name, body.collectionId)
     // Whoever has the document open is checked against the new collection now.
-    await env.DocRoom.get(env.DocRoom.idFromName(name))
-      .fetch(new Request('https://room.internal/', { method: 'POST' }))
-      .catch(() => {})
+    await recheck(env, [name])
     return json({ ok: true })
   }
 
@@ -337,14 +344,37 @@ async function handleRoomRequest(request: Request, env: Env, url: URL): Promise<
  * this misses still catches up on its alarm.
  */
 async function recheckRooms(env: Env, collectionId: string): Promise<void> {
-  const rooms = [...(await roomsOf(env.DB, collectionId)), indexRoomOf(collectionId)]
-  await Promise.allSettled(
-    rooms.map((room) =>
-      env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
-        new Request('https://room.internal/', { method: 'POST' }),
-      ),
-    ),
-  )
+  await recheck(env, [...(await roomsOf(env.DB, collectionId)), indexRoomOf(collectionId)])
+}
+
+/** Have these rooms re-check their open sockets and their collection's storage. Best effort. */
+async function recheck(env: Env, rooms: string[]): Promise<void> {
+  await Promise.allSettled(rooms.map((room) => roomAt(env, room).fetch(new Request('https://room.internal/', { method: 'POST' }))))
+}
+
+function roomAt(env: Env, room: string): DurableObjectStub {
+  return env.DocRoom.get(env.DocRoom.idFromName(room))
+}
+
+/**
+ * Discard a document's history made before an instant, for an editor of its
+ * collection. Freeing one document frees its collection, so when the discard
+ * takes the collection from full to not, its other documents' rooms are told
+ * to look again; while it was not full, none of them was turned away for it,
+ * so none is woken.
+ */
+async function discardHistory(request: Request, env: Env, ctx: ExecutionContext, userId: string, name: string): Promise<Response> {
+  const access = collectionOfIndexRoom(name) === null ? await resolveRoomAccess(env.DB, userId, name, null) : null
+  if (!access) return json({ error: 'unknown room' }, 404)
+  if (!canWrite(access.role)) return json({ error: 'Readers cannot discard a document’s history.' }, 403)
+  const { before } = ((await request.json().catch(() => null)) ?? {}) as { before?: unknown }
+  if (typeof before !== 'number' || !Number.isFinite(before)) {
+    return json({ error: 'Say before when to discard history, as milliseconds since 1970 began in UTC.' }, 400)
+  }
+  const response = await roomAt(env, name).fetch(new Request(`https://room.internal${DISCARD_PATH}`, { method: 'POST', body: JSON.stringify({ before }) }))
+  const { storedBefore, storedAfter, reopened } = (await response.json()) as DiscardAnswer
+  if (reopened) ctx.waitUntil(roomsOf(env.DB, access.collectionId).then((rooms) => recheck(env, rooms.filter((room) => room !== name))))
+  return json({ storedBefore, storedAfter })
 }
 
 /**

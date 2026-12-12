@@ -32,6 +32,12 @@ export const AGENT_PATH = '/agent'
 
 const CANNOT_TAKE_CHANGES = 'This document cannot take changes: it is over what one document may hold, or its collection is full.'
 
+/** Where the Worker asks a room to discard its history before an instant, for one of the collection's editors. */
+export const DISCARD_PATH = '/history/discard'
+
+/** Where the Worker asks a room what it stores and what its history adds each day. */
+export const SIZES_PATH = '/history/sizes'
+
 /** Where the Worker asks a room to tell its open copies that their account's collections changed. */
 export const COLLECTIONS_PATH = '/collections'
 
@@ -50,6 +56,13 @@ export const MERGE_AUTHOR = 'merge'
 
 const REPORT_INTERVAL_MS = 60 * 1000
 const REPORT_BYTES = 64 * 1024
+
+/** What a room answers the Worker after discarding history. */
+export interface DiscardAnswer {
+  storedBefore: number
+  storedAfter: number
+  reopened: boolean
+}
 
 interface ConnState {
   user: SessionUser
@@ -266,6 +279,12 @@ export class DocRoom extends YServer<Env> {
   }
 
   override async onRequest(request: Request): Promise<Response> {
+    if (request.method === 'POST' && new URL(request.url).pathname === DISCARD_PATH) {
+      return Response.json(await this.discardHistory(((await request.json()) as { before: number }).before))
+    }
+    if (request.method === 'GET' && new URL(request.url).pathname === SIZES_PATH) {
+      return Response.json(await this.saved.historySizes(this.document, Date.now()))
+    }
     if (request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
       return this.answerAgent((await request.json()) as RoomCall, request.headers.get(USER_HEADERS.id))
     }
@@ -288,6 +307,23 @@ export class DocRoom extends YServer<Env> {
     }
     await this.ctx.storage.deleteAll()
     return new Response(null, { status: 204 })
+  }
+
+  /**
+   * Discard the history made before `before`. Not a change to the document,
+   * so it is made while the room takes no changes: it is how a full
+   * collection is freed. Answers what the document stored before and after,
+   * and whether this took the collection from full to not, which the Worker
+   * then tells the collection's other rooms.
+   */
+  private async discardHistory(before: number): Promise<DiscardAnswer> {
+    await this.accountForStorage()
+    const full = this.ledger.overStorage
+    const storedBefore = this.saved.storedBytes
+    await this.saved.discardHistory(this.document, before)
+    await this.accountForStorage()
+    this.askAgainIfTaking()
+    return { storedBefore, storedAfter: this.saved.storedBytes, reopened: full && !this.ledger.overStorage }
   }
 
   private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {

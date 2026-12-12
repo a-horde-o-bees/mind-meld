@@ -22,7 +22,7 @@ export const PENDING_ROWS = 200
 /** The most bytes of changes a load replays. */
 export const PENDING_BYTES = 2 * MB
 
-export type CompactionRule = 'quiet hour' | 'pending rows' | 'pending bytes' | 'size check' | 'history failed'
+export type CompactionRule = 'quiet hour' | 'pending rows' | 'pending bytes' | 'size check' | 'history failed' | 'history discarded'
 
 export interface Load {
   rows: number

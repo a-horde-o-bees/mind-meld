@@ -736,3 +736,7 @@ describe('building several versions in one pass', () => {
     }
   })
 })
+
+describe('a thinning after an older step grew past a newer one', () => {
+  it.todo('folds every step it passes, leaving none stored that nothing reads')
+})
