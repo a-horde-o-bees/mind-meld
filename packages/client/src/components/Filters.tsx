@@ -2,7 +2,7 @@ import type { Reading } from '@mind-meld/document/collab/reading'
 import type { Field, FieldKind } from '@mind-meld/document/collab/records'
 import type { Filter, FilterTest } from '@mind-meld/document/lib/view'
 
-/** Kinds whose values a view can test, order and gather by. */
+/** Kinds whose values a block can test, order and gather by. */
 export const FILTERABLE: FieldKind[] = ['text', 'number', 'counter', 'calculated', 'checkbox', 'date', 'choice', 'link', 'person']
 export const NUMERIC: FieldKind[] = ['number', 'counter', 'calculated']
 export const GROUPABLE: FieldKind[] = ['choice', 'checkbox', 'date', 'text', 'person', 'reference']

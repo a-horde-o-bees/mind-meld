@@ -14,7 +14,7 @@ export type BlockKind = (typeof BLOCK_KINDS)[number]
 /** The kinds that hold other blocks. */
 export const HOLDERS: readonly BlockKind[] = ['record', 'stack', 'tabs', 'columns']
 
-/** The fields a block over records shows: every field of its table as the data model has them, new ones included, or the ones named, in that order. */
+/** The fields a block over records shows: every field its table has, new ones included, or the ones named, in that order. */
 export type Shown = 'all' | string[]
 
 interface Placed {
@@ -222,7 +222,7 @@ export type Block = TableBlock | ListBlock | UpcomingBlock | RecordBlock | Field
 /** A block as given when it is made or changed: what it is wired to and how it is set up, without where it sits. */
 export type BlockProps = { [K in BlockKind]: Omit<Extract<Block, { kind: K }>, keyof Placed> & { name?: string } }[BlockKind]
 
-/** The properties each kind can carry, beside its name. Anything else given for a block of that kind is refused. */
+/** The configuration each kind can carry, beside its name. Anything else given for a block of that kind is refused. */
 export const BLOCK_PROPS: Record<BlockKind, readonly string[]> = {
   table: ['of', 'through', 'fields', 'filters', 'sort', 'groupBy', 'search', 'readOnly', 'opens', 'nestBy', 'children', 'aggregates'],
   list: ['of', 'through', 'fields', 'filters', 'sort', 'groupBy', 'search', 'readOnly', 'opens', 'nestBy', 'tick', 'numbering', 'emptyGroups'],
@@ -265,7 +265,7 @@ function passed(raw: Record<string, unknown>): Passed {
 }
 
 /**
- * A block's own properties read from what is stored or from someone's JSON,
+ * A block's own configuration read from what is stored or from someone's JSON,
  * or null when it has no kind this app knows or lacks what its kind is wired
  * to. Anything else unreadable is dropped piece by piece, so one bad entry
  * never hides the rest of a block.

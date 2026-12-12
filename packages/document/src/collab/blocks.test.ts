@@ -90,7 +90,7 @@ describe('blocks stored one by one', () => {
     expect(() => changeBlock(doc, 'nowhere', { name: 'x' })).toThrow('no block nowhere')
   })
 
-  it('refuses a property its kind does not carry, where dropping it would look like setting it', () => {
+  it('refuses configuration its kind does not carry, where dropping it would look like setting it', () => {
     const doc = eatery()
     expect(() => addBlock(doc, { kind: 'table', of: 'restaurants', fields: 'all', tick: 'active' })).toThrow('a table block has no "tick"')
     const { id } = addBlock(doc, { kind: 'text', name: 'Intro' })

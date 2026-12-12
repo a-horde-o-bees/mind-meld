@@ -41,7 +41,7 @@ import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf, type Numbering } from '@mind-meld/document/lib/numbering'
 import { broken, ruled } from '@mind-meld/document/lib/rules'
 import { BASIC, iconAfter, type Template } from '@mind-meld/document/collab/templates'
-import { listPeople, type Member } from '../lib/collections'
+import { listMembers, type Member } from '../lib/collections'
 import { useWriterName, useWriterNames, WriterNames } from '../lib/writer-names'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { readSeen, type Seen } from '@mind-meld/document/lib/seen'
@@ -192,7 +192,7 @@ function useMembers(collectionId: string): Member[] | null {
   useEffect(() => {
     let current = true
     setMembers(null)
-    listPeople(collectionId).then(
+    listMembers(collectionId).then(
       (people) => {
         if (current) setMembers(people.members)
       },
@@ -297,7 +297,7 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
   const canShape = hasShape(doc) && !readOnly
   const [, navigate] = useRoute()
   const shaping = useShaping(item.id) && canShape
-  // What edit mode has on screen: the document itself, every block it holds, or its data model.
+  // What edit mode has on screen: the document itself, every block it holds, or its structure.
   const [part, setPart] = useState<'page' | 'blocks' | 'model'>('page')
   const [conflicts, setConflicts] = useState<ConflictsOpen | null>(null)
   const openConflicts = useCallback((records: string[] = [], places: string[] = []) => setConflicts({ records, places }), [])
@@ -355,7 +355,7 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
                 [
                   ['page', 'This page'],
                   ['blocks', 'All blocks'],
-                  ['model', 'Data model'],
+                  ['model', 'Structure'],
                 ] as const
               ).map(([to, label]) => (
                 <button key={to} type="button" role="tab" aria-selected={part === to} className={part === to ? 'is-active' : ''} onClick={() => setPart(to)}>
@@ -757,7 +757,7 @@ type Through = Record<string, Value>
 
 const NO_RECORDS: ReadonlySet<string> = new Set()
 
-/** The comparison a view's own sort amounts to, or none where it has no sort. */
+/** The comparison a block's own sort amounts to, or none where it has no sort. */
 function sortOf(shown: Reading, fields: Field[], sort: Sort[] | undefined): ((a: RecordItem, b: RecordItem) => number) | undefined {
   if (!sort || sort.length === 0) return undefined
   return sorter(sort, Object.fromEntries(fields.flatMap((field) => (valueOrder(shown, field) ? [[field.id, valueOrder(shown, field)!]] : []))))

@@ -14,7 +14,7 @@ import { createCollection, listCollections, orderCollections, resolveRoomAccess 
 import type { Env } from '../src/env'
 import worker from '../src/index'
 import { CAPS } from '../src/limits'
-import { listPeople } from '../src/members'
+import { listMembers } from '../src/members'
 import { indexRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
@@ -25,7 +25,7 @@ const count = async (table: string, where = '1 = 1') =>
 
 const user = (id: string) => ({ id, email: `${id}@example.com` })
 const roleOf = async (collectionId: string, userId: string) =>
-  (await listPeople(db, userId, collectionId)).members.find((member) => member.userId === userId)!.role
+  (await listMembers(db, userId, collectionId)).members.find((member) => member.userId === userId)!.role
 
 async function approve(userId: string, clientId: string, name = clientId): Promise<void> {
   await db
@@ -146,7 +146,7 @@ describe('deleting an account', () => {
   it('leaves a shared collection and its documents to the people still in it', async () => {
     await deleteAccount(db, user('ana'), 'ana@example.com')
     expect(await resolveRoomAccess(db, 'ben', 'doc_h', null)).toEqual({ collectionId: shared, role: 'reader' })
-    expect((await listPeople(db, 'ben', shared)).members.map((member) => member.userId)).toEqual(['ben', 'cy'])
+    expect((await listMembers(db, 'ben', shared)).members.map((member) => member.userId)).toEqual(['ben', 'cy'])
   })
 
   it('changes nobody’s role where another editor remains', async () => {

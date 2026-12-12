@@ -38,7 +38,7 @@ import { useRoute } from '../lib/router'
 import type { CollectionItem, Person } from '@mind-meld/document/lib/types'
 import { CollectionTree } from './CollectionTree'
 import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
-import { PeopleDialog } from './PeopleDialog'
+import { MembersDialog } from './MembersDialog'
 import { Avatar, Menu, RenameInput } from './ui'
 
 
@@ -337,7 +337,7 @@ function CollectionSection({
     indexDoc,
   ])
   const [collapsed, setCollapsed] = useState(false)
-  const [showingPeople, setShowingPeople] = useState(false)
+  const [showingMembers, setShowingMembers] = useState(false)
   const [renaming, setRenaming] = useState<'collection' | null>(null)
 
   const writable = canWrite(collection)
@@ -475,7 +475,7 @@ function CollectionSection({
             {(close) => (
               <>
                 {!collection.personal && (
-                  <button type="button" onClick={() => { setShowingPeople(true); close() }}>
+                  <button type="button" onClick={() => { setShowingMembers(true); close() }}>
                     Share
                   </button>
                 )}
@@ -500,14 +500,14 @@ function CollectionSection({
         )}
       </div>
 
-      {showingPeople && (
-        <PeopleDialog
+      {showingMembers && (
+        <MembersDialog
           collection={collection}
           self={self}
           documents={items.length}
-          onClose={() => setShowingPeople(false)}
+          onClose={() => setShowingMembers(false)}
           onLeft={(deleted) => {
-            setShowingPeople(false)
+            setShowingMembers(false)
             if (deleted) {
               void forgetCollection()
               return

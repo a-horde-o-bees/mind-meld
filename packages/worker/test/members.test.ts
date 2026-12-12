@@ -8,7 +8,7 @@ import {
   declineInvitation,
   joinCollection,
   listInvitations,
-  listPeople,
+  listMembers,
   removeMember,
   setRole,
 } from '../src/members'
@@ -39,7 +39,7 @@ const status = async (attempt: Promise<unknown>) => {
 const roleOf = async (userId: string) =>
   (await listCollections(db, userId)).find((collection) => collection.id === household)?.role ?? null
 
-const invites = async () => (await listPeople(db, ana, household)).invites
+const invites = async () => (await listMembers(db, ana, household)).invites
 
 describe('inviting people', () => {
   it('invites an address with a confirmed account, which joins nothing until it accepts', async () => {
@@ -95,7 +95,7 @@ describe('inviting people', () => {
     await addPerson(db, ana, household, 'ben@example.com', 'editor')
     expect(await resolveRoomAccess(db, ben, 'doc_a', null)).toBeNull()
     expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toBeNull()
-    expect(await status(listPeople(db, ben, household))).toBe(404)
+    expect(await status(listMembers(db, ben, household))).toBe(404)
     expect((await listCollections(db, ben)).map((collection) => collection.name)).toEqual(['Private'])
   })
 
@@ -256,12 +256,12 @@ describe('the limit on collections an account edits', () => {
 describe('the member list', () => {
   it('is visible to every member and to nobody else', async () => {
     await addMember(db, household, ben, 'reader')
-    const { members } = await listPeople(db, ben, household)
+    const { members } = await listMembers(db, ben, household)
     expect(members.map((member) => [member.userId, member.role])).toEqual([
       ['ana', 'editor'],
       ['ben', 'reader'],
     ])
-    expect(await status(listPeople(db, await addUser(db, 'cy'), household))).toBe(404)
+    expect(await status(listMembers(db, await addUser(db, 'cy'), household))).toBe(404)
   })
 })
 

@@ -109,7 +109,7 @@ export const BASIC: Template[] = [
     hint: 'A name column to build on.',
     tables: [{ id: 'b-rows', name: 'Records' }],
     fields: [{ id: 'b-name', name: 'Name', kind: 'text', parent: 'b-rows' }],
-    // Every field, so a column added to the data model is a column here.
+    // Every field, so a field added to the table is a column here.
     blocks: [{ id: 'records', block: { kind: 'table', of: 'b-rows', fields: 'all' } }],
   },
 ]
@@ -220,7 +220,7 @@ export function groupTemplates(saved: SavedTemplate[]): { base: Base; label: str
   )
 }
 
-/** A document's structure without its content, as plain data that can be stored and applied to an empty document. */
+/** A document's structure and blocks, without its data, as plain data that can be stored and applied to an empty document. */
 export type Shape = Record<string, Record<string, unknown>>
 
 export function readShape(doc: Y.Doc): Shape {

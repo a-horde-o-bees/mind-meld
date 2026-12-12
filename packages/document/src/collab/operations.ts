@@ -87,7 +87,7 @@ export interface DocumentShape {
     in: string | null
     /** On a block wired to a table or field the document does not hold: what it lacks, in words. */
     lacks?: string[]
-    /** On a block whose rows open a block the document does not hold, as merging people's changes can leave it. */
+    /** On a block whose rows open a block the document does not hold, as combining people's changes can leave it. */
     opensMissing?: true
   })[]
   /** Names, configuration and places that people set without seeing each other's change. Configuration in conflict takes no effect until it is settled; at a name, a kind or a place `standing` is what holds meanwhile. */
@@ -905,7 +905,7 @@ function makeAll(into: Y.Doc, changes: unknown[], context: ChangeContext, found?
     }
   })
   // Blocks may be added in any order, so the ones their rows open are checked once they are all in. A row left
-  // opening nothing by merging people's changes was already so, and stays for someone to settle.
+  // opening nothing by combining people's changes was already so, and stays for someone to settle.
   const unopened = blocks.missingBlocks(into).filter((each) => !dangling.has(each))
   if (unopened.length > 0 && changes.some((raw) => ['add_block', 'change_block', 'delete_block'].includes((raw as Args).op as string))) {
     throw new OperationError(`a block's rows open one that does not exist: ${unopened.join(', ')}`)

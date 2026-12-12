@@ -153,7 +153,7 @@ export const ROLE_LABELS: Record<Role, string> = { editor: 'Editor', reader: 'Re
 
 const memberPath = (id: string, userId: string) => `${pathOf(id)}/members/${encodeURIComponent(userId)}`
 
-export async function listPeople(id: string): Promise<{ members: Member[]; invites: Invite[] }> {
+export async function listMembers(id: string): Promise<{ members: Member[]; invites: Invite[] }> {
   return (await request(`${pathOf(id)}/members`, 'GET')) as { members: Member[]; invites: Invite[] }
 }
 

@@ -27,7 +27,7 @@ export interface SavedPiece {
   id: string
   /** The piece it sits in, or null for the saved block itself and for a block a row opens, which stands at the top of a document. */
   in: string | null
-  /** Its properties, naming slots for tables and fields and pieces for blocks. */
+  /** Its configuration, naming slots for tables and fields and pieces for blocks. */
   block: BlockProps
   /** A text block's own words, as Markdown. */
   text?: string
@@ -59,7 +59,7 @@ export type Filling = Record<string, string>
 // A value these hold is a record, a person or a document of the place the block was saved in.
 const NAMES_DATA: readonly FieldKind[] = ['reference', 'person', 'document']
 
-function properties(block: Block): BlockProps {
+function configurationOf(block: Block): BlockProps {
   const { id: _id, in: _in, order: _order, ...props } = block
   return props as BlockProps
 }
@@ -139,7 +139,7 @@ export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved:
   }
 
   const blocks = taken.map((block): SavedPiece => {
-    const props = renamed(properties(block), { table: (table) => tableSlot(table)?.id ?? null, field: (field) => fieldSlot(field)?.slot.id ?? null, block: (other) => pieces.get(other) ?? null, filter })
+    const props = renamed(configurationOf(block), { table: (table) => tableSlot(table)?.id ?? null, field: (field) => fieldSlot(field)?.slot.id ?? null, block: (other) => pieces.get(other) ?? null, filter })
     if (!props) throw new SchemaError(`block ${block.id} is wired to a table or a field that is gone`)
     const text = block.kind === 'text' ? readMarkdown(blockText(doc, block.id)) : ''
     return { id: pieces.get(block.id)!, in: block === root || block.in === null ? null : pieces.get(block.in)!, block: props, ...(text === '' ? {} : { text }) }
@@ -199,7 +199,7 @@ export interface Lacked {
   field?: string
 }
 
-// By the id of the copy's own block. Kept beside the blocks and not in them, so a block's properties stay what its kind defines.
+// By the id of the copy's own block. Kept beside the blocks and not in them, so a block's configuration stays what its kind defines.
 const origins = (doc: Y.Doc) => doc.getMap<string>('placed')
 
 /** Where a block was placed from, or null for one that was not placed from a saved block, or whose block is gone. */
@@ -424,7 +424,7 @@ export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: 
 export function lackingOf(doc: Y.Doc, id: string): string[] {
   const block = getBlock(doc, id)
   if (!block) return []
-  const missing = lacks(doc, properties(block))
+  const missing = lacks(doc, configurationOf(block))
   if (missing.length === 0) return []
   const said = copyOf(doc, id)?.origin.lacking ?? {}
   const tables = new Set(missing.flatMap((lack) => (said[lack.id] && said[lack.id]!.field === undefined ? [said[lack.id]!.table] : [])))

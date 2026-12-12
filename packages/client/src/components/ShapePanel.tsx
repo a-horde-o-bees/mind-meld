@@ -96,7 +96,7 @@ export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) 
     const removed = was.tables().filter((table) => !tables.some((each) => each.id === table.id))
     return (
       <div className="shape shape--version">
-        <h2 className="shape__part">Data model</h2>
+        <h2 className="shape__part">Structure</h2>
         {tables.map((table) => (
           <ShapeLevel key={table.id} shown={shown} data={data} table={table} />
         ))}
@@ -172,9 +172,9 @@ function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; tab
             )}
           </Menu>
         </h3>
-      <div className="shape__properties is-lit">
+      <div className="shape__configuration is-lit">
         <ShapeMark at={levelKey(list)} />
-        <div className="shape__label">Properties</div>
+        <div className="shape__label">Configuration</div>
         <div className="level">
           <NamedBy shown={shown} data={data} list={list} />
         </div>
@@ -197,7 +197,7 @@ function ShapeLevel({ shown, data, table }: { shown: Reading; data: Channel; tab
                   <tr>
                     <th aria-label="Reorder" />
                     <th>Field</th>
-                    <th>Properties</th>
+                    <th>Configuration</th>
                     <th aria-label="Actions" />
                   </tr>
                 </thead>
@@ -293,7 +293,7 @@ const kept = (made: boolean, input: HTMLInputElement, stored: unknown) => {
 const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw))
 
 /** What a field is set up with, then the conditions its values are flagged against, gathered under one heading because none of them is ever enforced on a write. */
-function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
+function FieldConfiguration({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
   const limits = field.limits ?? {}
   const unsettled = (part: ConfigPart) => field.unsettled?.includes(part) ?? false
   const mark = (...keys: string[]) => <UnsettledMark places={keys.map((key) => `fields|${field.id}|${key}`)} />
@@ -529,12 +529,12 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
               ...(field.unsettled ? [`⚠ ${UNSETTLED_WORDS}: ${field.unsettled.map((part) => CONFIG_PART_WORDS[part]).join(', ')}`] : []),
             ]}
           >
-            {() => <FieldProperties shown={shown} data={data} field={field} />}
+            {() => <FieldConfiguration shown={shown} data={data} field={field} />}
           </Expandable>
         </td>
         <td className="shape__tools is-lit">
           <ShapeMark at={field.id} note={note} part="end" />
-          {/* Which fields a view shows is the view's to say. This only brings back a field hidden before that was so. */}
+          {/* Which fields a block shows is the block's to say. This only brings back a field hidden before that was so. */}
           {field.unsettled?.includes('hidden') ? (
             <>
               <label className="shape__check">

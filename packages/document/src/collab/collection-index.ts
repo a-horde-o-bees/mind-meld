@@ -351,7 +351,7 @@ export interface SavedTemplate {
   icon: string
   /** The plain kind it is a customized version of. */
   base: Base
-  /** The document's structure as JSON. It holds no content, so the index stays small. */
+  /** The document's structure and blocks as JSON. It holds no data, so the index stays small. */
   shape: string
   order: string
 }
