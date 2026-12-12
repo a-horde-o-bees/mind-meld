@@ -5,6 +5,7 @@ import { makeId } from '../lib/id'
 import type { Filter } from '../lib/arrange'
 import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, listBlocks, many, outlineOf, type Block } from './blocks'
 import * as outline from './outline'
+import { atomically } from './rollback'
 import { UNKNOWN_WRITER } from '../lib/writers'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, FIELD_KINDS, getField, listChoices, listFields, listTables, RefusedChange, setFieldSeveral, setFieldTarget, type Field, type FieldKind } from './records'
@@ -269,18 +270,6 @@ function put(doc: Y.Doc, wired: Wired[], index: number | undefined, origin: Orig
   if (origin) origins(doc).set(wired[0]!.id, JSON.stringify(origin))
 }
 
-/** Make a change of several steps on a copy first, so a step that cannot be made leaves none of the others behind, then in the document as one change. */
-function rehearsed(doc: Y.Doc, run: (into: Y.Doc) => void): void {
-  const draft = new Y.Doc()
-  Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
-  try {
-    run(draft)
-  } finally {
-    draft.destroy()
-  }
-  doc.transact(() => run(doc))
-}
-
 /** Whether a field can be made for a slot: the slot says all there is to know of it. A reference to a table the block does not need, and a calculation, are set up by hand. */
 export function canMake(slot: FieldSlot): boolean {
   return slot.kind !== 'calculated' && (slot.kind !== 'reference' || slot.target !== undefined)
@@ -342,7 +331,7 @@ function standIns(doc: Y.Doc, saved: SavedBlock, filling: Filling, spare: Map<st
   return { filling: { ...filling, ...stood }, lacking }
 }
 
-/** An id for every slot, settled before anything is placed, so a rehearsal and the change itself stand the same ids in. */
+/** An id for every slot, to stand in where nothing fills it. */
 const spareIds = (saved: SavedBlock) => new Map(saved.slots.flatMap((table) => [table.id, ...table.fields.map((field) => field.id)]).map((slot) => [slot, makeId()]))
 
 /** A copy's blocks and where it came from, for a filling that may leave slots with nothing when that is allowed. */
@@ -367,15 +356,15 @@ export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: 
   const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
   const made = makeIds(saved, at.make ?? [])
   const spare = at.unwired ? spareIds(saved) : null
-  rehearsed(doc, (into) => {
-    const full = within(saved, { ...filling, ...makeSlots(into, saved, filling, made) })
-    const { wired, origin } = copied(into, saved, full, at.in ?? null, ids, pieces, at.from, spare)
-    put(into, wired, at.index, origin)
+  atomically(doc, () => {
+    const full = within(saved, { ...filling, ...makeSlots(doc, saved, filling, made) })
+    const { wired, origin } = copied(doc, saved, full, at.in ?? null, ids, pieces, at.from, spare)
+    put(doc, wired, at.index, origin)
   })
   return pieces
 }
 
-/** An id for everything to be made, settled before anything is, so a rehearsal and the change itself make the same things. */
+/** An id for everything to be made. */
 function makeIds(saved: SavedBlock, make: string[]): Map<string, string> {
   const slots = saved.slots.flatMap((table) => (make.includes(table.id) ? [table.id, ...table.fields.map((field) => field.id)] : table.fields.flatMap((field) => (make.includes(field.id) ? [field.id] : []))))
   return new Map(slots.map((slot) => [slot, makeId()]))
@@ -401,16 +390,16 @@ export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: 
   const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
   const made = makeIds(saved, make)
   const spare = unwired ? spareIds(saved) : null
-  rehearsed(doc, (into) => {
-    const outside = listBlocks(into).filter((block) => !origin.pieces.includes(block.id))
+  atomically(doc, () => {
+    const outside = listBlocks(doc).filter((block) => !origin.pieces.includes(block.id))
     for (const piece of origin.pieces) {
-      if (!getBlock(into, piece) || outside.some((block) => many(block) && block.opens === piece)) continue
-      deleteBlock(into, piece)
+      if (!getBlock(doc, piece) || outside.some((block) => many(block) && block.opens === piece)) continue
+      deleteBlock(doc, piece)
     }
-    origins(into).delete(id)
-    const full = within(saved, { ...filling, ...makeSlots(into, saved, filling, made) })
-    const { wired, origin: next } = copied(into, saved, full, root.in, ids, pieces, from, spare)
-    put(into, wired, index, next)
+    origins(doc).delete(id)
+    const full = within(saved, { ...filling, ...makeSlots(doc, saved, filling, made) })
+    const { wired, origin: next } = copied(doc, saved, full, root.in, ids, pieces, from, spare)
+    put(doc, wired, index, next)
   })
   return pieces
 }

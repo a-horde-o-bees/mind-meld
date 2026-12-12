@@ -9,7 +9,8 @@ import { handedOn, refined, type BlockConfig, type Passed } from '../lib/block'
 import type { Limits } from '../lib/rules'
 import { consequenceSaid } from '../lib/delete-prompt'
 import { foresee, type Consequence } from './consequences'
-import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, removesOnly, sizeOf } from './fullness'
+import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, sizeOf } from './fullness'
+import { attempt, type Place } from './rollback'
 import * as records from './records'
 import * as blocks from './blocks'
 import * as saving from './saved-blocks'
@@ -913,7 +914,7 @@ function listOf(changes: unknown): unknown[] {
 }
 
 /** Make every change of a list in `into`, in one transaction the caller opens, finding the consequence of each when given somewhere to put them. */
-function makeAll(into: Y.Doc, changes: unknown[], context: ChangeContext, found?: Consequence[]): Created[] {
+export function makeAll(into: Y.Doc, changes: unknown[], context: ChangeContext, found?: Consequence[]): Created[] {
   const dangling = new Set(blocks.missingBlocks(into))
   const named = new Map<string, string>()
   const created: Created[] = []
@@ -945,64 +946,91 @@ function makeAll(into: Y.Doc, changes: unknown[], context: ChangeContext, found?
   return created
 }
 
-// Every value a document holds, keys sorted so that the same values read the same however they were written, and
-// without what was only ever looked up.
-function contentsOf(doc: Y.Doc): string {
-  const ordered = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(ordered)
-      : typeof value === 'object' && value !== null
-        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered((value as Args)[key])]))
-        : value
-  const held = [...doc.share.keys()].sort().flatMap((name) => {
-    const value = restoring.isText(name) ? doc.getXmlFragment(name).toString() : (ordered(doc.getMap(name).toJSON()) as Args)
-    return value === '' || (typeof value === 'object' && Object.keys(value).length === 0) ? [] : [[name, value]]
-  })
-  return JSON.stringify(held)
+// A value read so that the same values read the same however they were written: keys sorted, text as its markup.
+function settled(value: unknown): unknown {
+  if (value instanceof Y.XmlFragment || value instanceof Y.Text) return value.toString()
+  if (value instanceof Y.AbstractType) return settled(value.toJSON())
+  if (Array.isArray(value)) return value.map(settled)
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, settled((value as Args)[key])]))
 }
 
-interface Rehearsal {
+/** What stands at each place, as `settled` reads it. */
+function valuesAt(places: Place[]): string {
+  return JSON.stringify(
+    places.map(([type, key]) => {
+      if (key === null) return settled(type)
+      const item = type._map.get(key)
+      return item && !item.deleted ? settled(item.content.getContent()[item.length - 1]) : undefined
+    }),
+  )
+}
+
+interface Attempt {
+  /** Whether the list is kept when nothing of it is refused and it has no consequence to accept. */
+  keep: boolean
+  /** Whether its consequences are found. */
+  consequences: boolean
+  /** Whether to find out if it leaves every value as it found it. */
+  unchanged?: boolean
+}
+
+interface Attempted {
   created: Created[]
   consequences: Consequence[]
-  /** Whether the list leaves every value as it found it, measured only when asked for. */
   unchanged?: boolean
 }
 
 /**
- * Make a list of changes on a copy of the document, which is thrown away:
- * what it would create and every consequence, or the refusal of the first
- * change that cannot be made.
+ * Make a list of changes in the document itself, in one transaction, and keep
+ * it only as `wanted` says; a list refused, held for its consequences or only
+ * asked about is taken back before the transaction ends (`rollback.ts`), so
+ * nothing of it is held, sent, recorded or heard. Answers with what it
+ * creates and every consequence, or throws the refusal of the first change
+ * that cannot be made.
  */
-function rehearse(doc: Y.Doc, changes: unknown[], context: ChangeContext, measured = false): Rehearsal {
+function attemptList(doc: Y.Doc, changes: unknown[], context: ChangeContext, wanted: Attempt): Attempted {
   const removing = changes.every(isRemoval)
   if (!removing && context.collectionFull !== undefined) throw new NoRoom(context.collectionFull)
-  // Yjs cannot roll a document back, so a list is rehearsed on a copy, and made in the document only once all of
-  // it can be. It is made there afresh, not carried over from the copy: a change is known as its writer's by the
-  // number of the copy it was written in, and each copy that ever wrote stays in what every device exchanges to sync.
-  const draft = new Y.Doc()
-  const consequences: Consequence[] = []
-  try {
-    const whole = Y.encodeStateAsUpdate(doc)
-    sizeOf(doc).learn(whole.byteLength)
-    if (!removing && whole.byteLength >= DOCUMENT_LIMIT) throw new NoRoom(DOCUMENT_FULL)
-    Y.applyUpdate(draft, whole)
-    // What the list adds is the update it makes, as a room counts what a device sends it.
-    let added = 0
-    let items = false
-    draft.on('update', (update: Uint8Array) => {
-      added += update.byteLength
-      items ||= !removesOnly(update)
-    })
-    const before = measured ? contentsOf(draft) : ''
-    const created = draft.transact(() => makeAll(draft, changes, context, consequences))
-    if (!removing && whole.byteLength + added > DOCUMENT_LIMIT) throw new NoRoom(CHANGE_TOO_LARGE)
-    // A room taking only removals drops an update that carries any item, so a removal that writes one would be shown
-    // here and never kept: clearing a value to '' rather than null, or cutting words that join two paragraphs.
-    if (items && context.collectionFull !== undefined) throw new NoRoom(context.collectionFull)
-    if (items && whole.byteLength >= DOCUMENT_BACKSTOP) throw new NoRoom(DOCUMENT_FULL)
-    return { created, consequences, ...(measured ? { unchanged: contentsOf(draft) === before } : {}) }
-  } finally {
-    draft.destroy()
+  const size = sizeOf(doc)
+  if (!removing && size.reaches(DOCUMENT_LIMIT)) throw new NoRoom(DOCUMENT_FULL)
+  const backstopped = removing && size.reaches(DOCUMENT_BACKSTOP)
+  for (;;) {
+    const consequences: Consequence[] = []
+    let places: Place[] = []
+    let after = ''
+    // What the list adds, when with it the size last measured, now out of date, would pass the limit. The document
+    // is encoded only once the list has been taken back, and the list made again against that exact measure.
+    let unmeasured: number | null = null
+    const created = attempt(
+      doc,
+      () => makeAll(doc, changes, context, wanted.consequences ? consequences : undefined),
+      (_, made) => {
+        if (!removing) {
+          // What the list adds is the update it sends, as a room counts what a device sends it.
+          const added = made.bytes()
+          if (size.bound() + added > DOCUMENT_LIMIT) {
+            if (size.known() !== null) throw new NoRoom(CHANGE_TOO_LARGE)
+            unmeasured = added
+            return false
+          }
+        }
+        // A room taking only removals drops an update that carries any item, so a removal that writes one would be
+        // shown here and never kept: clearing a value to '' rather than null, or cutting words that join two paragraphs.
+        if (made.wrote() && context.collectionFull !== undefined) throw new NoRoom(context.collectionFull)
+        if (made.wrote() && backstopped) throw new NoRoom(DOCUMENT_FULL)
+        if (wanted.unchanged) {
+          places = made.places()
+          after = valuesAt(places)
+        }
+        return wanted.keep && consequences.length === 0
+      },
+    )
+    if (unmeasured !== null) {
+      if (size.exact() + unmeasured > DOCUMENT_LIMIT) throw new NoRoom(CHANGE_TOO_LARGE)
+      continue
+    }
+    return { created, consequences, ...(wanted.unchanged ? { unchanged: valuesAt(places) === after } : {}) }
   }
 }
 
@@ -1018,20 +1046,19 @@ function rehearse(doc: Y.Doc, changes: unknown[], context: ChangeContext, measur
  * limit is refused whole.
  */
 export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}, accepting: Accepting = {}): Created[] {
-  const list = listOf(changes)
-  const { consequences } = rehearse(doc, list, context)
-  if (consequences.length > 0 && accepting.confirm !== true) throw new NeedsAccepting(consequences)
-  return doc.transact(() => makeAll(doc, list, context))
+  const { created, consequences } = attemptList(doc, listOf(changes), context, { keep: true, consequences: accepting.confirm !== true })
+  if (consequences.length > 0) throw new NeedsAccepting(consequences)
+  return created
 }
 
 /**
- * What `applyChanges` would do with the same list and context, rehearsed the
- * same way, with nothing made in the document. A refusal is answered, not
+ * What `applyChanges` would do with the same list and context, made the same
+ * way and taken back, with nothing left in the document. A refusal is answered, not
  * thrown; anything else thrown is a fault.
  */
 export function whatIf(doc: Y.Doc, changes: unknown, context: ChangeContext = {}): WhatIf {
   try {
-    const { created, consequences, unchanged } = rehearse(doc, listOf(changes), context, true)
+    const { created, consequences, unchanged } = attemptList(doc, listOf(changes), context, { keep: false, consequences: true, unchanged: true })
     if (consequences.length > 0) {
       const held = new NeedsAccepting(consequences)
       return { would: 'need_accepting', message: held.message, reason: held.reason, consequences }

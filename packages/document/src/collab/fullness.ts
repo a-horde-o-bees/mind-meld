@@ -58,6 +58,11 @@ export class DocumentSize {
     return this.measured ? this.measured.bytes + this.measured.since : Number.POSITIVE_INFINITY
   }
 
+  /** What the contents take, when nothing changed since the last measure. Never encodes, so it can be asked while a transaction is open. */
+  known(): number | null {
+    return this.measured && this.measured.since === 0 ? this.measured.bytes : null
+  }
+
   /** What the contents take now, encoding them when anything changed since the last measure. */
   exact(): number {
     if (!this.measured || this.measured.since > 0) this.learn(Y.encodeStateAsUpdate(this.doc).byteLength)
