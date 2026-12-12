@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type * as Y from 'yjs'
-import { deleteTemplate, listTemplates } from '@mind-meld/document/collab/collection-index'
+import { deleteTemplate, listTemplates } from '@mind-meld/document/collab/collection-list'
 import { useYValue } from '../collab/hooks'
 import { BASIC, groupTemplates } from '@mind-meld/document/collab/templates'
 import { starterOf, starterOfSaved, type Starter } from '../collab/transfer'
@@ -10,9 +10,9 @@ import { starterOf, starterOfSaved, type Starter } from '../collab/transfer'
  * and under "From template" every customized version, gathered by the plain
  * kind it is a version of.
  */
-export function NewDocumentItems({ indexDoc, onPick }: { indexDoc: Y.Doc; onPick: (starter: Starter) => void }) {
+export function NewDocumentItems({ listDoc, onPick }: { listDoc: Y.Doc; onPick: (starter: Starter) => void }) {
   const [expanded, setExpanded] = useState(false)
-  const saved = useYValue(indexDoc.getMap('templates'), () => listTemplates(indexDoc), [indexDoc])
+  const saved = useYValue(listDoc.getMap('templates'), () => listTemplates(listDoc), [listDoc])
   return (
     <>
       {BASIC.map((template) => (
@@ -43,7 +43,7 @@ export function NewDocumentItems({ indexDoc, onPick }: { indexDoc: Y.Doc; onPick
                   title={`Delete the template “${template.title}”`}
                   aria-label={`Delete the template ${template.title}`}
                   onClick={() => {
-                    if (window.confirm(`Delete the template “${template.title}”? Documents made from it stay.`)) deleteTemplate(indexDoc, template.id)
+                    if (window.confirm(`Delete the template “${template.title}”? Documents made from it stay.`)) deleteTemplate(listDoc, template.id)
                   }}
                 >
                   ✕

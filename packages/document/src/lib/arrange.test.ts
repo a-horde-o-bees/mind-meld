@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { aggregate, aggregateOver, arrange, counted, filtered, grouped, matches, nested, sorted, sorter, total, type ViewField, type ViewRecord } from './view'
+import { aggregate, aggregateOver, arrange, counted, filtered, grouped, matches, nested, sorted, sorter, total, type BlockField, type BlockRecord } from './arrange'
 import { UNSETTLED } from './unsettled'
 
-const fields: ViewField[] = [
+const fields: BlockField[] = [
   { id: 'title', kind: 'text' },
   { id: 'cost', kind: 'number' },
   { id: 'done', kind: 'checkbox' },
@@ -11,14 +11,14 @@ const fields: ViewField[] = [
 ]
 
 let next = 0
-const record = (values: ViewRecord['values'], under: string | null = null, id = `r${(next += 1)}`): ViewRecord => ({
+const record = (values: BlockRecord['values'], under: string | null = null, id = `r${(next += 1)}`): BlockRecord => ({
   id,
   order: String(next).padStart(3, '0'),
   under,
   values,
 })
 
-const ids = (records: ViewRecord[]) => records.map((each) => each.id)
+const ids = (records: BlockRecord[]) => records.map((each) => each.id)
 
 describe('filters', () => {
   it('tests each kind of value', () => {
@@ -134,9 +134,9 @@ describe('grouping', () => {
   })
 })
 
-describe('what a view shows of each record', () => {
+describe('what a block shows of each record', () => {
   it('adds up a field over the records given, skipping those without a number', () => {
-    const record = (id: string, amount?: number | string): ViewRecord => ({ id, order: id, under: null, values: amount === undefined ? {} : { amount } })
+    const record = (id: string, amount?: number | string): BlockRecord => ({ id, order: id, under: null, values: amount === undefined ? {} : { amount } })
     expect(total([record('a', 0.1), record('b', 0.2), record('c'), record('d', 'x')], 'amount')).toBe(0.3)
     expect(total([], 'amount')).toBe(0)
   })
@@ -167,13 +167,13 @@ describe('a field worked out over records', () => {
 })
 
 // A record whose value in each field named is in conflict between the candidates given, as a read answers it: in none of its values.
-const disputed = (values: ViewRecord['values'], conflicts: Record<string, ViewRecord['values'][string][]>, under: string | null = null): ViewRecord => ({
+const disputed = (values: BlockRecord['values'], conflicts: Record<string, BlockRecord['values'][string][]>, under: string | null = null): BlockRecord => ({
   ...record(values, under),
   conflicts: Object.fromEntries(Object.entries(conflicts).map(([field, candidates]) => [field, candidates.map((value) => ({ value }))])),
   unsettled: Object.keys(conflicts),
 })
 
-describe('a value in conflict, read by a view', () => {
+describe('a value in conflict, read by a block', () => {
   it('passes a filter that every candidate passes, fails one that none does, and is unsettled where they disagree', () => {
     const both = disputed({}, { cost: [5, 8] })
     expect(matches(both, [{ field: 'cost', test: 'above', value: 1 }], fields)).toBe(true)
@@ -200,7 +200,7 @@ describe('a value in conflict, read by a view', () => {
   })
 
   it('is unsettled for any filter on a value that is unsettled with no candidates known, as one worked out from a conflict', () => {
-    const item: ViewRecord = { ...record({}), unsettled: ['cost'] }
+    const item: BlockRecord = { ...record({}), unsettled: ['cost'] }
     expect(matches(item, [{ field: 'cost', test: 'empty' }], fields)).toBe(UNSETTLED)
   })
 
@@ -263,7 +263,7 @@ describe('a value in conflict, read by a view', () => {
 })
 
 describe('what a block places, and what it sets apart', () => {
-  const placing = (records: ViewRecord[], how: Omit<Parameters<typeof arrange<ViewRecord>>[1], 'fields'>) => {
+  const placing = (records: BlockRecord[], how: Omit<Parameters<typeof arrange<BlockRecord>>[1], 'fields'>) => {
     const { placed, unplaced, doubtful } = arrange(records, { fields, ...how })
     return { placed: ids(placed), unplaced: ids(unplaced), doubtful: ids(doubtful) }
   }
@@ -301,7 +301,7 @@ describe('what a block places, and what it sets apart', () => {
     const could = record({ title: 'could' })
     const does = record({ title: 'does' })
     const not = record({ title: 'not' })
-    const through = (each: ViewRecord) => (each === could ? UNSETTLED : each === does)
+    const through = (each: BlockRecord) => (each === could ? UNSETTLED : each === does)
     expect(placing([could, does, not], { through })).toEqual({ placed: [does.id], unplaced: [could.id], doubtful: [could.id] })
     // One that could point there and fails its filters whichever value stands is not shown at all.
     expect(placing([{ ...could, values: { cost: 50 } }], { through: () => UNSETTLED, filters: cheap })).toEqual({ placed: [], unplaced: [], doubtful: [] })

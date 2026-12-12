@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { authorOf, authorsOf, barHeight, glowsOf, madeOn, openWalk, changedValues, wholeFields, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
+import { namedWriter, namedWriters, barHeight, glowsOf, madeOn, openWalk, changedValues, wholeFields, wholeRecords, SESSION_GAP_MS, type Download } from './history-walk'
 import { addBlock, deleteBlock } from './blocks'
 import { channelOf } from './channel'
 import { restoreInto } from './restore'
@@ -100,7 +100,7 @@ describe('walking a history', () => {
     expect(first.spots.map(([record]) => record)).not.toContain(kept)
   })
 
-  it('splits sessions where an hour passes with no change, and counts what merges lost in each', () => {
+  it('splits sessions where an hour passes with no change, and counts what combining lost in each', () => {
     const { doc, download, edit } = recorded()
     edit(() => addRecord(doc))
     edit(() => addRecord(doc), { after: SESSION_GAP_MS - 1 })
@@ -141,7 +141,7 @@ describe('walking a history', () => {
     expect(() => openWalk({ oldest: 0, base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
   })
 
-  it('keeps what the author of a changeset had on screen, where the room was told', () => {
+  it('keeps what the writer of a changeset had on screen, where the room was told', () => {
     const { doc, download, edit } = recorded()
     edit(() => addRecord(doc))
     edit(() => addRecord(doc))
@@ -152,7 +152,7 @@ describe('walking a history', () => {
 })
 
 describe('where a change was made', () => {
-  const shaped = () => {
+  const structured = () => {
     const doc = new Y.Doc()
     const record = addRecord(doc).id
     const page = addBlock(doc, { kind: 'record', of: THINGS }).id
@@ -163,12 +163,12 @@ describe('where a change was made', () => {
   const read = (doc: Y.Doc) => readingOf(channelOf(doc))
 
   it('opens the document on a block it opens through', () => {
-    const { doc, table } = shaped()
+    const { doc, table } = structured()
     expect(madeOn(read(doc), { block: table })).toEqual({ open: table })
   })
 
   it('opens a page for a record, for narrowed records and for a block only a row opens', () => {
-    const { doc, record, page, list } = shaped()
+    const { doc, record, page, list } = structured()
     expect(madeOn(read(doc), { block: page, record })).toEqual({ page: { block: page, record } })
     expect(madeOn(read(doc), { record })).toEqual({ page: { record } })
     expect(madeOn(read(doc), { block: list, where: { 'f-day': 'Monday' } })).toEqual({ page: { block: list, where: { 'f-day': 'Monday' } } })
@@ -176,7 +176,7 @@ describe('where a change was made', () => {
   })
 
   it('is nowhere when the room was told nothing, or the version no longer holds the block or the record', () => {
-    const { doc, record, table } = shaped()
+    const { doc, record, table } = structured()
     expect(madeOn(read(doc), undefined)).toBeNull()
     expect(madeOn(read(doc), { block: table, record: 'gone' })).toBeNull()
     expect(madeOn(read(doc), { record: 'gone' })).toBeNull()
@@ -190,30 +190,30 @@ describe('naming who made a change', () => {
   const people = { 'u-ada': 'Ada' }
 
   it('names an account wherever the document now lives, and says when one is gone', () => {
-    expect(authorOf(people, 'u-ada')).toEqual({ id: 'u-ada', name: 'Ada' })
-    expect(authorOf(people, 'u-gone').name).toBe('Deleted account')
+    expect(namedWriter(people, 'u-ada')).toEqual({ id: 'u-ada', name: 'Ada' })
+    expect(namedWriter(people, 'u-gone').name).toBe('Deleted account')
   })
 
   it("names an agent after its person and gives it that person's colour", () => {
-    expect(authorOf(people, 'agent:u-ada')).toEqual({ id: 'u-ada', name: 'Agent of Ada' })
-    expect(authorOf(people, 'agent:u-gone').name).toBe('Agent of deleted account')
-    expect(authorOf(people, 'agent').name).toBe('An agent')
+    expect(namedWriter(people, 'agent:u-ada')).toEqual({ id: 'u-ada', name: 'Agent of Ada' })
+    expect(namedWriter(people, 'agent:u-gone').name).toBe('Agent of deleted account')
+    expect(namedWriter(people, 'agent').name).toBe('An agent')
   })
 
   it('says "Unknown" where nobody can be named, never a deleted account', () => {
-    expect(authorOf(people, 'unknown')).toEqual({ id: 'unknown', name: 'Unknown' })
-    expect(authorOf(people, 'merge')).toEqual({ id: 'merge', name: 'Mind Meld' })
+    expect(namedWriter(people, 'unknown')).toEqual({ id: 'unknown', name: 'Unknown' })
+    expect(namedWriter(people, 'merge')).toEqual({ id: 'merge', name: 'Mind Meld' })
   })
 
   it('names nobody as deleted when names could not be looked up', () => {
-    expect(authorOf({}, 'u-ada', false).name).toBe('Unknown')
-    expect(authorOf({}, 'agent:u-ada', false).name).toBe('An agent')
-    expect(authorsOf({}, ['u-ada', 'u-ben'], false)).toEqual({ id: 'u-ada', name: 'Unknown' })
+    expect(namedWriter({}, 'u-ada', false).name).toBe('Unknown')
+    expect(namedWriter({}, 'agent:u-ada', false).name).toBe('An agent')
+    expect(namedWriters({}, ['u-ada', 'u-ben'], false)).toEqual({ id: 'u-ada', name: 'Unknown' })
   })
 
   it('names everyone behind a changeset several people share', () => {
-    expect(authorsOf(people, ['u-ada', 'agent:u-ada', 'u-gone'])).toEqual({ id: 'u-ada', name: 'Ada, Agent of Ada, Deleted account' })
-    expect(authorsOf(people, [])).toBeNull()
+    expect(namedWriters(people, ['u-ada', 'agent:u-ada', 'u-gone'])).toEqual({ id: 'u-ada', name: 'Ada, Agent of Ada, Deleted account' })
+    expect(namedWriters(people, [])).toBeNull()
   })
 })
 
@@ -250,13 +250,13 @@ describe('drawing a changeset', () => {
   })
 
   it('counts a field it added or changed the kind of once, as the field, whatever values it rewrote', () => {
-    const shape = (fields: Record<string, string>) => {
+    const withFields = (fields: Record<string, string>) => {
       const doc = new Y.Doc()
       for (const [id, kind] of Object.entries(fields)) doc.getMap('fields').set(id, new Y.Map([['kind', kind]]))
       return doc
     }
-    const before = shape({ status: 'text', name: 'text', old: 'text' })
-    const after = shape({ status: 'choice', name: 'text', fresh: 'number' })
+    const before = withFields({ status: 'text', name: 'text', old: 'text' })
+    const after = withFields({ status: 'choice', name: 'text', fresh: 'number' })
     const spots = wholeFields(
       [
         [null, 'status'],
@@ -306,11 +306,11 @@ describe('drawing a changeset', () => {
     ])
   })
 
-  it('lights each spot it touched in its author’s name', () => {
+  it('lights each spot it touched in its writer’s name', () => {
     const ada = { id: 'u-ada', name: 'Ada' }
     expect([...glowsOf([['r1', 'f1'], [null, 'f2']], ada, 215, 5)]).toEqual([
-      ['r1|f1', { record: 'r1', field: 'f1', author: ada, hue: 215, at: 5 }],
-      ['|f2', { record: null, field: 'f2', author: ada, hue: 215, at: 5 }],
+      ['r1|f1', { record: 'r1', field: 'f1', writer: ada, hue: 215, at: 5 }],
+      ['|f2', { record: null, field: 'f2', writer: ada, hue: 215, at: 5 }],
     ])
   })
 

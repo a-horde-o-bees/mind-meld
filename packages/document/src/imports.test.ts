@@ -21,7 +21,7 @@ describe('the document layer', () => {
   it('takes nothing from React, the browser app or anywhere outside its package', () => {
     // Proof the scan finds imports, a relative one resolved, so an empty answer is not a pass.
     expect(imports).toContainEqual({ file: 'collab/operations.ts', name: 'yjs' })
-    expect(imports).toContainEqual({ file: 'collab/operations.ts', name: 'lib/view' })
+    expect(imports).toContainEqual({ file: 'collab/operations.ts', name: 'lib/arrange' })
     expect(outside({ name: posix.join('collab', '../../../client/src/collab/hooks') })).toBe(true)
     expect(outside({ name: 'react/jsx-runtime' })).toBe(true)
     expect(imports.filter(outside)).toEqual([])

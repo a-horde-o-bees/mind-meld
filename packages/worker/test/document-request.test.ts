@@ -3,7 +3,7 @@ import { createCollection, resolveRoomAccess } from '../src/collections'
 import type { Env } from '../src/env'
 import worker from '../src/index'
 import { CAPS, recordDocumentBytes } from '../src/limits'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 const signedIn = vi.hoisted(() => ({ id: 'ana' }))
@@ -79,13 +79,13 @@ describe('registering a new document before it is listed', () => {
     })
   })
 
-  it('refuses a reader, anyone outside the collection, a collection’s index and a missing collection', async () => {
+  it('refuses a reader, anyone outside the collection, a collection’s list and a missing collection', async () => {
     signedIn.id = 'ben'
     expect((await register('doc_new')).status).toBe(403)
     signedIn.id = 'cy'
     expect((await register('doc_new')).status).toBe(404)
     signedIn.id = 'ana'
-    expect((await register(indexRoomOf(household))).status).toBe(404)
+    expect((await register(listRoomOf(household))).status).toBe(404)
     expect((await register('doc_new', null)).status).toBe(400)
     expect(await registered('doc_new')).toBe(0)
   })

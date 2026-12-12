@@ -35,7 +35,7 @@ function everything() {
   const id = (as: string) => made.find((each) => each.as === as)!.id
   const [tasks, name, notes, status, next, when] = ['tasks', 'name', 'notes', 'status', 'next', 'when'].map(id) as [string, string, string, string, string, string]
   data.change([{ op: 'change_field', field: next, target: tasks, several: true }])
-  const choice = data.schema().tables[0]!.fields.find((field) => field.id === status)!.choices![0]!.id
+  const choice = data.structure().tables[0]!.fields.find((field) => field.id === status)!.choices![0]!.id
   const [first, second] = data.change([
     { op: 'add_record', table: tasks, values: { [name]: 'Sweep', [notes]: 'Under the **bed**', [status]: choice, [when]: { start: '2026-01-01', repeat: { kind: 'daily', every: 1 } } } },
     { op: 'add_record', table: tasks, values: { [name]: 'Mop' } },

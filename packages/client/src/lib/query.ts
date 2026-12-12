@@ -9,7 +9,7 @@ export interface Column {
 }
 
 /**
- * The search language used by the table view and the sidebar.
+ * The search language used by the table block and the sidebar.
  *
  *   overdue                  free text, matches any cell
  *   "needs review"           quoted phrase

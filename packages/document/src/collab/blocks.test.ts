@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, lacks, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
-import { addField, addTable, setFieldTarget, SchemaError } from './records'
+import { addField, addTable, setFieldTarget, RefusedChange } from './records'
 
-// Restaurants and their orders, the shape Food orders has.
+// Restaurants and their orders, the structure Food orders has.
 function eatery(): Y.Doc {
   const doc = new Y.Doc()
   addTable(doc, 'Restaurants', 'restaurants')
@@ -71,7 +71,7 @@ describe('blocks stored one by one', () => {
     expect(names(a, page.id)).toEqual(names(b, page.id))
   })
 
-  it('merges into one block when a starting shape is applied twice with its own ids', () => {
+  it('combines into one block when a template is applied twice with its own ids', () => {
     const a = eatery()
     const b = new Y.Doc()
     sync(a, b)
@@ -300,7 +300,7 @@ describe('moving and removing blocks', () => {
     const doc = eatery()
     const record = addBlock(doc, { kind: 'record', name: 'Restaurant', of: 'restaurants' })
     const field = addBlock(doc, { kind: 'field', field: 'name' }, { in: record.id })
-    expect(() => moveBlock(doc, field.id, { in: null })).toThrow(SchemaError)
+    expect(() => moveBlock(doc, field.id, { in: null })).toThrow(RefusedChange)
     expect(getBlock(doc, field.id)!.in).toBe(record.id)
   })
 

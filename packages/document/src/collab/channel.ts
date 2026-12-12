@@ -2,8 +2,8 @@ import type * as Y from 'yjs'
 import type { Limits } from '../lib/rules'
 import type { Outcome } from '../lib/schedule'
 import type { Consequence } from './consequences'
-import { applyChanges, NeedsAccepting, readBlock, readRecords, readSchema, whatIf, type Accepting, type BlockRead, type ChangeContext, type Created, type DocumentShape, type ReadRecord, type RecordQuery, type WhatIf } from './operations'
-import type { BlockProps } from './blocks'
+import { applyChanges, NeedsAccepting, readBlock, readRecords, readStructure, whatIf, type Accepting, type BlockRead, type ChangeContext, type Created, type DocumentStructure, type ReadRecord, type RecordQuery, type WhatIf } from './operations'
+import type { BlockConfig } from './blocks'
 import type { FieldKind, Value } from './records'
 import type { Filling, From, Origin, SavedBlock } from './saved-blocks'
 
@@ -55,7 +55,7 @@ export type Change =
   | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
   | { op: 'settle_conflict'; record: string; field: string; value: Value }
   /** `in` is the block it goes inside, null for the top of the document; without `index` it goes last there. */
-  | { op: 'add_block'; block: BlockProps; in?: string | null; index?: number; id?: string }
+  | { op: 'add_block'; block: BlockConfig; in?: string | null; index?: number; id?: string }
   /** Only the configuration given changes, and a part given as null is cleared. */
   | { op: 'change_block'; block: string; set: Record<string, unknown> }
   | { op: 'move_block'; block: string; in?: string | null; index?: number }
@@ -64,7 +64,7 @@ export type Change =
   /** What the document fills by name, then with `replace` what filled that copy, then `filling`, fill the slots. */
   | { op: 'place_block'; saved: SavedBlock; filling?: Filling; from?: From; make?: string[]; unwired?: boolean; in?: string | null; index?: number; replace?: string }
   | { op: 'set_origin'; block: string; origin: Origin }
-  /** `template` is the key of one of the app's starting shapes. */
+  /** `template` is the key of one of the app's templates. */
   | { op: 'apply_template'; template: string }
   /** `version` is a version of the document's history, which the channel's context looks up. */
   | { op: 'restore_version'; version: number }
@@ -79,7 +79,7 @@ export type Change =
  * whole or not at all, and readable by every other block.
  */
 export interface Channel {
-  schema(): DocumentShape
+  structure(): DocumentStructure
   read(query: RecordQuery): ReadRecord[]
   /** What a table, list or upcoming block shows, as `read` with `block` answers it, and apart the records it could not place because a value it reads to place them is unsettled. */
   readBlock(block: string, record?: string): BlockRead
@@ -105,7 +105,7 @@ export interface Channel {
 /** The channel onto a document. `context` is asked at each change and each what-if, so it can say who is in the collection now. */
 export function channelOf(doc: Y.Doc, context: () => ChangeContext = () => ({})): Channel {
   return {
-    schema: () => readSchema(doc),
+    structure: () => readStructure(doc),
     read: (query) => readRecords(doc, query),
     readBlock: (block, record) => readBlock(doc, block, record),
     change: (changes, accepting) => applyChanges(doc, changes, context(), accepting),

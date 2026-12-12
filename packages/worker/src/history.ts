@@ -1,8 +1,9 @@
 import * as Y from 'yjs'
-import { changesShape, lateValues, mergeLosses, traceWhere, type Found, type Where } from './history-flags'
+import { changesStructure, lateValues, conflictLosses, traceWhere, type Loss, type Where } from './history-lost'
 import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
 import { SESSION_GAP_MS } from '@mind-meld/document/collab/history-walk'
 import { sameSeen, type Seen } from '@mind-meld/document/lib/seen'
+import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 import { spotsOf } from '@mind-meld/document/collab/spots'
 import type { Past } from '@mind-meld/document/collab/operations'
 
@@ -70,13 +71,13 @@ export interface Entry {
   flags: number
   /** The one record and field every change in the entry was made to. Absent when they were made to more than one. */
   place?: string
-  /** What its author had on screen as they made it. Absent when their device did not say, as for work done offline, and for an agent. */
+  /** What its writer had on screen as they made it. Absent when their device did not say, as for work done offline, and for an agent. */
   seen?: Seen
   /** The history's revision when the entry was last written. Absent for one not written since revisions were counted. */
   written?: number
 }
 
-export interface Flag {
+export interface LostValue {
   kind: 'conflict' | 'late'
   /** The entry the change arrived in. */
   version: number
@@ -120,7 +121,7 @@ export interface Whole {
   base: Uint8Array
   /** Every entry after the base, oldest first, each with the changes it holds. */
   steps: (Step & { update: Uint8Array })[]
-  flags: Flag[]
+  flags: LostValue[]
 }
 
 interface Meta {
@@ -150,14 +151,14 @@ interface Recorded {
   seen: Seen | null
   place: string | null
   update: Uint8Array
-  found: Found[]
+  found: Loss[]
 }
 
 const META_KEY = 'history:meta'
-const AUTHORS_KEY = 'history:authors'
+const WRITERS_KEY = 'history:authors'
 const ENTRY = 'history:entry:'
 const UPDATE = 'history:update:'
-const FLAG = 'history:flag:'
+const LOST = 'history:flag:'
 const BASE = 'history:base:'
 /** Where the figures of discards were kept before days were recorded: cleared as a room fills its records. */
 const FOLDING = 'history:folding:'
@@ -166,7 +167,7 @@ const DAY_RECORD = 'history:day:'
 const pad = (value: number) => String(value).padStart(12, '0')
 const entryKey = (version: number) => `${ENTRY}${pad(version)}`
 const updateKey = (version: number, part: number) => `${UPDATE}${pad(version)}:${pad(part)}`
-const flagKey = (version: number, index: number) => `${FLAG}${pad(version)}:${pad(index)}`
+const lostKey = (version: number, index: number) => `${LOST}${pad(version)}:${pad(index)}`
 const baseKey = (generation: number, part: number) => `${BASE}${pad(generation)}:${pad(part)}`
 const dayKey = (day: number) => `${DAY_RECORD}${pad(day)}`
 
@@ -200,7 +201,7 @@ export const newFillRun = (): FillRun => ({ entries: null, doc: null, applied: 0
  * takes a second part only when someone else sends a change under it, so it
  * is nearly always one writer.
  */
-type Senders = string | [clock: number, writer: string][]
+type ClientWriters = string | [clock: number, writer: string][]
 
 /** Where a thing was written: the number it was written under and its clock there. */
 export interface WrittenAt {
@@ -219,7 +220,7 @@ const DAY = 24 * 60 * MINUTE
  */
 export const RUN_BYTES = CHUNK_BYTES
 /**
- * How far back a change looks for its author's entry. Other people's changes
+ * How far back a change looks for its writer's entry. Other people's changes
  * to other fields do not end an entry, so it need not be the newest one.
  */
 export const JOIN_REACH = 8
@@ -229,19 +230,17 @@ export const COMPACT_INTERVAL_MS = 60 * MINUTE
 /** Storage takes and gives a bounded number of keys in one call. */
 const KEYS_PER_CALL = 100
 
-export const UNKNOWN_AUTHOR = 'unknown'
-
 export class History {
   private meta: Meta = { next: 1, base: 0, baseGeneration: 0, baseParts: 0, baseBytes: 0, bytes: 0, compactedAt: 0 }
-  private authors: Record<string, Senders> = {}
-  private authorsChanged = false
+  private writersByClient: Record<string, ClientWriters> = {}
+  private writersChanged = false
   /** The newest entries, oldest first, with the changes of those small enough to grow. Null until read. */
   private recent: { entry: Entry; update: Uint8Array | null }[] | null = null
   private pending: Recorded[] = []
   /** No entry up to this one takes further changes: a room's snapshot already holds them. */
   private sealed = 0
-  private late: Found[] = []
-  private readonly examined = new WeakMap<Y.Transaction, { shape: boolean; place: string | null; found: Found[] }>()
+  private late: Loss[] = []
+  private readonly examined = new WeakMap<Y.Transaction, { shape: boolean; place: string | null; found: Loss[] }>()
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly storage: HistoryStorage) {}
@@ -252,7 +251,7 @@ export class History {
    */
   async open(state: Uint8Array | null, now: number): Promise<void> {
     const stored = await this.storage.get<Meta>(META_KEY)
-    this.authors = (await this.storage.get<Record<string, Senders>>(AUTHORS_KEY)) ?? {}
+    this.writersByClient = (await this.storage.get<Record<string, ClientWriters>>(WRITERS_KEY)) ?? {}
     if (stored) {
       this.meta = stored
       return
@@ -297,24 +296,24 @@ export class History {
   }
 
   /**
-   * Record every change the document takes from here on. `authorOf` names who
+   * Record every change the document takes from here on. `writerFor` names who
    * sent a change from the origin its transaction carries, and `seenOf` says
    * what they had on screen.
    */
-  watch(doc: Y.Doc, authorOf: (origin: unknown) => string, clock: () => number = Date.now, lost?: (found: Found[]) => void, seenOf: (origin: unknown) => Seen | null = () => null): void {
+  watch(doc: Y.Doc, writerFor: (origin: unknown) => string, clock: () => number = Date.now, lost?: (found: Loss[]) => void, seenOf: (origin: unknown) => Seen | null = () => null): void {
     doc.on('afterTransaction', (tr: Y.Transaction) => {
-      const author = authorOf(tr.origin)
+      const writer = writerFor(tr.origin)
       for (const [client, state] of tr.afterState) {
         const from = tr.beforeState.get(client) ?? 0
-        if (state !== from) this.sent(client, from, author)
+        if (state !== from) this.sent(client, from, writer)
       }
-      // Looking for what a merge lost reads Yjs's own structures, and runs
+      // Looking for what combining lost reads Yjs's own structures, and runs
       // while the document is finishing a change: a failure here must cost a
-      // flag, never the change.
+      // lost value, never the change.
       try {
         // In this order: looking for losses reads maps by name, which gives a
         // top-level type not yet read a new identity the other two cannot find.
-        const examined = { shape: changesShape(tr), place: placeOf(tr), found: mergeLosses(tr) }
+        const examined = { shape: changesStructure(tr), place: placeOf(tr), found: conflictLosses(tr) }
         this.examined.set(tr, examined)
         if (examined.found.length > 0) lost?.(examined.found)
       } catch (err) {
@@ -323,31 +322,31 @@ export class History {
     })
     doc.on('update', (update: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
       const examined = this.examined.get(tr)
-      this.pending.push({ at: clock(), by: authorOf(origin), shape: examined?.shape ?? false, seen: seenOf(origin), place: examined?.place ?? null, update, found: [...this.late, ...(examined?.found ?? [])] })
+      this.pending.push({ at: clock(), by: writerFor(origin), shape: examined?.shape ?? false, seen: seenOf(origin), place: examined?.place ?? null, update, found: [...this.late, ...(examined?.found ?? [])] })
       this.late = []
     })
   }
 
-  /** Record that `author` sent what is written under `client` from clock `from` on. */
-  private sent(client: number, from: number, author: string): void {
-    const known = this.authors[client]
+  /** Record that `writer` sent what is written under `client` from clock `from` on. */
+  private sent(client: number, from: number, writer: string): void {
+    const known = this.writersByClient[client]
     if (known === undefined) {
-      this.authors[client] = author
-      this.authorsChanged = true
+      this.writersByClient[client] = writer
+      this.writersChanged = true
       return
     }
     const parts = typeof known === 'string' ? [[0, known] as [number, string]] : known
-    if (parts[parts.length - 1]![1] === author && parts[parts.length - 1]![0] <= from) return
+    if (parts[parts.length - 1]![1] === writer && parts[parts.length - 1]![0] <= from) return
     const kept = parts.filter(([clock]) => clock < from)
-    if (kept[kept.length - 1]?.[1] !== author) kept.push([from, author])
-    this.authors[client] = kept.length === 1 ? kept[0]![1] : kept
-    this.authorsChanged = true
+    if (kept[kept.length - 1]?.[1] !== writer) kept.push([from, writer])
+    this.writersByClient[client] = kept.length === 1 ? kept[0]![1] : kept
+    this.writersChanged = true
   }
 
-  /** Who sent what is written at `at`: an author as `watch` named them. */
+  /** Who sent what is written at `at`: a writer as `watch` named them. */
   writerOf(at: WrittenAt): string {
-    const known = this.authors[at.client]
-    if (known === undefined) return UNKNOWN_AUTHOR
+    const known = this.writersByClient[at.client]
+    if (known === undefined) return UNKNOWN_WRITER
     if (typeof known === 'string') return known
     let writer = known[0]![1]
     for (const [clock, each] of known) {
@@ -359,12 +358,12 @@ export class History {
 
   /** Whether anything has been recorded written under a number. */
   used(client: number): boolean {
-    return this.authors[client] !== undefined
+    return this.writersByClient[client] !== undefined
   }
 
   /** Every writer recorded writing under any number. */
   writers(): string[] {
-    return [...new Set(Object.values(this.authors).flatMap((known) => (typeof known === 'string' ? [known] : known.map(([, writer]) => writer))))]
+    return [...new Set(Object.values(this.writersByClient).flatMap((known) => (typeof known === 'string' ? [known] : known.map(([, writer]) => writer))))]
   }
 
   /** Read an arriving update before the document takes it, for what the document will discard. */
@@ -382,7 +381,7 @@ export class History {
   }
 
   /**
-   * Store as one step of its own, made at `at` by an unknown author, what
+   * Store as one step of its own, made at `at` by an unknown writer, what
    * `doc` holds or has deleted that the history does not, as when storing a
    * change failed. Answers whether the history then makes `doc`, compared by
    * what each holds and has deleted, not by its encoding, which can differ for
@@ -398,13 +397,13 @@ export class History {
       const missing = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(built))
       let examined = { shape: true, place: null as string | null }
       built.once('afterTransaction', (tr: Y.Transaction) => {
-        examined = { shape: changesShape(tr), place: placeOf(tr) }
+        examined = { shape: changesStructure(tr), place: placeOf(tr) }
       })
       Y.applyUpdate(built, missing)
       if (!makes()) return false
       // A step of its own: no change before it grows to take it in.
       this.seal(this.meta.next - 1)
-      await this.store([{ at, by: UNKNOWN_AUTHOR, shape: examined.shape, seen: null, place: examined.place, update: missing, found: [] }])
+      await this.store([{ at, by: UNKNOWN_WRITER, shape: examined.shape, seen: null, place: examined.place, update: missing, found: [] }])
       return true
     })
   }
@@ -436,14 +435,14 @@ export class History {
   /** Store `pending` as entries, oldest first. Answers with the bytes of changes stored. */
   private async store(pending: Recorded[]): Promise<number> {
     if (pending.length === 0) return 0
-    const before = { meta: { ...this.meta }, authorsChanged: this.authorsChanged }
+    const before = { meta: { ...this.meta }, writersChanged: this.writersChanged }
     try {
       return await this.writeAll(pending)
     } catch (err) {
       // The totals and the entries a later change may grow are left as storage has them, so nothing unstored is counted or built on.
       this.meta = before.meta
       this.recent = null
-      this.authorsChanged ||= before.authorsChanged
+      this.writersChanged ||= before.writersChanged
       throw err
     }
   }
@@ -491,11 +490,11 @@ export class History {
           where = traceWhere(remembers, found.trace)
         }
         const by = (written: WrittenAt & { value: unknown }) => ({ by: this.writerOf(written), value: written.value })
-        const flag: Flag =
+        const lost: LostValue =
           found.kind === 'conflict'
             ? { kind: 'conflict', version: entry.version, at: each.at, where, kept: found.kept && by(found.kept), dropped: by(found.dropped) }
             : { kind: 'late', version: entry.version, at: each.at, where, reason: found.reason, dropped: by(found.dropped) }
-        puts[flagKey(entry.version, entry.flags++)] = flag
+        puts[lostKey(entry.version, entry.flags++)] = lost
       }
 
       Object.assign(puts, rowsOf(entry, update, parts))
@@ -505,8 +504,8 @@ export class History {
       if (recent.length > JOIN_REACH) recent.shift()
     }
     puts[META_KEY] = this.meta
-    if (this.authorsChanged) puts[AUTHORS_KEY] = this.authors
-    this.authorsChanged = false
+    if (this.writersChanged) puts[WRITERS_KEY] = this.writersByClient
+    this.writersChanged = false
     await this.putAll(puts)
     await this.deleteAll(stale)
     return pending.reduce((sum, each) => sum + each.update.byteLength, 0)
@@ -520,10 +519,10 @@ export class History {
   }
 
   /**
-   * The entry a change adds to: its author's last one, when that is to the
+   * The entry a change adds to: its writer's last one, when that is to the
    * same record and field, made on the same screen in the same stretch of
    * work, and nothing since could have touched that field. Anyone else's change to it, or to more than one
-   * place, ends the entry; so does the author's own change anywhere else.
+   * place, ends the entry; so does the writer's own change anywhere else.
    */
   private entryFor(each: Recorded, recent: { entry: Entry; update: Uint8Array | null }[]): { entry: Entry; update: Uint8Array | null } | null {
     if (each.place === null) return null
@@ -673,21 +672,21 @@ export class History {
         const { version, from, to, by, shape, seen } = entry
         steps.push({ version, from, to, by, shape, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
       }
-      const flags = await this.storage.list<Flag>({ prefix: FLAG, start: flagKey(this.meta.base + 1, 0) })
-      return { oldest: this.meta.base, base, steps, flags: [...flags.values()] }
+      const lost = await this.storage.list<LostValue>({ prefix: LOST, start: lostKey(this.meta.base + 1, 0) })
+      return { oldest: this.meta.base, base, steps, flags: [...lost.values()] }
     })
   }
 
-  /** Where a merge lost something, newest first. Each names the version that still exists and holds its change. */
-  flags(query: { cursor?: string; limit?: number } = {}): Promise<{ flags: Flag[]; next?: string }> {
+  /** Where combining changes lost something, newest first. Each names the version that still exists and holds its change. */
+  lost(query: { cursor?: string; limit?: number } = {}): Promise<{ flags: LostValue[]; next?: string }> {
     return this.inTurn(async () => {
       await this.write()
       const limit = pageSize(query.limit)
-      const end = query.cursor?.startsWith(FLAG) ? query.cursor : flagKey(this.meta.next, 0)
-      const stored = await this.storage.list<Flag>({ prefix: FLAG, start: flagKey(this.meta.base + 1, 0), end, reverse: true, limit: limit + 1 })
+      const end = query.cursor?.startsWith(LOST) ? query.cursor : lostKey(this.meta.next, 0)
+      const stored = await this.storage.list<LostValue>({ prefix: LOST, start: lostKey(this.meta.base + 1, 0), end, reverse: true, limit: limit + 1 })
       const found = [...stored]
       const versions = (await this.stored(this.meta.base + 1, this.meta.next)).map((entry) => entry.version)
-      const page = found.slice(0, limit).map(([, flag]) => ({ ...flag, version: versions.find((version) => version >= flag.version) ?? flag.version }))
+      const page = found.slice(0, limit).map(([, lost]) => ({ ...lost, version: versions.find((version) => version >= lost.version) ?? lost.version }))
       return { flags: page, ...(found.length > limit ? { next: found[limit - 1]![0] } : {}) }
     })
   }
@@ -717,7 +716,7 @@ export class History {
       const crosses = (entry: StoredEntry) => dayOf(entry.from) !== dayOf(entry.to)
       for (const entry of aged) {
         const first = group[0]
-        // A change of shape stays a step of its own, so the state on either side of it can still be read.
+        // A change of structure stays a step of its own, so the state on either side of it can still be read.
         // So does a step that runs across midnight: merged with others, it would carry them past it, and
         // change what a discard before that midnight folds.
         if (first && !crosses(first) && !crosses(entry) && dayOf(first.from) === dayOf(entry.from) && first.shape === entry.shape) group.push(entry)
@@ -892,11 +891,11 @@ export class History {
     // two still has one complete base and the entries that follow it.
     await this.putAll(chunks(parts, (part) => baseKey(generation, part)))
     await this.storage.put({ [META_KEY]: this.meta })
-    const flags = await this.storage.list<Flag>({ prefix: FLAG, end: flagKey(last.version + 1, 0) })
+    const lost = await this.storage.list<LostValue>({ prefix: LOST, end: lostKey(last.version + 1, 0) })
     await this.deleteAll([
       ...Array.from({ length: previous.parts }, (_, part) => baseKey(previous.generation, part)),
       ...entries.flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]),
-      ...flags.keys(),
+      ...lost.keys(),
     ])
   }
 

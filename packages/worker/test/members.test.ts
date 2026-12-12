@@ -12,7 +12,7 @@ import {
   removeMember,
   setRole,
 } from '../src/members'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 let db: D1Database
@@ -94,7 +94,7 @@ describe('inviting people', () => {
     await resolveRoomAccess(db, ana, 'doc_a', household)
     await addPerson(db, ana, household, 'ben@example.com', 'editor')
     expect(await resolveRoomAccess(db, ben, 'doc_a', null)).toBeNull()
-    expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toBeNull()
+    expect(await resolveRoomAccess(db, ben, listRoomOf(household), null)).toBeNull()
     expect(await status(listMembers(db, ben, household))).toBe(404)
     expect((await listCollections(db, ben)).map((collection) => collection.name)).toEqual(['Private'])
   })
@@ -143,7 +143,7 @@ describe('answering an invite', () => {
     expect(await roleOf(ben)).toBe('reader')
     expect(await listReceivedInvites(db, ben)).toEqual([])
     expect(await invites()).toEqual([])
-    expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toEqual({ collectionId: household, role: 'reader' })
+    expect(await resolveRoomAccess(db, ben, listRoomOf(household), null)).toEqual({ collectionId: household, role: 'reader' })
   })
 
   it('declines, which removes only the invite, and can be invited again', async () => {
@@ -317,7 +317,7 @@ describe('removing people', () => {
     expect(await removeMember(db, ben, household, ana)).toBe('removed')
     expect(await roleOf(ana)).toBeNull()
     expect(await resolveRoomAccess(db, ana, 'doc_a', null)).toBeNull()
-    expect(await resolveRoomAccess(db, ana, indexRoomOf(household), null)).toBeNull()
+    expect(await resolveRoomAccess(db, ana, listRoomOf(household), null)).toBeNull()
   })
 
   it('lets anyone leave, and no reader remove another member', async () => {

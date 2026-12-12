@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type * as Y from 'yjs'
-import { touchItem } from '@mind-meld/document/collab/collection-index'
+import { touchListed } from '@mind-meld/document/collab/collection-list'
 import type { DocHandle } from './docs'
 
 /**
@@ -22,10 +22,10 @@ const REDRAW_MS = 30_000
 
 /**
  * When the open document last changed. Changes made here are also recorded on
- * the document's item in its collection, which is where every other screen,
+ * the document's entry in its collection's list, which is where every other screen,
  * and every other person, reads the time from.
  */
-export function useLastEdit(handle: DocHandle, indexDoc: Y.Doc, itemId: string, recorded: number, readOnly: boolean): number {
+export function useLastEdit(handle: DocHandle, listDoc: Y.Doc, listedId: string, recorded: number, readOnly: boolean): number {
   const [seen, setSeen] = useState(0)
   const [, redraw] = useState(0)
 
@@ -38,10 +38,10 @@ export function useLastEdit(handle: DocHandle, indexDoc: Y.Doc, itemId: string, 
         // A reader's change is undone as it is made.
         if (local && readOnly) return
         setSeen(Date.now())
-        if (local) touchItem(indexDoc, itemId)
+        if (local) touchListed(listDoc, listedId)
       },
     )
-  }, [handle, indexDoc, itemId, readOnly])
+  }, [handle, listDoc, listedId, readOnly])
 
   // The time is shown as how long ago, which changes without the document doing so.
   useEffect(() => {

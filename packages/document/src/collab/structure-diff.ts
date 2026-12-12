@@ -4,15 +4,15 @@ import { listFields, listTables, nameField } from './records'
 import { isUnsettled } from '../lib/unsettled'
 
 /**
- * The parts of a document's shape that differ between two copies of it, other
+ * The parts of a document's structure that differ between two copies of it, other
  * than its fields: each table, block and level that is new or reads
  * differently. A block reads differently when anything set on it does, or it
- * stands somewhere else; the words of a text block are not its shape.
+ * stands somewhere else; the words of a text block are not its structure.
  *
  * A key is the part's kind and id, as `table/<id>`. A field id holds no slash,
  * so a key never reads as a field.
  */
-export function shapeChanges(before: Y.Doc, after: Y.Doc): string[] {
+export function structureChanges(before: Y.Doc, after: Y.Doc): string[] {
   const keys: string[] = []
 
   const tablesWas = new Map(listTables(before).map((table) => [table.id, table]))

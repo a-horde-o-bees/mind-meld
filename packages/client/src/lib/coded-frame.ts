@@ -213,10 +213,10 @@ export function workerMain(run: (data: unknown, render: unknown, on: unknown) =>
       watching.push(changed)
     },
   }
-  const told = (shape: { tables?: unknown; record?: unknown; readOnly?: unknown }) => {
-    data.tables = shape.tables ?? {}
-    data.record = shape.record ?? null
-    data.readOnly = shape.readOnly === true
+  const told = (structure: { tables?: unknown; record?: unknown; readOnly?: unknown }) => {
+    data.tables = structure.tables ?? {}
+    data.record = structure.record ?? null
+    data.readOnly = structure.readOnly === true
   }
   const render = (html: unknown, into?: unknown) => scope.postMessage({ render: String(html), ...(into === undefined ? {} : { into: String(into) }) })
   const on = (type: unknown, selector: unknown, handler: (event: unknown) => unknown) => {

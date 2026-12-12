@@ -54,7 +54,7 @@ export function RetentionForm({
         days.
       </label>
       {refused && (
-        <p className="people__error" role="alert">
+        <p className="members__error" role="alert">
           History is kept for a whole number of days, from 0 to {RETENTION_MOST_DAYS}.
         </p>
       )}

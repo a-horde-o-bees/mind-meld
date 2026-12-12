@@ -2,9 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { channelOf } from '@mind-meld/document/collab/channel'
-import { flagCollision } from '@mind-meld/document/collab/collisions'
+import { addPlaceConflict } from '@mind-meld/document/collab/place-conflicts'
 import { readingOf } from '@mind-meld/document/collab/reading'
-import { flagConflict } from '@mind-meld/document/collab/records'
+import { addConflict } from '@mind-meld/document/collab/records'
 import { addField, addRecord } from '@mind-meld/document/collab/things'
 import { learn, nameWriter, WriterNames } from '../lib/writer-names'
 import { ConflictsBadge } from './ConflictsPanel'
@@ -28,14 +28,14 @@ describe('the list of conflicts', () => {
     const doc = new Y.Doc()
     const name = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, { values: { [name.id]: 'Sweep' } })
-    flagConflict(doc, record.id, name.id, [
+    addConflict(doc, record.id, name.id, [
       { value: 'Mop', by: 'u-ana' },
       { value: 'Dust', by: 'agent:u-ben' },
       { value: 'Wipe', by: 'u-cleo' },
       { value: 'Scrub', by: 'u-gone' },
       { value: 'Polish', by: 'agent' },
     ])
-    flagCollision(doc, { map: 'fields', id: name.id, key: 'description' }, [{ value: 'What to do', by: 'u-ben' }])
+    addPlaceConflict(doc, { map: 'fields', id: name.id, key: 'description' }, [{ value: 'What to do', by: 'u-ben' }])
     doc.getMap('collisions').set(`fields|${name.id}|description|old`, { value: 'Chores', by: 'Ana' })
     const shown = panel(doc)
     for (const line of ['Mop Ana', 'Dust Agent of Ben', 'Wipe Cleo', 'Scrub Deleted account', 'Polish An agent', 'Sweep Unknown', 'What to do Ben', 'Chores Unknown']) expect(shown).toContain(`${line} Keep`)
@@ -46,7 +46,7 @@ describe('the list of conflicts', () => {
     const doc = new Y.Doc()
     const name = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, { values: { [name.id]: 'Sweep' } })
-    flagConflict(doc, record.id, name.id, [{ value: 'Mop', by: 'u-ana' }])
+    addConflict(doc, record.id, name.id, [{ value: 'Mop', by: 'u-ana' }])
     expect(panel(doc, learn({}, [{ userId: 'u-ana', name: 'Anabel' }]))).toContain('Mop Anabel Keep')
   })
 
@@ -54,7 +54,7 @@ describe('the list of conflicts', () => {
     const doc = new Y.Doc()
     addRecord(doc, {})
     const record = addRecord(doc, {})
-    flagCollision(doc, { map: 'records', id: record.id, key: '$order' }, [{ value: 'a0', by: 'u-ana' }])
+    addPlaceConflict(doc, { map: 'records', id: record.id, key: '$order' }, [{ value: 'a0', by: 'u-ana' }])
     expect(panel(doc)).toContain('Where Ana put it Ana Keep')
     expect(panel(doc)).toContain('Where it is now Unknown · showing now Keep')
   })

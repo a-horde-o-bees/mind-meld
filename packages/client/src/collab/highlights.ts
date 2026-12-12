@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { accountOf, UNKNOWN_WRITER, writerName } from '@mind-meld/document/lib/writers'
 import { createColours, type Colours } from './colours'
-import { spotsOf, type Author, type Glow } from '@mind-meld/document/collab/spots'
+import { spotsOf, type NamedWriter, type Glow } from '@mind-meld/document/collab/spots'
 
 /**
  * Which parts of a document someone else just changed, and who it was.
@@ -16,7 +16,7 @@ import { spotsOf, type Author, type Glow } from '@mind-meld/document/collab/spot
 /** How long a highlight takes to fade once changes to its spot stop. */
 export const GLOW_MS = 10_000
 
-export type { Author, Glow }
+export type { NamedWriter, Glow }
 
 export interface Highlights {
   /** Every live highlight; a new map each time one starts, moves, ends or is named anew. */
@@ -28,25 +28,25 @@ export interface Highlights {
   /** Who the server last said sent changes under a number, or null when it has not said. */
   writerOf(client: number): string | null
   /** A writer as called here now: unknown for null. */
-  authorOf(writer: string | null): Author
+  namedWriter(writer: string | null): NamedWriter
   /** The colour a person's changes show in here. */
-  hueOf(author: Author | null): number
+  hueOf(writer: NamedWriter | null): number
   /** Every writer the server has said writes here, by writer id; a new list each time one is added. */
   writers(): readonly string[]
   /** Call writers this from now on, and the highlights already showing with them. */
   nameWith(name: (writer: string) => string): void
-  hearAuthors(message: string): void
+  hearWriters(message: string): void
   destroy(): void
 }
 
-const AUTHORS_PREFIX = 'authors:'
+const WRITERS_PREFIX = 'authors:'
 
 /** Who the server says writes under each number, by writer id, or null when the message is about something else. */
-export function readAuthors(message: string): Map<number, string> | null {
-  if (!message.startsWith(AUTHORS_PREFIX)) return null
+export function readWriters(message: string): Map<number, string> | null {
+  if (!message.startsWith(WRITERS_PREFIX)) return null
   const writers = new Map<number, string>()
   try {
-    const listed: unknown = JSON.parse(message.slice(AUTHORS_PREFIX.length))
+    const listed: unknown = JSON.parse(message.slice(WRITERS_PREFIX.length))
     if (!Array.isArray(listed)) return writers
     for (const each of listed as { client?: unknown; writer?: unknown }[]) {
       if (typeof each?.client === 'number' && typeof each.writer === 'string') writers.set(each.client, each.writer)
@@ -94,7 +94,7 @@ export function createHighlights(
   let arriving: { client: number; writer: string | null } | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  const authorOf = (writer: string | null): Author => {
+  const namedWriter = (writer: string | null): NamedWriter => {
     const id = writer ?? UNKNOWN_WRITER
     // An agent's changes take its person's colour.
     return { id: accountOf(id) ?? id, name: named(id) }
@@ -107,8 +107,8 @@ export function createHighlights(
   const draw = (): Map<string, Glow> => {
     const drawn = new Map<string, Glow>()
     for (const [key, { record, field, writer, at }] of lit) {
-      const author = authorOf(writer)
-      drawn.set(key, { record, field, author, hue: colours.hueOf(author), at })
+      const named = namedWriter(writer)
+      drawn.set(key, { record, field, writer: named, hue: colours.hueOf(named), at })
     }
     return drawn
   }
@@ -135,7 +135,7 @@ export function createHighlights(
     const drawn = draw()
     const changed = [...drawn].some(([key, glow]) => {
       const was = glows.get(key)
-      return was?.author?.id !== glow.author?.id || was?.author?.name !== glow.author?.name || was?.hue !== glow.hue
+      return was?.writer?.id !== glow.writer?.id || was?.writer?.name !== glow.writer?.name || was?.hue !== glow.hue
     })
     if (changed) glows = drawn
     tell()
@@ -174,7 +174,7 @@ export function createHighlights(
     },
     arriving: () => arriving,
     writerOf: (client) => numbers.get(client) ?? null,
-    authorOf,
+    namedWriter,
     hueOf: colours.hueOf,
     writers: () => heard,
     nameWith(name) {
@@ -182,8 +182,8 @@ export function createHighlights(
       named = name
       rename()
     },
-    hearAuthors(message) {
-      const told = readAuthors(message)
+    hearWriters(message) {
+      const told = readWriters(message)
       if (!told || told.size === 0) return
       for (const [client, writer] of told) numbers.set(client, writer)
       // A change shown before the server said who sent it takes the first it says; one already named keeps its writer.

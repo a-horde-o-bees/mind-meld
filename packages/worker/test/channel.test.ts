@@ -10,17 +10,17 @@ const taken = (file: string): string[] => {
     .filter((name) => name !== '')
 }
 
-const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|keep|clear|settle|flag|apply|restore|adopt|touch|update)[A-Z]/.test(name))
+const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|save|clear|settle|apply|restore|adopt|touch|update)[A-Z]/.test(name))
 
-// A collection's index lists its documents and keeps its saved blocks. It is not a document and has no channel.
-const INDEX_WRITES = ['adoptItem', 'deleteKept', 'keepBlock', 'keepOver', 'touchItem', 'updateItem']
+// A collection's list names its documents and keeps its saved blocks. It is not a document and has no channel.
+const LIST_WRITES = ['adoptListed', 'deleteSaved', 'saveBlock', 'saveOver', 'touchListed', 'updateListed']
 
 describe('the calls an agent makes of a room', () => {
   it('change a document only through the channel: they take nothing else from the typed layer that writes one', () => {
     const names = taken('../src/agent.ts')
     // Proof the import was found, so an empty answer is not a pass.
     expect(names).toContain('applyChanges')
-    expect(writes(names).filter((name) => name !== 'applyChanges').sort()).toEqual(INDEX_WRITES)
+    expect(writes(names).filter((name) => name !== 'applyChanges').sort()).toEqual(LIST_WRITES)
   })
 })
 
@@ -41,6 +41,6 @@ describe('filling a document directly, which is done only as it is made', () => 
   it('is not reached from the Worker: it takes nothing that fills a document', () => {
     // Proof the scan finds what the Worker takes from templates, so an empty answer is not a pass.
     expect(fromFills).toContain('TEMPLATES')
-    expect(fromFills.filter((name) => ['*', 'applyTemplate', 'applyShape', 'seedCopy'].includes(name))).toEqual([])
+    expect(fromFills.filter((name) => ['*', 'applyTemplate', 'applyTemplateStructure', 'seedCopy'].includes(name))).toEqual([])
   })
 })

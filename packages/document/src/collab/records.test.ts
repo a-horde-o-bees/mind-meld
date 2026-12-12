@@ -15,7 +15,7 @@ import {
   renameTable,
   setFieldTarget,
   tableOf,
-  SchemaError,
+  RefusedChange,
   addChoice,
   addLink,
   clearOutcome,
@@ -25,7 +25,7 @@ import {
   setFieldUnique,
   setFieldKind,
   setFieldRules,
-  flagConflict,
+  addConflict,
   deleteChoice,
   deleteField,
   deleteRecord,
@@ -143,14 +143,14 @@ describe('fields', () => {
 
     expect(names(doc)).toEqual(['Title'])
     expect(listRecords(doc).map((each) => each.values)).toEqual([{ [title.id]: 'kept' }])
-    expect(() => addField(doc, { name: 'Step', kind: 'text', parent: 'steps' })).toThrow(SchemaError)
-    expect(() => addRecord(doc, { parent: { record: record.id, field: 'steps' } })).toThrow(SchemaError)
+    expect(() => addField(doc, { name: 'Step', kind: 'text', parent: 'steps' })).toThrow(RefusedChange)
+    expect(() => addRecord(doc, { parent: { record: record.id, field: 'steps' } })).toThrow(RefusedChange)
   })
 
   it('refuses fields under anything but a table', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' })
-    expect(() => addField(doc, { name: 'Inner', kind: 'text', parent: title.id })).toThrow(SchemaError)
+    expect(() => addField(doc, { name: 'Inner', kind: 'text', parent: title.id })).toThrow(RefusedChange)
   })
 })
 
@@ -161,21 +161,21 @@ describe('values', () => {
     const due = addField(doc, { name: 'Due', kind: 'date' })
     const status = addField(doc, { name: 'Status', kind: 'choice' })
     const record = addRecord(doc)
-    expect(() => setValue(doc, record.id, cost.id, 'four')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, cost.id, Number.NaN)).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, due.id, '2026-13-40')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, due.id, '2026-02-30')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, due.id, 'tomorrow')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, status.id, 'not-a-choice')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, 'missing', 'x')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, cost.id, 'four')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, cost.id, Number.NaN)).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, due.id, '2026-13-40')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, due.id, '2026-02-30')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, due.id, 'tomorrow')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, status.id, 'not-a-choice')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, 'missing', 'x')).toThrow(RefusedChange)
     const linked = addField(doc, { name: 'See also', kind: 'document' })
-    expect(() => setValue(doc, record.id, linked.id, 'https://example.com/#/c/doc/abc')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, linked.id, 'index_abc')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, linked.id, 'https://example.com/#/c/doc/abc')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, linked.id, 'index_abc')).toThrow(RefusedChange)
     setValue(doc, record.id, linked.id, 'doc_abc')
     setValue(doc, record.id, linked.id, null)
     const site = addField(doc, { name: 'Site', kind: 'link' })
-    expect(() => setValue(doc, record.id, site.id, 'javascript:alert(1)')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, site.id, 'not a link')).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, site.id, 'javascript:alert(1)')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, site.id, 'not a link')).toThrow(RefusedChange)
     setValue(doc, record.id, site.id, 'https://example.com/page')
     setValue(doc, record.id, due.id, '2026-12-05')
     expect(getRecord(doc, record.id)!.values).toEqual({
@@ -271,8 +271,8 @@ describe('records', () => {
     const step = addField(doc, { name: 'Step', kind: 'text', parent: steps.id })
     const task = addRecord(doc)
     const item = addRecord(doc, { parent: inTable(steps.id) })
-    expect(() => setValue(doc, item.id, title.id, 'x')).toThrow(SchemaError)
-    expect(() => setValue(doc, task.id, step.id, 'x')).toThrow(SchemaError)
+    expect(() => setValue(doc, item.id, title.id, 'x')).toThrow(RefusedChange)
+    expect(() => setValue(doc, task.id, step.id, 'x')).toThrow(RefusedChange)
   })
 
   it('keeps order keys short as records are added at the end', () => {
@@ -351,7 +351,7 @@ describe('nesting by a reference to the same table', () => {
     const doc = new Y.Doc()
     const { under, add } = items(doc)
     const step = addRecord(doc, { parent: inTable(addTable(doc, 'Steps').id) })
-    expect(() => setValue(doc, add(), under, step.id)).toThrow(SchemaError)
+    expect(() => setValue(doc, add(), under, step.id)).toThrow(RefusedChange)
   })
 
   it('keeps a loop made by two offline moves, and draws it the same on both devices', () => {
@@ -456,7 +456,7 @@ describe('references that hold several', () => {
     expect(ids.field in a.values).toBe(false)
     expect([holds(a, ids.field, ids.b), holds(a, ids.field, ids.a)]).toEqual([true, false])
     expect(getRecord(doc, ids.b)!.links).toBeUndefined()
-    expect(() => setValue(doc, ids.a, ids.field, ids.b)).toThrow(SchemaError)
+    expect(() => setValue(doc, ids.a, ids.field, ids.b)).toThrow(RefusedChange)
   })
 
   it('starts a new record with a link where one is given as its value', () => {
@@ -464,10 +464,10 @@ describe('references that hold several', () => {
     const made = addRecord(doc, { values: { [ids.field]: ids.a } })
     expect(made.links).toEqual({ [ids.field]: [ids.a] })
     expect(getRecord(doc, made.id)!.links).toEqual({ [ids.field]: [ids.a] })
-    expect(() => addRecord(doc, { values: { [ids.field]: 'nowhere' } })).toThrow(SchemaError)
+    expect(() => addRecord(doc, { values: { [ids.field]: 'nowhere' } })).toThrow(RefusedChange)
   })
 
-  it('keeps links added offline on two devices, and merges the same link into one', () => {
+  it('keeps links added offline on two devices, and combines the same link into one', () => {
     const { ids, docs: [a, b] } = graph()
     addLink(a, ids.field, ids.a, ids.b)
     addLink(b, ids.field, ids.a, ids.c)
@@ -520,9 +520,9 @@ describe('references that hold several', () => {
     const tool = addRecord(doc, { parent: inTable(tools) }).id
     addLink(doc, uses, step, tool)
     expect(edges(doc, uses)).toEqual([`${step}>${tool}`])
-    expect(() => addLink(doc, uses, step, step)).toThrow(SchemaError)
-    expect(() => addLink(doc, uses, tool, tool)).toThrow(SchemaError)
-    expect(() => addLink(doc, one, step, tool)).toThrow(SchemaError)
+    expect(() => addLink(doc, uses, step, step)).toThrow(RefusedChange)
+    expect(() => addLink(doc, uses, tool, tool)).toThrow(RefusedChange)
+    expect(() => addLink(doc, one, step, tool)).toThrow(RefusedChange)
   })
 
   it('lists who points at a record, and counts and adds them up, once for each link', () => {
@@ -605,7 +605,7 @@ describe('references that hold several', () => {
   it('is part of the configuration of reference fields only', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' }).id
-    expect(() => setFieldSeveral(doc, title, true)).toThrow(SchemaError)
+    expect(() => setFieldSeveral(doc, title, true)).toThrow(RefusedChange)
   })
 
   it('reads a relation field an older document still stores as no field', () => {
@@ -634,10 +634,10 @@ describe('schedules', () => {
   it('stores a schedule and refuses what is not one', () => {
     const { ids, docs: [doc] } = scheduled()
     expect(getRecord(doc, ids.record)!.values[ids.field]).toBe(pattern)
-    expect(() => setValue(doc, ids.record, ids.field, '{"start":"someday"}')).toThrow(SchemaError)
+    expect(() => setValue(doc, ids.record, ids.field, '{"start":"someday"}')).toThrow(RefusedChange)
   })
 
-  it('merges the same occurrence completed on two offline devices into one', () => {
+  it('combines the same occurrence completed on two offline devices into one', () => {
     const { ids, docs: [a, b] } = scheduled()
     setOutcome(a, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done', on: '2026-01-01' })
     setOutcome(b, ids.field, ids.record, { scheduled: '2026-01-01', state: 'done', on: '2026-01-02' })
@@ -676,7 +676,7 @@ describe('schedules', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' })
     const record = addRecord(doc)
-    expect(() => setOutcome(doc, title.id, record.id, { scheduled: '2026-01-01', state: 'done' })).toThrow(SchemaError)
+    expect(() => setOutcome(doc, title.id, record.id, { scheduled: '2026-01-01', state: 'done' })).toThrow(RefusedChange)
   })
 })
 
@@ -722,8 +722,8 @@ describe('rich text', () => {
     const notes = addField(doc, { name: 'Notes', kind: 'richtext' })
     const title = addField(doc, { name: 'Title', kind: 'text' })
     const record = addRecord(doc)
-    expect(() => setValue(doc, record.id, notes.id, 'plain')).toThrow(SchemaError)
-    expect(() => richText(doc, record.id, title.id)).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, notes.id, 'plain')).toThrow(RefusedChange)
+    expect(() => richText(doc, record.id, title.id)).toThrow(RefusedChange)
   })
 })
 
@@ -759,9 +759,9 @@ describe('counters', () => {
     const field = addField(doc, { name: 'Votes', kind: 'counter' })
     const text = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc)
-    expect(() => setValue(doc, record.id, field.id, 4)).toThrow(SchemaError)
-    expect(() => countBy(doc, record.id, field.id, Number.NaN)).toThrow(SchemaError)
-    expect(() => countBy(doc, record.id, text.id, 1)).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, field.id, 4)).toThrow(RefusedChange)
+    expect(() => countBy(doc, record.id, field.id, Number.NaN)).toThrow(RefusedChange)
+    expect(() => countBy(doc, record.id, text.id, 1)).toThrow(RefusedChange)
   })
 
   it('forgets the counts of a deleted record or field', () => {
@@ -820,31 +820,31 @@ describe("changing a field's kind", () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Count', kind: 'number' })
     const record = addRecord(doc, { values: { [field.id]: 4 } })
-    expect(flagConflict(doc, record.id, field.id, [{ value: 7, by: 'Ana' }, { value: 4, by: 'Ben' }])).toBe(true)
+    expect(addConflict(doc, record.id, field.id, [{ value: 7, by: 'Ana' }, { value: 4, by: 'Ben' }])).toBe(true)
     expect(listRecords(doc)[0]).toMatchObject({ values: {}, conflicts: { [field.id]: [{ value: 7, by: 'Ana' }, { value: 4, by: 'Ben' }] } })
     setValue(doc, record.id, field.id, 7)
     expect(listRecords(doc)[0]!.values).toEqual({ [field.id]: 7 })
     expect(listRecords(doc)[0]!.conflicts).toBeUndefined()
   })
 
-  it('counts a clearing as a candidate, and what was written without seeing the flag as another', () => {
+  it('counts a clearing as a candidate, and what was written without seeing the conflict as another', () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, { values: { [field.id]: 'later' } })
-    flagConflict(doc, record.id, field.id, [{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }])
+    addConflict(doc, record.id, field.id, [{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }])
     expect(listRecords(doc)[0]!.conflicts![field.id]).toEqual([{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }, { value: 'later', by: 'unknown' }])
   })
 
-  it('flags nothing on a field that holds no value of its own, or that is gone', () => {
+  it('puts nothing in conflict on a field that holds no value of its own, or that is gone', () => {
     const doc = new Y.Doc()
     const list = addField(doc, { name: 'Body', kind: 'richtext' })
     const gone = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, {})
-    flagConflict(doc, record.id, gone.id, [{ value: 'a', by: 'unknown' }, { value: 'b', by: 'unknown' }])
+    addConflict(doc, record.id, gone.id, [{ value: 'a', by: 'unknown' }, { value: 'b', by: 'unknown' }])
     deleteField(doc, gone.id)
     expect(doc.getMap('conflicts').size).toBe(0)
-    expect(flagConflict(doc, record.id, list.id, [{ value: 'a', by: 'unknown' }])).toBe(false)
-    expect(flagConflict(doc, record.id, gone.id, [{ value: 'a', by: 'unknown' }])).toBe(false)
+    expect(addConflict(doc, record.id, list.id, [{ value: 'a', by: 'unknown' }])).toBe(false)
+    expect(addConflict(doc, record.id, gone.id, [{ value: 'a', by: 'unknown' }])).toBe(false)
   })
 
   it('does not call the id of a deleted choice unfit', () => {
@@ -883,8 +883,8 @@ describe("changing a field's kind", () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Body', kind: 'richtext' })
     const plain = addField(doc, { name: 'Name', kind: 'text' })
-    expect(() => setFieldKind(doc, field.id, 'text')).toThrow(SchemaError)
-    expect(() => setFieldKind(doc, plain.id, 'richtext')).toThrow(SchemaError)
+    expect(() => setFieldKind(doc, field.id, 'text')).toThrow(RefusedChange)
+    expect(() => setFieldKind(doc, plain.id, 'richtext')).toThrow(RefusedChange)
   })
 })
 
@@ -902,8 +902,8 @@ describe("a field's rules", () => {
     const doc = new Y.Doc()
     const tick = addField(doc, { name: 'Done', kind: 'checkbox' })
     const count = addField(doc, { name: 'Count', kind: 'number' })
-    expect(() => setFieldRules(doc, tick.id, { required: true })).toThrow(SchemaError)
-    expect(() => setFieldRules(doc, count.id, { defaultValue: 'three' })).toThrow(SchemaError)
+    expect(() => setFieldRules(doc, tick.id, { required: true })).toThrow(RefusedChange)
+    expect(() => setFieldRules(doc, count.id, { defaultValue: 'three' })).toThrow(RefusedChange)
   })
 
   it('start a new record with the default, unless a value or an explicit blank is given', () => {
@@ -954,7 +954,7 @@ describe('unique fields', () => {
   it('applies only to kinds that hold one comparable value', () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Done', kind: 'checkbox' })
-    expect(() => setFieldUnique(doc, field.id, true)).toThrow(SchemaError)
+    expect(() => setFieldUnique(doc, field.id, true)).toThrow(RefusedChange)
   })
 })
 
@@ -993,7 +993,7 @@ describe('calculated fields', () => {
     const { customers, total } = billed(doc)
     const ada = addRecord(doc, { parent: inTable(customers.id) })
     expect(doc.getMap<Y.Map<unknown>>('records').get(ada.id)!.has(total.id)).toBe(false)
-    expect(() => setValue(doc, ada.id, total.id, 9)).toThrow(SchemaError)
+    expect(() => setValue(doc, ada.id, total.id, 9)).toThrow(RefusedChange)
   })
 
   it('adds up a counter, and includes records added on another device', () => {
@@ -1033,11 +1033,11 @@ describe('calculated fields', () => {
     setFieldTarget(doc, elsewhere.id, invoices.id)
     const name = addField(doc, { name: 'Name', kind: 'number', parent: customers.id })
     const label = addField(doc, { name: 'Label', kind: 'text', parent: invoices.id })
-    expect(() => setCalculation(doc, count.id, { over: elsewhere.id, sum: null })).toThrow(SchemaError)
-    expect(() => setCalculation(doc, count.id, { over: label.id, sum: null })).toThrow(SchemaError)
-    expect(() => setCalculation(doc, count.id, { over: to.id, sum: name.id })).toThrow(SchemaError)
-    expect(() => setCalculation(doc, count.id, { over: to.id, sum: label.id })).toThrow(SchemaError)
-    expect(() => setCalculation(doc, name.id, { over: to.id, sum: null })).toThrow(SchemaError)
+    expect(() => setCalculation(doc, count.id, { over: elsewhere.id, sum: null })).toThrow(RefusedChange)
+    expect(() => setCalculation(doc, count.id, { over: label.id, sum: null })).toThrow(RefusedChange)
+    expect(() => setCalculation(doc, count.id, { over: to.id, sum: name.id })).toThrow(RefusedChange)
+    expect(() => setCalculation(doc, count.id, { over: to.id, sum: label.id })).toThrow(RefusedChange)
+    expect(() => setCalculation(doc, name.id, { over: to.id, sum: null })).toThrow(RefusedChange)
   })
 
   it('has no value once the reference it reads is pointed elsewhere', () => {
@@ -1077,9 +1077,9 @@ describe('person fields', () => {
     const field = addField(doc, { name: 'Owner', kind: 'person' })
     const text = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc)
-    expect(() => setValue(doc, record.id, field.id, '')).toThrow(SchemaError)
-    expect(() => setValue(doc, record.id, field.id, 3)).toThrow(SchemaError)
-    expect(() => setPerson(doc, record.id, text.id, { id: 'user-1', name: 'Ada' })).toThrow(SchemaError)
+    expect(() => setValue(doc, record.id, field.id, '')).toThrow(RefusedChange)
+    expect(() => setValue(doc, record.id, field.id, 3)).toThrow(RefusedChange)
+    expect(() => setPerson(doc, record.id, text.id, { id: 'user-1', name: 'Ada' })).toThrow(RefusedChange)
   })
 
   it('keeps one of two people picked for the same record at once', () => {
@@ -1115,13 +1115,13 @@ describe('what records are named by', () => {
     setNameField(doc, THINGS, phone.id)
     expect(nameField(doc, THINGS)).toMatchObject({ id: phone.id })
     expect(nameField(doc, orders)).toMatchObject({ id: who })
-    expect(() => setNameField(doc, THINGS, who)).toThrow(SchemaError)
-    expect(() => setNameField(doc, orders, phone.id)).toThrow(SchemaError)
-    expect(() => setNameField(doc, name, name)).toThrow(SchemaError)
+    expect(() => setNameField(doc, THINGS, who)).toThrow(RefusedChange)
+    expect(() => setNameField(doc, orders, phone.id)).toThrow(RefusedChange)
+    expect(() => setNameField(doc, name, name)).toThrow(RefusedChange)
 
     addField(doc, { name: 'Nickname', kind: 'text', parent: orders })
     const age = addField(doc, { name: 'Age', kind: 'number', parent: orders })
-    expect(() => setNameField(doc, orders, age.id)).toThrow(SchemaError)
+    expect(() => setNameField(doc, orders, age.id)).toThrow(RefusedChange)
     deleteField(doc, who)
     expect(nameField(doc, orders)).toMatchObject({ name: 'Nickname' })
   })
@@ -1139,12 +1139,12 @@ describe('what records are named by', () => {
 describe('tables and references', () => {
   it('stores no field and no record without a table, and points no reference at none', () => {
     const doc = new Y.Doc()
-    expect(() => stored.addField(doc, { name: 'Title', kind: 'text' } as never)).toThrow(SchemaError)
-    expect(() => stored.addRecord(doc, {} as never)).toThrow(SchemaError)
+    expect(() => stored.addField(doc, { name: 'Title', kind: 'text' } as never)).toThrow(RefusedChange)
+    expect(() => stored.addRecord(doc, {} as never)).toThrow(RefusedChange)
     expect(doc.getMap('fields').size + doc.getMap('records').size).toBe(0)
     const about = addField(doc, { name: 'About', kind: 'reference' })
-    expect(() => setFieldTarget(doc, about.id, null as never)).toThrow(SchemaError)
-    expect(() => setNameField(doc, null as never, about.id)).toThrow(SchemaError)
+    expect(() => setFieldTarget(doc, about.id, null as never)).toThrow(RefusedChange)
+    expect(() => setNameField(doc, null as never, about.id)).toThrow(RefusedChange)
   })
 
   const places = (doc: Y.Doc) => {
@@ -1264,15 +1264,15 @@ describe('tables and references', () => {
   it('refuses to mark a field that is not a reference as owned', () => {
     const doc = new Y.Doc()
     const { name } = places(doc)
-    expect(() => setFieldOwned(doc, name.id, true)).toThrow(SchemaError)
+    expect(() => setFieldOwned(doc, name.id, true)).toThrow(RefusedChange)
   })
 
   it.todo('flags a record whose owner was deleted on one device while it was pointed there on another')
 
   it('refuses a record for a table that does not exist, and a field for a table that does not exist', () => {
     const doc = new Y.Doc()
-    expect(() => addRecord(doc, { parent: inTable('nowhere') })).toThrow(SchemaError)
-    expect(() => addField(doc, { name: 'Lost', kind: 'text', parent: 'nowhere' })).toThrow(SchemaError)
+    expect(() => addRecord(doc, { parent: inTable('nowhere') })).toThrow(RefusedChange)
+    expect(() => addField(doc, { name: 'Lost', kind: 'text', parent: 'nowhere' })).toThrow(RefusedChange)
   })
 
   it('holds in a reference only a record of the table the field points at', () => {
@@ -1284,8 +1284,8 @@ describe('tables and references', () => {
 
     setValue(doc, first.id, at.id, diner.id)
     expect(getRecord(doc, first.id)!.values[at.id]).toBe(diner.id)
-    expect(() => setValue(doc, second.id, at.id, first.id)).toThrow(SchemaError)
-    expect(() => setValue(doc, second.id, at.id, 'no such record')).toThrow(SchemaError)
+    expect(() => setValue(doc, second.id, at.id, first.id)).toThrow(RefusedChange)
+    expect(() => setValue(doc, second.id, at.id, 'no such record')).toThrow(RefusedChange)
   })
 
   it('points a reference at the records of the table it is given', () => {
@@ -1294,7 +1294,7 @@ describe('tables and references', () => {
     const own = addRecord(doc)
     const about = addField(doc, { name: 'About', kind: 'reference', parent: orders.id })
     const order = addRecord(doc, { parent: inTable(orders.id) })
-    expect(() => setValue(doc, order.id, about.id, own.id)).toThrow(SchemaError)
+    expect(() => setValue(doc, order.id, about.id, own.id)).toThrow(RefusedChange)
 
     setFieldTarget(doc, about.id, THINGS)
     setValue(doc, order.id, about.id, own.id)
@@ -1384,7 +1384,7 @@ describe('tables and references', () => {
 
     setFieldListed(doc, again.id, false)
     expect(referringFields(doc, restaurants.id).map((field) => field.id)).toEqual([at.id])
-    expect(() => setFieldListed(doc, name.id, false)).toThrow(SchemaError)
+    expect(() => setFieldListed(doc, name.id, false)).toThrow(RefusedChange)
   })
 })
 
@@ -1612,7 +1612,7 @@ describe('dragging a row of an outline', () => {
 
   it('refuses a field that cannot nest the record', () => {
     const { doc, ids } = seed()
-    expect(() => moveInOutline(doc, ids.c, rows(doc), 0, 'name')).toThrow(SchemaError)
+    expect(() => moveInOutline(doc, ids.c, rows(doc), 0, 'name')).toThrow(RefusedChange)
   })
 })
 
@@ -1636,7 +1636,7 @@ describe('a value in conflict, read by what depends on it', () => {
     const { invoices, to, ada, bo, cy } = billed(doc)
     const sure = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada } }).id
     const unsure = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada } }).id
-    flagConflict(doc, unsure, to, [{ value: bo, by: 'Ben' }])
+    addConflict(doc, unsure, to, [{ value: bo, by: 'Ben' }])
     const record = getRecord(doc, unsure)!
     expect([holds(record, to, ada), holds(record, to, bo), holds(record, to, cy), holds(getRecord(doc, sure)!, to, ada)]).toEqual([UNSETTLED, UNSETTLED, false, true])
     expect(referrers(doc, to, ada)).toMatchObject({ placed: [{ id: sure }], unplaced: [{ id: unsure }] })
@@ -1650,7 +1650,7 @@ describe('a value in conflict, read by what depends on it', () => {
     const argued = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada, [amount]: 20 } }).id
     addRecord(doc, { parent: inTable(invoices), values: { [to]: ada, [amount]: 5 } })
     addRecord(doc, { parent: inTable(invoices), values: { [to]: bo, [amount]: 7 } })
-    flagConflict(doc, argued, amount, [{ value: 30, by: 'Ben' }])
+    addConflict(doc, argued, amount, [{ value: 30, by: 'Ben' }])
     expect(getRecord(doc, ada)!.values[sum]).toBeUndefined()
     expect(getRecord(doc, ada)!.unsettled).toEqual([sum])
     expect(getRecord(doc, ada)!.values[count]).toBe(2)
@@ -1663,7 +1663,7 @@ describe('a value in conflict, read by what depends on it', () => {
     const { invoices, to, amount, count, sum, ada, bo, cy } = billed(doc)
     const argued = addRecord(doc, { parent: inTable(invoices), values: { [to]: ada, [amount]: 20 } }).id
     addRecord(doc, { parent: inTable(invoices), values: { [to]: cy, [amount]: 1 } })
-    flagConflict(doc, argued, to, [{ value: bo, by: 'Ben' }])
+    addConflict(doc, argued, to, [{ value: bo, by: 'Ben' }])
     for (const each of [ada, bo]) {
       expect(getRecord(doc, each)!.values).toEqual({})
       expect(getRecord(doc, each)!.unsettled).toEqual([count, sum])
@@ -1684,7 +1684,7 @@ describe('a value in conflict, read by what depends on it', () => {
     })()
     const [diner, cafe] = [addRecord(doc, { parent: inTable(restaurants) }).id, addRecord(doc, { parent: inTable(restaurants) }).id]
     const soup = addRecord(doc, { parent: inTable(orders), values: { [at]: diner, [what]: 'Soup' } }).id
-    flagConflict(doc, soup, at, [{ value: cafe, by: 'Ben' }])
+    addConflict(doc, soup, at, [{ value: cafe, by: 'Ben' }])
 
     expect([...stored.withBelongings(doc, diner)]).toEqual([diner])
     expect([...stored.withBelongings(doc, cafe)]).toEqual([cafe])
@@ -1704,7 +1704,7 @@ describe('a value in conflict, read by what depends on it', () => {
     const open = addChoice(doc, status, 'Open').id
     const argued = addRecord(doc, { values: { [status]: open } }).id
     addRecord(doc, { values: { [status]: open } })
-    flagConflict(doc, argued, status, [{ value: done, by: 'Ana' }])
+    addConflict(doc, argued, status, [{ value: done, by: 'Ana' }])
     expect(lossOf(doc, { choice: done }).values).toBe(1)
     expect(lossOf(doc, { choice: open }).values).toBe(2)
     deleteChoice(doc, done)
@@ -1716,7 +1716,7 @@ describe('a value in conflict, read by what depends on it', () => {
     const doc = new Y.Doc()
     const { invoices, to, ada, bo } = billed(doc)
     const argued = addRecord(doc, { parent: inTable(invoices), values: { [to]: bo } }).id
-    flagConflict(doc, argued, to, [{ value: ada, by: 'Ana' }])
+    addConflict(doc, argued, to, [{ value: ada, by: 'Ana' }])
     expect(lossOf(doc, { record: ada }).values).toBe(1)
   })
 
@@ -1726,7 +1726,7 @@ describe('a value in conflict, read by what depends on it', () => {
     setFieldUnique(doc, code, true)
     const plain = addRecord(doc, { values: { [code]: 'A1' } }).id
     const argued = addRecord(doc, { values: { [code]: 'A1' } }).id
-    flagConflict(doc, argued, code, [{ value: 'B2', by: 'Ben' }])
+    addConflict(doc, argued, code, [{ value: 'B2', by: 'Ben' }])
     expect(duplicates(listRecords(doc), code)).toEqual(new Set())
     expect(getRecord(doc, plain)!.values[code]).toBe('A1')
   })
@@ -1736,7 +1736,7 @@ describe('a value in conflict, read by what depends on it', () => {
     const who = addField(doc, { name: 'Who', kind: 'text' }).id
     addRecord(doc, { values: { [who]: 'Sam' } })
     const argued = addRecord(doc, { values: { [who]: 'Riley' } }).id
-    flagConflict(doc, argued, who, [{ value: 'Alex', by: 'Ana' }])
+    addConflict(doc, argued, who, [{ value: 'Alex', by: 'Ana' }])
     expect(valuesOf(doc, who)).toEqual(['Sam'])
   })
 

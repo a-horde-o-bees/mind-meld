@@ -8,7 +8,7 @@ import { schema } from './editor-schema'
 /**
  * Text is stored as structure and spoken as Markdown. The schema holds exactly
  * what Markdown can express, so these two directions lose nothing: an agent
- * reads and writes Markdown while people's concurrent edits still merge as
+ * reads and writes Markdown while people's concurrent edits still combine as
  * structure and stay well-formed.
  */
 

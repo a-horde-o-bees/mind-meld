@@ -4,7 +4,7 @@ import { CAPS, recordDocumentBytes } from '../src/limits'
 import { AGENT_PATH, DocRoom, syncUpdate, USER_HEADERS } from '../src/room'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
-import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
+import { writersMessage, COLLECTIONS_MESSAGE, copiesMessage, NEW_LEDGER, recheckDue, recheckIntervalMs } from '../src/room-ledger'
 
 describe('what keeps a room billed', () => {
   it('sleeps between messages', () => {
@@ -49,7 +49,7 @@ describe('telling open copies how many there are', () => {
 
 describe('telling open copies whose changes are whose', () => {
   it('uses the message the client reads', () => {
-    expect(authorsMessage([{ client: 7, writer: 'agent:u1' }])).toBe('authors:[{"client":7,"writer":"agent:u1"}]')
+    expect(writersMessage([{ client: 7, writer: 'agent:u1' }])).toBe('authors:[{"client":7,"writer":"agent:u1"}]')
   })
 })
 

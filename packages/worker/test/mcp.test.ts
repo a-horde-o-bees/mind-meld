@@ -1,7 +1,7 @@
-import { createFolder, moveItem } from '@mind-meld/document/collab/collection-index'
-import { FLAG_MAPS, writerOf } from '@mind-meld/document/collab/collision-flags'
-import { flagCollision } from '@mind-meld/document/collab/collisions'
-import { flagConflict } from '@mind-meld/document/collab/records'
+import { createFolder, moveListed } from '@mind-meld/document/collab/collection-list'
+import { CONFLICT_MAPS, writerOf } from '@mind-meld/document/collab/conflict-entries'
+import { addPlaceConflict } from '@mind-meld/document/collab/place-conflicts'
+import { addConflict } from '@mind-meld/document/collab/records'
 import { originOf, recordSavers } from '@mind-meld/document/collab/saved-blocks'
 import { openWalk, type Download } from '@mind-meld/document/collab/history-walk'
 import { FRAME_EVENTS } from '@mind-meld/document/lib/coded-markup'
@@ -15,7 +15,7 @@ import { History, HistoryError } from '../src/history'
 import { memoryStorage } from './history-storage'
 import { CAPS } from '../src/limits'
 import { addPerson } from '../src/members'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { agentServer, CHANGE_GROUPS, ToolError, TOOLS } from '../src/mcp'
 import { addMember, addUser, migratedDatabase } from './d1'
 
@@ -31,8 +31,8 @@ function rooms() {
       await histories.get(room)!.open(null, Date.now())
       histories.get(room)!.watch(docs.get(room)!, () => said.writer)
     }
-    // A room answers who its flags name from its own record, which a flag written only by the room matches.
-    if (call.call === 'writers') return [...new Set(FLAG_MAPS.flatMap((map) => [...docs.get(room)!.getMap(map).values()].map(writerOf)))]
+    // A room answers who its conflict entries name from its own record, which an entry written only by the room matches.
+    if (call.call === 'writers') return [...new Set(CONFLICT_MAPS.flatMap((map) => [...docs.get(room)!.getMap(map).values()].map(writerOf)))]
     try {
       const answer = await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
       // A collection's room records who saved each saved block after every change, from its history.
@@ -164,9 +164,9 @@ describe('the tools an agent has', () => {
     expect(records.how).toContain('"@name"')
     expect(records.operations).toContain('add_record')
     expect(records.operations).not.toContain('add_field')
-    const shape = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
-    expect(shape.operations).toContain('add_field')
-    expect(shape.operations).not.toContain('add_block')
+    const structure = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
+    expect(structure.operations).toContain('add_field')
+    expect(structure.operations).not.toContain('add_block')
     const blocks = (await call('ana', 'describe_changes', { group: 'blocks' })).result as unknown as { operations: string }
     // The kinds of block follow the line that says a block is one of them, with nothing in between.
     expect(blocks.operations).toMatch(/block is one of:\n {2}\{ kind: "table"/)
@@ -254,10 +254,10 @@ describe('the tools an agent has', () => {
     const id = await newTasks()
     expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([{ id, title: 'Chores', icon: '✅' }])
 
-    const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { name: string; fields: { name: string }[] }[] }
-    expect(schema).not.toHaveProperty('fields')
-    expect(schema.tables.map((table) => table.name)).toEqual(['Tasks'])
-    expect(schema.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes', 'Part of'])
+    const structure = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { name: string; fields: { name: string }[] }[] }
+    expect(structure).not.toHaveProperty('fields')
+    expect(structure.tables.map((table) => table.name)).toEqual(['Tasks'])
+    expect(structure.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes', 'Part of'])
 
     const changed = await call('ana', 'change_document', {
       document: id,
@@ -275,10 +275,10 @@ describe('the tools an agent has', () => {
 
   it('says which folder each document is filed in', async () => {
     const id = await newTasks()
-    const index = world.docs.get(indexRoomOf(shared))!
-    const outer = createFolder(index, 'Home')
-    const inner = createFolder(index, 'Weekly', outer.id)
-    moveItem(index, id, 0, inner.id)
+    const list = world.docs.get(listRoomOf(shared))!
+    const outer = createFolder(list, 'Home')
+    const inner = createFolder(list, 'Weekly', outer.id)
+    moveListed(list, id, 0, inner.id)
     expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([
       { id, title: 'Chores', icon: '✅', folder: 'Home / Weekly' },
     ])
@@ -382,7 +382,7 @@ describe('what an agent may reach', () => {
 })
 
 describe('reading the past', () => {
-  it('reads the old shape with the data that was in it, after the shape changed', async () => {
+  it('reads the old structure with the data that was in it, after the structure changed', async () => {
     const { result: made } = await call('ana', 'create_document', { collection: shared, title: 'Orders' })
     const id = (made as unknown as { id: string }).id
     const [{ id: table }, { id: dish }] = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_table', name: 'Dishes', as: 'dishes' }, { op: 'add_field', table: '@dishes', name: 'Dish', kind: 'text' }] })).result as unknown as [{ id: string }, { id: string }]
@@ -446,18 +446,18 @@ describe('reading the past', () => {
 describe('what an agent reads of who set each value in conflict', () => {
   it('gives each candidate the writer id the room recorded and what that writer is called today', async () => {
     const id = await newTasks()
-    const schema = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { id: string; fields: { id: string; kind: string }[] }[] }
-    const table = schema.tables[0]!
+    const structure = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { id: string; fields: { id: string; kind: string }[] }[] }
+    const table = structure.tables[0]!
     const text = table.fields.find((field) => field.kind === 'text')!.id
     const made = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: table.id, values: { [text]: 'Sweep' } }] })).result as unknown as { id: string }[]
     const record = made[0]!.id
     const doc = world.docs.get(`doc_${id}`)!
-    flagConflict(doc, record, text, [
+    addConflict(doc, record, text, [
       { value: 'Mop', by: 'ben' },
       { value: 'Dust', by: 'agent:ben' },
       { value: 'Wipe', by: 'gone' },
     ])
-    flagCollision(doc, { map: 'fields', id: text, key: 'name' }, [{ value: 'Chore', by: 'agent' }])
+    addPlaceConflict(doc, { map: 'fields', id: text, key: 'name' }, [{ value: 'Chore', by: 'agent' }])
     await db.prepare(`update "user" set "name" = 'Benjamin' where "id" = 'ben'`).run()
 
     const read = (await call('ana', 'read_records', { document: id, record })).result as unknown as { conflicts: Record<string, unknown[]> }
@@ -467,8 +467,8 @@ describe('what an agent reads of who set each value in conflict', () => {
       { value: 'Wipe', by: 'gone', name: 'Deleted account' },
       { value: 'Sweep', by: 'unknown', name: 'Unknown' },
     ])
-    const shape = (await call('ana', 'read_schema', { document: id })).result as unknown as { conflicts: { candidates: unknown[] }[] }
-    expect(shape.conflicts[0]!.candidates).toEqual([
+    const after = (await call('ana', 'read_schema', { document: id })).result as unknown as { conflicts: { candidates: unknown[] }[] }
+    expect(after.conflicts[0]!.candidates).toEqual([
       { value: 'Chore', by: 'agent', name: 'An agent' },
       { value: expect.any(String), by: 'unknown', name: 'Unknown' },
     ])
@@ -519,7 +519,7 @@ describe('what an agent is told a change would do, before it is made', () => {
 
   it('answers what change_document would do with a list, making nothing in the document or its collection', async () => {
     const { id, ids } = await kitchen()
-    const held = () => [`doc_${id}`, indexRoomOf(shared)].map((room) => Y.encodeStateAsUpdate(world.docs.get(room)!))
+    const held = () => [`doc_${id}`, listRoomOf(shared)].map((room) => Y.encodeStateAsUpdate(world.docs.get(room)!))
     const before = held()
     const asked = async (changes: unknown[]) => (await call('ana', 'what_if', { document: id, changes })).result as unknown as Record<string, unknown>
 
@@ -630,7 +630,7 @@ describe('putting the past back', () => {
 describe('when a document last changed', () => {
   it('is recorded in the collection’s list when an agent changes it', async () => {
     const id = await newTasks()
-    const entry = () => (world.docs.get(indexRoomOf(shared))!.getMap('items').get(id) as Y.Map<unknown>)
+    const entry = () => (world.docs.get(listRoomOf(shared))!.getMap('items').get(id) as Y.Map<unknown>)
     entry().set('updatedAt', 1)
     await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })
     expect(entry().get('updatedAt')).toBeGreaterThan(Date.now() - 60_000)
@@ -638,47 +638,47 @@ describe('when a document last changed', () => {
 })
 
 describe('blocks saved to place again', () => {
-  it.todo('keeps nothing in the index when the document a block is saved from is full and will not record where its copy came from')
+  it.todo('keeps nothing in the list when the document a block is saved from is full and will not record where its copy came from')
 
-  interface Shape {
+  interface Structure {
     tables: { id: string; name: string; fields: { id: string; name: string; kind: string }[] }[]
     blocks: { id: string; kind: string; in: string | null; name: string; opens?: string; of?: string }[]
   }
-  const shapeOf = async (document: string) => (await call('ana', 'read_schema', { document, full: true })).result as unknown as Shape
+  const structureOf = async (document: string) => (await call('ana', 'read_schema', { document, full: true })).result as unknown as Structure
   const newFood = async () => ((await call('ana', 'create_document', { collection: shared, title: 'Lunch', template: 'restaurants' })).result as unknown as { id: string }).id
   /** The block Food orders opens on: its restaurants, whose rows open a restaurant's page. */
-  interface Kept {
+  interface SavedEntry {
     id: string
     version: string
     name: string
     needs: { id: string; name: string; fields: { id: string }[] }[]
   }
   /** Save a block to the shared collection, and answer the one just saved: the last listed, or the one saved over. */
-  const save = async (userId: string, what: { document: string; block: string; name?: string; over?: string }): Promise<Kept> => {
-    const kept = (await call(userId, 'saved_blocks', { collection: shared, save: what })).result as unknown as Kept[]
-    return what.over ? kept.find((each) => each.id === what.over)! : kept.at(-1)!
+  const save = async (userId: string, what: { document: string; block: string; name?: string; over?: string }): Promise<SavedEntry> => {
+    const entries = (await call(userId, 'saved_blocks', { collection: shared, save: what })).result as unknown as SavedEntry[]
+    return what.over ? entries.find((each) => each.id === what.over)! : entries.at(-1)!
   }
-  const opening = (shape: Shape) => shape.blocks.find((block) => block.in === null && block.opens !== undefined)!
+  const opening = (structure: Structure) => structure.blocks.find((block) => block.in === null && block.opens !== undefined)!
 
   it('saves a block to the collection without data, lists it by what it needs, and places a copy that makes the tables a document lacks', async () => {
     const food = await newFood()
-    const saved = await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })
+    const saved = await save('ana', { document: food, block: opening(await structureOf(food)).id, name: 'Places to eat' })
 
-    const listed = (await call('ben', 'saved_blocks', { collection: shared })).result as unknown as Kept[]
+    const listed = (await call('ben', 'saved_blocks', { collection: shared })).result as unknown as SavedEntry[]
     expect(listed).toMatchObject([{ id: saved.id, name: 'Places to eat' }])
     expect(listed[0]!.needs.map((slot) => slot.name)).toEqual(['Restaurants', 'Orders'])
 
     const chores = await newTasks()
     const refused = await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id }] })
     expect(refused.error).toContain('Restaurants needs a table')
-    expect((await shapeOf(chores)).tables.map((table) => table.name)).toEqual(['Tasks'])
+    expect((await structureOf(chores)).tables.map((table) => table.name)).toEqual(['Tasks'])
 
-    const before = (await shapeOf(chores)).blocks.length
+    const before = (await structureOf(chores)).blocks.length
     const placed = await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id, make: listed[0]!.needs.map((slot) => slot.id) }] })
     expect(placed.result).toMatchObject([{ change: 0 }])
-    const after = await shapeOf(chores)
+    const after = await structureOf(chores)
     expect(after.tables.map((table) => table.name)).toEqual(['Tasks', 'Restaurants', 'Orders'])
-    expect(after.blocks.length - before).toBe((await shapeOf(food)).blocks.length)
+    expect(after.blocks.length - before).toBe((await structureOf(food)).blocks.length)
     const copy = after.blocks.find((block) => block.id === (placed.result as unknown as [{ id: string }])[0]!.id)!
     expect(copy).toMatchObject({ name: 'Places to eat', in: null, of: after.tables[1]!.id })
   })
@@ -692,7 +692,7 @@ describe('blocks saved to place again', () => {
     expect(saved.saver).toEqual({ by: 'agent:ana', name: 'Agent of ana' })
     // A saved block with no code says nothing of who saved it.
     const food = await newFood()
-    expect(await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })).not.toHaveProperty('code')
+    expect(await save('ana', { document: food, block: opening(await structureOf(food)).id, name: 'Places to eat' })).not.toHaveProperty('code')
 
     const other = await newTasks()
     const [{ id: copy }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: saved.id }] })).result as unknown as [{ id: string }]
@@ -706,14 +706,14 @@ describe('blocks saved to place again', () => {
     const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render('0')" }
     const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
     const first = (await save('ana', { document: chores, block: made })) as unknown as { id: string }
-    // Ben's agent saves it over: the room records its sender as Ben's agent, whoever the call is made for.
+    // Ben's agent saves it over: the room records its writer as Ben's agent, whoever the call is made for.
     world.said.writer = 'agent:ben'
     const over = (await save('ana', { document: chores, block: made, over: first.id })) as unknown as { saver?: { by: string; name: string } }
     expect(over.saver).toEqual({ by: 'agent:ben', name: 'Agent of ben' })
     // A saved block whose saver the room never recorded, as one saved before it did, said who saved it as an app wrote it.
-    const index = world.docs.get(indexRoomOf(shared))!
-    index.getMap<Y.Map<unknown>>('blocks').get(first.id)!.delete('saver')
-    index.getMap<Y.Map<unknown>>('blocks').get(first.id)!.set('by', JSON.stringify({ id: 'ana', name: 'Ana' }))
+    const list = world.docs.get(listRoomOf(shared))!
+    list.getMap<Y.Map<unknown>>('blocks').get(first.id)!.delete('saver')
+    list.getMap<Y.Map<unknown>>('blocks').get(first.id)!.set('by', JSON.stringify({ id: 'ana', name: 'Ana' }))
     const listed = (await call('ana', 'saved_blocks', { collection: shared })).result as unknown as { saver?: { by: string; name: string } }[]
     expect(listed[0]!.saver).toEqual({ by: 'unknown', name: 'Unknown' })
   })
@@ -728,11 +728,11 @@ describe('blocks saved to place again', () => {
 
   it('places a saved block lacking what the document has none of when asked to, says what each block lacks, and wires it when it is placed again', async () => {
     const food = await newFood()
-    const saved = await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })
-    const needs = ((await call('ana', 'saved_blocks', { collection: shared })).result as unknown as Kept[])[0]!.needs
+    const saved = await save('ana', { document: food, block: opening(await structureOf(food)).id, name: 'Places to eat' })
+    const needs = ((await call('ana', 'saved_blocks', { collection: shared })).result as unknown as SavedEntry[])[0]!.needs
     const chores = await newTasks()
     const [{ id: copy }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'place_block', saved: saved.id, unwired: true }] })).result as unknown as [{ id: string }]
-    const lacking = (await shapeOf(chores)) as unknown as { tables: { name: string }[]; blocks: { id: string; lacks?: string[] }[] }
+    const lacking = (await structureOf(chores)) as unknown as { tables: { name: string }[]; blocks: { id: string; lacks?: string[] }[] }
     expect(lacking.tables.map((table) => table.name)).toEqual(['Tasks'])
     expect(lacking.blocks.find((block) => block.id === copy)!.lacks).toContain('a table for Restaurants')
     // The blocks that were there before lack nothing, and say nothing of it.
@@ -741,7 +741,7 @@ describe('blocks saved to place again', () => {
     const wiring = [{ op: 'place_block', saved: saved.id, replace: copy, make: needs.map((slot) => slot.id) }]
     expect(JSON.parse((await call('ana', 'change_document', { document: chores, changes: wiring })).error!)).toMatchObject({ consequences: [{ op: 'place_block', of: { id: copy }, replaced: 'again' }] })
     const [{ id: wired }] = (await call('ana', 'change_document', { document: chores, changes: wiring, confirm: true })).result as unknown as [{ id: string }]
-    const after = (await shapeOf(chores)) as unknown as { tables: { name: string }[]; blocks: { id: string; lacks?: string[] }[] }
+    const after = (await structureOf(chores)) as unknown as { tables: { name: string }[]; blocks: { id: string; lacks?: string[] }[] }
     expect(after.tables.map((table) => table.name)).toEqual(['Tasks', 'Restaurants', 'Orders'])
     expect(after.blocks.some((block) => block.id === copy)).toBe(false)
     expect(after.blocks.find((block) => block.id === wired)).not.toHaveProperty('lacks')
@@ -750,7 +750,7 @@ describe('blocks saved to place again', () => {
 
   it('places a newer version where a copy stands, once the saved block is saved over', async () => {
     const food = await newFood()
-    const top = opening(await shapeOf(food)).id
+    const top = opening(await structureOf(food)).id
     const first = await save('ana', { document: food, block: top, name: 'Places' })
     const other = await newFood()
     const [{ id: copy }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: first.id }] })).result as unknown as [{ id: string }]
@@ -760,19 +760,19 @@ describe('blocks saved to place again', () => {
     expect(second.id).toBe(first.id)
     expect(second.version).not.toBe(first.version)
 
-    const count = (await shapeOf(other)).blocks.length
+    const count = (await structureOf(other)).blocks.length
     const replacing = [{ op: 'place_block', saved: first.id, replace: copy }]
     expect(JSON.parse((await call('ana', 'change_document', { document: other, changes: replacing })).error!)).toMatchObject({ consequences: [{ op: 'place_block', replaced: 'newer' }] })
     const [{ id: newer }] = (await call('ana', 'change_document', { document: other, changes: replacing, confirm: true })).result as unknown as [{ id: string }]
-    const shape = await shapeOf(other)
-    expect(shape.blocks).toHaveLength(count)
-    expect(shape.blocks.some((block) => block.id === copy)).toBe(false)
-    expect(shape.blocks.find((block) => block.id === newer)).toMatchObject({ name: 'Places', search: true })
+    const structure = await structureOf(other)
+    expect(structure.blocks).toHaveLength(count)
+    expect(structure.blocks.some((block) => block.id === copy)).toBe(false)
+    expect(structure.blocks.find((block) => block.id === newer)).toMatchObject({ name: 'Places', search: true })
   })
 
   it('records on the block just saved which saved block it is now a copy of', async () => {
     const food = await newFood()
-    const top = opening(await shapeOf(food)).id
+    const top = opening(await structureOf(food)).id
     const saved = await save('ana', { document: food, block: top })
     const origin = originOf(world.docs.get(`doc_${food}`)!, top)!
     expect(origin).toMatchObject({ collection: shared, block: saved.id, version: saved.version })
@@ -789,17 +789,17 @@ describe('blocks saved to place again', () => {
 
   it('duplicates a block beside it', async () => {
     const food = await newFood()
-    const shape = await shapeOf(food)
-    const top = opening(shape)
+    const structure = await structureOf(food)
+    const top = opening(structure)
     const [{ id }] = (await call('ana', 'change_document', { document: food, changes: [{ op: 'duplicate_block', block: top.id }] })).result as unknown as [{ id: string }]
-    const after = await shapeOf(food)
+    const after = await structureOf(food)
     expect(after.blocks.find((block) => block.id === id)).toMatchObject({ kind: top.kind, of: top.of, in: null })
-    expect(after.blocks).toHaveLength(shape.blocks.length * 2)
+    expect(after.blocks).toHaveLength(structure.blocks.length * 2)
   })
 
   it('lets a reader list what is saved, and only someone who can change the collection save to it or take from it', async () => {
     const food = await newFood()
-    const top = opening(await shapeOf(food)).id
+    const top = opening(await structureOf(food)).id
     expect((await call('ben', 'saved_blocks', { collection: shared, save: { document: food, block: top } })).error).toContain('only read')
     const saved = await save('ana', { document: food, block: top })
     expect((await call('ben', 'saved_blocks', { collection: shared, delete: saved.id })).error).toContain('only read')

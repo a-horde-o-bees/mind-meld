@@ -1,8 +1,8 @@
 /**
  * For tests about fields and records where which table they are in is beside
  * the point. A call that names no table works in one, `THINGS`, made the first
- * time a document needs it. It is made under an id of its own, as a starting
- * shape's table is, so two copies that each make it hold one table once they
+ * time a document needs it. It is made under an id of its own, as a
+ * template's table is, so two copies that each make it hold one table once they
  * meet.
  */
 

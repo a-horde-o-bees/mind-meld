@@ -1,28 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { listCollisions, settleCollision } from '@mind-meld/document/collab/collisions'
+import { listPlaceConflicts, settlePlaceConflict } from '@mind-meld/document/collab/place-conflicts'
 import { listConflicts, renameField, setValue } from '@mind-meld/document/collab/records'
 import { restoreInto } from '@mind-meld/document/collab/restore'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
-import { flagCollisions } from '../src/conflicts'
-import { FlagRecords } from '../src/flag-records'
+import { addConflicts } from '../src/conflicts'
+import { ConflictGuard } from '../src/conflict-guard'
 import { History } from '../src/history'
-import type { Found } from '../src/history-flags'
+import type { Loss } from '../src/history-lost'
 import { memoryStorage } from './history-storage'
 
 /**
- * A room as `DocRoom` runs one: it flags what its merges chose between and
- * then checks every flag, writing both as itself. Copies send their changes
+ * A room as `DocRoom` runs one: it adds as conflicts what its combining chose between and
+ * then checks every conflict entry, writing both as itself. Copies send their changes
  * under their person's id. `wake` starts the room again from what it stored.
  */
 async function room() {
   const storage = memoryStorage()
   let server = new Y.Doc()
   let history: History
-  let flags: FlagRecords
+  let guard: ConflictGuard
   let writing: string | null = null
-  const collided: Found[] = []
-  const authorOf = (origin: unknown) => writing ?? (typeof origin === 'string' ? origin : 'unknown')
+  const conflictsFound: Loss[] = []
+  const writerFor = (origin: unknown) => writing ?? (typeof origin === 'string' ? origin : 'unknown')
   const asRoom = (work: () => void) => {
     writing = 'merge'
     try {
@@ -36,18 +36,18 @@ async function room() {
     if (state) Y.applyUpdate(server, state)
     history = new History(storage)
     await history.open(state, 0)
-    history.watch(server, authorOf, () => 0, (found) => collided.push(...found))
-    flags = new FlagRecords(storage)
-    await flags.load()
-    flags.watch(server, authorOf, (at) => history.writerOf(at), (origin) => authorOf(origin) === 'merge')
-    asRoom(() => flags.review(server, (at) => history.writerOf(at)))
-    await flags.flush()
+    history.watch(server, writerFor, () => 0, (found) => conflictsFound.push(...found))
+    guard = new ConflictGuard(storage)
+    await guard.load()
+    guard.watch(server, writerFor, (at) => history.writerOf(at), (origin) => writerFor(origin) === 'merge')
+    asRoom(() => guard.review(server, (at) => history.writerOf(at)))
+    await guard.flush()
   }
   await open(null)
   const settle = async () => {
-    asRoom(() => flagCollisions(server, collided.splice(0), (at) => history.writerOf(at)))
-    asRoom(() => flags.check(server))
-    await flags.flush()
+    asRoom(() => addConflicts(server, conflictsFound.splice(0), (at) => history.writerOf(at)))
+    asRoom(() => guard.check(server))
+    await guard.flush()
   }
   const copy = () => {
     const doc = new Y.Doc()
@@ -82,7 +82,7 @@ async function room() {
       await open(Y.encodeStateAsUpdate(server))
     },
     asRoom,
-    writers: () => flags.writers(server),
+    writers: () => guard.writers(server),
   }
 }
 
@@ -100,10 +100,10 @@ async function inConflict(at: Room) {
 
 const sorted = <T extends { value: unknown }>(candidates: readonly T[] | undefined) => [...(candidates ?? [])].sort((a, b) => String(a.value).localeCompare(String(b.value)))
 const candidates = (doc: Y.Doc) => sorted(listRecords(doc)[0]!.conflicts?.[Object.keys(listRecords(doc)[0]!.conflicts ?? {})[0]!])
-const flagKeys = (doc: Y.Doc) => [...doc.getMap('conflicts').keys()]
+const conflictKeys = (doc: Y.Doc) => [...doc.getMap('conflicts').keys()]
 
 describe('the writer of each value in conflict, as the room recorded it', () => {
-  it('flags each value under the id of who sent it', async () => {
+  it('records each value in conflict under the id of who sent it', async () => {
     const at = await room()
     await inConflict(at)
     expect(candidates(at.server)).toEqual([
@@ -112,13 +112,13 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
     ])
   })
 
-  it('flags the value that stands under who wrote it, when they wrote it without having seen the flag', async () => {
+  it('adds the value that stands under who wrote it, when they wrote it without having seen the conflict', async () => {
     const at = await room()
     setValue(at.ana, at.record.id, at.name.id, 'from ana')
     setValue(at.ben, at.record.id, at.name.id, 'from ben')
     await at.send(at.ana, 'ana')
     await at.send(at.ben, 'ben')
-    // Ana has Ben's value, as the merge left it, and not yet the flag.
+    // Ana has Ben's value, as combining left it, and not yet the conflict.
     Y.applyUpdate(at.ana, Y.encodeStateAsUpdate(at.ben, Y.encodeStateVector(at.ana)))
     setValue(at.ana, at.record.id, at.name.id, 'again')
     await at.send(at.ana, 'ana')
@@ -130,7 +130,7 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
     ])
   })
 
-  it('flags the name that stands under who wrote it, when they renamed without having seen the flag', async () => {
+  it('adds the name that stands under who wrote it, when they renamed without having seen the conflict', async () => {
     const at = await room()
     renameField(at.ana, at.name.id, 'Title')
     renameField(at.ben, at.name.id, 'Label')
@@ -139,7 +139,7 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
     Y.applyUpdate(at.ana, Y.encodeStateAsUpdate(at.ben, Y.encodeStateVector(at.ana)))
     renameField(at.ana, at.name.id, 'Heading')
     await at.send(at.ana, 'ana')
-    const [renamed] = listCollisions(at.server)
+    const [renamed] = listPlaceConflicts(at.server)
     expect(renamed).toMatchObject({ standing: 'Heading' })
     expect(sorted(renamed!.candidates)).toEqual([
       { value: 'Heading', by: 'ana' },
@@ -151,7 +151,7 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
   it('puts back the writer a copy wrote over, for every user', async () => {
     const at = await room()
     await inConflict(at)
-    const key = flagKeys(at.ben).find((each) => (at.ben.getMap('conflicts').get(each) as { value: string }).value === 'from ana')!
+    const key = conflictKeys(at.ben).find((each) => (at.ben.getMap('conflicts').get(each) as { value: string }).value === 'from ana')!
     at.ben.getMap('conflicts').set(key, { value: 'from ana', writer: 'ben' })
     await at.send(at.ben, 'ben')
     at.receive(at.ben)
@@ -164,13 +164,13 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
   it('puts back a value a copy changed under a writer', async () => {
     const at = await room()
     await inConflict(at)
-    const key = flagKeys(at.ben).find((each) => (at.ben.getMap('conflicts').get(each) as { value: string }).value === 'from ana')!
+    const key = conflictKeys(at.ben).find((each) => (at.ben.getMap('conflicts').get(each) as { value: string }).value === 'from ana')!
     at.ben.getMap('conflicts').set(key, { value: 'what ana never wrote', writer: 'ana' })
     await at.send(at.ben, 'ben')
     expect(candidates(at.server).map((each) => each.value)).toEqual(['from ana', 'from ben'])
   })
 
-  it('takes out a value a copy flagged itself, under anyone', async () => {
+  it('takes out a conflict entry a copy wrote itself, under anyone', async () => {
     const at = await room()
     await inConflict(at)
     at.ben.getMap('conflicts').set(`${at.name.id}|${at.record.id}|forged`, { value: 'from cleo', writer: 'cleo' })
@@ -183,11 +183,11 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
     }
   })
 
-  it('still holds every flag to its record after the room sleeps and wakes', async () => {
+  it('still holds every conflict entry to its record after the room sleeps and wakes', async () => {
     const at = await room()
     await inConflict(at)
     await at.wake()
-    const key = flagKeys(at.ben)[0]!
+    const key = conflictKeys(at.ben)[0]!
     at.ben.getMap('conflicts').set(key, { value: (at.ben.getMap('conflicts').get(key) as { value: string }).value, writer: 'cleo' })
     await at.send(at.ben, 'ben')
     expect(candidates(at.server).map((each) => each.by)).toEqual(['ana', 'ben'])
@@ -212,9 +212,9 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
     await at.send(at.ana, 'ana')
     await at.send(at.ben, 'ben')
     at.receive(at.ana)
-    settleCollision(at.ana, { map: 'fields', id: at.name.id, key: 'name' }, 'Title')
+    settlePlaceConflict(at.ana, { map: 'fields', id: at.name.id, key: 'name' }, 'Title')
     await at.send(at.ana, 'ana')
-    expect(listCollisions(at.server)).toEqual([])
+    expect(listPlaceConflicts(at.server)).toEqual([])
     expect(at.server.getMap('collisions').size).toBe(0)
   })
 
@@ -235,15 +235,15 @@ describe('the writer of each value in conflict, as the room recorded it', () => 
     ])
   })
 
-  it('answers who its flags name, from its own record', async () => {
+  it('answers who its conflict entries name, from its own record', async () => {
     const at = await room()
     await inConflict(at)
     expect(at.writers().sort()).toEqual(['ana', 'ben'])
   })
 })
 
-describe('a flag stored with a name, before the room recorded writers', () => {
-  async function withOldFlag() {
+describe('a conflict entry stored with a name, before the room recorded writers', () => {
+  async function withOldEntry() {
     const at = await room()
     const old = at.copy()
     old.getMap('conflicts').set(`${at.name.id}|${at.record.id}|old1`, { value: 'from ana', by: 'Ana' })
@@ -255,8 +255,8 @@ describe('a flag stored with a name, before the room recorded writers', () => {
   }
 
   it('reads as written by nobody known, since nothing recorded whose it was', async () => {
-    const at = await withOldFlag()
-    // The value standing was never flagged either, so it too has nobody recorded.
+    const at = await withOldEntry()
+    // The value standing was never added to the conflict either, so it too has nobody recorded.
     expect(candidates(at.server)).toEqual([
       { value: 'first', by: 'unknown' },
       { value: 'from ana', by: 'unknown' },
@@ -265,18 +265,18 @@ describe('a flag stored with a name, before the room recorded writers', () => {
   })
 
   it('is held as it stands: a copy cannot give it a writer', async () => {
-    const at = await withOldFlag()
+    const at = await withOldEntry()
     const copy = at.copy()
     copy.getMap('conflicts').set(`${at.name.id}|${at.record.id}|old1`, { value: 'from ana', writer: 'ana' })
     await at.send(copy, 'ben')
     expect(candidates(at.server).map((each) => each.by)).toEqual(['unknown', 'unknown', 'unknown'])
   })
 
-  // A restore can bring back only what the room recorded, and a flag settled before the room first woke recording was never recorded.
+  // A restore can bring back only what the room recorded, and a conflict settled before the room first woke recording was never recorded.
   it.todo('comes back with a restore of a version from before rooms recorded writers, after it was settled')
 })
 
-describe('a flag the room finds unrecorded as it wakes', () => {
+describe('a conflict entry the room finds unrecorded as it wakes', () => {
   /** A change saved with the document while the room was evicted before it could check it. */
   const unchecked = (at: Room, write: (doc: Y.Doc) => void, origin: string | null) => {
     const doc = at.copy()
@@ -297,7 +297,7 @@ describe('a flag the room finds unrecorded as it wakes', () => {
     expect(at.server.getMap('conflicts').has(`${at.name.id}|${at.record.id}|forged`)).toBe(false)
   })
 
-  it('is taken out when a copy wrote it under the number the room writes its flags under', async () => {
+  it('is taken out when a copy wrote it under the number the room writes its conflict entries under', async () => {
     const at = await room()
     await inConflict(at)
     const key = `${at.name.id}|${at.record.id}|forged`
@@ -340,7 +340,7 @@ describe('a flag the room finds unrecorded as it wakes', () => {
   it('is put back to its record when a copy changed it unchecked', async () => {
     const at = await room()
     await inConflict(at)
-    const key = flagKeys(at.server)[0]!
+    const key = conflictKeys(at.server)[0]!
     const was = at.server.getMap('conflicts').get(key)
     unchecked(at, (doc) => doc.getMap('conflicts').set(key, { value: (was as { value: string }).value, writer: 'cleo' }), 'ben')
     await at.wake()

@@ -32,7 +32,7 @@ function document() {
 }
 
 describe('restoring a version', () => {
-  it('brings back the shape and the data the version held: values, deleted records, removed fields and text', () => {
+  it('brings back the structure and the data the version held: values, deleted records, removed fields and text', () => {
     const { doc, title, notes, first, second } = document()
     const version = copy(doc)
 

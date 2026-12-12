@@ -10,8 +10,8 @@
 export const AGENT_PREFIX = 'agent:'
 /** An agent acting for no person. */
 export const AGENT_WRITER = 'agent'
-/** The system itself, flagging values that people set without seeing each other's. */
-export const MERGE_WRITER = 'merge'
+/** The system itself, adding as conflicts values that people set without seeing each other's. */
+export const SYSTEM_WRITER = 'merge'
 /** Nobody the system can tell. */
 export const UNKNOWN_WRITER = 'unknown'
 
@@ -19,7 +19,7 @@ export const UNKNOWN_NAME = 'Unknown'
 
 /** The account a writer is or acts for, or null for a writer that is no account's. */
 export function accountOf(writer: string): string | null {
-  if (writer === AGENT_WRITER || writer === MERGE_WRITER || writer === UNKNOWN_WRITER) return null
+  if (writer === AGENT_WRITER || writer === SYSTEM_WRITER || writer === UNKNOWN_WRITER) return null
   return writer.startsWith(AGENT_PREFIX) ? writer.slice(AGENT_PREFIX.length) : writer
 }
 
@@ -30,7 +30,7 @@ export function accountOf(writer: string): string | null {
  */
 export function writerName(writer: string | null | undefined, people: Record<string, string>, looked = true): string {
   if (writer === AGENT_WRITER) return 'An agent'
-  if (writer === MERGE_WRITER) return 'Mind Meld'
+  if (writer === SYSTEM_WRITER) return 'Mind Meld'
   if (!writer || writer === UNKNOWN_WRITER) return UNKNOWN_NAME
   const agent = writer.startsWith(AGENT_PREFIX)
   const account = agent ? writer.slice(AGENT_PREFIX.length) : writer

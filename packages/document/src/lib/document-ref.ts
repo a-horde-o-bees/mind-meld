@@ -1,4 +1,4 @@
-import type { ItemType } from './types'
+import type { ListedType } from './types'
 
 /**
  * An internal link stores only the linked document's room name. Kept apart
@@ -11,7 +11,7 @@ export function isDocumentLink(value: unknown): value is string {
   return typeof value === 'string' && ROOM.test(value)
 }
 
-export function linkedDocument(value: string): { type: ItemType; id: string } | null {
+export function linkedDocument(value: string): { type: ListedType; id: string } | null {
   const match = ROOM.exec(value)
-  return match ? { type: match[1] as ItemType, id: match[2]! } : null
+  return match ? { type: match[1] as ListedType, id: match[2]! } : null
 }

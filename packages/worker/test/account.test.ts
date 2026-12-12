@@ -15,7 +15,7 @@ import type { Env } from '../src/env'
 import worker from '../src/index'
 import { CAPS } from '../src/limits'
 import { listMembers } from '../src/members'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 let db: D1Database
@@ -114,7 +114,7 @@ describe('deleting an account', () => {
 
   it('names the storage that goes with it: only collections where no other editor remains', async () => {
     const footprint = await accountFootprint(db, 'ana')
-    expect(footprint.rooms.sort()).toEqual(['doc_p', 'doc_s', indexRoomOf(personal), indexRoomOf(solo)].sort())
+    expect(footprint.rooms.sort()).toEqual(['doc_p', 'doc_s', listRoomOf(personal), listRoomOf(solo)].sort())
     expect(footprint.staying).toEqual([shared])
     expect(footprint.told).toEqual([])
     expect(footprint.googleTokens).toEqual(['refresh'])
@@ -157,10 +157,10 @@ describe('deleting an account', () => {
 
   it('deletes a collection it was the last editor of, with its documents, though readers remain', async () => {
     await db.prepare(`update "collection_member" set "role" = 'reader' where "userId" = 'cy'`).run()
-    const told = [indexRoomOf((await listCollections(db, 'ben')).find((each) => each.personal)!.id), indexRoomOf((await listCollections(db, 'cy')).find((each) => each.personal)!.id)]
+    const told = [listRoomOf((await listCollections(db, 'ben')).find((each) => each.personal)!.id), listRoomOf((await listCollections(db, 'cy')).find((each) => each.personal)!.id)]
     const footprint = await accountFootprint(db, 'ana')
     expect(footprint.rooms).toContain('doc_h')
-    expect(footprint.rooms).toContain(indexRoomOf(shared))
+    expect(footprint.rooms).toContain(listRoomOf(shared))
     expect(footprint.staying).toEqual([])
     expect(footprint.told.sort()).toEqual(told.sort())
 
@@ -354,8 +354,8 @@ describe('the account routes', () => {
     expect(response.status).toBe(200)
     await Promise.all(background)
 
-    expect(asked.filter((each) => each.method === 'DELETE').map((each) => each.room).sort()).toEqual(['doc_p', indexRoomOf(personal)].sort())
-    expect(asked.filter((each) => each.method === 'POST').map((each) => each.room).sort()).toEqual(['doc_h', indexRoomOf(shared)].sort())
+    expect(asked.filter((each) => each.method === 'DELETE').map((each) => each.room).sort()).toEqual(['doc_p', listRoomOf(personal)].sort())
+    expect(asked.filter((each) => each.method === 'POST').map((each) => each.room).sort()).toEqual(['doc_h', listRoomOf(shared)].sort())
     expect(toGoogle).toEqual(['https://oauth2.googleapis.com/revoke token=google-refresh'])
     expect(await count('user', `"id" = 'ana'`)).toBe(0)
     expect(await count('session')).toBe(0)
