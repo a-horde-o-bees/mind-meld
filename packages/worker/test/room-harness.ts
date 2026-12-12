@@ -37,7 +37,11 @@ function varUint(value: number): number[] {
 }
 
 export function syncMessage(kind: number, payload: Uint8Array): Uint8Array {
-  return Uint8Array.from([SYNC, kind, ...varUint(payload.byteLength), ...payload])
+  const head = [SYNC, kind, ...varUint(payload.byteLength)]
+  const message = new Uint8Array(head.length + payload.byteLength)
+  message.set(head)
+  message.set(payload, head.length)
+  return message
 }
 
 /** The kind and payload of a sync message, or null for anything else. */

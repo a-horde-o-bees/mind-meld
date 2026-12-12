@@ -103,7 +103,7 @@ describe('an agent asking a room whose collection is full', () => {
     const refused = await ask({ call: 'change', changes, people: {} })
     expect(refused).toEqual({
       status: 400,
-      body: { error: 'This document is not taking changes: its collection stores more than 100 MB, the most a collection can. Free some of the collection’s storage to save changes again.' },
+      body: { error: 'This document’s collection is full: it stores more than 100 MB, the most a collection can, so only removals are saved. Free some of the collection’s storage to add to it again.' },
     })
     expect(await ask({ call: 'what_if', changes, people: {} })).toEqual({ status: 200, body: { result: { would: 'refuse', message: refused.body.error, reason: refused.body.error } } })
     expect((await ask({ call: 'schema' })).body.result).toMatchObject({ tables: [] })

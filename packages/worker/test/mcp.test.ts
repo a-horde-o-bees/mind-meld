@@ -638,6 +638,8 @@ describe('when a document last changed', () => {
 })
 
 describe('blocks saved to place again', () => {
+  it.todo('keeps nothing in the index when the document a block is saved from is full and will not record where its copy came from')
+
   interface Shape {
     tables: { id: string; name: string; fields: { id: string; name: string; kind: string }[] }[]
     blocks: { id: string; kind: string; in: string | null; name: string; opens?: string; of?: string }[]

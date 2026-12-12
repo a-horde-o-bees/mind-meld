@@ -4,6 +4,7 @@ import { createSavingState, indicatorOf, lookAgain, LOOK_AGAIN_MESSAGE, onReturn
 const household = { id: 'c1', name: 'Household' }
 const collectionFull: Saving = { taking: false, reason: 'collection', message: 'This document is not taking changes: its collection stores more than 100 MB.' }
 const documentFull: Saving = { taking: false, reason: 'document', message: 'This document is not taking changes: it holds more than 10 MB.' }
+const overshot: Saving = { taking: false, reason: 'change', message: 'A change made here would take this document far past 10 MB.' }
 const said = (saving: Saving) => `saving:${JSON.stringify(saving)}`
 
 describe('what a room says of saving', () => {
@@ -11,6 +12,7 @@ describe('what a room says of saving', () => {
     expect(readSavingMessage(said(SAVING))).toEqual(SAVING)
     expect(readSavingMessage(said(collectionFull))).toEqual(collectionFull)
     expect(readSavingMessage(said(documentFull))).toEqual(documentFull)
+    expect(readSavingMessage(said(overshot))).toEqual(overshot)
   })
 
   it('takes no other message for one, nor one it cannot read', () => {
@@ -56,6 +58,19 @@ describe('where a document says how it stands', () => {
 })
 
 describe('a copy’s word from its room on saving', () => {
+  it('keeps why its collection is full through losing the connection, until the room says it takes changes', () => {
+    const state = createSavingState()
+    expect(state.collectionFull()).toBeUndefined()
+    state.hear(said(collectionFull))
+    state.forget()
+    expect(state.collectionFull()).toBe(collectionFull.message)
+    state.hear(said(documentFull))
+    state.hear(said(overshot))
+    expect(state.collectionFull()).toBe(collectionFull.message)
+    state.hear(said(SAVING))
+    expect(state.collectionFull()).toBeUndefined()
+  })
+
   it('follows what the room says, back to saving without a reload, and forgets it when the connection goes', () => {
     const state = createSavingState()
     const heard = vi.fn()

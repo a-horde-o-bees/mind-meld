@@ -1,7 +1,6 @@
 import * as Y from 'yjs'
 import { compactionLog, compactionRule, PENDING_ROWS, replayFits, type CompactionRule } from './compaction'
 import { newFillRun, thinningFor, type History, type HistoryStorage } from './history'
-import { CAPS, documentFull } from './limits'
 import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, splitSnapshot, staleKeys } from './snapshot'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -61,8 +60,6 @@ export class SavedDocument {
   private madeByHistory = false
   /** Set once storing what the history lacks has failed, so it is tried again only at the next load or after the next failed save. */
   private mendFailed = false
-  /** What the document's contents took when last encoded, and the bytes of the changes it has taken since. */
-  private measured: { bytes: number; since: number } | null = null
   /** The clock the room loaded with, which says when a day has ended. */
   private clock: () => number = Date.now
 
@@ -114,23 +111,10 @@ export class SavedDocument {
    * is not counted. One the history is not shown to make holds what the
    * history does not, until a room stores that as a step, and counts in full
    * until then: the document is at most the two together, so it cannot pass
-   * a limit uncounted. Also, in practice, the most the contents can take.
+   * a limit uncounted.
    */
   get bytes(): number {
     return this.history.bytes + (this.holdsSnapshot && !this.madeByHistory ? this.snapshotBytes : 0)
-  }
-
-  /**
-   * Whether `doc`'s contents have outgrown what one room will hold, with
-   * `received` bytes of changes arriving that it may not have taken yet. The
-   * contents are encoded only once a bound on them would pass the cap, and a
-   * document is never called full on a bound.
-   */
-  full(doc: Y.Doc, received: number): boolean {
-    const measured = this.measured ? this.measured.bytes + this.measured.since : Number.POSITIVE_INFINITY
-    if (Math.min(this.bytes, measured) + received <= CAPS.documentBytes) return false
-    if (!this.measured || this.measured.since > 0) this.measured = { bytes: Y.encodeStateAsUpdate(doc).byteLength, since: 0 }
-    return documentFull(this.measured.bytes)
   }
 
   /**
@@ -140,9 +124,6 @@ export class SavedDocument {
    */
   async load(doc: Y.Doc, clock: () => number = Date.now): Promise<void> {
     this.clock = clock
-    doc.on('update', (update: Uint8Array) => {
-      if (this.measured) this.measured.since += update.byteLength
-    })
     const snapshot = await this.readSnapshot()
     if (snapshot) Y.applyUpdate(doc, snapshot)
     this.snapshotBytes = snapshot?.byteLength ?? 0

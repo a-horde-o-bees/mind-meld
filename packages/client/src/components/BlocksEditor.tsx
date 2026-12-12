@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { blockText, type Block, type BlockKind, type BlockProps } from '@mind-meld/document/collab/blocks'
 import { changeAsking } from '@mind-meld/document/collab/channel'
 import type { DocHandle } from '../collab/docs'
-import { OperationError } from '@mind-meld/document/collab/operations'
+import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { KIND_NAMES, blocksIn, called, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, outlineBlocks, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type Outline } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
 import { blockKey } from '@mind-meld/document/collab/shape-diff'
@@ -48,6 +48,7 @@ function attempt(change: () => void): void {
   try {
     change()
   } catch (err) {
+    if (err instanceof NoRoom) throw err
     if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
     else if (err instanceof SchemaError) window.alert(`That cannot be done: ${err.message}.`)
     else throw err

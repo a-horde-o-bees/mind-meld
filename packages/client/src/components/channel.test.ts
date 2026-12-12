@@ -62,7 +62,7 @@ describe('the views and panels that read a document only through the channel', (
       blocks: ['blockText'],
       outline: ['KIND_NAMES', 'blocksIn', 'called', 'fitsIn', 'handedIn', 'holdersFor', 'many', 'offers', 'openingBlocks', 'openingName', 'outlineBlocks', 'opensTargets', 'recordBlockOf', 'rewiring', 'throughFields'].sort(),
       channel: ['changeAsking'],
-      operations: ['OperationError'],
+      operations: ['NoRoom', 'OperationError'],
       // nests takes a field, not a document.
       records: ['SchemaError', 'nests'],
       'shape-diff': ['blockKey'],
@@ -74,7 +74,7 @@ describe('the views and panels that read a document only through the channel', (
       channel: ['changeAsking'],
       // Saved blocks are kept in a collection's index, which is not a document and has no channel.
       hooks: ['useYValue'],
-      operations: ['OperationError'],
+      operations: ['NoRoom', 'OperationError'],
       outline: ['fieldsFor', 'matchFields', 'matchSlots', 'unfilled'],
       records: ['SchemaError'],
       'saved-blocks': [
@@ -108,6 +108,8 @@ describe('the views and panels that read a document only through the channel', (
       // The collection's index, which is not a document, takes the icon of a starting shape.
       'collection-index': ['updateItem'],
       colours: ['nobody', 'paint'],
+      // Whether the collection is full, which a document cannot say of itself.
+      docs: ['contextFor'],
       // Who just changed what, and when the document was last edited, come with each change as it arrives, not from a read.
       highlights: ['GLOW_MS', 'showIn'],
       hooks: ['useGlows'],
@@ -127,7 +129,8 @@ describe('the views and panels that read a document only through the channel', (
   it('take nothing from the collab modules that reads or writes a document: the shape panel', () => {
     expect(collabTaken('./ShapePanel.tsx')).toEqual({
       channel: ['changeAsking', 'channelOf'],
-      operations: ['OperationError'],
+      docs: ['contextFor'],
+      operations: ['NoRoom', 'OperationError'],
       outline: ['calculationSources'],
       // None takes a document.
       records: ['CHANGEABLE_KINDS', 'FIELD_KINDS', 'canBeUnique', 'canChangeKind'],
@@ -141,7 +144,7 @@ describe('the views and panels that read a document only through the channel', (
       // The collection's index, which is not a document, is told the document changed.
       'collection-index': ['touchItem'],
       colours: ['createColours', 'paint'],
-      docs: ['roomFor'],
+      docs: ['contextFor', 'roomFor'],
       // The walk makes each version a copy of the document from the history the server sends, which is handed on to be shown and read through its own channel.
       'history-walk': ['authorsOf', 'barHeight', 'glowsOf', 'madeOn', 'openWalk'],
       operations: ['OperationError'],

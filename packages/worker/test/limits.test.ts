@@ -13,7 +13,6 @@ import type { Env } from '../src/env'
 import {
   CAPS,
   collectionOverStorage,
-  documentFull,
   RATES,
   recordDocumentBytes,
   storageOfCollections,
@@ -451,14 +450,4 @@ describe('per-collection storage', () => {
     await recordDocumentBytes(db, 'doc_a', CAPS.storageBytesPerCollection)
     await moveDocument(db, ana, 'doc_a', shared.id)
   })
-})
-
-describe('what one room holds', () => {
-  it('closes a document once its contents pass the ceiling', () => {
-    expect(documentFull(CAPS.documentBytes)).toBe(false)
-    expect(documentFull(CAPS.documentBytes + 1)).toBe(true)
-  })
-
-  it.todo('tells the people who have a closed document open that their edits are no longer saved')
-  it.todo('tells someone whose collection is full why a new document does not sync')
 })

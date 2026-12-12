@@ -6,6 +6,7 @@ import { addTable, richText, setValue } from '@mind-meld/document/collab/records
 import { addField, addRecord, listFields, listRecords } from '@mind-meld/document/collab/things'
 import { fragmentText } from '@mind-meld/document/collab/rich-text'
 import { applyTemplate, readShape, TEMPLATES } from '@mind-meld/document/collab/templates'
+import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
 import { Refused } from '../lib/saving'
 import { copyDocument, createDocument, seedCopy, starterOf, starterOfSaved, transferFolder } from './transfer'
 import { roomFor } from './docs'
@@ -85,6 +86,19 @@ describe('making a document with its starting contents', () => {
     expect(made).not.toContain(sourceRoom)
     expect(listRecords(rooms.get(copyRoom)!)[0]!.values[name.id]).toBe('Milk')
     expect(Y.encodeStateVector(source)).toEqual(before)
+  })
+})
+
+describe('a document too large to copy', () => {
+  it('is refused saying why, before anything is registered, listed or made', async () => {
+    const item = createItem(new Y.Doc(), 'doc', 'Archive', 'u1')
+    const source = new Y.Doc()
+    rooms.set(roomFor('doc', item.id), source)
+    source.getText('filler').insert(0, 'a'.repeat(DOCUMENT_LIMIT))
+    await expect(copyDocument(item, 'c1', 'c2', 'u1')).rejects.toEqual(new Error(COPY_TOO_LARGE))
+    expect(registering).toEqual([])
+    expect(listItems(rooms.get('index_c2')!)).toEqual([])
+    expect(made.filter((room) => room.startsWith('doc_'))).toEqual([])
   })
 })
 

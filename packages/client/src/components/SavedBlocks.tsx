@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import type { Block } from '@mind-meld/document/collab/blocks'
 import { changeAsking, type Channel } from '@mind-meld/document/collab/channel'
 import { useYValue } from '../collab/hooks'
-import { OperationError } from '@mind-meld/document/collab/operations'
+import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { fieldsFor, matchFields, matchSlots, unfilled } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
 import { SchemaError } from '@mind-meld/document/collab/records'
@@ -60,6 +60,7 @@ function attempt(change: () => unknown): boolean {
   try {
     return change() !== false
   } catch (err) {
+    if (err instanceof NoRoom) throw err
     if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
     else if (err instanceof SchemaError) window.alert(`That cannot be done: ${err.message}.`)
     else throw err
