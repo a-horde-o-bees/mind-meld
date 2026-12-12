@@ -71,6 +71,95 @@ describe('keyBetween', () => {
   })
 })
 
+describe('key length at the ends of a list', () => {
+  const N = 100_000
+
+  function run(step: (key: string | null) => string): string[] {
+    const keys: string[] = []
+    let key: string | null = null
+    for (let i = 0; i < N; i += 1) {
+      key = step(key)
+      keys.push(key)
+    }
+    return keys
+  }
+
+  // Bound achieved: after n appends or prepends from an empty list the key is
+  // at most 1 + ceil(log62 n) + 1 characters; 100,000 of them end at 4.
+  it('stays short across 100,000 appends', () => {
+    const keys = run((last) => keyBetween(last, null))
+    expect(keys.at(-1)!.length).toBeLessThanOrEqual(4)
+    expect(keys.reduce((sum, key) => sum + key.length, 0)).toBeLessThanOrEqual(4 * N)
+    for (let i = 1; i < N; i += 1) expect(keys[i - 1]! < keys[i]!).toBe(true)
+  })
+
+  it('stays short across 100,000 prepends', () => {
+    const keys = run((first) => keyBetween(null, first))
+    expect(keys.at(-1)!.length).toBeLessThanOrEqual(4)
+    expect(keys.reduce((sum, key) => sum + key.length, 0)).toBeLessThanOrEqual(4 * N)
+    for (let i = 1; i < N; i += 1) expect(keys[i - 1]! > keys[i]!).toBe(true)
+  })
+})
+
+describe('keys already stored', () => {
+  // Stored documents hold end keys made by halving the space left, which no call makes now.
+  const appended = ['V', 'l', 't', 'x', 'z', 'zV', 'zl', 'zzzzzzzzzzzzV', `${'z'.repeat(1778)}V`]
+  const prepended = ['G', '8', '4', '2', '1', '0V', '0G', '01', '0000V', '00001', `${'0'.repeat(500)}1`]
+
+  it('appends after a long key without growing more than the counter does', () => {
+    const long = `${'z'.repeat(1778)}V`
+    let last = long
+    for (let i = 0; i < 4000; i += 1) {
+      const next = keyBetween(last, null)
+      expect(next > last).toBe(true)
+      last = next
+    }
+    expect(last.length).toBeLessThanOrEqual(long.length + 3)
+  })
+
+  it('prepends before a very small key without growing more than the counter does', () => {
+    const small = `${'0'.repeat(500)}1`
+    let first = small
+    for (let i = 0; i < 4000; i += 1) {
+      const next = keyBetween(null, first)
+      expect(next < first).toBe(true)
+      first = next
+    }
+    expect(first.length).toBeLessThanOrEqual(small.length + 4)
+  })
+
+  it('reaches short keys again soon after appending past a short one', () => {
+    let last = 'l'
+    for (let i = 0; i < 1000; i += 1) {
+      last = keyBetween(last, null)
+      expect(last.length).toBeLessThanOrEqual(4)
+    }
+  })
+
+  it('keeps every key in order through random appends, prepends and inserts', () => {
+    let seed = 7
+    const random = (below: number) => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31
+      return seed % below
+    }
+    for (const start of [[...prepended].reverse(), appended, [...[...prepended].reverse(), ...appended]]) {
+      const list = [...start]
+      expect([...list].sort()).toEqual(list)
+      for (let i = 0; i < 3000; i += 1) {
+        const at = random(3) === 0 ? (random(2) === 0 ? 0 : list.length) : random(list.length + 1)
+        const low = list[at - 1] ?? null
+        const high = list[at] ?? null
+        const key = keyBetween(low, high)
+        expect(key).toMatch(/^[0-9A-Za-z]*[1-9A-Za-z]$/)
+        if (low !== null) expect(key > low).toBe(true)
+        if (high !== null) expect(key < high).toBe(true)
+        list.splice(at, 0, key)
+      }
+      expect([...list].sort()).toEqual(list)
+    }
+  })
+})
+
 describe('concurrent moves', () => {
   it('keeps both items when two people move different items at once', () => {
     const a = keyBetween(null, null)

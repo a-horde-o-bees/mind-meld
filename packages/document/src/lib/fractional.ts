@@ -68,6 +68,94 @@ function validate(key: string, label: string): void {
   }
 }
 
+/*
+ * Keys at either end of a list grow by a counter rather than by halving the
+ * space left, which would add a character every few appends. The first
+ * character of such a key is a head saying how many digits follow it: none
+ * for FIRST_KEY, one more for each step away from it in either direction. The
+ * outermost heads, `0` and `z`, hold no counter: they open the same scheme
+ * again one character deeper. A key of any other shape, as `midpoint` makes,
+ * is still a valid neighbour: the next counter value past it is used, or, when
+ * it is shorter than its head's counter, the next key of its own length.
+ */
+
+const CENTRE = DIGITS.indexOf(FIRST_KEY)
+
+function width(head: string): number {
+  return Math.abs(DIGITS.indexOf(head) - CENTRE)
+}
+
+/** The next digit string of the same length that does not end in zero, or null past the last. */
+function increment(digits: string): string | null {
+  const out = [...digits].map((char) => DIGITS.indexOf(char))
+  do {
+    let at = out.length - 1
+    while (at >= 0 && out[at] === BASE - 1) out[at--] = 0
+    if (at < 0) return null
+    out[at] = out[at]! + 1
+  } while (out.at(-1) === 0)
+  return out.map((digit) => DIGITS[digit]).join('')
+}
+
+/** The previous digit string of the same length that does not end in zero, or null before the first. */
+function decrement(digits: string): string | null {
+  const out = [...digits].map((char) => DIGITS.indexOf(char))
+  do {
+    let at = out.length - 1
+    while (at >= 0 && out[at] === 0) out[at--] = BASE - 1
+    if (at < 0) return null
+    out[at] = out[at]! - 1
+  } while (out.at(-1) === 0)
+  return out.map((digit) => DIGITS[digit]).join('')
+}
+
+/** How many leading characters are `0` or `z`, the heads that hold no counter. */
+function outerHeads(key: string): number {
+  let at = 0
+  while (key[at] === '0' || key[at] === 'z') at += 1
+  return at
+}
+
+function keyAfter(key: string): string {
+  const depth = outerHeads(key)
+  const rest = key.slice(depth)
+  return key.slice(0, depth) + (rest === '' ? FIRST_KEY : counterAfter(rest[0]!, rest.slice(1)))
+}
+
+function counterAfter(head: string, body: string): string {
+  const next = DIGITS[DIGITS.indexOf(head) + 1]!
+  const size = width(head)
+  const counted = body.length >= size ? increment(body.slice(0, size)) : body === '' ? null : increment(body)
+  if (counted !== null) return head + counted
+  if (next === 'z') return next + FIRST_KEY
+  if (body.length < size) return next
+  const nextSize = width(next)
+  return nextSize === 0 ? next : next + '0'.repeat(nextSize - 1) + '1'
+}
+
+function keyBefore(key: string): string {
+  const trimmed = key.replace(/0+$/, '')
+  if (trimmed === '') throw new OrderKeyError(`no order key comes before ${JSON.stringify(key)}`)
+  if (trimmed !== key) return trimmed
+  const depth = outerHeads(key)
+  if (depth === key.length) return key.slice(0, -1) + 'y'
+  return key.slice(0, depth) + counterBefore(key[depth]!, key.slice(depth + 1))
+}
+
+function counterBefore(head: string, body: string): string {
+  const previous = DIGITS[DIGITS.indexOf(head) - 1]!
+  const size = width(head)
+  if (body.length < size) {
+    if (body !== '') return head + (decrement(body) ?? '')
+    return previous === '0' ? previous + FIRST_KEY : previous
+  }
+  const counter = body.slice(0, size)
+  if (body.length > size && !counter.endsWith('0')) return head + counter
+  const counted = decrement(counter)
+  if (counted !== null) return head + counted
+  return previous === '0' ? previous + FIRST_KEY : previous + 'z'.repeat(width(previous))
+}
+
 /**
  * Produce a key ordered strictly between `before` and `after`.
  *
@@ -80,7 +168,9 @@ export function keyBetween(before: string | null, after: string | null): string 
   if (before !== null && after !== null && before >= after) {
     throw new OrderKeyError(`cannot place a key between ${before} and ${after}`)
   }
-  return midpoint(before ?? '', after)
+  if (after === null) return before === null ? FIRST_KEY : keyAfter(before)
+  if (before === null) return keyBefore(after)
+  return midpoint(before, after)
 }
 
 export function keysBetween(before: string | null, after: string | null, n: number): string[] {
