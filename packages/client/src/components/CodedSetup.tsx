@@ -206,7 +206,7 @@ export function CodedSource({ block, set }: { block: CodeBlock; set: (patch: Rec
             <code>on('click', 'button', (event) =&gt; …)</code>
           </dt>
           <dd>
-            Hears what people do in the block: <code>event.target</code> carries the element’s <code>id</code>, <code>name</code>, <code>value</code>, <code>checked</code> and <code>data</code>, and <code>event.inputs</code> what every named box holds.
+            Hears what users do in the block: <code>event.target</code> carries the element’s <code>id</code>, <code>name</code>, <code>value</code>, <code>checked</code> and <code>data</code>, and <code>event.inputs</code> what every named box holds.
           </dd>
         </dl>
         <p>The script runs apart from the app. It reaches these tables and nothing else: no network, no other part of the document, nothing on this device.</p>

@@ -111,7 +111,7 @@ describe('question, what a person is asked', () => {
   })
 
   it('says what a change to a field does to the values already in it', () => {
-    expect(question([said('change_field', 'field', 'Price', { unfit: 2 })])).toBe('Change the field “Price”? 2 values do not fit its new type. They are kept, and flagged in the table until someone enters a value that fits or discards them.')
+    expect(question([said('change_field', 'field', 'Price', { unfit: 2 })])).toBe('Change the field “Price”? 2 values do not fit its new type. They are kept, and flagged in the table until a user enters a value that fits or discards them.')
     expect(question([said('change_field', 'field', 'Code', { flagged: { unique: 2 } })])).toBe('Change the field “Code”? 2 records share a value with another and are flagged.')
     expect(question([said('change_field', 'field', 'Code', { flagged: { required: 1, limits: 3 } })])).toBe('Change the field “Code”? 1 record has nothing in it and is flagged. 3 values break its limits and are flagged.')
     expect(question([said('change_field', 'field', 'Place', { unpointed: 1 })])).toBe('Change the field “Place”? 1 record points at a record of the table it pointed at before, and is left empty.')

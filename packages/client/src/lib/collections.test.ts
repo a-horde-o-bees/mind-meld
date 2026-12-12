@@ -3,7 +3,7 @@ import {
   canWrite,
   deletionQuestion,
   groupCollections,
-  invitationText,
+  inviteText,
   invitedNotice,
   ordersForMove,
   readCachedCollections,
@@ -95,15 +95,15 @@ describe('asking before someone leaves or is removed', () => {
   })
 
   it('says how many documents deleting a collection takes', () => {
-    expect(deletionQuestion(household, 2)).toBe('Delete “Household” and its 2 documents for everyone in it? This cannot be undone.')
+    expect(deletionQuestion(household, 2)).toBe('Delete “Household” and its 2 documents for all its members? This cannot be undone.')
   })
 
   it('tells the last editor that leaving deletes the collection and how much, for how many readers', () => {
     const { question, deletes } = removalQuestion(household, [ana, ben, cy], ana, 'ana', 4)
     expect(deletes).toBe(true)
-    expect(question).toContain('deletes the collection and its 4 documents for everyone, including 2 readers')
-    expect(removalQuestion(household, [ana, ben], ana, 'ana', 1).question).toContain('its 1 document for everyone, including 1 reader.')
-    expect(removalQuestion(household, [ana], ana, 'ana', 0).question).toContain('its 0 documents for everyone, including 0 readers.')
+    expect(question).toContain('deletes the collection and its 4 documents for every member, including 2 readers')
+    expect(removalQuestion(household, [ana, ben], ana, 'ana', 1).question).toContain('its 1 document for every member, including 1 reader.')
+    expect(removalQuestion(household, [ana], ana, 'ana', 0).question).toContain('its 0 documents for every member, including 0 readers.')
   })
 })
 
@@ -123,18 +123,18 @@ describe('grouping collections in the sidebar', () => {
   })
 })
 
-describe('an invitation', () => {
+describe('an invite', () => {
   it('says who invited the person, to do what, in which collection', () => {
-    expect(invitationText({ name: 'Home', role: 'editor', invitedBy: ['Ana'] })).toBe('Ana invited you to edit “Home”.')
-    expect(invitationText({ name: 'Home', role: 'editor', invitedBy: ['Ana', 'Ben'] })).toBe('Ana and Ben invited you to edit “Home”.')
-    expect(invitationText({ name: 'Home', role: 'reader', invitedBy: ['Ana', 'Ben', 'Cy'] })).toBe('Ana, Ben and Cy invited you to read “Home”.')
+    expect(inviteText({ name: 'Home', role: 'editor', invitedBy: ['Ana'] })).toBe('Ana invited you to edit “Home”.')
+    expect(inviteText({ name: 'Home', role: 'editor', invitedBy: ['Ana', 'Ben'] })).toBe('Ana and Ben invited you to edit “Home”.')
+    expect(inviteText({ name: 'Home', role: 'reader', invitedBy: ['Ana', 'Ben', 'Cy'] })).toBe('Ana, Ben and Cy invited you to read “Home”.')
   })
 
   it('names nobody when nobody is recorded as inviting', () => {
-    expect(invitationText({ name: 'Home', role: 'reader', invitedBy: [] })).toBe('You are invited to read “Home”.')
+    expect(inviteText({ name: 'Home', role: 'reader', invitedBy: [] })).toBe('You are invited to read “Home”.')
   })
 
-  it('shows as waiting in the people table, whether or not the address has an account', () => {
+  it('shows as waiting in the members table, whether or not the address has an account', () => {
     expect(waitingInvite({ hasAccount: false })).toBe('Invited, no account yet')
     expect(waitingInvite({ hasAccount: true })).toBe('Invited, not joined yet')
   })

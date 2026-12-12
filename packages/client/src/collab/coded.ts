@@ -202,7 +202,7 @@ export function codedChannel(data: Channel, uses: Record<string, Wire>, context:
 
     // Whether what the changes do beyond themselves is meant is for the person in front of the block to say, never the script.
     const created = changeAsking(data, list as unknown as Change[], (consequences) => context.ask?.(question(consequences)) ?? false)
-    if (created === null) throw new OperationError('nothing was changed: it would take with it something people filled in, and the person asked chose to keep it')
+    if (created === null) throw new OperationError('nothing was changed: it would take with it something users filled in, and the user asked chose to keep it')
     return created
   }
 

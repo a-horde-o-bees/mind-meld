@@ -22,7 +22,7 @@ export interface Member {
   role: Role
 }
 
-/** An invitation as the collection's members see it. */
+/** An invite as the collection's members see it. */
 export interface Invite {
   email: string
   role: Role
@@ -30,17 +30,17 @@ export interface Invite {
   hasAccount: boolean
 }
 
-/** An invitation as the invited person sees it, before they can see anything else of the collection. */
-export interface Invitation {
+/** An invite as the invited person sees it, before they can see anything else of the collection. */
+export interface ReceivedInvite {
   collectionId: string
   name: string
   role: Role
-  /** The names of the editors who invited them, first inviter first. Empty for an invitation made before inviters were kept. */
+  /** The names of the editors who invited them, first inviter first. Empty for an invite made before inviters were kept. */
   invitedBy: string[]
 }
 
 const ROLES: readonly Role[] = ['editor', 'reader']
-export const LAST_EDITOR = 'A collection keeps at least one editor. Leave it, or make someone else an editor first.'
+export const LAST_EDITOR = 'A collection keeps at least one editor. Leave it, or make another member an editor first.'
 
 function cleanRole(role: unknown): Role {
   if (typeof role !== 'string' || !ROLES.includes(role as Role)) {
@@ -100,11 +100,11 @@ export async function listMembers(
 
 /**
  * Invite an address to a collection. Nobody is put in a collection: the
- * person joins or declines, and until then the invitation waits, whether or
- * not the address has an account yet. An invitation waits for an address, not
+ * person joins or declines, and until then the invite waits, whether or
+ * not the address has an account yet. An invite waits for an address, not
  * an account, so nobody gains access by registering someone else's address:
- * only an account that has confirmed it sees the invitation. Every editor who
- * invites the address is named on the one invitation, which offers the role
+ * only an account that has confirmed it sees the invite. Every editor who
+ * invites the address is named on the one invite, which offers the role
  * last offered.
  */
 export async function addPerson(
@@ -151,12 +151,12 @@ export async function addPerson(
   return { email: address, role: cleanedRole, hasAccount: account !== null }
 }
 
-// The address an account has confirmed, which is the address its invitations wait for.
+// The address an account has confirmed, which is the address its invites wait for.
 const CONFIRMED = `(select lower("email") from "user" where "id" = ? and "emailVerified" = 1)`
 
-/** The invitations waiting for this account's confirmed address, oldest first. */
-export async function listInvitations(db: D1Database, userId: string): Promise<Invitation[]> {
-  const [invitations, inviters] = await Promise.all([
+/** The invites waiting for this account's confirmed address, oldest first. */
+export async function listReceivedInvites(db: D1Database, userId: string): Promise<ReceivedInvite[]> {
+  const [invites, inviters] = await Promise.all([
     db
       .prepare(
         `select i."collectionId", c."name", i."role" from "collection_invite" i
@@ -167,7 +167,7 @@ export async function listInvitations(db: D1Database, userId: string): Promise<I
          order by i."createdAt", i."collectionId"`,
       )
       .bind(userId, userId)
-      .all<Omit<Invitation, 'invitedBy'>>(),
+      .all<Omit<ReceivedInvite, 'invitedBy'>>(),
     db
       .prepare(
         `select r."collectionId", u."name" from "collection_inviter" r join "user" u on u."id" = r."userId"
@@ -176,13 +176,13 @@ export async function listInvitations(db: D1Database, userId: string): Promise<I
       .bind(userId)
       .all<{ collectionId: string; name: string }>(),
   ])
-  return invitations.results.map((invitation) => ({
-    ...invitation,
-    invitedBy: inviters.results.filter((row) => row.collectionId === invitation.collectionId).map((row) => row.name),
+  return invites.results.map((invite) => ({
+    ...invite,
+    invitedBy: inviters.results.filter((row) => row.collectionId === invite.collectionId).map((row) => row.name),
   }))
 }
 
-async function invitationFor(db: D1Database, userId: string, collectionId: string): Promise<{ role: Role } | null> {
+async function inviteFor(db: D1Database, userId: string, collectionId: string): Promise<{ role: Role } | null> {
   return db
     .prepare(`select "role" from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}`)
     .bind(collectionId, userId)
@@ -190,14 +190,14 @@ async function invitationFor(db: D1Database, userId: string, collectionId: strin
 }
 
 /**
- * Accept an invitation: become a member with the role it offers. An
- * invitation to edit is refused while the account edits as many collections
+ * Accept an invite: become a member with the role it offers. An
+ * invite to edit is refused while the account edits as many collections
  * as it may, and keeps waiting.
  */
 export async function joinCollection(db: D1Database, userId: string, collectionId: string): Promise<void> {
-  if (!(await invitationFor(db, userId, collectionId))) {
+  if (!(await inviteFor(db, userId, collectionId))) {
     if (await membership(db, userId, collectionId)) return
-    throw new CollectionError(404, 'No such invitation.')
+    throw new CollectionError(404, 'No such invite.')
   }
   await db.batch([
     db
@@ -217,13 +217,13 @@ export async function joinCollection(db: D1Database, userId: string, collectionI
   if (!(await membership(db, userId, collectionId))) throw new CollectionError(403, EDIT_LIMIT_JOINING)
 }
 
-/** Turn an invitation down. Only the invitation goes, so the person can be invited again. */
-export async function declineInvitation(db: D1Database, userId: string, collectionId: string): Promise<void> {
+/** Turn an invite down. Only the invite goes, so the person can be invited again. */
+export async function declineInvite(db: D1Database, userId: string, collectionId: string): Promise<void> {
   const declined = await db
     .prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}`)
     .bind(collectionId, userId)
     .run()
-  if (declined.meta.changes === 0) throw new CollectionError(404, 'No such invitation.')
+  if (declined.meta.changes === 0) throw new CollectionError(404, 'No such invite.')
 }
 
 export async function cancelInvite(
@@ -290,7 +290,7 @@ export async function removeMember(
   const member = await standing(db, userId, collectionId)
   if (member.personal) throw new CollectionError(403, 'The Private collection cannot be left.')
   if (targetUserId !== userId && !canWrite(member.role)) {
-    throw new CollectionError(403, 'Only an editor can remove someone else.')
+    throw new CollectionError(403, 'Only an editor can remove another member.')
   }
   if (!(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
 

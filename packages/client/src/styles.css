@@ -380,7 +380,7 @@ button:focus-visible {
   text-transform: uppercase;
 }
 
-.sidebar__invitation {
+.sidebar__invite {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -398,19 +398,19 @@ button:focus-visible {
   cursor: pointer;
 }
 
-.sidebar__invitation:hover,
-.sidebar__invitation:focus-visible {
+.sidebar__invite:hover,
+.sidebar__invite:focus-visible {
   opacity: 1;
 }
 
-.sidebar__invitation-tag {
+.sidebar__invite-tag {
   flex-shrink: 0;
   margin-left: auto;
   font-size: 10px;
   font-weight: 500;
 }
 
-.invitation__text {
+.invite__text {
   margin: 0;
 }
 

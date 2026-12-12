@@ -139,7 +139,7 @@ describe('what a coded block changes', () => {
   })
 })
 
-describe('a coded block deleting what people filled in', () => {
+describe('a coded block deleting what users filled in', () => {
   it('is put to the person in front of it, whatever the script says, and goes only when they agree', () => {
     const { doc, id, uses } = orders()
     const asked: string[] = []

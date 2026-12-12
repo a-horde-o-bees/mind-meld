@@ -346,7 +346,7 @@ export function HistoryView({
         {restoring && (
           <div className="history__confirm" role="alertdialog" aria-label="Restore this version?">
             <h2>Restore the version of {dayAndTime(changeset.to)}?</h2>
-            <p>The whole document, its structure and everything in it, goes back to how it was then, for everyone in it.</p>
+            <p>The whole document, its structure and everything in it, goes back to how it was then, for every user.</p>
             <p>Nothing is lost. The restore is saved as a new change on top of the history, so every version since, including the one live now, can still be opened and restored.</p>
             <div className="modal__actions">
               <button
