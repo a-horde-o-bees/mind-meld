@@ -1,22 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { blockText, blocksIn, changeBlock, getBlock, hasShape, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
+import { blockText, blocksIn, changeBlock, getBlock, hasStructure, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
 import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
-import { BASIC, TEMPLATES, applyShape, applyTemplate, groupTemplates, iconAfter, inferBase, readShape } from './templates'
-import { DEFAULT_ICONS, type SavedTemplate } from './collection-index'
+import { BASIC, TEMPLATES, applyTemplateStructure, applyTemplate, groupTemplates, iconAfter, inferBase, readTemplateStructure } from './templates'
+import { DEFAULT_ICONS, type SavedTemplate } from './collection-list'
 
 describe('templates', () => {
-  it('gives every starting shape its own icon and a name for the new document', () => {
+  it('gives every template its own icon and a name for the new document', () => {
     expect(new Set(TEMPLATES.map((template) => template.icon)).size).toBe(TEMPLATES.length)
     expect(TEMPLATES.every((template) => template.title.trim() !== '')).toBe(true)
   })
 
-  it('leaves no shape without a block to open on, so a new document is never undefined and can always be reshaped', () => {
+  it('leaves no template without a block to open on, so a new document is never undefined and its structure can always be changed', () => {
     for (const template of TEMPLATES) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
       expect(openingOn(doc, null), template.key).not.toBeNull()
-      expect(hasShape(doc), template.key).toBe(true)
+      expect(hasStructure(doc), template.key).toBe(true)
       expect(missingBlocks(doc), template.key).toEqual([])
     }
   })
@@ -32,7 +32,7 @@ describe('templates', () => {
     }
   })
 
-  it('merges into one set of fields when two devices apply it to the same empty document', () => {
+  it('combines into one set of fields when two devices apply it to the same empty document', () => {
     const template = TEMPLATES.find((each) => each.key === 'tasks')!
     const a = new Y.Doc()
     const b = new Y.Doc()
@@ -85,7 +85,7 @@ describe('templates', () => {
     expect(nameField(doc, 'f-orders')).toMatchObject({ id: 'o-what' })
   })
 
-  it('opens every starting shape on a block called Default until someone names it', () => {
+  it('opens every template on a block called Default until someone names it', () => {
     for (const template of TEMPLATES) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
@@ -109,7 +109,7 @@ describe('templates', () => {
     expect(getBlock(doc, 'orders-for-person')).toMatchObject({ kind: 'list', of: 'f-orders', tick: 'o-active', in: null })
   })
 
-  it('keeps the records of every shape in a table, and makes no record outside one', () => {
+  it('keeps the records of every template in a table, and makes no record outside one', () => {
     for (const template of TEMPLATES) {
       const doc = new Y.Doc()
       applyTemplate(doc, template)
@@ -118,7 +118,7 @@ describe('templates', () => {
     }
   })
 
-  it('merges into one pair of tables when two devices apply food orders to the same empty document', () => {
+  it('combines into one pair of tables when two devices apply food orders to the same empty document', () => {
     const template = TEMPLATES.find((each) => each.key === 'restaurants')!
     const a = new Y.Doc()
     const b = new Y.Doc()
@@ -159,7 +159,7 @@ describe('templates', () => {
     expect(openingOn(plain, null)).toMatchObject({ of: 'b-rows', fields: 'all' })
   })
 
-  it('gives a document its shape\'s icon unless someone picked one by hand', () => {
+  it('gives a document its template\'s icon unless someone picked one by hand', () => {
     const restaurants = TEMPLATES.find((template) => template.key === 'restaurants')!
     expect(iconAfter(DEFAULT_ICONS.doc, restaurants)).toBe(restaurants.icon)
     expect(iconAfter(TEMPLATES[0]!.icon, restaurants)).toBe(restaurants.icon)
@@ -171,7 +171,7 @@ describe('templates', () => {
     expect(BASIC.map((template) => template.base)).toEqual(['text', 'markdown', 'list', 'tree', 'table'])
   })
 
-  it('files every customized shape under the plain kind it is a version of, food orders under checklist and the task list under outline', () => {
+  it('files every customized template under the plain kind it is a version of, food orders under checklist and the task list under outline', () => {
     const saved = (id: string, base: SavedTemplate['base']): SavedTemplate => ({ id, base, title: id, icon: '📄', shape: '{}', order: id })
     const groups = groupTemplates([saved('packing', 'list'), saved('journal', 'markdown')])
     expect(groups.map((group) => [group.label, [...group.built.map((each) => each.label), ...group.saved.map((each) => each.title)]])).toEqual([
@@ -209,14 +209,14 @@ describe('templates', () => {
     }
   })
 
-  it('saves a document as a shape that keeps its fields, choices and blocks and none of its content', () => {
+  it('saves a document as a template that keeps its fields, choices and blocks and none of its content', () => {
     const source = new Y.Doc()
     applyTemplate(source, TEMPLATES.find((each) => each.key === 'tasks')!)
     const extra = addField(source, { name: 'Estimate', kind: 'number', parent: 't-tasks' })
     addRecord(source, { parent: inTable('t-tasks'), values: { 't-title': 'Buy milk', 't-status': 't-status-0' } })
 
     const made = new Y.Doc()
-    applyShape(made, JSON.parse(JSON.stringify(readShape(source))))
+    applyTemplateStructure(made, JSON.parse(JSON.stringify(readTemplateStructure(source))))
     expect(listTables(made)).toEqual(listTables(source))
     expect(listFields(made, 't-tasks')).toEqual(listFields(source, 't-tasks'))
     expect(listFields(made, 't-tasks').at(-1)!.id).toBe(extra.id)
@@ -226,18 +226,18 @@ describe('templates', () => {
     expect(listBlocks(made)).toEqual(listBlocks(source))
   })
 
-  it('starts a document made from a saved text shape with an empty text of its own', () => {
+  it('starts a document made from a saved text template with an empty text of its own', () => {
     const source = new Y.Doc()
     applyTemplate(source, TEMPLATES.find((each) => each.key === 'markdown')!)
     blockText(source, 'text').insert(0, [new Y.XmlText('private words')])
 
     const made = new Y.Doc()
-    applyShape(made, readShape(source))
+    applyTemplateStructure(made, readTemplateStructure(source))
     expect(openingOn(made, null)).toMatchObject({ kind: 'text', editable: true })
     expect(blockText(made, 'text').length).toBe(0)
   })
 
-  it.todo('carries the fixed wording of a text block with a saved shape')
+  it.todo('carries the fixed wording of a text block with a saved template')
 
   it('reads the plain kind of a document made before kinds were recorded from what it opens on', () => {
     const kindOf = (key: string) => {

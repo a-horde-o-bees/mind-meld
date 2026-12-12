@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, lacks, listBlocks, moveBlock } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
-import { addChoice, addField, addTable, deleteTable, getField, listChoices, listFields, listTables, setFieldTarget, SchemaError } from './records'
+import { addChoice, addField, addTable, deleteTable, getField, listChoices, listFields, listTables, setFieldTarget, RefusedChange } from './records'
 import { applyChanges } from './operations'
-import { calledAs, canMake, codeSavedBy, copyOf, deleteKept, exactFilling, fieldsFor, hasCode, keepBlock, keepOver, lackingOf, liftBlock, listKept, matchSlots, newerFor, originOf, placeBlock, readSaved, recordSavers, replaceCopy, saverOf, unfilled, type Filling } from './saved-blocks'
+import { calledAs, canMake, codeSavedBy, copyOf, deleteSaved, exactFilling, fieldsFor, hasCode, saveBlock, saveOver, lackingOf, liftBlock, listSaved, matchSlots, newerFor, originOf, placeBlock, readSaved, recordSavers, replaceCopy, saverOf, unfilled, type Filling } from './saved-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -128,7 +128,7 @@ describe('lifting a block out of its document', () => {
   })
 
   it('refuses a block that is not there', () => {
-    expect(() => liftBlock(eatery('a'), 'nope')).toThrow(SchemaError)
+    expect(() => liftBlock(eatery('a'), 'nope')).toThrow(RefusedChange)
   })
 })
 
@@ -333,7 +333,7 @@ describe('a saved block placed without everything it needs', () => {
     expect(getBlock(doc, waiting)!.name).toBe('Still waiting')
     moveBlock(doc, waiting, { in: null })
     expect(getBlock(doc, waiting)!.in).toBeNull()
-    expect(() => changeBlock(doc, waiting, { of: 'nowhere' })).toThrow(SchemaError)
+    expect(() => changeBlock(doc, waiting, { of: 'nowhere' })).toThrow(RefusedChange)
   })
 
   it('is wired by placing it again over itself once the document has what it needs', () => {
@@ -438,38 +438,38 @@ describe('keeping saved blocks in a collection', () => {
   }
 
   it('lists what was saved in the order it was saved, each readable as it was given', () => {
-    const index = new Y.Doc()
+    const list = new Y.Doc()
     const saved = lifted()
-    const first = keepBlock(index, saved)
-    const second = keepBlock(index, { ...saved, name: 'Second' })
-    expect(listKept(index).map((kept) => [kept.id, kept.saved.name])).toEqual([
+    const first = saveBlock(list, saved)
+    const second = saveBlock(list, { ...saved, name: 'Second' })
+    expect(listSaved(list).map((added) => [added.id, added.saved.name])).toEqual([
       [first.id, 'Restaurants'],
       [second.id, 'Second'],
     ])
-    expect(listKept(index)[0]!.saved).toEqual(saved)
+    expect(listSaved(list)[0]!.saved).toEqual(saved)
 
-    deleteKept(index, first.id)
-    expect(listKept(index).map((kept) => kept.id)).toEqual([second.id])
+    deleteSaved(list, first.id)
+    expect(listSaved(list).map((added) => added.id)).toEqual([second.id])
   })
 
   it('gives a block saved over another a new version under the same id', () => {
-    const index = new Y.Doc()
-    const kept = keepBlock(index, lifted())
-    const over = keepOver(index, kept.id, { ...lifted(), name: 'Renamed' })
-    expect(over.id).toBe(kept.id)
-    expect(over.version).not.toBe(kept.version)
-    expect(listKept(index)).toEqual([over])
-    expect(() => keepOver(index, 'gone', lifted())).toThrow('gone')
+    const list = new Y.Doc()
+    const added = saveBlock(list, lifted())
+    const over = saveOver(list, added.id, { ...lifted(), name: 'Renamed' })
+    expect(over.id).toBe(added.id)
+    expect(over.version).not.toBe(added.version)
+    expect(listSaved(list)).toEqual([over])
+    expect(() => saveOver(list, 'gone', lifted())).toThrow('gone')
   })
 
   it('leaves out what cannot be read as a saved block', () => {
-    const index = new Y.Doc()
-    keepBlock(index, lifted())
-    const broken = index.getMap<Y.Map<unknown>>('blocks').set('broken', new Y.Map<unknown>())
+    const list = new Y.Doc()
+    saveBlock(list, lifted())
+    const broken = list.getMap<Y.Map<unknown>>('blocks').set('broken', new Y.Map<unknown>())
     broken.set('version', 'v')
     broken.set('order', 'a0')
     broken.set('saved', '{"name":"Broken","blocks":[{"id":"b1","in":null,"block":{"kind":"nonsense"}}],"slots":[]}')
-    expect(listKept(index).map((kept) => kept.saved.name)).toEqual(['Restaurants'])
+    expect(listSaved(list).map((added) => added.saved.name)).toEqual(['Restaurants'])
   })
 
   it('reads a saved block only when every piece stands in one before it and every slot says its kind', () => {
@@ -510,9 +510,9 @@ describe('a copy placed from a saved block', () => {
   it('has a newer version once the saved block it came from is saved over, in the collection it came from', () => {
     const { doc, saved, ids } = placed()
     const origin = originOf(doc, ids[0]!)
-    const kept = [{ id: 'k1', version: 'v1', order: 'a0', saved }]
-    expect(newerFor(origin, 'c1', kept)).toBeNull()
-    const newer = [{ ...kept[0]!, version: 'v2' }]
+    const entries = [{ id: 'k1', version: 'v1', order: 'a0', saved }]
+    expect(newerFor(origin, 'c1', entries)).toBeNull()
+    const newer = [{ ...entries[0]!, version: 'v2' }]
     expect(newerFor(origin, 'c1', newer)).toEqual(newer[0])
     expect(newerFor(origin, 'c2', newer)).toBeNull()
     expect(newerFor(null, 'c1', newer)).toBeNull()
@@ -562,7 +562,7 @@ describe('a copy placed from a saved block', () => {
 
   it('is not replaced when the newer one cannot be placed', () => {
     const { doc, saved, ids } = placed()
-    expect(() => replaceCopy(doc, ids[0]!, saved, { t1: 'b-restaurants' }, { ...from, version: 'v2' })).toThrow(SchemaError)
+    expect(() => replaceCopy(doc, ids[0]!, saved, { t1: 'b-restaurants' }, { ...from, version: 'v2' })).toThrow(RefusedChange)
     expect(ids.every((id) => getBlock(doc, id) !== null)).toBe(true)
     expect(originOf(doc, ids[0]!)).toMatchObject({ version: 'v1' })
     expect(() => replaceCopy(doc, ids[1]!, saved, {}, from)).toThrow('was not placed')
@@ -626,72 +626,72 @@ describe('a saved block that holds a coded block', () => {
   })
 
   /** Who sent what was written under each number, as a room records it. */
-  const senders = (by: Record<number, string>) => (at: { client: number }) => by[at.client] ?? 'unknown'
+  const writersAt = (by: Record<number, string>) => (at: { client: number }) => by[at.client] ?? 'unknown'
   /** A change made under a number, as a copy that writes under it sends it. */
-  const under = <T,>(index: Y.Doc, client: number, write: () => T): T => {
-    index.clientID = client
+  const under = <T,>(list: Y.Doc, client: number, write: () => T): T => {
+    list.clientID = client
     return write()
   }
 
   it('names as its saver who the room recorded sending it, whatever the app wrote', () => {
     const doc = eatery('a')
     const { saved } = liftBlock(doc, tally(doc, 'a'))
-    const index = new Y.Doc()
-    const kept = under(index, 2, () => keepBlock(index, saved))
+    const list = new Y.Doc()
+    const added = under(list, 2, () => saveBlock(list, saved))
     // Ben's app says Ada saved it, as an app before the room recorded savers wrote it, and as the room writes it.
-    under(index, 2, () => {
-      const entry = index.getMap<Y.Map<unknown>>('blocks').get(kept.id)!
+    under(list, 2, () => {
+      const entry = list.getMap<Y.Map<unknown>>('blocks').get(added.id)!
       entry.set('by', JSON.stringify(ada))
-      entry.set('saver', JSON.stringify({ version: kept.version, by: ada.id }))
+      entry.set('saver', JSON.stringify({ version: added.version, by: ada.id }))
     })
-    expect(listKept(index)[0]!.by).toBe(ada.id)
-    recordSavers(index, senders({ 2: 'u-ben' }))
-    expect(listKept(index)[0]!.by).toBe('u-ben')
-    expect(index.getMap<Y.Map<unknown>>('blocks').get(kept.id)!.has('by')).toBe(false)
+    expect(listSaved(list)[0]!.by).toBe(ada.id)
+    recordSavers(list, writersAt({ 2: 'u-ben' }))
+    expect(listSaved(list)[0]!.by).toBe('u-ben')
+    expect(list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.has('by')).toBe(false)
   })
 
   it('names nobody until the room has recorded who saved it, and nobody for one saved before it did', () => {
     const doc = eatery('a')
     const { saved } = liftBlock(doc, tally(doc, 'a'))
-    const index = new Y.Doc()
-    const kept = keepBlock(index, saved)
-    expect(listKept(index)[0]).not.toHaveProperty('by')
+    const list = new Y.Doc()
+    const added = saveBlock(list, saved)
+    expect(listSaved(list)[0]).not.toHaveProperty('by')
     // Saved by an app that said who it was.
-    index.getMap<Y.Map<unknown>>('blocks').get(kept.id)!.set('by', JSON.stringify(ada))
-    expect(listKept(index)[0]).not.toHaveProperty('by')
-    expect(listKept(index)[0]).toMatchObject({ id: kept.id, version: kept.version })
+    list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.set('by', JSON.stringify(ada))
+    expect(listSaved(list)[0]).not.toHaveProperty('by')
+    expect(listSaved(list)[0]).toMatchObject({ id: added.id, version: added.version })
   })
 
   it('records who saved it over, and nobody where what it holds and its version were sent by different writers', () => {
     const doc = eatery('a')
     const { saved } = liftBlock(doc, tally(doc, 'a'))
-    const index = new Y.Doc()
-    const record = recordSavers.bind(null, index, senders({ 1: 'u-ada', 2: 'agent:u-ben', 3: 'u-cleo' }))
-    const kept = under(index, 1, () => keepBlock(index, saved))
+    const list = new Y.Doc()
+    const record = recordSavers.bind(null, list, writersAt({ 1: 'u-ada', 2: 'agent:u-ben', 3: 'u-cleo' }))
+    const added = under(list, 1, () => saveBlock(list, saved))
     record()
-    expect(listKept(index)[0]!.by).toBe('u-ada')
-    const over = under(index, 2, () => keepOver(index, kept.id, saved))
+    expect(listSaved(list)[0]!.by).toBe('u-ada')
+    const over = under(list, 2, () => saveOver(list, added.id, saved))
     // Until the room records it, the newer version is nobody's it could name.
-    expect(listKept(index)[0]).not.toHaveProperty('by')
+    expect(listSaved(list)[0]).not.toHaveProperty('by')
     record()
-    expect(listKept(index)[0]).toMatchObject({ version: over.version, by: 'agent:u-ben' })
+    expect(listSaved(list)[0]).toMatchObject({ version: over.version, by: 'agent:u-ben' })
     // Cleo writes what it holds and leaves its version.
-    under(index, 3, () => index.getMap<Y.Map<unknown>>('blocks').get(kept.id)!.set('saved', JSON.stringify(saved)))
+    under(list, 3, () => list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.set('saved', JSON.stringify(saved)))
     record()
-    expect(listKept(index)[0]!.by).toBe('unknown')
+    expect(listSaved(list)[0]!.by).toBe('unknown')
   })
 
   it('records only the saved blocks named, and lets a saved block taken away go', () => {
     const doc = eatery('a')
     const { saved } = liftBlock(doc, tally(doc, 'a'))
-    const index = new Y.Doc()
-    const first = under(index, 1, () => keepBlock(index, saved))
-    const second = under(index, 1, () => keepBlock(index, saved))
-    recordSavers(index, senders({ 1: 'u-ada' }), [second.id])
-    expect(listKept(index).map((each) => each.by)).toEqual([undefined, 'u-ada'])
-    deleteKept(index, first.id)
-    recordSavers(index, senders({ 1: 'u-ada' }), [first.id])
-    expect(listKept(index).map((each) => each.id)).toEqual([second.id])
+    const list = new Y.Doc()
+    const first = under(list, 1, () => saveBlock(list, saved))
+    const second = under(list, 1, () => saveBlock(list, saved))
+    recordSavers(list, writersAt({ 1: 'u-ada' }), [second.id])
+    expect(listSaved(list).map((each) => each.by)).toEqual([undefined, 'u-ada'])
+    deleteSaved(list, first.id)
+    recordSavers(list, writersAt({ 1: 'u-ada' }), [first.id])
+    expect(listSaved(list).map((each) => each.id)).toEqual([second.id])
   })
 
   it('places a copy that says where it came from and not who saved it, whatever the change says', () => {
@@ -709,38 +709,38 @@ describe('a saved block that holds a coded block', () => {
   it('reads who saved a copy’s block from what the collection recorded, for the version it was placed from', () => {
     const source = eatery('a')
     const coded = liftBlock(source, tally(source, 'a')).saved
-    const index = new Y.Doc()
-    const kept = under(index, 1, () => keepBlock(index, coded))
-    recordSavers(index, senders({ 1: 'u-ben' }))
+    const list = new Y.Doc()
+    const added = under(list, 1, () => saveBlock(list, coded))
+    recordSavers(list, writersAt({ 1: 'u-ben' }))
     const doc = eatery('b')
-    const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: kept.id, version: kept.version } })
+    const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: added.id, version: added.version } })
     const origin = originOf(doc, copy!)!
-    expect(saverOf(origin, listKept(index))).toBe('u-ben')
-    under(index, 1, () => keepOver(index, kept.id, coded))
-    recordSavers(index, senders({ 1: 'u-ben' }))
+    expect(saverOf(origin, listSaved(list))).toBe('u-ben')
+    under(list, 1, () => saveOver(list, added.id, coded))
+    recordSavers(list, writersAt({ 1: 'u-ben' }))
     // Saved over since, the version it came from is no longer recorded.
-    expect(saverOf(origin, listKept(index))).toBeUndefined()
-    deleteKept(index, kept.id)
-    expect(saverOf(origin, listKept(index))).toBeUndefined()
+    expect(saverOf(origin, listSaved(list))).toBeUndefined()
+    deleteSaved(list, added.id)
+    expect(saverOf(origin, listSaved(list))).toBeUndefined()
   })
 
   it('takes a copy’s code as saved by the person looking only where it was recorded so and its code is as saved', () => {
     const source = eatery('a')
     const coded = liftBlock(source, tally(source, 'a')).saved
-    const index = new Y.Doc()
-    const kept = under(index, 1, () => keepBlock(index, coded))
+    const list = new Y.Doc()
+    const added = under(list, 1, () => saveBlock(list, coded))
     const doc = eatery('b')
-    const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: kept.id, version: kept.version } })
+    const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: added.id, version: added.version } })
     const origin = originOf(doc, copy!)!
     // Not yet recorded.
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listKept(index), 'u-ada')).toBe(false)
-    recordSavers(index, senders({ 1: 'u-ada' }))
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listKept(index), 'u-ada')).toBe(true)
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listKept(index), 'u-ben')).toBe(false)
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listKept(index), undefined)).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ada')).toBe(false)
+    recordSavers(list, writersAt({ 1: 'u-ada' }))
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ada')).toBe(true)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ben')).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), undefined)).toBe(false)
     // Someone's script put where Ada's was, under the origin her copy has.
     changeBlock(doc, copy!, { script: 'render(1)' })
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listKept(index), 'u-ada')).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ada')).toBe(false)
   })
 
   it.todo('names who saved the version a copy was placed from once its saved block is saved over or deleted, which reads Unknown today')
@@ -748,12 +748,12 @@ describe('a saved block that holds a coded block', () => {
   it('does not take a block her agent saved as saved by the person herself', () => {
     const source = eatery('a')
     const coded = liftBlock(source, tally(source, 'a')).saved
-    const index = new Y.Doc()
-    const kept = under(index, 1, () => keepBlock(index, coded))
-    recordSavers(index, senders({ 1: 'agent:u-ada' }))
+    const list = new Y.Doc()
+    const added = under(list, 1, () => saveBlock(list, coded))
+    recordSavers(list, writersAt({ 1: 'agent:u-ada' }))
     const doc = eatery('b')
-    const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: kept.id, version: kept.version } })
-    expect(codeSavedBy((id) => getBlock(doc, id), originOf(doc, copy!)!, listKept(index), 'u-ada')).toBe(false)
+    const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: added.id, version: added.version } })
+    expect(codeSavedBy((id) => getBlock(doc, id), originOf(doc, copy!)!, listSaved(list), 'u-ada')).toBe(false)
   })
 
   it('placed before the document has its table, lacks it as any block would', () => {

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { channelOf, type Channel } from './channel'
-import { applyChanges, readSchema } from './operations'
+import { applyChanges, readStructure } from './operations'
 import { readingOf } from './reading'
-import { flagConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, lossOf, nameField, valuesOf, type RecordItem } from './records'
+import { addConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, lossOf, nameField, valuesOf, type RecordItem } from './records'
 import { frameOf, recordName, recordTitle } from './rows'
 import { UNSETTLED, isUnsettled, type Unsettled } from '../lib/unsettled'
 import { addBlock, blocksIn, countInside, fitsIn, getBlock, handedIn, holdersFor, lacks, listBlocks, offers, openingBlocks, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
-import { flagCollision, listCollisions } from './collisions'
+import { addPlaceConflict, listPlaceConflicts } from './place-conflicts'
 import * as outline from './outline'
 import { lackingOf } from './saved-blocks'
 import { parseSchedule } from '../lib/schedule'
@@ -66,7 +66,7 @@ function kitchen(): Y.Doc {
   // Tests name things by what they are called, and the ids are whatever they were given.
   const soup = listRecords(doc, inTable(tables[1]!.id))[0]!
   applyChanges(doc, [{ op: 'set_values', record: soup.id, values: { [fieldNamed(doc, tables[1]!.id, 'Size')]: listChoices(doc, fieldNamed(doc, tables[1]!.id, 'Size'))[1]!.id } }])
-  flagConflict(doc, soup.id, fieldNamed(doc, tables[1]!.id, 'Argued'), [{ value: 7, by: 'Ana' }, { value: 4, by: 'Ben' }])
+  addConflict(doc, soup.id, fieldNamed(doc, tables[1]!.id, 'Argued'), [{ value: 7, by: 'Ana' }, { value: 4, by: 'Ben' }])
   return doc
 }
 
@@ -159,7 +159,7 @@ describe('what a block reads through its channel', () => {
   })
 })
 
-describe('what the shape panel reads through the channel', () => {
+describe('what the structure panel reads through the channel', () => {
   it('counts the records holding a value that does not fit a field, until it is written or cleared', () => {
     const doc = kitchen()
     const orders = tableNamed(doc, 'Orders')
@@ -195,9 +195,9 @@ describe('what the shape panel reads through the channel', () => {
     expect(names('nothing')).toEqual([])
   })
 
-  it('gives the shape as the channel gave it, which is what an agent reads', () => {
+  it('gives the structure as the channel gave it, which is what an agent reads', () => {
     const doc = kitchen()
-    expect(readingOf(channelOf(doc)).schema()).toEqual(readSchema(doc))
+    expect(readingOf(channelOf(doc)).structure()).toEqual(readStructure(doc))
   })
 })
 
@@ -229,16 +229,16 @@ describe('what history reads of a version through the channel', () => {
 
 describe('a reading and the channel under it', () => {
   /** A channel that counts what is asked of it. */
-  function counted(doc: Y.Doc): { data: Channel; asked: { schema: number; read: string[] } } {
+  function counted(doc: Y.Doc): { data: Channel; asked: { structure: number; read: string[] } } {
     const under = channelOf(doc)
-    const asked = { schema: 0, read: [] as string[] }
+    const asked = { structure: 0, read: [] as string[] }
     return {
       asked,
       data: {
         ...under,
-        schema: () => {
-          asked.schema += 1
-          return under.schema()
+        structure: () => {
+          asked.structure += 1
+          return under.structure()
         },
         read: (query) => {
           asked.read.push(JSON.stringify(query))
@@ -248,7 +248,7 @@ describe('a reading and the channel under it', () => {
     }
   }
 
-  it('reads the shape once and each table once, and only the tables it is asked about', () => {
+  it('reads the structure once and each table once, and only the tables it is asked about', () => {
     const doc = kitchen()
     const { data, asked } = counted(doc)
     const reading = readingOf(data)
@@ -258,8 +258,8 @@ describe('a reading and the channel under it', () => {
     reading.fields(orders)
     reading.record(reading.records(orders)[0]!.id)
     reading.unfit(fieldNamed(doc, orders, 'Wrong kind'))
-    reading.schema()
-    expect(asked).toEqual({ schema: 1, read: [JSON.stringify({ table: orders })] })
+    reading.structure()
+    expect(asked).toEqual({ structure: 1, read: [JSON.stringify({ table: orders })] })
   })
 
   it('finds a record of a table it has not read yet', () => {
@@ -278,10 +278,10 @@ describe('a reading and the channel under it', () => {
     reading.records(orders)
     reading.conflicts()
     reading.conflicts()
-    reading.collisions()
+    reading.placeConflicts()
     reading.blocks()
     reading.lacking('nothing')
-    expect(asked.schema).toBe(1)
+    expect(asked.structure).toBe(1)
     expect([...asked.read].sort()).toEqual(listTables(doc).map((table) => JSON.stringify({ table: table.id })).sort())
   })
 
@@ -343,9 +343,9 @@ describe('what a view reads of the blocks through the channel', () => {
       expect(outline.offers(reading, holder)).toEqual(offers(doc, holder))
     }
     for (const block of listBlocks(doc)) {
-      const { id, in: _in, order: _order, ...props } = block
-      expect(outline.lacks(reading, props)).toEqual(lacks(doc, props))
-      expect(outline.fitsIn(reading, props, null)).toBe(fitsIn(doc, props, null))
+      const { id, in: _in, order: _order, ...config } = block
+      expect(outline.lacks(reading, config)).toEqual(lacks(doc, config))
+      expect(outline.fitsIn(reading, config, null)).toBe(fitsIn(doc, config, null))
       expect(ids(outline.holdersFor(reading, id))).toEqual(ids(holdersFor(doc, id)))
       expect(ids(outline.opensTargets(reading, id))).toEqual(ids(opensTargets(doc, id)))
       expect(outline.throughFields(reading, id)).toEqual(throughFields(doc, id))
@@ -371,16 +371,16 @@ describe('what a view reads of the conflicts through the channel', () => {
     const doc = laidOut()
     const places = tableNamed(doc, 'Restaurants')
     const diner = listRecords(doc, inTable(places))[0]!
-    flagConflict(doc, diner.id, fieldNamed(doc, places, 'Notes'), [{ value: 'Open late', by: 'Ana' }, { value: 'Shut', by: 'unknown' }])
-    flagCollision(doc, { map: 'fields', id: fieldNamed(doc, places, 'Notes'), key: 'name' }, [{ value: 'Remarks', by: 'Ben' }])
+    addConflict(doc, diner.id, fieldNamed(doc, places, 'Notes'), [{ value: 'Open late', by: 'Ana' }, { value: 'Shut', by: 'unknown' }])
+    addPlaceConflict(doc, { map: 'fields', id: fieldNamed(doc, places, 'Notes'), key: 'name' }, [{ value: 'Remarks', by: 'Ben' }])
     const reading = readingOf(channelOf(doc))
     const cells = (found: { record: RecordItem; field: { id: string }; candidates: unknown[] }[]) => found.map(({ record, field, candidates }) => ({ record: record.id, field: field.id, candidates })).sort((a, b) => (a.record + a.field < b.record + b.field ? -1 : 1))
     expect(cells(reading.conflicts())).toEqual(cells(listConflicts(doc)))
     expect(reading.conflicts()).toHaveLength(2)
     for (const { record, field } of reading.conflicts()) expect(comparable(doc, record)).toEqual(comparable(doc, getRecord(doc, record.id)!))
     expect(reading.conflicts()[0]!.field).toBe(reading.field(reading.conflicts()[0]!.field.id))
-    expect(reading.collisions()).toEqual(listCollisions(doc))
-    expect(reading.collisions()).toHaveLength(1)
+    expect(reading.placeConflicts()).toEqual(listPlaceConflicts(doc))
+    expect(reading.placeConflicts()).toHaveLength(1)
   })
 
   it('holds configuration in conflict as storage does: unset, listed as unsettled on its field or table, and with no standing value', () => {
@@ -389,15 +389,15 @@ describe('what a view reads of the conflicts through the channel', () => {
     const orders = tableNamed(doc, 'Orders')
     const two = (a: unknown, b: unknown) => [{ value: a, by: 'Ana' }, { value: b, by: 'Ben' }]
     const [name, count, dish, menu, restaurant] = [fieldNamed(doc, places, 'Name'), fieldNamed(doc, places, 'Orders so far'), fieldNamed(doc, orders, 'Dish'), fieldNamed(doc, orders, 'Menu'), fieldNamed(doc, orders, 'Restaurant')]
-    flagCollision(doc, { map: 'fields', id: name, key: 'required' }, two(false, true))
-    flagCollision(doc, { map: 'fields', id: name, key: 'unique' }, two(false, true))
-    flagCollision(doc, { map: 'fields', id: name, key: 'description' }, two('A', 'What it is called'))
-    flagCollision(doc, { map: 'fields', id: dish, key: 'default' }, two('Nothing', 'Something'))
-    flagCollision(doc, { map: 'fields', id: dish, key: 'limits' }, two(JSON.stringify({ maxLength: 9 }), JSON.stringify({ maxLength: 40 })))
-    flagCollision(doc, { map: 'fields', id: menu, key: 'hidden' }, two(false, true))
-    flagCollision(doc, { map: 'fields', id: restaurant, key: 'owned' }, two(null, true))
-    flagCollision(doc, { map: 'fields', id: count, key: 'over' }, two(fieldNamed(doc, orders, 'Also from'), restaurant))
-    flagCollision(doc, { map: 'tables', id: places, key: 'nameBy' }, two(fieldNamed(doc, places, 'Notes'), name))
+    addPlaceConflict(doc, { map: 'fields', id: name, key: 'required' }, two(false, true))
+    addPlaceConflict(doc, { map: 'fields', id: name, key: 'unique' }, two(false, true))
+    addPlaceConflict(doc, { map: 'fields', id: name, key: 'description' }, two('A', 'What it is called'))
+    addPlaceConflict(doc, { map: 'fields', id: dish, key: 'default' }, two('Nothing', 'Something'))
+    addPlaceConflict(doc, { map: 'fields', id: dish, key: 'limits' }, two(JSON.stringify({ maxLength: 9 }), JSON.stringify({ maxLength: 40 })))
+    addPlaceConflict(doc, { map: 'fields', id: menu, key: 'hidden' }, two(false, true))
+    addPlaceConflict(doc, { map: 'fields', id: restaurant, key: 'owned' }, two(null, true))
+    addPlaceConflict(doc, { map: 'fields', id: count, key: 'over' }, two(fieldNamed(doc, orders, 'Also from'), restaurant))
+    addPlaceConflict(doc, { map: 'tables', id: places, key: 'nameBy' }, two(fieldNamed(doc, places, 'Notes'), name))
     const reading = readingOf(channelOf(doc))
     expect(unordered(reading.tables())).toEqual(unordered(listTables(doc)))
     expect(reading.tables().find((table) => table.id === places)!.unsettled).toEqual(['nameBy'])
@@ -411,17 +411,17 @@ describe('what a view reads of the conflicts through the channel', () => {
       expect(reading.title(record)).toBe('Unsettled')
       expect(record.unsettled).toContain(count)
     }
-    expect(reading.collisions()).toEqual(listCollisions(doc))
-    expect(reading.collisions().filter((each) => 'standing' in each)).toEqual([])
+    expect(reading.placeConflicts()).toEqual(listPlaceConflicts(doc))
+    expect(reading.placeConflicts().filter((each) => 'standing' in each)).toEqual([])
   })
 
   it('holds none where there is none', () => {
     const reading = readingOf(channelOf(new Y.Doc()))
     expect(reading.conflicts()).toEqual([])
-    expect(reading.collisions()).toEqual([])
+    expect(reading.placeConflicts()).toEqual([])
   })
 
-  it.todo('holds a value in conflict on a record outside any table, which a document nobody has given a shape can hold')
+  it.todo('holds a value in conflict on a record outside any table, which a document nobody has given a structure can hold')
 
   it('holds what is unsettled as storage does: the fields, a calculation worked out from a conflict, and a name', () => {
     const doc = kitchen()
@@ -429,8 +429,8 @@ describe('what a view reads of the conflicts through the channel', () => {
     const orders = tableNamed(doc, 'Orders')
     const [diner, cafe] = listRecords(doc, inTable(places))
     const plain = listRecords(doc, inTable(orders))[1]!
-    flagConflict(doc, diner!.id, fieldNamed(doc, places, 'Name'), [{ value: 'Dinah', by: 'Ana' }])
-    flagConflict(doc, plain.id, fieldNamed(doc, orders, 'Restaurant'), [{ value: cafe!.id, by: 'Ben' }])
+    addConflict(doc, diner!.id, fieldNamed(doc, places, 'Name'), [{ value: 'Dinah', by: 'Ana' }])
+    addConflict(doc, plain.id, fieldNamed(doc, orders, 'Restaurant'), [{ value: cafe!.id, by: 'Ben' }])
     const reading = readingOf(channelOf(doc))
     const count = fieldNamed(doc, places, 'Orders so far')
     for (const record of [diner!, cafe!]) {
@@ -449,7 +449,7 @@ describe('what a view reads of the conflicts through the channel', () => {
     const places = tableNamed(doc, 'Restaurants')
     const notes = fieldNamed(doc, places, 'Notes')
     const diner = listRecords(doc, inTable(places))[0]!
-    flagConflict(doc, diner.id, notes, [{ value: 'Shut', by: 'Ana' }])
+    addConflict(doc, diner.id, notes, [{ value: 'Shut', by: 'Ana' }])
     const reading = readingOf(channelOf(doc))
     expect(reading.typed(notes)).toEqual(['open late'])
     expect(reading.typed(notes)).toEqual(valuesOf(doc, notes))

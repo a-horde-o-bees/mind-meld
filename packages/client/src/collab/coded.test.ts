@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { channelOf } from '@mind-meld/document/collab/channel'
 import { codedChannel, type CodedRecord } from './coded'
-import { applyChanges, readRecords, readSchema } from '@mind-meld/document/collab/operations'
+import { applyChanges, readRecords, readStructure } from '@mind-meld/document/collab/operations'
 import type { Wire } from '@mind-meld/document/lib/block'
 
 const WEEKLY = { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } }
@@ -41,28 +41,28 @@ function orders() {
 describe('what a coded block is told of the document', () => {
   it('names the tables and fields it is wired to as its script calls them, and nothing else', () => {
     const { doc, id, uses } = orders()
-    const shape = codedChannel(channelOf(doc), uses, { record: id.diner }).shape()
-    expect(Object.keys(shape.tables)).toEqual(['places', 'orders'])
-    expect(shape.tables.orders!.name).toBe('Orders')
-    expect(Object.keys(shape.tables.orders!.fields)).toEqual(['dish', 'cost', 'size', 'again', 'times', 'at', 'also'])
-    expect(shape.tables.orders!.fields.cost).toEqual({ name: 'Cost', kind: 'number' })
-    expect(shape.tables.orders!.fields.size!.choices!.map((choice) => choice.name)).toEqual(['Small', 'Large'])
+    const structure = codedChannel(channelOf(doc), uses, { record: id.diner }).structure()
+    expect(Object.keys(structure.tables)).toEqual(['places', 'orders'])
+    expect(structure.tables.orders!.name).toBe('Orders')
+    expect(Object.keys(structure.tables.orders!.fields)).toEqual(['dish', 'cost', 'size', 'again', 'times', 'at', 'also'])
+    expect(structure.tables.orders!.fields.cost).toEqual({ name: 'Cost', kind: 'number' })
+    expect(structure.tables.orders!.fields.size!.choices!.map((choice) => choice.name)).toEqual(['Small', 'Large'])
     // A reference says which of the script's own tables it points at.
-    expect(shape.tables.orders!.fields.at).toEqual({ name: 'Restaurant', kind: 'reference', target: 'places' })
-    expect(shape.tables.orders!.fields.also).toEqual({ name: 'Also from', kind: 'reference', target: 'places', several: true })
-    expect(shape.record).toBe(id.diner)
-    expect(shape.readOnly).toBe(false)
-    expect(JSON.stringify(shape)).not.toContain(id.orders)
-    expect(JSON.stringify(shape)).not.toContain('People')
+    expect(structure.tables.orders!.fields.at).toEqual({ name: 'Restaurant', kind: 'reference', target: 'places' })
+    expect(structure.tables.orders!.fields.also).toEqual({ name: 'Also from', kind: 'reference', target: 'places', several: true })
+    expect(structure.record).toBe(id.diner)
+    expect(structure.readOnly).toBe(false)
+    expect(JSON.stringify(structure)).not.toContain(id.orders)
+    expect(JSON.stringify(structure)).not.toContain('People')
   })
 
   it('leaves out a table or a field that is gone, so the script finds that name not wired', () => {
     const { doc, id, uses } = orders()
     applyChanges(doc, [{ op: 'delete_field', field: id['o-cost'] }, { op: 'delete_table', table: id.places }], {}, { confirm: true })
-    const shape = codedChannel(channelOf(doc), uses).shape()
-    expect(Object.keys(shape.tables)).toEqual(['orders'])
-    expect(shape.tables.orders!.fields).not.toHaveProperty('cost')
-    expect(shape.record).toBeNull()
+    const structure = codedChannel(channelOf(doc), uses).structure()
+    expect(Object.keys(structure.tables)).toEqual(['orders'])
+    expect(structure.tables.orders!.fields).not.toHaveProperty('cost')
+    expect(structure.record).toBeNull()
   })
 })
 
@@ -121,19 +121,19 @@ describe('what a coded block changes', () => {
   it('never reaches tables, fields or blocks', () => {
     const { doc, id, uses } = orders()
     const coded = codedChannel(channelOf(doc), uses)
-    const before = JSON.stringify(readSchema(doc))
+    const before = JSON.stringify(readStructure(doc))
     for (const change of [{ op: 'delete_table', table: id.orders, confirm: true }, { op: 'add_field', table: id.orders, name: 'x', kind: 'text' }, { op: 'add_block', block: { kind: 'text' } }, { op: 'write_text', block: 'x', markdown: 'y' }, { op: 'name_records_by', of: id.orders, field: id['o-dish'] }]) {
       expect(() => coded.answer('change', [change])).toThrow('it changes records and nothing else')
     }
     expect(() => coded.answer('change', [])).toThrow('give at least one change')
     expect(() => coded.answer('change', ['delete everything'])).toThrow('a change is an object with an "op"')
-    expect(JSON.stringify(readSchema(doc))).toBe(before)
+    expect(JSON.stringify(readStructure(doc))).toBe(before)
   })
 
   it('changes nothing where its block only shows', () => {
     const { doc, id, uses } = orders()
     const coded = codedChannel(channelOf(doc), uses, { readOnly: true })
-    expect(coded.shape().readOnly).toBe(true)
+    expect(coded.structure().readOnly).toBe(true)
     expect(() => coded.answer('change', [{ op: 'set_values', record: id.soup, values: { cost: 9 } }])).toThrow('nothing can be changed from this block here')
     expect((coded.answer('read', { table: 'orders' }) as CodedRecord[])[0]!.values.cost).toBe(4.5)
   })

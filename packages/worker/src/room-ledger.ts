@@ -40,14 +40,14 @@ export function copiesMessage(count: number): string {
 }
 
 /** Who writes under a number in a document, as the room recorded them: a writer id of `lib/writers.ts`. */
-export interface Author {
+export interface CopyWriter {
   client: number
   writer: string
 }
 
 /** The message that tells each open copy whose changes are whose, so a change can show who made it. */
-export function authorsMessage(authors: Author[]): string {
-  return `authors:${JSON.stringify(authors)}`
+export function writersMessage(writers: CopyWriter[]): string {
+  return `authors:${JSON.stringify(writers)}`
 }
 
 /**

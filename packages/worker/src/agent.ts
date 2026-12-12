@@ -1,13 +1,13 @@
 import type * as Y from 'yjs'
 import type { History } from './history'
-import { adoptItem, DEFAULT_ICONS, getItem, listFolders, listItems, touchItem, updateItem } from '@mind-meld/document/collab/collection-index'
+import { adoptListed, DEFAULT_ICONS, getListed, listFolders, listedDocuments, touchListed, updateListed } from '@mind-meld/document/collab/collection-list'
 import {
   applyChanges,
   NeedsAccepting,
   OperationError,
-  readOutline,
+  readStructureSummary,
   readPaged,
-  readSchema,
+  readStructure,
   versionsNamed,
   whatIf,
   type ChangeContext,
@@ -16,18 +16,18 @@ import {
 import { sizeOf } from '@mind-meld/document/collab/fullness'
 import {
   calledAs,
-  deleteKept,
+  deleteSaved,
   hasCode,
-  keepBlock,
-  keepOver,
+  saveBlock,
+  saveOver,
   liftBlock,
-  listKept,
+  listSaved,
   originOf,
   readSaved,
   type Origin,
 } from '@mind-meld/document/collab/saved-blocks'
 import { getBlock } from '@mind-meld/document/collab/blocks'
-import { SchemaError } from '@mind-meld/document/collab/records'
+import { RefusedChange } from '@mind-meld/document/collab/records'
 import { TEMPLATES } from '@mind-meld/document/collab/templates'
 import type { Base } from '@mind-meld/document/lib/types'
 import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
@@ -62,7 +62,7 @@ export type RoomCall =
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
-  /** The writers the document's history and flags name, which only the room itself keeps a record of. */
+  /** The writers the document's history and conflict entries name, which only the room itself keeps a record of. */
   | { call: 'writers' }
 
 const WRITES: RoomCall['call'][] = ['change', 'template', 'create_item', 'rename_item', 'touch_item', 'keep', 'drop_kept', 'adopt']
@@ -89,7 +89,7 @@ export async function answerRoomCall(
     case 'versions':
       return history.versions(call)
     case 'flags':
-      return history.flags(call)
+      return history.lost(call)
     case 'history': {
       const whole = await history.whole()
       return { ...whole, base: toBase64(whole.base), steps: whole.steps.map((step) => ({ ...step, update: toBase64(step.update) })) }
@@ -120,7 +120,7 @@ export function toBase64(bytes: Uint8Array): string {
 function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' | 'history' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
     case 'schema':
-      return call.full ? readSchema(doc) : readOutline(doc)
+      return call.full ? readStructure(doc) : readStructureSummary(doc)
     case 'records':
       return readPaged(doc, call.query)
     case 'change':
@@ -137,7 +137,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
         const folder = id === null ? undefined : folders.get(id)
         return folder ? [...path(folder.parent), folder.title] : []
       }
-      return listItems(doc).map(({ id, title, icon, folder }) => ({
+      return listedDocuments(doc).map(({ id, title, icon, folder }) => ({
         id,
         title,
         icon,
@@ -149,33 +149,33 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       const icon = call.icon ?? DEFAULT_ICONS.doc
       // Listed under an id the Worker chose, because the document is
       // registered against its collection's storage before it is listed.
-      adoptItem(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
+      adoptListed(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
       return { id: call.id, title: call.title, icon }
     }
     case 'touch_item':
-      touchItem(doc, call.id)
+      touchListed(doc, call.id)
       return null
     case 'kept': {
-      const kept = listKept(doc)
+      const entries = listSaved(doc)
       // Who saved one is the writer the room recorded, for the Worker to name.
-      if (call.id === undefined) return kept.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
-      const one = kept.find((each) => each.id === call.id)
+      if (call.id === undefined) return entries.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
+      const one = entries.find((each) => each.id === call.id)
       if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
       return one
     }
     case 'keep': {
       const saved = readSaved(call.saved)
       if (!saved) throw new OperationError('that is not a saved block')
-      return shaped(() => {
-        const { id, version } = call.over === undefined ? keepBlock(doc, saved) : keepOver(doc, call.over, saved)
+      return withRefusal(() => {
+        const { id, version } = call.over === undefined ? saveBlock(doc, saved) : saveOver(doc, call.over, saved)
         return { id, version, name: saved.name, needs: saved.slots }
       })
     }
     case 'drop_kept':
-      deleteKept(doc, call.id)
+      deleteSaved(doc, call.id)
       return null
     case 'lift':
-      return shaped(() => {
+      return withRefusal(() => {
         const origin = originOf(doc, call.block)
         const same = origin !== null && call.over !== undefined && origin.collection === call.over.collection && origin.block === call.over.block
         const { saved, wired, pieces } = liftBlock(doc, call.block, same ? origin.filling : {})
@@ -185,8 +185,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       applyOne(doc, { op: 'set_origin', block: call.block, origin: call.origin })
       return null
     case 'rename_item':
-      if (!getItem(doc, call.id)) throw new OperationError('That document is not listed in its collection.')
-      updateItem(doc, call.id, { title: call.title })
+      if (!getListed(doc, call.id)) throw new OperationError('That document is not listed in its collection.')
+      updateListed(doc, call.id, { title: call.title })
       return null
   }
 }
@@ -211,12 +211,12 @@ function applyOne(doc: Y.Doc, change: Record<string, unknown>): void {
   }
 }
 
-/** Answer with what a change to the shape gives, and say in words why when the shape refuses it. */
-function shaped<T>(run: () => T): T {
+/** Answer with what a change to the document gives, and say in words why when the document refuses it. */
+function withRefusal<T>(run: () => T): T {
   try {
     return run()
   } catch (err) {
-    if (err instanceof SchemaError) throw new OperationError(err.message)
+    if (err instanceof RefusedChange) throw new OperationError(err.message)
     throw err
   }
 }

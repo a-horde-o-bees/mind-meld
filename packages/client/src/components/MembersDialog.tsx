@@ -38,7 +38,7 @@ export function MembersDialog({
   /** The person left; `deleted` when they were its last editor and the collection went with them. */
   onLeft: (deleted: boolean) => void
 }) {
-  const [people, setPeople] = useState<{ members: Member[]; invites: Invite[] } | null>(null)
+  const [membership, setMembership] = useState<{ members: Member[]; invites: Invite[] } | null>(null)
   const [retention, setRetention] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -48,7 +48,7 @@ export function MembersDialog({
 
   const load = useCallback(async () => {
     const [listed, days] = await Promise.all([listMembers(collection.id), readCollectionRetention(collection.id)])
-    setPeople(listed)
+    setMembership(listed)
     setRetention(days)
   }, [collection.id])
 
@@ -92,7 +92,7 @@ export function MembersDialog({
 
   const remove = (member: Member) => {
     const leaving = member.userId === self.id
-    const { question, deletes } = removalQuestion(collection, people?.members ?? [], member, self.id, documents)
+    const { question, deletes } = removalQuestion(collection, membership?.members ?? [], member, self.id, documents)
     if (!window.confirm(question)) return
     void attempt(async () => {
       await removeMember(collection.id, member.userId, deletes)
@@ -105,11 +105,11 @@ export function MembersDialog({
       <div className="modal__panel">
         <h2>Members of “{collection.name}”</h2>
 
-        {!people && !error && <p className="detail__hint">Loading…</p>}
+        {!membership && !error && <p className="detail__hint">Loading…</p>}
 
-        {people && (
-          <div className="people__scroll">
-            <table className="people__table">
+        {membership && (
+          <div className="members__scroll">
+            <table className="members__table">
               <thead>
                 <tr>
                   <th scope="col">Member</th>
@@ -120,14 +120,14 @@ export function MembersDialog({
                 </tr>
               </thead>
               <tbody>
-                {people.members.map((member) => (
+                {membership.members.map((member) => (
                   <tr key={member.userId}>
                     <td>
-                      <span className="people__person">
+                      <span className="members__person">
                         <Avatar person={{ ...member, id: member.userId }} size={24} />
-                        <span className="people__who">
+                        <span className="members__who">
                           <span>{member.name}</span>
-                          <span className="people__email">{member.email}</span>
+                          <span className="members__email">{member.email}</span>
                         </span>
                       </span>
                     </td>
@@ -147,7 +147,7 @@ export function MembersDialog({
                           ))}
                         </select>
                       ) : (
-                        <span className="people__role">{ROLE_LABELS[member.role]}</span>
+                        <span className="members__role">{ROLE_LABELS[member.role]}</span>
                       )}
                     </td>
                     <td>
@@ -160,19 +160,19 @@ export function MembersDialog({
                   </tr>
                 ))}
 
-                {people.invites.map((invite) => (
+                {membership.invites.map((invite) => (
                   <tr key={invite.email}>
                     <td>
-                      <span className="people__person">
-                        <span className="people__no-avatar" aria-hidden="true" />
-                        <span className="people__who">
+                      <span className="members__person">
+                        <span className="members__no-avatar" aria-hidden="true" />
+                        <span className="members__who">
                           <span>{invite.email}</span>
-                          <span className="people__email">{waitingInvite(invite)}</span>
+                          <span className="members__email">{waitingInvite(invite)}</span>
                         </span>
                       </span>
                     </td>
                     <td>
-                      <span className="people__role">{ROLE_LABELS[invite.role]}</span>
+                      <span className="members__role">{ROLE_LABELS[invite.role]}</span>
                     </td>
                     <td>
                       {editor && (
@@ -193,7 +193,7 @@ export function MembersDialog({
         )}
 
         {editor && (
-          <form className="people__add" onSubmit={add}>
+          <form className="members__add" onSubmit={add}>
             <input
               type="email"
               required
@@ -215,8 +215,8 @@ export function MembersDialog({
           </form>
         )}
 
-        {people && (
-          <section className="people__history">
+        {membership && (
+          <section className="members__history">
             <h3>Change history</h3>
             <p className="detail__hint">
               {retention !== null
@@ -239,7 +239,7 @@ export function MembersDialog({
 
         {notice && <p className="detail__hint">{notice}</p>}
         {error && (
-          <p className="people__error" role="alert">
+          <p className="members__error" role="alert">
             {error}
           </p>
         )}

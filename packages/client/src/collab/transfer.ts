@@ -1,11 +1,11 @@
 import * as Y from 'yjs'
-import type { CollectionItem } from '@mind-meld/document/lib/types'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
 import type { Base } from '@mind-meld/document/lib/types'
-import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, saveTemplate, updateItem, type SavedTemplate } from '@mind-meld/document/collab/collection-index'
-import { applyShape, applyTemplate, inferBase, readShape, type Shape, type Template } from '@mind-meld/document/collab/templates'
+import { adoptListed, listDocument, deleteFolder, deleteListed, folderContents, plantFolders, saveTemplate, updateListed, type SavedTemplate } from '@mind-meld/document/collab/collection-list'
+import { applyTemplateStructure, applyTemplate, inferBase, readTemplateStructure, type Template, type TemplateStructure } from '@mind-meld/document/collab/templates'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/document/collab/fullness'
 import { Refused } from '../lib/saving'
-import { acquireDoc, indexRoomFor, makeId, releaseDoc, roomFor, type DocHandle } from './docs'
+import { acquireDoc, listRoomFor, makeId, releaseDoc, roomFor, type DocHandle } from './docs'
 
 const SYNC_WAIT_MS = 10_000
 
@@ -28,8 +28,8 @@ export function seedCopy(source: Y.Doc, target: Y.Doc): void {
 }
 
 /** Have the server hand a document to another collection. Until it has, that collection's members cannot open it. */
-async function repoint(item: CollectionItem, targetCollectionId: string): Promise<void> {
-  const response = await fetch(`/api/rooms/${encodeURIComponent(roomFor(item.type, item.id))}`, {
+async function repoint(listed: ListedDocument, targetCollectionId: string): Promise<void> {
+  const response = await fetch(`/api/rooms/${encodeURIComponent(roomFor(listed.type, listed.id))}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ collectionId: targetCollectionId }),
@@ -68,14 +68,14 @@ async function register(room: string, collectionId: string): Promise<void> {
  * two sidebar lists follow as two writes: a failure between them leaves the
  * document listed twice, never unlisted.
  */
-export async function moveDocument(item: CollectionItem, fromIndex: Y.Doc, targetCollectionId: string): Promise<void> {
-  await repoint(item, targetCollectionId)
-  const room = indexRoomFor(targetCollectionId)
+export async function moveDocument(listed: ListedDocument, fromList: Y.Doc, targetCollectionId: string): Promise<void> {
+  await repoint(listed, targetCollectionId)
+  const room = listRoomFor(targetCollectionId)
   const target = acquireDoc(room, targetCollectionId)
   try {
     await synced(target)
-    adoptItem(target.doc, item)
-    deleteItem(fromIndex, item.id)
+    adoptListed(target.doc, listed)
+    deleteListed(fromList, listed.id)
   } finally {
     releaseDoc(room)
   }
@@ -91,28 +91,28 @@ export async function moveDocument(item: CollectionItem, fromIndex: Y.Doc, targe
 export async function transferFolder(
   kind: 'move' | 'copy',
   folderId: string,
-  fromIndex: Y.Doc,
+  fromList: Y.Doc,
   fromCollectionId: string,
   targetCollectionId: string,
-  authorId: string,
-): Promise<CollectionItem[]> {
-  const room = indexRoomFor(targetCollectionId)
+  writerId: string,
+): Promise<ListedDocument[]> {
+  const room = listRoomFor(targetCollectionId)
   const target = acquireDoc(room, targetCollectionId)
   try {
     await synced(target)
-    const { folders, items } = folderContents(fromIndex, folderId)
+    const { folders, documents } = folderContents(fromList, folderId)
     const ids = plantFolders(target.doc, folders)
-    const arrived: CollectionItem[] = []
-    for (const item of items) {
-      const place = { folder: ids.get(item.folder!)!, order: item.order }
+    const arrived: ListedDocument[] = []
+    for (const listed of documents) {
+      const place = { folder: ids.get(listed.folder!)!, order: listed.order }
       if (kind === 'move') {
-        await repoint(item, targetCollectionId)
-        adoptItem(target.doc, item, place)
-        deleteItem(fromIndex, item.id)
-        arrived.push({ ...item, ...place })
+        await repoint(listed, targetCollectionId)
+        adoptListed(target.doc, listed, place)
+        deleteListed(fromList, listed.id)
+        arrived.push({ ...listed, ...place })
       } else {
         try {
-          arrived.push(await copyInto(target.doc, item, fromCollectionId, targetCollectionId, authorId, item.title, place))
+          arrived.push(await copyInto(target.doc, listed, fromCollectionId, targetCollectionId, writerId, listed.title, place))
         } catch (err) {
           // A copy refused before any of its documents arrived leaves no empty folders looking copied.
           if (err instanceof Refused && arrived.length === 0) for (const planted of [...ids.values()].reverse()) deleteFolder(target.doc, planted)
@@ -121,32 +121,32 @@ export async function transferFolder(
       }
     }
     // Deepest first, so no folder is lifted out of one that is about to go.
-    if (kind === 'move') for (const folder of [...folders].reverse()) deleteFolder(fromIndex, folder.id)
+    if (kind === 'move') for (const folder of [...folders].reverse()) deleteFolder(fromList, folder.id)
     return arrived
   } finally {
     releaseDoc(room)
   }
 }
 
-/** List a new document in `index` and fill it with what `item` holds now. */
+/** List a new document in `list` and fill it with what `listed` holds now. */
 async function copyInto(
-  index: Y.Doc,
-  item: CollectionItem,
+  list: Y.Doc,
+  listed: ListedDocument,
   fromCollectionId: string,
   targetCollectionId: string,
-  authorId: string,
+  writerId: string,
   title: string,
   place?: { folder: string; order: string },
-): Promise<CollectionItem> {
-  const sourceRoom = roomFor(item.type, item.id)
+): Promise<ListedDocument> {
+  const sourceRoom = roomFor(listed.type, listed.id)
   const source = acquireDoc(sourceRoom, fromCollectionId)
   try {
     await synced(source)
     if (sizeOf(source.doc).wouldPass(0, DOCUMENT_LIMIT)) throw new Error(COPY_TOO_LARGE)
     const id = makeId()
-    await register(roomFor(item.type, id), targetCollectionId)
-    const created = createItem(index, item.type, title, authorId, place?.folder ?? null, item.icon, item.base, id)
-    if (place) updateItem(index, created.id, { order: place.order })
+    await register(roomFor(listed.type, id), targetCollectionId)
+    const created = listDocument(list, listed.type, title, writerId, place?.folder ?? null, listed.icon, listed.base, id)
+    if (place) updateListed(list, created.id, { order: place.order })
     const copyRoom = roomFor(created.type, created.id)
     const copy = acquireDoc(copyRoom, targetCollectionId)
     seedCopy(source.doc, copy.doc)
@@ -157,64 +157,64 @@ async function copyInto(
   }
 }
 
-/** Make a separate document in `targetCollectionId` that starts as a copy of `item`. */
+/** Make a separate document in `targetCollectionId` that starts as a copy of `listed`. */
 export async function copyDocument(
-  item: CollectionItem,
+  listed: ListedDocument,
   fromCollectionId: string,
   targetCollectionId: string,
-  authorId: string,
-): Promise<CollectionItem> {
-  const indexRoom = indexRoomFor(targetCollectionId)
-  const index = acquireDoc(indexRoom, targetCollectionId)
+  writerId: string,
+): Promise<ListedDocument> {
+  const listRoom = listRoomFor(targetCollectionId)
+  const list = acquireDoc(listRoom, targetCollectionId)
   try {
-    await synced(index)
-    return await copyInto(index.doc, item, fromCollectionId, targetCollectionId, authorId, `${item.title || 'Untitled'} copy`)
+    await synced(list)
+    return await copyInto(list.doc, listed, fromCollectionId, targetCollectionId, writerId, `${listed.title || 'Untitled'} copy`)
   } finally {
-    releaseDoc(indexRoom)
+    releaseDoc(listRoom)
   }
 }
 
-/** What a new document starts from: one of the app's starting shapes, or one saved in its collection. */
-export type Starter = { title: string; icon: string; base: Base; from: { template: Template } | { shape: string } }
+/** What a new document starts from: one of the app's templates, or one saved in its collection. */
+export type Starter = { title: string; icon: string; base: Base; from: { template: Template } | { structure: string } }
 
 export function starterOf(template: Template): Starter {
   return { title: template.title, icon: template.icon, base: template.base, from: { template } }
 }
 
 export function starterOfSaved(template: SavedTemplate): Starter {
-  return { title: template.title, icon: template.icon, base: template.base, from: { shape: template.shape } }
+  return { title: template.title, icon: template.icon, base: template.base, from: { structure: template.shape } }
 }
 
 /**
- * Make a document that already has its starting shape, so nothing is ever
- * listed without one. The shape is written locally before the document is
+ * Make a document that already has its template, so nothing is ever
+ * listed without one. The template is written locally before the document is
  * first opened; its fixed ids make that safe to do without the server.
  */
 export async function createDocument(
-  index: Y.Doc,
+  list: Y.Doc,
   collectionId: string,
   starter: Starter,
-  authorId: string,
+  writerId: string,
   folder: string | null = null,
-): Promise<CollectionItem> {
+): Promise<ListedDocument> {
   const id = makeId()
   await register(roomFor('doc', id), collectionId)
-  const created = createItem(index, 'doc', starter.title, authorId, folder, starter.icon, starter.base, id)
+  const created = listDocument(list, 'doc', starter.title, writerId, folder, starter.icon, starter.base, id)
   const room = roomFor(created.type, created.id)
   const doc = acquireDoc(room, collectionId).doc
   if ('template' in starter.from) applyTemplate(doc, starter.from.template)
-  else applyShape(doc, JSON.parse(starter.from.shape) as Shape)
+  else applyTemplateStructure(doc, JSON.parse(starter.from.structure) as TemplateStructure)
   releaseDoc(room)
   return created
 }
 
 /** Offer a document's structure and blocks, without its data, as a template to everyone in its collection. */
-export async function saveAsTemplate(item: CollectionItem, collectionId: string, index: Y.Doc): Promise<SavedTemplate> {
-  const room = roomFor(item.type, item.id)
+export async function saveAsTemplate(listed: ListedDocument, collectionId: string, list: Y.Doc): Promise<SavedTemplate> {
+  const room = roomFor(listed.type, listed.id)
   const source = acquireDoc(room, collectionId)
   try {
     await synced(source)
-    return saveTemplate(index, { title: item.title || 'Untitled', icon: item.icon, base: item.base ?? inferBase(source.doc), shape: JSON.stringify(readShape(source.doc)) })
+    return saveTemplate(list, { title: listed.title || 'Untitled', icon: listed.icon, base: listed.base ?? inferBase(source.doc), shape: JSON.stringify(readTemplateStructure(source.doc)) })
   } finally {
     releaseDoc(room)
   }

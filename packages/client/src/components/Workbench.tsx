@@ -7,8 +7,8 @@ import {
 } from 'dockview-react'
 import 'dockview-react/dist/styles/dockview.css'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { getItem, itemsMap, updateItem } from '@mind-meld/document/collab/collection-index'
-import { indexRoomFor, roomFor } from '../collab/docs'
+import { getListed, listedMap, updateListed } from '@mind-meld/document/collab/collection-list'
+import { listRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { RoomProvider } from '../collab/fullness'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
@@ -22,7 +22,7 @@ import { DocumentMenu } from './DocumentMenu'
 import { Overview } from './Overview'
 import { HistoryView } from './HistoryView'
 import { RecordsView } from './RecordsView'
-import type { ShelfSource } from './SavedBlocks'
+import type { SavedSetSource } from './SavedBlocks'
 import { RenameInput } from './ui'
 
 const Workspace = createContext<{ collections: Collection[]; selfId: string; selfName: string }>({ collections: [], selfId: '', selfName: '' })
@@ -215,23 +215,23 @@ function restore(api: DockviewApi, userId: string): void {
   }
 }
 
-function useItem(tab: Tab) {
+function useListed(tab: Tab) {
   const { collections, selfId, selfName } = useContext(Workspace)
   const collection = collections.find((each) => each.id === tab.collectionId) ?? null
-  const index = useDoc(collection ? indexRoomFor(tab.collectionId) : null, collection ? tab.collectionId : null)
-  const indexDoc = index?.doc ?? null
-  const item = useYValue(
-    indexDoc ? itemsMap(indexDoc) : null,
-    () => (indexDoc ? getItem(indexDoc, tab.id) : null),
-    [indexDoc, tab.id],
+  const listHandle = useDoc(collection ? listRoomFor(tab.collectionId) : null, collection ? tab.collectionId : null)
+  const listDoc = listHandle?.doc ?? null
+  const listed = useYValue(
+    listDoc ? listedMap(listDoc) : null,
+    () => (listDoc ? getListed(listDoc, tab.id) : null),
+    [listDoc, tab.id],
   )
-  return { collection, collections, selfId, selfName, index, indexDoc, item }
+  return { collection, collections, selfId, selfName, listHandle, listDoc, listed }
 }
 
 /** The open document's ⋯ menu, for someone who can change it. */
 function TabMenu({ tab, onRename }: { tab: Tab; onRename: () => void }) {
-  const { collection, collections, selfId, indexDoc, item } = useItem(tab)
-  if (!collection || !indexDoc || !item || !canWrite(collection)) return null
+  const { collection, collections, selfId, listDoc, listed } = useListed(tab)
+  if (!collection || !listDoc || !listed || !canWrite(collection)) return null
   return (
     // The menu's list is drawn outside the tab but its events still pass through here on their way up.
     <span
@@ -241,10 +241,10 @@ function TabMenu({ tab, onRename }: { tab: Tab; onRename: () => void }) {
       onAuxClick={(event) => event.stopPropagation()}
     >
       <DocumentMenu
-        item={item}
+        listed={listed}
         collection={collection}
         collections={collections}
-        indexDoc={indexDoc}
+        listDoc={listDoc}
         selfId={selfId}
         onRename={onRename}
         floating
@@ -390,16 +390,16 @@ function PhoneBar({
 
 /** The open document's name on a phone, with its menu, turning into a field while it is renamed. */
 function PhoneTitle({ tab }: { tab: Tab }) {
-  const { indexDoc, item } = useItem(tab)
+  const { listDoc, listed } = useListed(tab)
   const [renaming, setRenaming] = useState(false)
-  if (renaming && indexDoc && item) {
+  if (renaming && listDoc && listed) {
     return (
       <RenameInput
-        value={item.title}
+        value={listed.title}
         label="Document name"
         onDone={(next) => {
           setRenaming(false)
-          if (next !== null) updateItem(indexDoc, item.id, { title: next })
+          if (next !== null) updateListed(listDoc, listed.id, { title: next })
         }}
       />
     )
@@ -413,11 +413,11 @@ function PhoneTitle({ tab }: { tab: Tab }) {
 }
 
 function TabName({ tab }: { tab: Tab }) {
-  const { item } = useItem(tab)
+  const { listed } = useListed(tab)
   return (
     <>
-      <span aria-hidden="true">{item?.icon ?? '…'}</span>
-      <span className="phone-bar__name">{item ? item.title || 'Untitled' : 'Loading…'}</span>
+      <span aria-hidden="true">{listed?.icon ?? '…'}</span>
+      <span className="phone-bar__name">{listed ? listed.title || 'Untitled' : 'Loading…'}</span>
     </>
   )
 }
@@ -430,34 +430,34 @@ function CollectionName({ id }: { id: string }) {
 /** The document as it was last seen on this device, or its icon if it has not been seen here. */
 function Thumbnail({ userId, tab }: { userId: string; tab: Tab }) {
   const image = useThumbnail(userId, panelId(tab))
-  const { item } = useItem(tab)
+  const { listed } = useListed(tab)
   return image ? (
     <img className="tab-card__picture" src={image} alt="" />
   ) : (
     <span className="tab-card__picture tab-card__picture--none" aria-hidden="true">
-      {item?.icon ?? '…'}
+      {listed?.icon ?? '…'}
     </span>
   )
 }
 
 function DocPane({ params }: IDockviewPanelProps<Tab>) {
-  const { collection, collections, selfId, indexDoc, item } = useItem(params)
-  const handle = useDoc(item ? roomFor(item.type, item.id) : null, collection?.id ?? null)
+  const { collection, collections, selfId, listDoc, listed } = useListed(params)
+  const handle = useDoc(listed ? roomFor(listed.type, listed.id) : null, collection?.id ?? null)
   const readOnly = collection !== null && !canWrite(collection)
   // A block is saved for everyone to the document's collection, and for this person alone to their own.
   const own = collections.find((each) => each.personal && each.id !== collection?.id) ?? null
-  const ownIndex = useDoc(own ? indexRoomFor(own.id) : null, own?.id ?? null)?.doc ?? null
-  const shelves = useMemo(
-    (): ShelfSource[] => [
-      ...(collection && indexDoc ? [{ collection: collection.id, label: collection.personal ? 'Private' : collection.name, index: indexDoc, room: indexRoomFor(collection.id), canSave: canWrite(collection), me: selfId }] : []),
-      ...(own && ownIndex ? [{ collection: own.id, label: 'Private', index: ownIndex, room: indexRoomFor(own.id), canSave: true, me: selfId }] : []),
+  const ownList = useDoc(own ? listRoomFor(own.id) : null, own?.id ?? null)?.doc ?? null
+  const savedSets = useMemo(
+    (): SavedSetSource[] => [
+      ...(collection && listDoc ? [{ collection: collection.id, label: collection.personal ? 'Private' : collection.name, list: listDoc, room: listRoomFor(collection.id), canSave: canWrite(collection), me: selfId }] : []),
+      ...(own && ownList ? [{ collection: own.id, label: 'Private', list: ownList, room: listRoomFor(own.id), canSave: true, me: selfId }] : []),
     ],
-    [collection, indexDoc, own, ownIndex, selfId],
+    [collection, listDoc, own, ownList, selfId],
   )
   useReadOnlyGuard(handle?.doc ?? null, readOnly)
-  const history = useHistoryOpen(item?.id ?? null)
+  const history = useHistoryOpen(listed?.id ?? null)
 
-  if (!collection || !item || !indexDoc || !handle) {
+  if (!collection || !listed || !listDoc || !handle) {
     return (
       <div className="boot">
         <span className="boot__spinner" aria-hidden="true" />
@@ -476,18 +476,18 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
             else paneMarkers.delete(id)
           }}
         />
-        {history ? <HistoryView collectionId={collection.id} item={item} live={handle} indexDoc={indexDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} item={item} handle={handle} indexDoc={indexDoc} shelves={shelves} />}
+        {history ? <HistoryView collectionId={collection.id} listed={listed} live={handle} listDoc={listDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} listed={listed} handle={handle} listDoc={listDoc} savedSets={savedSets} />}
       </RoomProvider>
     </ReadOnlyProvider>
   )
 }
 
 function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
-  const { collection, index, indexDoc, item } = useItem(params)
+  const { collection, listHandle, listDoc, listed } = useListed(params)
   const [renaming, setRenaming] = useState(false)
   const writable = collection !== null && canWrite(collection)
-  const title = item?.title || 'Untitled'
-  const history = useHistoryOpen(item?.id ?? null)
+  const title = listed?.title || 'Untitled'
+  const history = useHistoryOpen(listed?.id ?? null)
 
   // A tab whose document was deleted closes itself, but only once the server
   // has answered: before that, a document missing from the local cache may
@@ -495,33 +495,33 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
   const [synced, setSynced] = useState(false)
   useEffect(() => {
     setSynced(false)
-    if (!index) return
+    if (!listHandle) return
     let current = true
-    void index.whenSynced.then(() => {
+    void listHandle.whenSynced.then(() => {
       if (current) setSynced(true)
     })
     return () => {
       current = false
     }
-  }, [index])
+  }, [listHandle])
   useEffect(() => {
-    if (synced && !item) api.close()
-  }, [synced, item, api])
+    if (synced && !listed) api.close()
+  }, [synced, listed, api])
 
   // dockview shows the title while the tab is dragged.
   useEffect(() => {
-    if (item) api.setTitle(title)
-  }, [api, item, title])
+    if (listed) api.setTitle(title)
+  }, [api, listed, title])
 
-  if (renaming && indexDoc && item) {
+  if (renaming && listDoc && listed) {
     return (
       <div className="doc-tab">
         <RenameInput
-          value={item.title}
+          value={listed.title}
           label="Document name"
           onDone={(next) => {
             setRenaming(false)
-            if (next !== null) updateItem(indexDoc, item.id, { title: next })
+            if (next !== null) updateListed(listDoc, listed.id, { title: next })
           }}
         />
       </div>
@@ -532,13 +532,13 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
     <div
       className="doc-tab"
       title={writable ? `${title}. Double-click to rename.` : title}
-      onDoubleClick={() => writable && item && setRenaming(true)}
+      onDoubleClick={() => writable && listed && setRenaming(true)}
       onAuxClick={(event) => {
         if (event.button === 1) api.close()
       }}
     >
-      <span aria-hidden="true">{item?.icon ?? '…'}</span>
-      <span className="doc-tab__title">{item ? title : 'Loading…'}</span>
+      <span aria-hidden="true">{listed?.icon ?? '…'}</span>
+      <span className="doc-tab__title">{listed ? title : 'Loading…'}</span>
       {history && <span className="doc-tab__history">History</span>}
       <TabMenu tab={params} onRename={() => setRenaming(true)} />
       <button

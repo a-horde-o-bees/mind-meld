@@ -7,7 +7,7 @@ import * as Y from 'yjs'
 import { sizeOf } from '@mind-meld/document/collab/fullness'
 import type { ChangeContext } from '@mind-meld/document/collab/operations'
 import { createTeller, type Seen } from '@mind-meld/document/lib/seen'
-import type { ItemType } from '@mind-meld/document/lib/types'
+import type { ListedType } from '@mind-meld/document/lib/types'
 import { createSavingState, lookAgain, onReturn, Refused, type SavingState } from '../lib/saving'
 import { nameWriter, readLearned, type Learned } from '../lib/writer-names'
 import { createColours } from './colours'
@@ -31,11 +31,11 @@ import { createOutbox, readCopies, type Outbox } from './outbox'
 /** The Durable Object class name, which is also the URL segment. */
 const PARTY = 'doc-room'
 
-export function indexRoomFor(collectionId: string): string {
+export function listRoomFor(collectionId: string): string {
   return `index_${collectionId}`
 }
 
-export function roomFor(type: ItemType, id: string): string {
+export function roomFor(type: ListedType, id: string): string {
   return `${type}_${id}`
 }
 
@@ -118,7 +118,7 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
   // Until a view of the document names writers as it does, they are called what this device last learned.
   let learned: Learned | null = null
   const highlights = createHighlights(doc, (origin) => origin === provider && provider.synced, Date.now, createColours(), (writer) => nameWriter(writer, (learned ??= readLearned())))
-  provider.on('custom-message', highlights.hearAuthors)
+  provider.on('custom-message', highlights.hearWriters)
 
   const sending = paceSending(provider, doc)
   const saving = createSavingState()

@@ -7,17 +7,17 @@
  */
 const ROOM_PATTERN = /^(?:index|doc)_[A-Za-z0-9_-]{1,48}$/
 
-const INDEX_PREFIX = 'index_'
+const LIST_PREFIX = 'index_'
 
 export function isValidRoom(name: string): boolean {
   return ROOM_PATTERN.test(name)
 }
 
-export function indexRoomOf(collectionId: string): string {
-  return `${INDEX_PREFIX}${collectionId}`
+export function listRoomOf(collectionId: string): string {
+  return `${LIST_PREFIX}${collectionId}`
 }
 
-/** The collection an index room lists, or null for a document room. */
-export function collectionOfIndexRoom(name: string): string | null {
-  return name.startsWith(INDEX_PREFIX) ? name.slice(INDEX_PREFIX.length) : null
+/** The collection a list room lists, or null for a document room. */
+export function collectionOfListRoom(name: string): string | null {
+  return name.startsWith(LIST_PREFIX) ? name.slice(LIST_PREFIX.length) : null
 }

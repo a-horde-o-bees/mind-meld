@@ -13,7 +13,7 @@ import { phonePane, usePhone } from './lib/phone'
 import { buildHash, useRoute } from './lib/router'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
 import type { Tab } from './lib/workbench'
-import type { Person, CollectionItem } from '@mind-meld/document/lib/types'
+import type { Person, ListedDocument } from '@mind-meld/document/lib/types'
 
 export function App() {
   const originStatus = useOriginStatus()
@@ -56,7 +56,7 @@ function Workspace({ self }: { self: Person }) {
   const collection = collections?.find((candidate) => candidate.id === route.collectionId) ?? null
   const collectionId = collection?.id ?? null
 
-  const open = (target: Collection, next: CollectionItem) =>
+  const open = (target: Collection, next: ListedDocument) =>
     navigate({ collectionId: target.id, type: next.type, id: next.id })
 
   const active = useMemo<Tab | null>(

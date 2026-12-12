@@ -1,22 +1,22 @@
 import { useState, type ReactNode } from 'react'
-import { blockText, type Block, type BlockKind, type BlockProps } from '@mind-meld/document/collab/blocks'
+import { blockText, type Block, type BlockKind, type BlockConfig } from '@mind-meld/document/collab/blocks'
 import { changeAsking } from '@mind-meld/document/collab/channel'
 import type { DocHandle } from '../collab/docs'
 import { useRefusing } from '../collab/fullness'
 import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { KIND_NAMES, blocksIn, called, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, outlineBlocks, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type Outline } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
-import { blockKey } from '@mind-meld/document/collab/shape-diff'
-import { SchemaError, nests, type Field } from '@mind-meld/document/collab/records'
+import { blockKey } from '@mind-meld/document/collab/structure-diff'
+import { RefusedChange, nests, type Field } from '@mind-meld/document/collab/records'
 import { HOLDERS, UPCOMING_DAYS } from '@mind-meld/document/lib/block'
 import { question } from '@mind-meld/document/lib/delete-prompt'
 import { summariseConfiguration } from '../lib/configuration'
-import { AGGREGATES, type Aggregate, type Filter, type Sort } from '@mind-meld/document/lib/view'
+import { AGGREGATES, type Aggregate, type Filter, type Sort } from '@mind-meld/document/lib/arrange'
 import { CodedSource, CodedWiring } from './CodedSetup'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
 import { NumberingForm } from './NumberingForm'
 import { Ordered } from './Ordered'
-import { AGGREGATE_LABELS, ShapeMark, useWas, type Reach } from './RecordsView'
+import { AGGREGATE_LABELS, StructureMark, useWas, type Reach } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
 import { CodeNotice, LackingNotice, NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
@@ -51,7 +51,7 @@ function attempt(change: () => void): void {
   } catch (err) {
     if (err instanceof NoRoom) throw err
     if (err instanceof OperationError) window.alert(`That cannot be done: ${err.reason}.`)
-    else if (err instanceof SchemaError) window.alert(`That cannot be done: ${err.message}.`)
+    else if (err instanceof RefusedChange) window.alert(`That cannot be done: ${err.message}.`)
     else throw err
   }
 }
@@ -122,18 +122,18 @@ export function AddBlock({ reach, holder }: { reach: Reach; holder: string | nul
 function BlockHead({ reach, block, index, count, standing }: { reach: Reach; block: Block; index: number; count: number; standing: string | null }) {
   const [moving, setMoving] = useState(false)
   const { data } = reach
-  const { id: _id, in: _in, order: _order, ...props } = block
+  const { id: _id, in: _in, order: _order, ...config } = block
   const into = holdersFor(reach.shown, block.id)
   const shown = called(reach.shown, block)
   const was = useWas()
   return (
-    <h3 className="shape__field is-lit">
-      <ShapeMark at={blockKey(block.id)} note={was && !was.block(block.id) ? 'added' : 'changed'} />
+    <h3 className="structure__field is-lit">
+      <StructureMark at={blockKey(block.id)} note={was && !was.block(block.id) ? 'added' : 'changed'} />
       <InlineText value={block.name} onChange={(name) => attempt(() => data.change([{ op: 'change_block', block: block.id, set: { name } }]))} placeholder={shown} ariaLabel="Block name" />
-      <span className="shape__kind" title={KIND_HINTS[block.kind]}>
+      <span className="structure__kind" title={KIND_HINTS[block.kind]}>
         {KIND_NAMES[block.kind]}
       </span>
-      {standing && <span className="shape__kind">{standing}</span>}
+      {standing && <span className="structure__kind">{standing}</span>}
       <Menu label="⋯" title={`${shown} actions`} align="left">
         {(close) => {
           const act = (label: string, run: () => void, more: { disabled?: boolean; danger?: boolean; nested?: boolean } = {}) => (
@@ -154,10 +154,10 @@ function BlockHead({ reach, block, index, count, standing }: { reach: Reach; blo
             <>
               {act('Move up', () => data.change([{ op: 'move_block', block: block.id, index: index - 1 }]), { disabled: index === 0 })}
               {act('Move down', () => data.change([{ op: 'move_block', block: block.id, index: index + 1 }]), { disabled: index === count - 1 })}
-              <button type="button" aria-expanded={moving} disabled={into.length === 0 && (block.in === null || !fitsIn(reach.shown, props as BlockProps, null))} onClick={() => setMoving(!moving)}>
+              <button type="button" aria-expanded={moving} disabled={into.length === 0 && (block.in === null || !fitsIn(reach.shown, config as BlockConfig, null))} onClick={() => setMoving(!moving)}>
                 Move into <span aria-hidden="true">{moving ? '▾' : '▸'}</span>
               </button>
-              {moving && block.in !== null && fitsIn(reach.shown, props as BlockProps, null) && act('The top of the document', () => data.change([{ op: 'move_block', block: block.id, in: null }]), { nested: true })}
+              {moving && block.in !== null && fitsIn(reach.shown, config as BlockConfig, null) && act('The top of the document', () => data.change([{ op: 'move_block', block: block.id, in: null }]), { nested: true })}
               {moving && into.map((holder) => <span key={holder.id} className="menu__group">{act(called(reach.shown, holder), () => data.change([{ op: 'move_block', block: block.id, in: holder.id }]), { nested: true })}</span>)}
               <SaveActions reach={reach} block={block} shown={shown} index={index} close={close} />
               {act(
@@ -197,7 +197,7 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
   const sortable = (field: Field) => SORTABLE.includes(field.kind) && !sorts.some((sort) => sort.field === field.id)
   const filterable = (field: Field) => FILTERABLE.includes(field.kind) && TESTS[field.kind] !== undefined
   const flag = (key: 'readOnly' | 'search', label: string, hint: string) => (
-    <label className="shape__check">
+    <label className="structure__check">
       <input type="checkbox" checked={(key === 'readOnly' ? rows?.readOnly : over?.search) === true} onChange={(event) => set({ [key]: event.target.checked ? true : undefined })} />
       <span>
         {label}
@@ -230,12 +230,12 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
     children: block.kind === 'table' && block.nestBy ? block.children : undefined,
   })
   return (
-    <div className="views__props">
-      <div className="shape__label">Configuration</div>
+    <div className="blocks__config">
+      <div className="structure__label">Configuration</div>
       <Expandable summary={summary} of={called(shown, block)}>
         {() => (
-          <div className="level shape__props-panel views__props-panel">
-            {!rows && <p className="shape__hint">These reach every table and list inside this block. Each can add its own, which apply within these.</p>}
+          <div className="level structure__config-panel blocks__config-panel">
+            {!rows && <p className="structure__hint">These reach every table and list inside this block. Each can add its own, which apply within these.</p>}
             {rows && flag('readOnly', 'Read only', over ? 'Nothing in this block can be changed, and no record added.' : 'Nothing can be marked done from this block.')}
             {over && flag('search', 'Search box', 'A box above the records narrows them to what is typed.')}
             {block.kind !== 'upcoming' && (
@@ -254,7 +254,7 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
               />
             )}
             {block.kind === 'list' && groups.length > 0 && (
-              <label className="shape__check">
+              <label className="structure__check">
                 <input type="checkbox" checked={block.emptyGroups === true} onChange={(event) => set({ emptyGroups: event.target.checked ? true : undefined })} />
                 <span>
                   Show groups with nothing to show
@@ -269,7 +269,7 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
                 items={sorts}
                 describe={(sort) => nameOf(fieldOf(sort.field))}
                 detail={(sort, replace) => (
-                  <span className="views__rule">
+                  <span className="blocks__rule">
                     {fieldSelect(sort.field, sortable, (field) => replace({ ...sort, field }), 'Field to sort by')}
                     <select aria-label="Order" value={sort.descending ? 'down' : 'up'} onChange={(event) => replace({ ...sort, descending: event.target.value === 'down' })}>
                       <option value="up">A to Z, lowest first</option>
@@ -290,7 +290,7 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
                 const field = fieldOf(filter.field)
                 if (!field) return null
                 return (
-                  <span className="views__rule">
+                  <span className="blocks__rule">
                     {fieldSelect(filter.field, filterable, (next) => replace(blank(fieldOf(next)!, TESTS[fieldOf(next)!.kind]![0]![0], shown)), 'Field to test')}
                     <select aria-label="Condition" value={filter.test} onChange={(event) => replace(blank(field, event.target.value as Test, shown))}>
                       {(TESTS[field.kind] ?? []).map(([test, label]) => (
@@ -307,9 +307,9 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
               onChange={(next) => set({ filters: next.length > 0 ? next : undefined })}
             />
             {rows && (
-              <div className="views__ordered">
-                <div className="shape__label">Row opens</div>
-                <div className="shape__field">
+              <div className="blocks__ordered">
+                <div className="structure__label">Row opens</div>
+                <div className="structure__field">
                   <select aria-label="Block a row opens" value={rows.opens ?? ''} onChange={(event) => set({ opens: event.target.value || undefined })}>
                     <option value="">Nothing</option>
                     {rows.opens && !targets.some((each) => each.id === rows.opens) && <option value={rows.opens}>{blockName(rows.opens)}</option>}
@@ -321,7 +321,7 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
                   </select>
                 </div>
                 {targets.length === 0 && (
-                  <p className="shape__hint">
+                  <p className="structure__hint">
                     {groups.length > 0 && block.kind === 'list'
                       ? 'A line for a group opens a table or list of the same table at the top of the document. There is none yet.'
                       : 'A row opens a record block of the same table at the top of the document. There is none yet.'}
@@ -330,9 +330,9 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
               </div>
             )}
             {over && (
-              <div className="views__ordered">
-                <div className="shape__label">Nest by</div>
-                <div className="shape__field">
+              <div className="blocks__ordered">
+                <div className="structure__label">Nest by</div>
+                <div className="structure__field">
                   <select aria-label="Field to nest by" value={over.nestBy ?? ''} onChange={(event) => set({ nestBy: event.target.value || undefined })}>
                     <option value="">Nothing</option>
                     {over.nestBy && !nesting.some((field) => field.id === over.nestBy) && <option value={over.nestBy}>{nameOf(shown.field(over.nestBy))}</option>}
@@ -343,21 +343,21 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
                     ))}
                   </select>
                 </div>
-                {nesting.length === 0 && <p className="shape__hint">Records nest by a reference field that points at their own table and holds one record. This table has none yet.</p>}
+                {nesting.length === 0 && <p className="structure__hint">Records nest by a reference field that points at their own table and holds one record. This table has none yet.</p>}
               </div>
             )}
             {block.kind === 'table' && block.nestBy && (
-              <div className="views__ordered">
-                <div className="shape__label">Children column</div>
-                <div className="shape__field">
+              <div className="blocks__ordered">
+                <div className="structure__label">Children column</div>
+                <div className="structure__field">
                   <InlineText value={block.children ?? ''} onChange={(children) => set({ children: children.trim() === '' ? undefined : children.trim() })} placeholder="None" ariaLabel="Children column" />
                 </div>
-                <p className="shape__hint">A table shows one level at a time, and each row has a button that shows the records under it. Named, this column takes the button's place and counts them.</p>
+                <p className="structure__hint">A table shows one level at a time, and each row has a button that shows the records under it. Named, this column takes the button's place and counts them.</p>
               </div>
             )}
             {block.kind === 'list' && (
-              <div className="views__ordered">
-                <div className="shape__label">Numbering</div>
+              <div className="blocks__ordered">
+                <div className="structure__label">Numbering</div>
                 <NumberingForm value={block.numbering} onChange={(numbering) => set({ numbering })} />
               </div>
             )}
@@ -376,7 +376,7 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
   const tables = shown.tables()
   const held = HOLDERS.includes(block.kind) ? blocksIn(shown, block.id) : null
   const check = (checked: boolean, onChange: (next: boolean) => void, label: string, hint: string) => (
-    <label className="shape__check">
+    <label className="structure__check">
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       <span>
         {label}
@@ -515,7 +515,7 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
               items={aggregates}
               describe={(each) => `${AGGREGATE_LABELS[each.kind]} of ${nameOf(fields.find((field) => field.id === each.field))}`}
               detail={(each) => (
-                <span className="views__item">
+                <span className="blocks__item">
                   {AGGREGATE_LABELS[each.kind]} of {nameOf(fields.find((field) => field.id === each.field))}
                 </span>
               )}
@@ -553,8 +553,8 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
       </>
     )
     shows = handle ? (
-      <div className="views__ordered">
-        <div className="shape__label">Its words</div>
+      <div className="blocks__ordered">
+        <div className="structure__label">Its words</div>
         <div className="records__rich">
           <RichTextEditor fragment={blockText(doc, block.id)} handle={handle} placeholder="Write here" plain={block.plain} compact />
         </div>
@@ -578,7 +578,7 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
   }
   const { id, in: within, order: _order, ...stored } = block
   return (
-    <section className="shape__level views__card blocks__card">
+    <section className="structure__level blocks__card">
       <BlockHead reach={reach} block={block} index={index} count={count} standing={standing} />
       <NewerNotice reach={reach} block={block} />
       <LackingNotice reach={reach} block={block} />
@@ -588,14 +588,14 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
       {shows}
       {held && !alone && (
         <div className="blocks__inside">
-          <div className="shape__label">{block.kind === 'tabs' ? 'Tabs' : block.kind === 'columns' ? 'Side by side' : 'Inside it'}</div>
+          <div className="structure__label">{block.kind === 'tabs' ? 'Tabs' : block.kind === 'columns' ? 'Side by side' : 'Inside it'}</div>
           {held.map((each, at) => (
             <BlockCard key={each.id} reach={reach} handle={handle} block={each} index={at} count={held.length} standing={null} />
           ))}
           <AddBlock reach={reach} holder={block.id} />
         </div>
       )}
-      <details className="views__stored">
+      <details className="blocks__stored">
         <summary>As stored</summary>
         <pre>{JSON.stringify({ id, in: within, ...stored }, null, 2)}</pre>
       </details>
@@ -637,16 +637,16 @@ export function AllBlocks({ reach, onOpen }: { reach: Reach; onOpen: (block: str
   const depth = (block: Block): number => (block.in !== null && byId.has(block.in) ? 1 + depth(byId.get(block.in)!) : 0)
   const standing = standings(reach.shown)
   return (
-    <div className="shape">
-      <p className="shape__hint">Every block in this document. Choosing one shows it where it stands, ready to change. Changes apply at once, for every user.</p>
+    <div className="structure">
+      <p className="structure__hint">Every block in this document. Choosing one shows it where it stands, ready to change. Changes apply at once, for every user.</p>
       <ul className="blocks__all">
         {all.map((block) => (
           <li key={block.id} style={{ paddingLeft: depth(block) * 20 }}>
             <button type="button" onClick={() => onOpen(block.id)}>
               {called(reach.shown, block)}
             </button>
-            <span className="shape__kind">{KIND_NAMES[block.kind]}</span>
-            {block.in === null && <span className="shape__kind">{standing(block)}</span>}
+            <span className="structure__kind">{KIND_NAMES[block.kind]}</span>
+            {block.in === null && <span className="structure__kind">{standing(block)}</span>}
           </li>
         ))}
       </ul>
@@ -661,7 +661,7 @@ export function BlocksEditor({ reach, handle }: { reach: Reach; handle?: DocHand
   const standing = standings(reach.shown)
   return (
     <>
-      <p className="shape__hint">Everything this document shows is a block. The document opens on the first block at its top that no row opens, and its menu offers the others like it. Changes apply at once, for every user.</p>
+      <p className="structure__hint">Everything this document shows is a block. The document opens on the first block at its top that no row opens, and its menu offers the others like it. Changes apply at once, for every user.</p>
       {top.map((block, at) => (
         <BlockCard key={block.id} reach={reach} handle={handle} block={block} index={at} count={top.length} standing={standing(block)} />
       ))}
@@ -671,8 +671,8 @@ export function BlocksEditor({ reach, handle }: { reach: Reach; handle?: DocHand
           .blocks()
           .filter((block) => !reach.shown.block(block.id))
           .map((block) => (
-            <section key={block.id} className="shape__level is-lit is-gone">
-              <ShapeMark at={blockKey(block.id)} gone note="removed" />
+            <section key={block.id} className="structure__level is-lit is-gone">
+              <StructureMark at={blockKey(block.id)} gone note="removed" />
               <h3>{called(was, block)}</h3>
             </section>
           ))}

@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 
 /**
- * Finding the places where a merge lost something: two people who set the same
+ * Finding the places where combining changes lost something: two people who set the same
  * value without seeing each other's, and a value written into a record or a
  * field that was removed meanwhile.
  *
@@ -25,7 +25,7 @@ export interface Written {
   value: unknown
 }
 
-export type Found =
+export type Loss =
   | { kind: 'conflict'; where: Where | null; kept: Written | null; dropped: Written }
   | { kind: 'late'; reason: 'removed' | 'no field'; where: Where | null; dropped: Written; trace?: Trace }
 
@@ -37,8 +37,8 @@ export interface Trace {
   key: string | null
 }
 
-/** The maps that hold a document's shape, as opposed to its records and how they are shown. */
-const SHAPE_MAPS = new Set(['fields', 'choices', 'tables'])
+/** The maps that hold a document's structure, as opposed to its records and how they are shown. */
+const STRUCTURE_MAPS = new Set(['fields', 'choices', 'tables'])
 
 const RECORDS = 'records'
 const FIELDS = 'fields'
@@ -59,11 +59,11 @@ function rootOf(type: Y.AbstractType<any>): string | null {
   }
 }
 
-/** Whether a transaction changed the document's shape. */
-export function changesShape(tr: Y.Transaction): boolean {
+/** Whether a transaction changed the document's structure. */
+export function changesStructure(tr: Y.Transaction): boolean {
   for (const type of tr.changed.keys()) {
     const root = rootOf(type)
-    if (root !== null && SHAPE_MAPS.has(root)) return true
+    if (root !== null && STRUCTURE_MAPS.has(root)) return true
   }
   return false
 }
@@ -113,15 +113,15 @@ function newValues(tr: Y.Transaction): Map<Y.AbstractType<any>, Map<string, Y.It
 }
 
 /**
- * What a transaction's merge lost. Called from `afterTransaction`, the last
+ * What combining a transaction's changes lost. Called from `afterTransaction`, the last
  * moment a value that lost is still in the document.
  *
- * Every value written to a key records the value its author saw there. A new
- * value that names anything but the one that was current is one whose author
+ * Every value written to a key records the value its writer saw there. A new
+ * value that names anything but the one that was current is one whose writer
  * had not seen the current one: the two were set at once and Yjs kept one.
  */
-export function mergeLosses(tr: Y.Transaction): Found[] {
-  const found: Found[] = []
+export function conflictLosses(tr: Y.Transaction): Loss[] {
+  const found: Loss[] = []
   for (const [parent, keys] of newValues(tr)) {
     for (const [key, added] of keys) {
       const head = parent._map.get(key)
@@ -134,12 +134,12 @@ export function mergeLosses(tr: Y.Transaction): Found[] {
           break
         }
       }
-      // What its author had seen, looking past their own earlier values in the same change.
+      // What its writer had seen, looking past their own earlier values in the same change.
       const seen = (item: Y.Item): Y.ID | null => {
         const earlier = added.find((other) => other !== item && same(other.lastId, item.origin))
         return earlier ? seen(earlier) : item.origin
       }
-      // Only the last value each author wrote here is one they meant to stand.
+      // Only the last value each writer wrote here is one they meant to stand.
       const last = added.filter((item) => !added.some((other) => other !== item && same(item.lastId, other.origin)))
       const where = whereOf(parent, key)
       const differs = (a: Y.Item, b: Y.Item) => JSON.stringify(valueOf(a)) !== JSON.stringify(valueOf(b))
@@ -147,7 +147,7 @@ export function mergeLosses(tr: Y.Transaction): Found[] {
 
       for (const item of last) {
         if (item === head) continue
-        // Deleted by its own author in the same change, not by losing.
+        // Deleted by its own writer in the same change, not by losing.
         if (fresh.has(head) && head.id.client === item.id.client) continue
         if (head.deleted || differs(item, head)) found.push({ kind: 'conflict', where, kept, dropped: written(item) })
       }
@@ -180,14 +180,14 @@ function known(doc: Y.Doc, id: Y.ID): Y.Item | Y.GC | null {
  * a value is discarded as it is applied and never reaches anyone: this reads
  * it from the update first.
  */
-export function lateValues(doc: Y.Doc, update: Uint8Array): Found[] {
+export function lateValues(doc: Y.Doc, update: Uint8Array): Loss[] {
   let structs: (Y.Item | Y.GC | Y.Skip)[]
   try {
     structs = Y.decodeUpdate(update).structs
   } catch {
     return []
   }
-  const found: Found[] = []
+  const found: Loss[] = []
   for (const struct of structs) {
     // Record values are plain values; text typed into a removed field is not looked for.
     if (!(struct instanceof Y.Item) || !(struct.content instanceof Y.ContentAny)) continue

@@ -1,6 +1,6 @@
 /**
  * What a field asks of its values beyond their kind. Nothing here is ever
- * enforced on a write: two people editing apart can always merge into a value
+ * enforced on a write: two people editing apart can always combine into a value
  * that breaks a rule, so a broken rule is something read off a value and shown
  * beside it until someone puts it right.
  */

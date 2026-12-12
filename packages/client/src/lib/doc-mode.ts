@@ -1,25 +1,25 @@
 import { isHistoryOpen, setHistoryOpen, useHistoryOpen } from './history-open'
-import { isShaping, setShaping, useShaping } from './shaping'
+import { isEditing, setEditing, useEditing } from './editing'
 
 /**
- * Which face of a document is on screen: what its views show, its shape being
+ * Which face of a document is on screen: what its blocks show, its structure being
  * edited, or its history. One is shown at a time, so choosing one leaves the
  * others.
  */
-export type DocMode = 'view' | 'shape' | 'history'
+export type DocMode = 'view' | 'edit' | 'history'
 
 export function modeOf(documentId: string): DocMode {
   if (isHistoryOpen(documentId)) return 'history'
-  return isShaping(documentId) ? 'shape' : 'view'
+  return isEditing(documentId) ? 'edit' : 'view'
 }
 
 export function setMode(documentId: string, mode: DocMode): void {
-  setShaping(documentId, mode === 'shape')
+  setEditing(documentId, mode === 'edit')
   setHistoryOpen(documentId, mode === 'history')
 }
 
 export function useMode(documentId: string): DocMode {
   const history = useHistoryOpen(documentId)
-  const shaping = useShaping(documentId)
-  return history ? 'history' : shaping ? 'shape' : 'view'
+  const editing = useEditing(documentId)
+  return history ? 'history' : editing ? 'edit' : 'view'
 }

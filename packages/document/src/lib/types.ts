@@ -1,12 +1,12 @@
-export type ItemType = 'doc'
+export type ListedType = 'doc'
 
-/** The plain kinds of document a new one starts as. Every starting shape is one of these or a customized version of one. */
+/** The plain kinds of document a new one starts as. Every template is one of these or a customized version of one. */
 export const BASES = ['text', 'markdown', 'list', 'tree', 'table'] as const
 export type Base = (typeof BASES)[number]
 
-export interface CollectionItem {
+export interface ListedDocument {
   id: string
-  type: ItemType
+  type: ListedType
   title: string
   icon: string
   order: string

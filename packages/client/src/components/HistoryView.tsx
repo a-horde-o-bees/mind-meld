@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
-import { touchItem } from '@mind-meld/document/collab/collection-index'
+import { touchListed } from '@mind-meld/document/collab/collection-list'
 import { contextFor, roomFor } from '../collab/docs'
 import { useRefusing } from '../collab/fullness'
 import type { DocHandle } from '../collab/docs'
-import { authorsOf, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Download, type Session, type Walk } from '@mind-meld/document/collab/history-walk'
+import { namedWriters, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Download, type Session, type Walk } from '@mind-meld/document/collab/history-walk'
 import { createColours, paint, type Colours } from '../collab/colours'
-import type { Author } from '../collab/highlights'
+import type { NamedWriter } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
 import { readingOf, type Reading } from '@mind-meld/document/collab/reading'
 import { rememberedName } from '@mind-meld/document/collab/records'
@@ -19,10 +19,10 @@ import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
 import { buildHash, useRoute } from '../lib/router'
-import type { CollectionItem } from '@mind-meld/document/lib/types'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
 import { DocumentBody, useReading } from './RecordsView'
-import { ShapePanel } from './ShapePanel'
-import { ViewMenu } from './ViewMenu'
+import { StructurePanel } from './StructurePanel'
+import { BlockMenu } from './BlockMenu'
 
 const DAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
 const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -34,7 +34,7 @@ interface History {
   /** False when names could not be looked up, so nobody missing from `people` reads as deleted. */
   looked: boolean
   /** Everyone who made a change, in the order they first did. */
-  authors: Author[]
+  writers: NamedWriter[]
   /** The colour each of them shows in, handed out in that order when the history is opened. */
   colours: Colours
   largest: number
@@ -61,8 +61,8 @@ interface Side {
 
 const sideOf = (doc: Y.Doc, reading: Reading): Side => ({ reading, personName: (id) => rememberedName(doc, id) ?? 'Former member' })
 
-/** Whether a version has a shape to show: a table or a block. */
-const shaped = (at: Reading): boolean => at.tables().length > 0 || at.blocks().length > 0
+/** Whether a version has a structure to show: a table or a block. */
+const structured = (at: Reading): boolean => at.tables().length > 0 || at.blocks().length > 0
 
 /** The version on screen: a copy of the document standing at it. */
 interface Shown {
@@ -75,7 +75,7 @@ interface Shown {
   version: Version
   /** What the changeset touched, as the keys its marks carry. */
   spots: string[]
-  /** Where its author made it, while this version still holds that: a block the document opens on, or the address of a page. */
+  /** Where its writer made it, while this version still holds that: a block the document opens on, or the address of a page. */
   open?: string
   page?: string
 }
@@ -86,20 +86,20 @@ interface Shown {
  */
 export function HistoryView({
   collectionId,
-  item,
+  listed,
   live,
-  indexDoc,
+  listDoc,
   canRestore,
 }: {
   collectionId: string
-  item: CollectionItem
+  listed: ListedDocument
   /** The document as it is now, which a restore changes. */
   live: DocHandle
-  indexDoc: Y.Doc
+  listDoc: Y.Doc
   /** Whether this account may change the document. */
   canRestore: boolean
 }) {
-  const room = roomFor(item.type, item.id)
+  const room = roomFor(listed.type, listed.id)
   const [history, setHistory] = useState<History | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
@@ -107,12 +107,12 @@ export function HistoryView({
   const [restoring, setRestoring] = useState(false)
   const full = useRefusing()
   const [picked, setPicked] = useState<Picked | null>(null)
-  // Whether the version shows its shape in place of its blocks.
-  const [shape, setShape] = useState(false)
+  // Whether the version shows its structure in place of its blocks.
+  const [structure, setStructure] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const standing = useRef<ReturnType<typeof standingHandle> | null>(null)
-  const close = useCallback(() => setHistoryOpen(item.id, false), [item.id])
+  const close = useCallback(() => setHistoryOpen(listed.id, false), [listed.id])
 
   const pick = useCallback((record: string | null, field: string | null) => {
     const box = body.current?.parentElement
@@ -127,21 +127,21 @@ export function HistoryView({
       const changeset = from.walk.changesets[index]
       if (!changeset) return
       const { doc, before, spots } = from.walk.at(index)
-      const author = authorsOf(from.people, changeset.by, from.looked)
-      const hue = from.colours.hueOf(author)
+      const writer = namedWriters(from.people, changeset.by, from.looked)
+      const hue = from.colours.hueOf(writer)
       if (standing.current?.handle.doc !== doc) standing.current = standingHandle(room, doc, from.colours)
-      standing.current.show(glowsOf(spots, author, hue, changeset.to))
+      standing.current.show(glowsOf(spots, writer, hue, changeset.to))
       setPicked(null)
       const keys = spots.map(([record, field]) => `${record ?? ''}|${field ?? ''}`)
       const reading = readingOf(channelOf(doc))
       const made = madeOn(reading, changeset.seen)
-      const here = { collectionId, type: item.type, id: item.id }
+      const here = { collectionId, type: listed.type, id: listed.id }
       const place = made === null ? {} : 'open' in made ? { open: made.open, page: buildHash(here) } : { page: buildHash({ ...here, ...made.page }) }
-      setShown({ index, doc, after: sideOf(doc, reading), before: sideOf(before, readingOf(channelOf(before))), handle: standing.current.handle, version: { before, author, hue, at: changeset.to, changed: new Set(keys), ...(canRestore ? { pick } : {}) }, spots: keys, ...place })
-      // A changeset that changed only the shape is shown on the shape, where its changes are.
-      setShape(spots.length > 0 && spots.every(([record]) => record === null) && shaped(reading))
+      setShown({ index, doc, after: sideOf(doc, reading), before: sideOf(before, readingOf(channelOf(before))), handle: standing.current.handle, version: { before, writer, hue, at: changeset.to, changed: new Set(keys), ...(canRestore ? { pick } : {}) }, spots: keys, ...place })
+      // A changeset that changed only the structure is shown on the structure, where its changes are.
+      setStructure(spots.length > 0 && spots.every(([record]) => record === null) && structured(reading))
     },
-    [room, canRestore, pick, collectionId, item.type, item.id],
+    [room, canRestore, pick, collectionId, listed.type, listed.id],
   )
 
   useEffect(() => {
@@ -156,14 +156,14 @@ export function HistoryView({
         const download = payload as Download
         const walk = openWalk(download)
         opened = walk
-        const authors = new Map<string, Author>()
+        const writers = new Map<string, NamedWriter>()
         const colours = createColours()
         for (const changeset of walk.changesets) {
-          const author = authorsOf(download.people, changeset.by, !download.unnamed)
-          if (author && !authors.has(author.name)) authors.set(author.name, author)
-          colours.hueOf(author)
+          const writer = namedWriters(download.people, changeset.by, !download.unnamed)
+          if (writer && !writers.has(writer.name)) writers.set(writer.name, writer)
+          colours.hueOf(writer)
         }
-        const next = { walk, people: download.people, looked: !download.unnamed, authors: [...authors.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
+        const next = { walk, people: download.people, looked: !download.unnamed, writers: [...writers.values()], colours, largest: Math.max(0, ...walk.changesets.map((changeset) => changeset.size)) }
         setHistory(next)
         if (walk.changesets.length > 0) go(next, walk.changesets.length - 1)
       },
@@ -224,8 +224,8 @@ export function HistoryView({
 
     if (looking.current.index !== shown.index) {
       looking.current = { index: shown.index, places: null }
-      // A change is shown where its author made it, before anywhere else that shows it.
-      if (!shape && shown.page !== undefined && shown.page !== location.hash) {
+      // A change is shown where its writer made it, before anywhere else that shows it.
+      if (!structure && shown.page !== undefined && shown.page !== location.hash) {
         window.history.replaceState(null, '', shown.page)
         window.dispatchEvent(new HashChangeEvent('hashchange'))
         return
@@ -234,11 +234,11 @@ export function HistoryView({
     const exact = new Set(marks.filter((mark) => mark.dataset.exact !== undefined).map((mark) => mark.dataset.change))
     const missing = shown.spots.find((spot) => !exact.has(spot))
     // A changeset that only deleted things touched nothing that is left, and shows by the marks on what it took.
-    // The shape is one page, with nowhere further to look.
-    if (shape || (missing === undefined && (shown.spots.length > 0 || marks.length > 0))) looking.current.places = []
+    // The structure is one page, with nowhere further to look.
+    if (structure || (missing === undefined && (shown.spots.length > 0 || marks.length > 0))) looking.current.places = []
     if (looking.current.places === null) {
       // What the document opens on, then the changed record's own page.
-      const here = { collectionId, type: item.type, id: item.id }
+      const here = { collectionId, type: listed.type, id: listed.id }
       const record = missing?.split('|')[0]
       looking.current.places = [buildHash(here), ...(record ? [buildHash({ ...here, record })] : [])].filter((place) => place !== location.hash)
     }
@@ -247,7 +247,7 @@ export function HistoryView({
     // Following a change is not somewhere the person went, so it leaves no step for the back button.
     window.history.replaceState(null, '', next)
     window.dispatchEvent(new HashChangeEvent('hashchange'))
-  }, [shown, shape, route, toChange, collectionId, item.type, item.id])
+  }, [shown, structure, route, toChange, collectionId, listed.type, listed.id])
 
   // The arrow keys work from the moment there is a version to step from.
   const ready = shown !== null
@@ -272,7 +272,7 @@ export function HistoryView({
   const { walk } = history
   const changeset = walk.changesets[shown.index]!
   const session = walk.sessions[changeset.session]!
-  const author = authorsOf(history.people, changeset.by, history.looked)
+  const writer = namedWriters(history.people, changeset.by, history.looked)
   const toSession = (index: number) => {
     const target = walk.sessions[index]
     if (target) go(history, target.last)
@@ -304,18 +304,18 @@ export function HistoryView({
             History
           </span>
           <span>{dayAndTime(changeset.to)}</span>
-          {shaped(shown.after.reading) && (
-            <button type="button" className="history__part" aria-pressed={shape} title={shape ? 'Show what the document held at this version' : 'Show the tables, fields and blocks at this version'} onClick={() => setShape(!shape)}>
-              {shape ? 'Show document' : 'Show structure'}
+          {structured(shown.after.reading) && (
+            <button type="button" className="history__part" aria-pressed={structure} title={structure ? 'Show what the document held at this version' : 'Show the tables, fields and blocks at this version'} onClick={() => setStructure(!structure)}>
+              {structure ? 'Show document' : 'Show structure'}
             </button>
           )}
-          <ViewMenu shown={now} documentId={item.id} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
+          <BlockMenu shown={now} documentId={listed.id} onHome={() => navigate({ collectionId, type: listed.type, id: listed.id })} />
         </div>
         <div className="table__scroll" ref={body} inert={picking || restoring || picked !== null}>
           <ReadOnlyProvider value={true}>
             <VersionProvider value={shown.version}>
               {/* A step back stands on a new copy of the document, and nothing drawn from the old one can follow it there. */}
-              {shape ? <ShapePanel key={shown.doc.guid} doc={shown.doc} handle={shown.handle} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} item={item} handle={shown.handle} openOn={shown.open} />}
+              {structure ? <StructurePanel key={shown.doc.guid} doc={shown.doc} handle={shown.handle} /> : <DocumentBody key={shown.doc.guid} collectionId={collectionId} listed={listed} handle={shown.handle} openOn={shown.open} />}
             </VersionProvider>
           </ReadOnlyProvider>
         </div>
@@ -338,10 +338,10 @@ export function HistoryView({
             data={data}
             versions={versions}
             hue={shown.version.hue}
-            who={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
+            who={`${writer?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
             onCancel={() => setPicked(null)}
             onDone={() => {
-              touchItem(indexDoc, item.id)
+              touchListed(listDoc, listed.id)
               close()
             }}
           />
@@ -357,7 +357,7 @@ export function HistoryView({
                 className="button button--primary"
                 autoFocus
                 onClick={() => {
-                  if (restored(data, { op: 'restore_version', version: versions.after })) touchItem(indexDoc, item.id)
+                  if (restored(data, { op: 'restore_version', version: versions.after })) touchListed(listDoc, listed.id)
                   close()
                 }}
               >
@@ -398,7 +398,7 @@ export function HistoryView({
             onForward={shown.index < walk.changesets.length - 1 ? () => go(history, shown.index + 1) : null}
           >
             {shown.index - session.first + 1} of {session.last - session.first + 1}
-            {author ? ` · ${author.name}` : ''}, {TIME.format(changeset.to)}
+            {writer ? ` · ${writer.name}` : ''}, {TIME.format(changeset.to)}
           </Stepper>
           <Stepper
             name="Change"
@@ -419,7 +419,7 @@ export function HistoryView({
         </div>
         <Timeline history={history} index={shown.index} onPick={(index) => go(history, index)} />
         <div className="history__legend">
-          {history.authors.map((each) => (
+          {history.writers.map((each) => (
             <span key={each.name}>
               <span className="history__who" style={paint(history.colours.hueOf(each), '--hue') as CSSProperties} />
               {each.name}
@@ -556,17 +556,17 @@ function Timeline({ history, index, onPick }: { history: History; index: number;
 }
 
 function Bar({ history, changeset, index, current, onPick }: { history: History; changeset: Changeset; index: number; current: boolean; onPick: (index: number) => void }) {
-  const author = authorsOf(history.people, changeset.by, history.looked)
+  const writer = namedWriters(history.people, changeset.by, history.looked)
   return (
     <button
       type="button"
       tabIndex={-1}
       data-index={index}
       className={current ? 'history__changeset is-current' : 'history__changeset'}
-      style={{ ...paint(history.colours.hueOf(author), '--hue'), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
+      style={{ ...paint(history.colours.hueOf(writer), '--hue'), height: `${Math.round(barHeight(changeset.size, history.largest) * 100)}%` } as CSSProperties}
       aria-current={current}
-      aria-label={`${author?.name ?? 'Unknown'}, ${dayAndTime(changeset.to)}${changeset.conflicts > 0 ? ', with a conflict' : ''}`}
-      title={`${author?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}${changeset.restored !== undefined ? ` · restored the version of ${dayAndTime(changeset.restored)}` : ''}`}
+      aria-label={`${writer?.name ?? 'Unknown'}, ${dayAndTime(changeset.to)}${changeset.conflicts > 0 ? ', with a conflict' : ''}`}
+      title={`${writer?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}${changeset.restored !== undefined ? ` · restored the version of ${dayAndTime(changeset.restored)}` : ''}`}
       onClick={() => onPick(index)}
     >
       {changeset.conflicts > 0 ? <ConflictMark /> : changeset.restored !== undefined && <span className="history__restored">↺</span>}
@@ -594,10 +594,10 @@ function SessionPicker({ history, current, onPick }: { history: History; current
 
 function SessionRow({ history, session, current, onPick }: { history: History; session: Session; current: boolean; onPick: () => void }) {
   const changesets = history.walk.changesets.slice(session.first, session.last + 1)
-  const authors = new Map<string, Author>()
+  const writers = new Map<string, NamedWriter>()
   for (const changeset of changesets) {
-    const author = authorsOf(history.people, changeset.by, history.looked)
-    if (author) authors.set(author.name, author)
+    const writer = namedWriters(history.people, changeset.by, history.looked)
+    if (writer) writers.set(writer.name, writer)
   }
   return (
     <button type="button" className="history__picker-row" aria-current={current} onClick={onPick}>
@@ -607,10 +607,10 @@ function SessionRow({ history, session, current, onPick }: { history: History; s
       </b>
       <span>
         {changesets.length} {changesets.length === 1 ? 'changeset' : 'changesets'}
-        {[...authors.values()].map((author) => (
-          <span key={author.name} className="history__picker-who">
-            <span className="history__who" style={paint(history.colours.hueOf(author), '--hue') as CSSProperties} />
-            {author.name}
+        {[...writers.values()].map((writer) => (
+          <span key={writer.name} className="history__picker-who">
+            <span className="history__who" style={paint(history.colours.hueOf(writer), '--hue') as CSSProperties} />
+            {writer.name}
           </span>
         ))}
       </span>
@@ -623,7 +623,7 @@ function SessionRow({ history, session, current, onPick }: { history: History; s
   )
 }
 
-/** Marks a changeset where a merge lost an edit. */
+/** Marks a changeset where combining changes lost an edit. */
 function ConflictMark() {
   return (
     <svg className="history__conflict" viewBox="0 0 16 16" aria-hidden="true">

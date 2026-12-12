@@ -1,11 +1,11 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import { updateItem } from '@mind-meld/document/collab/collection-index'
+import { updateListed } from '@mind-meld/document/collab/collection-list'
 import { fragmentText } from '@mind-meld/document/collab/rich-text'
 import type { RowFrame } from '@mind-meld/document/collab/rows'
 import { question } from '@mind-meld/document/lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '@mind-meld/document/lib/nest'
-import { blockText, hasShape, type Block } from '@mind-meld/document/collab/blocks'
+import { blockText, hasStructure, type Block } from '@mind-meld/document/collab/blocks'
 import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '@mind-meld/document/collab/outline'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '@mind-meld/document/lib/block'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
@@ -45,14 +45,14 @@ import { broken, ruled } from '@mind-meld/document/lib/rules'
 import { BASIC, iconAfter, type Template } from '@mind-meld/document/collab/templates'
 import { listMembers, type Member } from '../lib/collections'
 import { useWriterName, useWriterNames, WriterNames } from '../lib/writer-names'
-import { chooseView, useChosenView } from '../lib/chosen-view'
+import { chooseBlock, useChosenBlock } from '../lib/chosen-block'
 import { readSeen, type Seen } from '@mind-meld/document/lib/seen'
 import { setMode } from '../lib/doc-mode'
 import { useRoute } from '../lib/router'
-import { useShaping } from '../lib/shaping'
-import type { CollectionItem } from '@mind-meld/document/lib/types'
+import { useEditing } from '../lib/editing'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
 import { forecast, parseSchedule, withTaken, type Schedule } from '@mind-meld/document/lib/schedule'
-import { aggregate, aggregateOver, arrange, counted, nested, sorter, type Aggregate, type AggregateKind, type Arranged, type Filter, type Sort } from '@mind-meld/document/lib/view'
+import { aggregate, aggregateOver, arrange, counted, nested, sorter, type Aggregate, type AggregateKind, type Arranged, type Filter, type Sort } from '@mind-meld/document/lib/arrange'
 import { UNSETTLED, UNSETTLED_WORDS, isUnsettled, unsettledIn, type Unsettled, type Verdict } from '@mind-meld/document/lib/unsettled'
 import { toWebAddress } from '../lib/web-address'
 import { CodedBlock } from './CodedBlock'
@@ -64,24 +64,24 @@ import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { Menu, Sized } from './ui'
 import { chosenLabel } from '../lib/sizing'
-import { ShapePanel } from './ShapePanel'
+import { StructurePanel } from './StructurePanel'
 import { AddBlock, AllBlocks, BlockSetup, KIND_NAMES, called } from './BlocksEditor'
-import { Shelves, lackingSaid, useShelves, type ShelfSource } from './SavedBlocks'
+import { SavedSets, lackingSaid, useSavedSets, type SavedSetSource } from './SavedBlocks'
 import { Grip, SortableRow, SortableTr } from './SortableRows'
-import { ViewMenu } from './ViewMenu'
+import { BlockMenu } from './BlockMenu'
 
 interface Props {
   collectionId: string
   /** What the collection is called, for the way to free its storage when it is full. */
   collectionName: string
-  item: CollectionItem
+  listed: ListedDocument
   handle: DocHandle
-  indexDoc: Y.Doc
+  listDoc: Y.Doc
   /** Where this document's blocks can be saved to and placed from. */
-  shelves?: ShelfSource[]
+  savedSets?: SavedSetSource[]
 }
 
-const NO_SHELVES: ShelfSource[] = []
+const NO_SAVED_SETS: SavedSetSource[] = []
 
 export const KIND_LABELS: Record<FieldKind, string> = {
   text: 'Short text',
@@ -196,8 +196,8 @@ function useMembers(collectionId: string): Member[] | null {
     let current = true
     setMembers(null)
     listMembers(collectionId).then(
-      (people) => {
-        if (current) setMembers(people.members)
+      (membership) => {
+        if (current) setMembers(membership.members)
       },
       () => {
         if (current) setMembers([])
@@ -214,9 +214,9 @@ const NO_MEMBERS: Member[] = []
 
 /** The channel onto a document, which asks at each change who is in the collection, so a person picked just after the list of members arrives is known by name. */
 function useChannel(doc: Y.Doc, members: Member[]): Channel {
-  const people = useRef(members)
-  people.current = members
-  return useMemo(() => channelOf(doc, () => ({ ...contextFor(doc), people: Object.fromEntries(people.current.map((member) => [member.userId, member.name])) })), [doc])
+  const latestMembers = useRef(members)
+  latestMembers.current = members
+  return useMemo(() => channelOf(doc, () => ({ ...contextFor(doc), people: Object.fromEntries(latestMembers.current.map((member) => [member.userId, member.name])) })), [doc])
 }
 
 /**
@@ -244,7 +244,7 @@ function Reads({ handle, data, shown, asked, children }: { handle: DocHandle; da
   const members = asked ?? NO_MEMBERS
   const personNames = useCallback((id: string) => personName(doc, members, id), [doc, members])
   const lighting = useSyncExternalStore(highlights.subscribe, highlights.writers, highlights.writers)
-  const writers = useMemo(() => [...shown.conflicts().flatMap(({ candidates }) => candidates), ...shown.collisions().flatMap(({ candidates }) => candidates)].map((each) => each.by).concat(lighting), [shown, lighting])
+  const writers = useMemo(() => [...shown.conflicts().flatMap(({ candidates }) => candidates), ...shown.placeConflicts().flatMap(({ candidates }) => candidates)].map((each) => each.by).concat(lighting), [shown, lighting])
   const writerNames = useWriterNames(room, asked, writers)
   useEffect(() => highlights.nameWith(writerNames), [highlights, writerNames])
   return (
@@ -275,8 +275,8 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
 }
 
-export function RecordsView({ collectionId, collectionName, item, handle, indexDoc, shelves = NO_SHELVES }: Props) {
-  // An empty document offers its starting shapes, and the local
+export function RecordsView({ collectionId, collectionName, listed, handle, listDoc, savedSets = NO_SAVED_SETS }: Props) {
+  // An empty document offers its templates, and the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
   useEffect(() => {
@@ -292,34 +292,34 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
 
   const doc = handle.doc
   const members = useMembers(collectionId)
-  const saved = useShelves(shelves, members)
+  const saved = useSavedSets(savedSets, members)
   const data = useChannel(doc, members ?? NO_MEMBERS)
   const shown = useReading(data)
   const readOnly = useReadOnly()
-  const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
-  const canShape = hasShape(doc) && !readOnly
+  const editedAt = useLastEdit(handle, listDoc, listed.id, listed.updatedAt, readOnly)
+  const canEdit = hasStructure(doc) && !readOnly
   const [, navigate] = useRoute()
-  const shaping = useShaping(item.id) && canShape
+  const editing = useEditing(listed.id) && canEdit
   // What edit mode has on screen: the document itself, every block it holds, or its structure.
-  const [part, setPart] = useState<'page' | 'blocks' | 'model'>('page')
+  const [part, setPart] = useState<'page' | 'blocks' | 'structure'>('page')
   const [conflicts, setConflicts] = useState<ConflictsOpen | null>(null)
   const openConflicts = useCallback((records: string[] = [], places: string[] = []) => setConflicts({ records, places }), [])
-  const home = () => navigate({ collectionId, type: item.type, id: item.id })
+  const home = () => navigate({ collectionId, type: listed.type, id: listed.id })
   const body = (
     <DocumentPage
       collectionId={collectionId}
-      item={item}
+      listed={listed}
       handle={handle}
-      first={{ synced, onTemplate: (template) => updateItem(indexDoc, item.id, { icon: iconAfter(item.icon, template), base: template.base }) }}
+      first={{ synced, onTemplate: (template) => updateListed(listDoc, listed.id, { icon: iconAfter(listed.icon, template), base: template.base }) }}
     />
   )
   // A block is shown where it stands: through the menu when the document opens on the block at the top around it, and on a page of its own otherwise.
   const show = (block: string) => {
     const top = topOf(shown.blocks(), block)
     if (openingBlocks(shown).some((each) => each.id === top)) {
-      chooseView(item.id, top)
+      chooseBlock(listed.id, top)
       home()
-    } else navigate({ collectionId, type: item.type, id: item.id, block: top })
+    } else navigate({ collectionId, type: listed.type, id: listed.id, block: top })
     setPart('page')
   }
 
@@ -329,36 +329,36 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
         <div className="doc__body doc__body--table">
           <DocMeta editedAt={editedAt} handle={handle} collection={{ id: collectionId, name: collectionName }}>
             <ConflictsBadge data={data} shown={shown} readOnly={readOnly} open={conflicts} onOpen={setConflicts} />
-            {canShape && (
+            {canEdit && (
               <button
                 type="button"
-                className={shaping ? 'doc__edit is-active' : 'doc__edit'}
-                aria-pressed={shaping}
-                title={shaping ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
+                className={editing ? 'doc__edit is-active' : 'doc__edit'}
+                aria-pressed={editing}
+                title={editing ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
                 onClick={() => {
                   setPart('page')
-                  setMode(item.id, shaping ? 'view' : 'shape')
+                  setMode(listed.id, editing ? 'view' : 'edit')
                 }}
               >
-                {shaping ? 'Done' : 'Edit'}
+                {editing ? 'Done' : 'Edit'}
               </button>
             )}
-            <ViewMenu
+            <BlockMenu
               shown={shown}
-              documentId={item.id}
+              documentId={listed.id}
               onHome={() => {
                 setPart('page')
                 home()
               }}
             />
           </DocMeta>
-          {shaping && (
+          {editing && (
             <div className="records__tables edit__bar" role="tablist" aria-label="What is being changed">
               {(
                 [
                   ['page', 'This page'],
                   ['blocks', 'All blocks'],
-                  ['model', 'Structure'],
+                  ['structure', 'Structure'],
                 ] as const
               ).map(([to, label]) => (
                 <button key={to} type="button" role="tab" aria-selected={part === to} className={part === to ? 'is-active' : ''} onClick={() => setPart(to)}>
@@ -369,7 +369,7 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
           )}
           <div className="table__scroll">
             <OpenConflicts.Provider value={openConflicts}>
-              <Shelves.Provider value={saved}>{!shaping ? body : part === 'model' ? <ShapePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks reach={{ doc, data, shown }} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</Shelves.Provider>
+              <SavedSets.Provider value={saved}>{!editing ? body : part === 'structure' ? <StructurePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks reach={{ doc, data, shown }} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</SavedSets.Provider>
             </OpenConflicts.Provider>
           </div>
         </div>
@@ -378,7 +378,7 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
   )
 }
 
-/** What a document that holds nothing yet shows: the starting shapes to choose from, once this device knows it has the whole document. */
+/** What a document that holds nothing yet shows: the templates to choose from, once this device knows it has the whole document. */
 function StartChooser({ data, synced, onTemplate }: { data: Channel; synced: boolean; onTemplate: (template: Template) => void }) {
   const full = useRefusing()
   if (!synced) return <div className="records__start">Checking for the latest version…</div>
@@ -409,11 +409,11 @@ function StartChooser({ data, synced, onTemplate }: { data: Channel; synced: boo
 
 interface BodyProps {
   collectionId: string
-  item: CollectionItem
+  listed: ListedDocument
   handle: DocHandle
   /** The block to open on in place of the one this device chose, where the document still opens through it. */
   openOn?: string
-  /** What an empty document needs to offer its starting shapes; left out where it must not offer them. */
+  /** What an empty document needs to offer its templates; left out where it must not offer them. */
   first?: { synced: boolean; onTemplate: (template: Template) => void }
 }
 
@@ -433,29 +433,29 @@ export function DocumentBody(props: BodyProps) {
 }
 
 /** What a document shows, read through what the views around it read the document through. */
-function DocumentPage({ collectionId, item, handle, first, openOn }: BodyProps) {
+function DocumentPage({ collectionId, listed, handle, first, openOn }: BodyProps) {
   const doc = handle.doc
   const shown = useShown()
   const data = useData()
   const [route, navigate] = useRoute()
   const open = useCallback(
-    (record: string | null) => navigate({ collectionId, type: item.type, id: item.id, ...(record ? { record } : {}) }),
-    [navigate, collectionId, item.type, item.id],
+    (record: string | null) => navigate({ collectionId, type: listed.type, id: listed.id, ...(record ? { record } : {}) }),
+    [navigate, collectionId, listed.type, listed.id],
   )
   const openBlock = useCallback(
-    (block: string, at: At) => navigate({ collectionId, type: item.type, id: item.id, block, ...(at.record ? { record: at.record } : {}), ...(at.where ? { where: at.where } : {}) }),
-    [navigate, collectionId, item.type, item.id],
+    (block: string, at: At) => navigate({ collectionId, type: listed.type, id: listed.id, block, ...(at.record ? { record: at.record } : {}), ...(at.where ? { where: at.where } : {}) }),
+    [navigate, collectionId, listed.type, listed.id],
   )
   // Several documents can be on screen at once, and the address names a record or a block of only one of them.
-  const here = route.collectionId === collectionId && route.id === item.id
+  const here = route.collectionId === collectionId && route.id === listed.id
   const opened = here && route.record ? shown.record(route.record) : null
   // What this device has chosen to open the document on, read from whichever copy of it is drawn: a version that lacks it shows its first.
-  const chosen = useChosenView(item.id)
-  const documentTitle = item.title || 'Untitled'
+  const chosen = useChosenBlock(listed.id)
+  const documentTitle = listed.title || 'Untitled'
   const opening = openingOn(shown, openOn ?? chosen)
   const readOnly = useReadOnly()
-  // A document nobody has given a shape or a record offers its starting shapes, where it may: never on a copy standing at an earlier version.
-  const blank = first !== undefined && !readOnly && !hasShape(doc) && listRecords(doc, null).length === 0
+  // A document nobody has given a structure or a record offers its templates, where it may: never on a copy standing at an earlier version.
+  const blank = first !== undefined && !readOnly && !hasStructure(doc) && listRecords(doc, null).length === 0
   const page = here && (route.block || opened) ? { block: route.block ?? null, where: route.block ? route.where : undefined } : null
   const named = here && route.record ? opened : undefined
 
@@ -506,7 +506,7 @@ function Lit({
 }) {
   const version = useVersion()
   if (!glow) return null
-  const name = glow.author?.name ?? UNKNOWN_NAME
+  const name = glow.writer?.name ?? UNKNOWN_NAME
   const label = note ? `${name} · ${note}` : name
   // At a version, the name on a changed field, or on a record or a field the changeset took away, opens the restoring of that change.
   const pick = version?.pick && exact && (gone || (glow.record !== null && glow.field !== null)) ? version.pick : null
@@ -514,7 +514,7 @@ function Lit({
     <span
       // A further change starts the fade again.
       key={glow.at}
-      className={`lit${nobody(glow.author) ? ' lit--unnamed' : ''}${part ? ` lit--part lit--${part}` : ''}`}
+      className={`lit${nobody(glow.writer) ? ' lit--unnamed' : ''}${part ? ` lit--part lit--${part}` : ''}`}
       // What a version's steps through its changes find them by.
       data-change={`${glow.record ?? ''}|${glow.field ?? ''}`}
       data-exact={exact ? '' : undefined}
@@ -535,19 +535,19 @@ function Lit({
 }
 
 /**
- * The mark on a part of the shape the version's changeset changed, or took away:
- * a field by its id, anything else by its key from `shape-diff.ts`. Draws
+ * The mark on a part of the structure the version's changeset changed, or took away:
+ * a field by its id, anything else by its key from `structure-diff.ts`. Draws
  * nothing on the live document.
  */
-export function ShapeMark({ at, gone = false, note, part }: { at: string; gone?: boolean; note?: string; part?: 'start' | 'middle' | 'end' }) {
+export function StructureMark({ at, gone = false, note, part }: { at: string; gone?: boolean; note?: string; part?: 'start' | 'middle' | 'end' }) {
   const version = useVersion()
   if (!version || !(gone || version.changed.has(`|${at}`))) return null
   // Only a field that was removed can be put back from here.
-  return <Lit glow={{ record: null, field: at, author: version.author, hue: version.hue, at: version.at }} named={part !== 'start' && part !== 'middle'} note={note} gone={gone && !at.includes('/')} part={part} />
+  return <Lit glow={{ record: null, field: at, writer: version.writer, hue: version.hue, at: version.at }} named={part !== 'start' && part !== 'middle'} note={note} gone={gone && !at.includes('/')} part={part} />
 }
 
-/** What a changeset did to a field's shape, in a word or two for the name on its heading. */
-export function shapeNote(was: Field | null, now: Field): string | undefined {
+/** What a changeset did to a field's structure, in a word or two for the name on its heading. */
+export function structureNote(was: Field | null, now: Field): string | undefined {
   if (!was) return 'added'
   if (was.kind !== now.kind) return `${KIND_LABELS[was.kind]} to ${KIND_LABELS[now.kind]}`
   if (was.name !== now.name) return 'renamed'
@@ -935,7 +935,7 @@ function RecordsTable({
     let latest: Glow | undefined
     for (const each of deeper?.get(id) ?? []) {
       const marks = [
-        version && listed.gone.has(each.id) ? { record: each.id, field: null, author: version.author, hue: version.hue, at: version.at } : lit.rows.get(each.id),
+        version && listed.gone.has(each.id) ? { record: each.id, field: null, writer: version.writer, hue: version.hue, at: version.at } : lit.rows.get(each.id),
         ...[...lit.cells.values()].filter((glow) => glow.record === each.id),
       ]
       for (const glow of marks) if (glow && (!latest || latest.at < glow.at)) latest = glow
@@ -957,7 +957,7 @@ function RecordsTable({
     // A record the changeset deleted is drawn from the copy that still holds it.
     const gone = version && listed.gone.has(record.id) ? version : null
     const source = gone && before ? before : shown
-    const rowGlow = gone ? { record: record.id, field: null, author: gone.author, hue: gone.hue, at: gone.at } : lit.rows.get(record.id)
+    const rowGlow = gone ? { record: record.id, field: null, writer: gone.writer, hue: gone.hue, at: gone.at } : lit.rows.get(record.id)
     const rowExact = rowGlow?.record === record.id && rowGlow.field === null
     const moved = before && !gone && rowExact && movedAmong(record.id, before.records(fieldParent), shown.records(fieldParent)) ? 'moved' : undefined
     return (
@@ -1149,7 +1149,7 @@ function RecordsTable({
         <tr>
           {fields.map((field) => (
             <th key={field.id}>
-              <Lit glow={lit.headings.get(field.id)} named note={before ? shapeNote(before.field(field.id), field) : undefined} />
+              <Lit glow={lit.headings.get(field.id)} named note={before ? structureNote(before.field(field.id), field) : undefined} />
               <span className="table__header-name" title={field.description || undefined}>
                 {field.name || 'Untitled'}
               </span>
@@ -1158,7 +1158,7 @@ function RecordsTable({
           {version &&
             removed.map((field) => (
               <th key={field.id} className="is-lit is-gone">
-                <Lit glow={{ record: null, field: field.id, author: version.author, hue: version.hue, at: version.at }} named gone />
+                <Lit glow={{ record: null, field: field.id, writer: version.writer, hue: version.hue, at: version.at }} named gone />
                 <span className="table__header-name">{field.name || 'Untitled'}</span>
               </th>
             ))}
@@ -1944,7 +1944,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const drawLine = ({ record, depth, index, path, siblings, closing }: OutlineRow<RecordItem>, at: number, setApart = false) => {
     const left = version && listed.gone.has(record.id) ? version : null
     const source = left && before ? before : shown
-    const glow = left ? { record: record.id, field: null, author: left.author, hue: left.hue, at: left.at } : glowOn(glows, record.id)
+    const glow = left ? { record: record.id, field: null, writer: left.writer, hue: left.hue, at: left.at } : glowOn(glows, record.id)
     return (
       <Fragment key={record.id}>
         <SortableRow
@@ -2085,9 +2085,9 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
   const upcomingBefore = useWas()?.block(block.id)?.kind === 'upcoming'
   const was = useMemo(() => (before && upcomingBefore ? channelOf(before) : null), [before, upcomingBefore])
   const days = block.days ?? UPCOMING_DAYS
-  const naming = data.schema().tables.find((table) => table.id === block.of)
+  const naming = data.structure().tables.find((table) => table.id === block.of)
   const called = naming?.nameBy
-  // A version forecasts from its own day, so it lists what its author had coming.
+  // A version forecasts from its own day, so it lists what its writer had coming.
   const asOf = version ? new Date(version.at) : undefined
   const read = data.readBlock(block.id, handed)
   const coming = (from: Channel) =>
@@ -2118,7 +2118,7 @@ function UpcomingLines({ handle, block, handed }: { handle: DocHandle; block: Ex
   const markOf = (record: string, taken: boolean): Glow | undefined => {
     if (marked.has(record)) return undefined
     const changed = version && taken ? [...version.changed].find((key) => key === `${record}|${block.field}`) ?? [...version.changed].find((key) => key.startsWith(`${record}|`)) : undefined
-    const glow = version && changed !== undefined ? { record, field: changed.slice(record.length + 1) || null, author: version.author, hue: version.hue, at: version.at } : glowOn(glows, record)
+    const glow = version && changed !== undefined ? { record, field: changed.slice(record.length + 1) || null, writer: version.writer, hue: version.hue, at: version.at } : glowOn(glows, record)
     if (glow) marked.add(record)
     return glow
   }

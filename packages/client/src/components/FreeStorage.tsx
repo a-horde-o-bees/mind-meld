@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { deleteItem, itemsMap, listFolders, listItems } from '@mind-meld/document/collab/collection-index'
-import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
+import { deleteListed, listedMap, listFolders, listedDocuments } from '@mind-meld/document/collab/collection-list'
+import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import type { Collection } from '../lib/collections'
 import {
@@ -48,7 +48,7 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'That 
 interface Listed extends Row {
   title: string
   path: string
-  itemId: string | null
+  listedId: string | null
 }
 
 interface Loaded {
@@ -152,12 +152,12 @@ type Progress =
 
 /** The screen where an editor frees a collection's storage by cutting its documents' history back to a date, or deleting them. */
 export function FreeStorage({ collection, onClose }: { collection: Collection; onClose: () => void }) {
-  const handle = useDoc(indexRoomFor(collection.id), collection.id)
-  const indexDoc = handle?.doc ?? null
+  const handle = useDoc(listRoomFor(collection.id), collection.id)
+  const listDoc = handle?.doc ?? null
   const listing = useYValue(
-    indexDoc ? itemsMap(indexDoc) : null,
-    () => (indexDoc ? { items: listItems(indexDoc), folders: listFolders(indexDoc) } : { items: [], folders: [] }),
-    [indexDoc],
+    listDoc ? listedMap(listDoc) : null,
+    () => (listDoc ? { documents: listedDocuments(listDoc), folders: listFolders(listDoc) } : { documents: [], folders: [] }),
+    [listDoc],
   )
 
   const [storage, setStorage] = useState<CollectionStorage | null>(null)
@@ -190,7 +190,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
 
   const rows = useMemo<Listed[]>(() => {
     if (!storage) return []
-    const byRoom = new Map(listing.items.map((item) => [roomFor(item.type, item.id), item]))
+    const byRoom = new Map(listing.documents.map((listed) => [roomFor(listed.type, listed.id), listed]))
     const folders = new Map(listing.folders.map((folder) => [folder.id, folder]))
     const pathOf = (folder: string | null) => {
       const names: string[] = []
@@ -200,20 +200,20 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
       return [collection.name, ...names].join(' / ')
     }
     return storage.documents.map((each) => {
-      const item = byRoom.get(each.room)
+      const listed = byRoom.get(each.room)
       const answer = sizes.loaded.get(each.room)?.sizes
       return {
         room: each.room,
         bytes: each.bytes,
         measured: answer ? measure(answer) : null,
-        title: item?.title || 'Untitled',
-        path: pathOf(item?.folder ?? null),
-        itemId: item?.id ?? null,
+        title: listed?.title || 'Untitled',
+        path: pathOf(listed?.folder ?? null),
+        listedId: listed?.id ?? null,
       }
     })
   }, [storage, listing, sizes.loaded, collection.name])
 
-  const createdAt = useMemo(() => new Map(listing.items.map((item) => [roomFor(item.type, item.id), item.createdAt])), [listing])
+  const createdAt = useMemo(() => new Map(listing.documents.map((listed) => [roomFor(listed.type, listed.id), listed.createdAt])), [listing])
   const axis = useMemo<Axis>(() => {
     const starts: number[] = []
     for (const row of rows) {
@@ -254,7 +254,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
             const payload = (await response.json().catch(() => ({}))) as { error?: string }
             throw new Error(payload.error ?? 'The server refused that.')
           }
-          if (indexDoc && row.itemId) deleteItem(indexDoc, row.itemId)
+          if (listDoc && row.listedId) deleteListed(listDoc, row.listedId)
           await forgetDoc(row.room).catch(() => {})
         } else {
           await discardHistory(row.room, beforeOf(cutOf(choices, row.room), Date.now()))
@@ -304,7 +304,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
         </p>
 
         {storageError && (
-          <p className="people__error" role="alert">
+          <p className="members__error" role="alert">
             What {collection.name} stores could not be loaded: {storageError}
           </p>
         )}
@@ -723,7 +723,7 @@ function Confirm({
           </p>
         )}
         {progress.stage === 'failed' && (
-          <p className="people__error" role="alert">
+          <p className="members__error" role="alert">
             {progress.message}
           </p>
         )}

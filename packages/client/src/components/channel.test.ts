@@ -10,7 +10,7 @@ const taken = (file: string, from = 'records'): string[] => {
 }
 
 // countUnfit only reads, so of the names that start with count only countBy writes.
-const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|keep|clear|settle|flag|apply|restore)[A-Z]|^(countBy|rewire)$/.test(name))
+const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|save|clear|settle|apply|restore)[A-Z]|^(countBy|rewire)$/.test(name))
 
 // What a module takes from the collab modules, `at` being the ways it names them: the values it imports from each, by
 // module, leaving out types. Anything that would take a module whole, load one as it runs, or name one in a way not
@@ -46,14 +46,14 @@ const OUTLINE = '../../../document/src/collab/outline.ts'
 const reachesStorage = (file: string): string[] => readFileSync(new URL(file, import.meta.url), 'utf8').match(/\.(getMap|getArray|getText|getXmlFragment|observe|observeDeep)\(|\.on\('update'|^import (?!type)[^\n]*from 'yjs'/gm) ?? []
 
 describe('the views and panels that read a document only through the channel', () => {
-  it('take nothing from the collab modules that reads or writes a document: the conflicts, the filters, a coded block\'s wiring and the view menu', () => {
+  it('take nothing from the collab modules that reads or writes a document: the conflicts, the filters, a coded block\'s wiring and the block menu', () => {
     // Each takes types alone, or what works out from what was read, so it is handed a reading and nothing else.
     expect(collabTaken('./ConflictsPanel.tsx')).toEqual({})
     expect(collabTaken('./Filters.tsx')).toEqual({})
     expect(collabTaken('./CodedSetup.tsx')).toEqual({})
-    expect(collabTaken('./ViewMenu.tsx')).toEqual({ outline: ['openingBlocks', 'openingName', 'openingOn'] })
+    expect(collabTaken('./BlockMenu.tsx')).toEqual({ outline: ['openingBlocks', 'openingName', 'openingOn'] })
     // Proof the reading finds imports, so an empty answer is not a pass: each of these four still takes types.
-    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu']) expect(readFileSync(new URL(`./${file}.tsx`, import.meta.url), 'utf8')).toMatch(/import type \{ Reading \} from '@mind-meld\/document\/collab\/reading'/)
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu']) expect(readFileSync(new URL(`./${file}.tsx`, import.meta.url), 'utf8')).toMatch(/import type \{ Reading \} from '@mind-meld\/document\/collab\/reading'/)
   })
 
   it('take nothing from the collab modules that reads or writes a document: the blocks editor', () => {
@@ -66,21 +66,21 @@ describe('the views and panels that read a document only through the channel', (
       fullness: ['useRefusing'],
       operations: ['NoRoom', 'OperationError'],
       // nests takes a field, not a document.
-      records: ['SchemaError', 'nests'],
-      'shape-diff': ['blockKey'],
+      records: ['RefusedChange', 'nests'],
+      'structure-diff': ['blockKey'],
     })
   })
 
-  it('take nothing from the collab modules that reads or writes a document: saved blocks, but for the index and where a block was placed from', () => {
+  it('take nothing from the collab modules that reads or writes a document: saved blocks, but for the list and where a block was placed from', () => {
     expect(collabTaken('./SavedBlocks.tsx')).toEqual({
       channel: ['changeAsking'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
-      // Saved blocks are kept in a collection's index, which is not a document and has no channel.
+      // Saved blocks are saved in a collection's list, which is not a document and has no channel.
       hooks: ['useYValue'],
       operations: ['NoRoom', 'OperationError'],
       outline: ['fieldsFor', 'matchFields', 'matchSlots', 'unfilled'],
-      records: ['SchemaError'],
+      records: ['RefusedChange'],
       'saved-blocks': [
         // Take no document.
         'calledAs',
@@ -90,11 +90,11 @@ describe('the views and panels that read a document only through the channel', (
         'hasCode',
         'newerFor',
         'saverOf',
-        // The index's own reads and writes.
-        'deleteKept',
-        'keepBlock',
-        'keepOver',
-        'listKept',
+        // The list's own reads and writes.
+        'deleteSaved',
+        'saveBlock',
+        'saveOver',
+        'listSaved',
         // Where a block was placed from, and a text block's own words that saving one takes, are not carried by the channel.
         'copyOf',
         'liftBlock',
@@ -106,11 +106,11 @@ describe('the views and panels that read a document only through the channel', (
   it('take nothing from the collab modules that reads or writes a document: the frame of the document around its blocks, and the blocks', () => {
     expect(collabTaken('./RecordsView.tsx')).toEqual({
       // Formatted text is typed into where it is kept: a text block's words, a record's formatted text and what either holds.
-      blocks: ['blockText', 'hasShape'].sort(),
+      blocks: ['blockText', 'hasStructure'].sort(),
       'rich-text': ['fragmentText'],
       channel: ['changeAsking', 'channelOf'],
-      // The collection's index, which is not a document, takes the icon of a starting shape.
-      'collection-index': ['updateItem'],
+      // The collection's list, which is not a document, takes the icon of a template.
+      'collection-list': ['updateListed'],
       colours: ['nobody', 'paint'],
       // Whether the collection is full, which a document cannot say of itself.
       docs: ['contextFor'],
@@ -124,7 +124,7 @@ describe('the views and panels that read a document only through the channel', (
       'read-only': ['ReadOnlyProvider', 'useReadOnly'],
       reading: ['readingOf'],
       // duplicates, holds, inTable and nests take no document. The channel does not carry the rest: formatted text where it is
-      // typed, the name remembered for someone who left, and, with hasShape, whether a document nobody has given a shape
+      // typed, the name remembered for someone who left, and, with hasStructure, whether a document nobody has given a structure
       // holds a field or a record outside any table.
       records: ['duplicates', 'holds', 'inTable', 'listRecords', 'nests', 'rememberedName', 'richText'],
       templates: ['BASIC', 'iconAfter'],
@@ -132,8 +132,8 @@ describe('the views and panels that read a document only through the channel', (
     })
   })
 
-  it('take nothing from the collab modules that reads or writes a document: the shape panel', () => {
-    expect(collabTaken('./ShapePanel.tsx')).toEqual({
+  it('take nothing from the collab modules that reads or writes a document: the structure panel', () => {
+    expect(collabTaken('./StructurePanel.tsx')).toEqual({
       channel: ['changeAsking', 'channelOf'],
       docs: ['contextFor'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
@@ -142,21 +142,21 @@ describe('the views and panels that read a document only through the channel', (
       outline: ['calculationSources'],
       // None takes a document.
       records: ['CHANGEABLE_KINDS', 'FIELD_KINDS', 'canBeUnique', 'canChangeKind'],
-      'shape-diff': ['levelKey', 'tableKey'],
+      'structure-diff': ['levelKey', 'tableKey'],
     })
   })
 
   it('take nothing from the collab modules that reads or writes a document: history', () => {
     expect(collabTaken('./HistoryView.tsx')).toEqual({
       channel: ['channelOf'],
-      // The collection's index, which is not a document, is told the document changed.
-      'collection-index': ['touchItem'],
+      // The collection's list, which is not a document, is told the document changed.
+      'collection-list': ['touchListed'],
       colours: ['createColours', 'paint'],
       docs: ['contextFor', 'roomFor'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
       // The walk makes each version a copy of the document from the history the server sends, which is handed on to be shown and read through its own channel.
-      'history-walk': ['authorsOf', 'barHeight', 'glowsOf', 'madeOn', 'openWalk'],
+      'history-walk': ['barHeight', 'glowsOf', 'madeOn', 'namedWriters', 'openWalk'],
       operations: ['NoRoom', 'OperationError'],
       // The version copies are held read-only and carried to the views that show them.
       'read-only': ['ReadOnlyProvider', 'useReadOnlyGuard'],
@@ -168,8 +168,8 @@ describe('the views and panels that read a document only through the channel', (
     })
   })
 
-  it('reach no document past the modules: none takes a part of one or listens to it, but for the index of saved blocks', () => {
-    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'ViewMenu', 'BlocksEditor', 'RecordsView', 'ShapePanel', 'HistoryView']) expect(reachesStorage(`./${file}.tsx`)).toEqual([])
+  it('reach no document past the modules: none takes a part of one or listens to it, but for the list of saved blocks', () => {
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu', 'BlocksEditor', 'RecordsView', 'StructurePanel', 'HistoryView']) expect(reachesStorage(`./${file}.tsx`)).toEqual([])
     expect(reachesStorage('./SavedBlocks.tsx')).toEqual(['.getMap(', '.getMap('])
   })
 
@@ -177,7 +177,7 @@ describe('the views and panels that read a document only through the channel', (
     expect(readFileSync(new URL(OUTLINE, import.meta.url), 'utf8')).not.toMatch(/Y\.Doc|'yjs'/)
     expect(reachesStorage(OUTLINE)).toEqual([])
     // A field's nesting and the error a refused block throws take no document. Proof the reading finds imports, so an empty answer is not a pass.
-    expect(collabTaken(OUTLINE, ['./'])).toEqual({ records: ['SchemaError', 'nests'] })
+    expect(collabTaken(OUTLINE, ['./'])).toEqual({ records: ['RefusedChange', 'nests'] })
   })
 
   it('cannot slip a read past the reading: a module taken whole, loaded as it runs or named another way is refused', () => {
@@ -190,7 +190,7 @@ describe('the views and panels that read a document only through the channel', (
   })
 })
 
-describe('the history and the choice of a starting shape', () => {
+describe('the history and the choice of a template', () => {
   it('change a document only through the channel: history takes nothing that writes, and the starter chooser no template that does', () => {
     const history = Object.values(collabTaken('./HistoryView.tsx')).flat()
     const starters = taken('./RecordsView.tsx', 'templates')
@@ -229,11 +229,11 @@ describe('filling a document directly, which is done only as it is made', () => 
   it('is reached only from making a document and from the channel: nothing else takes a fill', () => {
     // Proof the scan finds the modules that take a fill, and reads the components, so an empty answer is not a pass.
     expect(importers('applyTemplate', TEMPLATES)).toContain('document/src/collab/operations.ts')
-    expect(importers('applyShape', TEMPLATES)).toContain('client/src/collab/transfer.ts')
+    expect(importers('applyTemplateStructure', TEMPLATES)).toContain('client/src/collab/transfer.ts')
     expect(importers('starterOf', 'client/src/collab/transfer')).toContain('client/src/components/NewDocumentMenu.tsx')
 
     expect(importers('applyTemplate', TEMPLATES).filter((file) => !['document/src/collab/operations.ts', 'client/src/collab/transfer.ts'].includes(file))).toEqual([])
-    expect(importers('applyShape', TEMPLATES).filter((file) => file !== 'client/src/collab/transfer.ts')).toEqual([])
+    expect(importers('applyTemplateStructure', TEMPLATES).filter((file) => file !== 'client/src/collab/transfer.ts')).toEqual([])
     expect(importers('seedCopy', 'client/src/collab/transfer')).toEqual([])
   })
 })

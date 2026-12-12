@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { hueAt } from './colours'
-import { createHighlights, GLOW_MS, readAuthors, showIn, type Glow } from './highlights'
+import { createHighlights, GLOW_MS, readWriters, showIn, type Glow } from './highlights'
 import { deleteRecord, renameField, richText, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord } from '@mind-meld/document/collab/things'
 import { writerName } from '@mind-meld/document/lib/writers'
@@ -10,14 +10,14 @@ const REMOTE = 'remote'
 const ADA = { id: 'u-ada', name: 'Ada' }
 const PEOPLE = { 'u-ada': 'Ada', 'u-ben': 'Ben' }
 const named = (people: Record<string, string>) => (writer: string) => writerName(writer, people)
-const told = (...authors: { client: number; writer: string }[]) => `authors:${JSON.stringify(authors)}`
+const told = (...writers: { client: number; writer: string }[]) => `authors:${JSON.stringify(writers)}`
 
 /** Two copies of a document, with `mine` watching for what `theirs` changes. */
 function copies() {
   const mine = new Y.Doc()
   const theirs = new Y.Doc()
   const highlights = createHighlights(mine, (origin) => origin === REMOTE, Date.now, undefined, named(PEOPLE))
-  highlights.hearAuthors(told({ client: theirs.clientID, writer: 'u-ada' }))
+  highlights.hearWriters(told({ client: theirs.clientID, writer: 'u-ada' }))
   const receive = () => Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs, Y.encodeStateVector(mine)), REMOTE)
   const send = () => Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine, Y.encodeStateVector(theirs)))
   const spots = () => [...highlights.glows().keys()].sort()
@@ -40,7 +40,7 @@ describe('a change arriving from someone else', () => {
     send()
     setValue(theirs, record.id, field.id, 'hello')
     receive()
-    expect([...highlights.glows().values()]).toEqual([{ record: record.id, field: field.id, author: ADA, hue: hueAt(0), at: Date.now() }])
+    expect([...highlights.glows().values()]).toEqual([{ record: record.id, field: field.id, writer: ADA, hue: hueAt(0), at: Date.now() }])
   })
 
   it('lights a whole record they added, and a field they renamed', () => {
@@ -83,7 +83,7 @@ describe('a change arriving from someone else', () => {
     Y.applyUpdate(stranger, Y.encodeStateAsUpdate(mine))
     setValue(stranger, record.id, field.id, 1)
     Y.applyUpdate(mine, Y.encodeStateAsUpdate(stranger), REMOTE)
-    expect([...highlights.glows().values()].map(({ author, hue }) => ({ author, hue }))).toEqual([{ author: { id: 'unknown', name: 'Unknown' }, hue: 0 }])
+    expect([...highlights.glows().values()].map(({ writer, hue }) => ({ writer, hue }))).toEqual([{ writer: { id: 'unknown', name: 'Unknown' }, hue: 0 }])
   })
 })
 
@@ -100,7 +100,7 @@ describe('who a change is shown as made by', () => {
         return [key, doc]
       }),
     )
-    const tell = () => highlights.hearAuthors(told(...Object.entries(writers).map(([key, writer]) => ({ client: copies[key]!.clientID, writer }))))
+    const tell = () => highlights.hearWriters(told(...Object.entries(writers).map(([key, writer]) => ({ client: copies[key]!.clientID, writer }))))
     /** `key`'s copy adds a record and sends it here; the record's glow. */
     const write = (key: string) => {
       const doc = copies[key]!
@@ -116,7 +116,7 @@ describe('who a change is shown as made by', () => {
     // A tab of Ben's since closed wrote it, and his next tab sent it on.
     const { highlights, tell, write } = watching({ earlier: 'u-ben' })
     tell()
-    expect(write('earlier').author).toEqual({ id: 'u-ben', name: 'Ben' })
+    expect(write('earlier').writer).toEqual({ id: 'u-ben', name: 'Ben' })
     expect(highlights.writers()).toEqual(['u-ben'])
   })
 
@@ -125,18 +125,18 @@ describe('who a change is shown as made by', () => {
     const heard = vi.fn()
     highlights.subscribe(heard)
     const glow = write('ben')
-    expect(glow.author?.name).toBe('Unknown')
+    expect(glow.writer?.name).toBe('Unknown')
     tell()
-    expect(highlights.glows().get(`${glow.record}|`)).toEqual({ ...glow, author: { id: 'u-ben', name: 'Ben' }, hue: hueAt(0) })
+    expect(highlights.glows().get(`${glow.record}|`)).toEqual({ ...glow, writer: { id: 'u-ben', name: 'Ben' }, hue: hueAt(0) })
     expect(heard).toHaveBeenCalledTimes(2)
   })
 
   it('shows a writer by today’s name on their next change', () => {
     const { highlights, tell, write } = watching({ ben: 'u-ben' })
     tell()
-    expect(write('ben').author?.name).toBe('Ben')
+    expect(write('ben').writer?.name).toBe('Ben')
     highlights.nameWith(named({ 'u-ben': 'Benedict' }))
-    expect(write('ben').author?.name).toBe('Benedict')
+    expect(write('ben').writer?.name).toBe('Benedict')
   })
 
   it('shows an agent’s change as its person’s agent, in its person’s colour', () => {
@@ -144,7 +144,7 @@ describe('who a change is shown as made by', () => {
     tell()
     const hers = write('ada')
     const agents = write('agent')
-    expect(agents.author).toEqual({ id: 'u-ada', name: 'Agent of Ada' })
+    expect(agents.writer).toEqual({ id: 'u-ada', name: 'Agent of Ada' })
     expect(agents.hue).toBe(hers.hue)
   })
 
@@ -153,37 +153,37 @@ describe('who a change is shown as made by', () => {
     tell()
     const first = write('ada')
     const second = write('ben')
-    expect([first.author?.name, second.author?.name]).toEqual(['Agent of Ada', 'Agent of Ben'])
+    expect([first.writer?.name, second.writer?.name]).toEqual(['Agent of Ada', 'Agent of Ben'])
     expect(first.hue).not.toBe(second.hue)
   })
 
-  it('shows the flags the server raises itself as its own, in no person’s colour', () => {
+  it('shows the conflict entries the server writes itself as its own, in no person’s colour', () => {
     const { tell, write } = watching({ room: 'merge' })
     tell()
     const glow = write('room')
-    expect([glow.author?.name, glow.hue]).toEqual(['Mind Meld', 0])
+    expect([glow.writer?.name, glow.hue]).toEqual(['Mind Meld', 0])
   })
 
   it('shows a change under the writer the server said sent it, though another wrote under its number first, and theirs again after', () => {
     const { copies, highlights, write } = watching({ shared: 'u-ada' })
     const number = copies.shared!.clientID
-    highlights.hearAuthors(told({ client: number, writer: 'u-ada' }))
+    highlights.hearWriters(told({ client: number, writer: 'u-ada' }))
     const hers = write('shared')
     // Ben's app writes under Ada's number, and the server says so before sending it.
-    highlights.hearAuthors(told({ client: number, writer: 'u-ben' }))
+    highlights.hearWriters(told({ client: number, writer: 'u-ben' }))
     const his = write('shared')
-    highlights.hearAuthors(told({ client: number, writer: 'u-ada' }))
+    highlights.hearWriters(told({ client: number, writer: 'u-ada' }))
     const hersAgain = write('shared')
-    expect([hers, his, hersAgain].map((glow) => highlights.glows().get(`${glow.record}|`)?.author?.name)).toEqual(['Ada', 'Ben', 'Ada'])
+    expect([hers, his, hersAgain].map((glow) => highlights.glows().get(`${glow.record}|`)?.writer?.name)).toEqual(['Ada', 'Ben', 'Ada'])
   })
 
   it('does not take a highlight already named from its writer when the server later names another under its number', () => {
     const { copies, highlights, write } = watching({ ben: 'u-ben' })
     const number = copies.ben!.clientID
     const unnamed = write('ben')
-    highlights.hearAuthors(told({ client: number, writer: 'u-ben' }))
-    highlights.hearAuthors(told({ client: number, writer: 'u-ada' }))
-    expect(highlights.glows().get(`${unnamed.record}|`)?.author?.name).toBe('Ben')
+    highlights.hearWriters(told({ client: number, writer: 'u-ben' }))
+    highlights.hearWriters(told({ client: number, writer: 'u-ada' }))
+    expect(highlights.glows().get(`${unnamed.record}|`)?.writer?.name).toBe('Ben')
   })
 })
 
@@ -226,9 +226,9 @@ describe('fading', () => {
 
 describe('reading who is behind each editor', () => {
   it('reads the server’s message and ignores any other', () => {
-    expect(readAuthors('authors:[{"client":7,"writer":"agent:u1"}]')).toEqual(new Map([[7, 'agent:u1']]))
-    expect(readAuthors('copies:2')).toBeNull()
-    expect(readAuthors('authors:nonsense')).toEqual(new Map())
+    expect(readWriters('authors:[{"client":7,"writer":"agent:u1"}]')).toEqual(new Map([[7, 'agent:u1']]))
+    expect(readWriters('copies:2')).toBeNull()
+    expect(readWriters('authors:nonsense')).toEqual(new Map())
   })
 
 })
@@ -236,7 +236,7 @@ describe('reading who is behind each editor', () => {
 describe('where a highlight shows in a table', () => {
   const glow = (record: string | null, field: string | null): [string, Glow] => [
     `${record}|${field}`,
-    { record, field, author: ADA, hue: 0, at: 1 },
+    { record, field, writer: ADA, hue: 0, at: 1 },
   ]
   const top = (over: Partial<Parameters<typeof showIn>[1]> = {}) => ({
     holds: (record: string) => record === 'task',

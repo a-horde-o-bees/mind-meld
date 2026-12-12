@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { adoptItem, createFolder, createItem, listFolders, listItems } from '@mind-meld/document/collab/collection-index'
+import { adoptListed, createFolder, listDocument, listFolders, listedDocuments } from '@mind-meld/document/collab/collection-list'
 import { addBlock, listBlocks } from '@mind-meld/document/collab/blocks'
 import { addTable, richText, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listFields, listRecords } from '@mind-meld/document/collab/things'
 import { fragmentText } from '@mind-meld/document/collab/rich-text'
-import { applyTemplate, readShape, TEMPLATES } from '@mind-meld/document/collab/templates'
+import { applyTemplate, readTemplateStructure, TEMPLATES } from '@mind-meld/document/collab/templates'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
 import { Refused } from '../lib/saving'
 import { copyDocument, createDocument, seedCopy, starterOf, starterOfSaved, transferFolder } from './transfer'
@@ -45,43 +45,43 @@ const FULL = 'This collection has no room for another document: it has used the 
 
 const TASKS = TEMPLATES.find((each) => each.key === 'tasks')!
 
-function shaped(fill: (doc: Y.Doc) => void) {
+function structured(fill: (doc: Y.Doc) => void) {
   const doc = new Y.Doc()
   fill(doc)
-  return readShape(doc)
+  return readTemplateStructure(doc)
 }
 
 describe('making a document with its starting contents', () => {
-  it('fills only the document the call makes, from one of the app\'s starting shapes, registered in its collection first', async () => {
-    const index = new Y.Doc()
-    const created = await createDocument(index, 'c1', starterOf(TASKS), 'u1')
+  it('fills only the document the call makes, from one of the app\'s templates, registered in its collection first', async () => {
+    const list = new Y.Doc()
+    const created = await createDocument(list, 'c1', starterOf(TASKS), 'u1')
     const room = roomFor('doc', created.id)
     expect(registering).toEqual([`${room} c1`])
     expect(made).toEqual([room])
-    expect(readShape(rooms.get(room)!)).toEqual(shaped((doc) => applyTemplate(doc, TASKS)))
-    expect(listItems(index).map((item) => item.id)).toEqual([created.id])
+    expect(readTemplateStructure(rooms.get(room)!)).toEqual(structured((doc) => applyTemplate(doc, TASKS)))
+    expect(listedDocuments(list).map((each) => each.id)).toEqual([created.id])
   })
 
-  it('fills only the document the call makes, from a shape saved in the collection', async () => {
-    const shape = shaped((doc) => applyTemplate(doc, TASKS))
-    const created = await createDocument(new Y.Doc(), 'c1', starterOfSaved({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, shape: JSON.stringify(shape), order: 'a0' }), 'u1')
+  it('fills only the document the call makes, from a template saved in the collection', async () => {
+    const structure = structured((doc) => applyTemplate(doc, TASKS))
+    const created = await createDocument(new Y.Doc(), 'c1', starterOfSaved({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, shape: JSON.stringify(structure), order: 'a0' }), 'u1')
     const room = roomFor('doc', created.id)
     expect(made).toEqual([room])
-    expect(readShape(rooms.get(room)!)).toEqual(shape)
+    expect(readTemplateStructure(rooms.get(room)!)).toEqual(structure)
   })
 
   it('fills a new document as a copy, and leaves the one it copies as it was', async () => {
-    const item = createItem(new Y.Doc(), 'doc', 'Groceries', 'u1')
-    const sourceRoom = roomFor('doc', item.id)
+    const listed = listDocument(new Y.Doc(), 'doc', 'Groceries', 'u1')
+    const sourceRoom = roomFor('doc', listed.id)
     const source = new Y.Doc()
     rooms.set(sourceRoom, source)
     const name = addField(source, { name: 'Name', kind: 'text' })
     addRecord(source, { values: { [name.id]: 'Milk' } })
     const before = Y.encodeStateVector(source)
 
-    const copied = await copyDocument(item, 'c1', 'c2', 'u1')
+    const copied = await copyDocument(listed, 'c1', 'c2', 'u1')
     const copyRoom = roomFor('doc', copied.id)
-    expect(copied.id).not.toBe(item.id)
+    expect(copied.id).not.toBe(listed.id)
     expect(made).toContain(copyRoom)
     expect(made).not.toContain(sourceRoom)
     expect(listRecords(rooms.get(copyRoom)!)[0]!.values[name.id]).toBe('Milk')
@@ -91,13 +91,13 @@ describe('making a document with its starting contents', () => {
 
 describe('a document too large to copy', () => {
   it('is refused saying why, before anything is registered, listed or made', async () => {
-    const item = createItem(new Y.Doc(), 'doc', 'Archive', 'u1')
+    const listed = listDocument(new Y.Doc(), 'doc', 'Archive', 'u1')
     const source = new Y.Doc()
-    rooms.set(roomFor('doc', item.id), source)
+    rooms.set(roomFor('doc', listed.id), source)
     source.getText('filler').insert(0, 'a'.repeat(DOCUMENT_LIMIT))
-    await expect(copyDocument(item, 'c1', 'c2', 'u1')).rejects.toEqual(new Error(COPY_TOO_LARGE))
+    await expect(copyDocument(listed, 'c1', 'c2', 'u1')).rejects.toEqual(new Error(COPY_TOO_LARGE))
     expect(registering).toEqual([])
-    expect(listItems(rooms.get('index_c2')!)).toEqual([])
+    expect(listedDocuments(rooms.get('index_c2')!)).toEqual([])
     expect(made.filter((room) => room.startsWith('doc_'))).toEqual([])
   })
 })
@@ -108,36 +108,36 @@ describe('a collection that has no room for another document', () => {
   })
 
   it('refuses a new one saying why, and lists and opens nothing', async () => {
-    const index = new Y.Doc()
-    await expect(createDocument(index, 'c1', starterOf(TASKS), 'u1')).rejects.toEqual(new Refused(FULL, 'c1'))
-    expect(await createDocument(index, 'c1', starterOf(TASKS), 'u1').catch((err: unknown) => err)).toMatchObject({ collectionId: 'c1' })
-    expect(listItems(index)).toEqual([])
+    const list = new Y.Doc()
+    await expect(createDocument(list, 'c1', starterOf(TASKS), 'u1')).rejects.toEqual(new Refused(FULL, 'c1'))
+    expect(await createDocument(list, 'c1', starterOf(TASKS), 'u1').catch((err: unknown) => err)).toMatchObject({ collectionId: 'c1' })
+    expect(listedDocuments(list)).toEqual([])
     expect(made).toEqual([])
   })
 
   it('refuses a copy saying why, and lists nothing in the collection it was to go to', async () => {
-    const item = createItem(new Y.Doc(), 'doc', 'Groceries', 'u1')
-    await expect(copyDocument(item, 'c1', 'c2', 'u1')).rejects.toEqual(new Refused(FULL, 'c2'))
-    expect(listItems(rooms.get('index_c2')!)).toEqual([])
-    expect(made.filter((room) => room.startsWith('doc_'))).toEqual([roomFor('doc', item.id)])
+    const listed = listDocument(new Y.Doc(), 'doc', 'Groceries', 'u1')
+    await expect(copyDocument(listed, 'c1', 'c2', 'u1')).rejects.toEqual(new Refused(FULL, 'c2'))
+    expect(listedDocuments(rooms.get('index_c2')!)).toEqual([])
+    expect(made.filter((room) => room.startsWith('doc_'))).toEqual([roomFor('doc', listed.id)])
   })
 
   it('refuses a folder’s copy saying why, leaving no empty folder looking copied', async () => {
     const from = new Y.Doc()
     const folder = createFolder(from, 'Trips')
-    createItem(from, 'doc', 'Packing', 'u1', folder.id)
+    listDocument(from, 'doc', 'Packing', 'u1', folder.id)
     await expect(transferFolder('copy', folder.id, from, 'c1', 'c2', 'u1')).rejects.toBeInstanceOf(Refused)
     expect(listFolders(rooms.get('index_c2')!)).toEqual([])
-    expect(listItems(rooms.get('index_c2')!)).toEqual([])
+    expect(listedDocuments(rooms.get('index_c2')!)).toEqual([])
   })
 
   it.todo('tells the person when a document made offline is refused once its room connects')
 
   it('makes a document offline all the same, for its room to register on first connecting', async () => {
     answer = () => Promise.reject(new TypeError('Failed to fetch'))
-    const index = new Y.Doc()
-    const created = await createDocument(index, 'c1', starterOf(TASKS), 'u1')
-    expect(listItems(index).map((each) => each.id)).toEqual([created.id])
+    const list = new Y.Doc()
+    const created = await createDocument(list, 'c1', starterOf(TASKS), 'u1')
+    expect(listedDocuments(list).map((each) => each.id)).toEqual([created.id])
   })
 })
 
@@ -168,12 +168,12 @@ describe('moving a document between sidebar lists', () => {
   it('keeps its id, title and icon, and goes to the end of the new list', () => {
     const from = new Y.Doc()
     const to = new Y.Doc()
-    createItem(to, 'doc', 'Already here', 'u1')
-    const moved = createItem(from, 'doc', 'Budget', 'u1')
-    adoptItem(to, moved)
-    adoptItem(to, moved)
-    const listed = listItems(to)
-    expect(listed.map((item) => item.title)).toEqual(['Already here', 'Budget'])
+    listDocument(to, 'doc', 'Already here', 'u1')
+    const moved = listDocument(from, 'doc', 'Budget', 'u1')
+    adoptListed(to, moved)
+    adoptListed(to, moved)
+    const listed = listedDocuments(to)
+    expect(listed.map((each) => each.title)).toEqual(['Already here', 'Budget'])
     expect(listed[1]).toMatchObject({ id: moved.id, icon: moved.icon, createdBy: 'u1' })
   })
 })

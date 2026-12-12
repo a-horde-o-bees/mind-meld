@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { applyChanges } from './operations'
-import { flagConflict, getField, getRecord } from './records'
+import { addConflict, getField, getRecord } from './records'
 import { frameOf, recordName, recordTitle } from './rows'
 import { UNSETTLED, UNSETTLED_WORDS } from '../lib/unsettled'
 import { applyTemplate, TEMPLATES } from './templates'
@@ -34,7 +34,7 @@ describe('what a record is called', () => {
     const { doc, sam } = orders()
     const diner = getRecord(doc, sam.values['o-restaurant'] as string)!
     expect([recordName(doc, diner), recordTitle(doc, diner)]).toEqual(['Diner', 'Diner'])
-    flagConflict(doc, diner.id, 'r-name', [{ value: 'Dinah', by: 'Ana' }])
+    addConflict(doc, diner.id, 'r-name', [{ value: 'Dinah', by: 'Ana' }])
     const argued = getRecord(doc, diner.id)!
     expect(recordName(doc, argued)).toBe(UNSETTLED)
     expect(recordTitle(doc, argued)).toBe(UNSETTLED_WORDS)
@@ -43,7 +43,7 @@ describe('what a record is called', () => {
 
   it('is untitled where nothing names it, and unsettled by nothing but the value that would', () => {
     const { doc, riley } = orders()
-    flagConflict(doc, riley.id, 'o-who', [{ value: 'Rex', by: 'Ana' }])
+    addConflict(doc, riley.id, 'o-who', [{ value: 'Rex', by: 'Ana' }])
     // Orders are named by what was ordered, which Riley's has nothing in.
     const argued = getRecord(doc, riley.id)!
     expect(argued.unsettled).toEqual(['o-who'])

@@ -87,7 +87,7 @@ async function scene(names = true) {
 
 const byValue = <T extends { value: unknown }>(each: readonly T[] | undefined) => [...(each ?? [])].sort((a, b) => String(a.value).localeCompare(String(b.value)))
 
-describe('a room flagging values set without sight of each other', () => {
+describe('a room putting in conflict values set without sight of each other', () => {
   it('records who sent each under their id, with no name to look up that could fail', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { room, ana, ben, conflict } = await scene(false)
@@ -98,13 +98,13 @@ describe('a room flagging values set without sight of each other', () => {
     ])
   })
 
-  it('puts back the writer a copy wrote over, and takes out a flag the copy wrote itself', async () => {
+  it('puts back the writer a copy wrote over, and takes out a conflict entry the copy wrote itself', async () => {
     const { room, ana, ben, conflict } = await scene()
     const { second, field, record } = await conflict()
     await second.write((doc) => {
-      const flags = doc.getMap<{ value: unknown }>('conflicts')
-      for (const [key, held] of flags) if (held.value === 'from ana') flags.set(key, { value: 'from ana', writer: ben })
-      flags.set(`${field}|${record}|forged`, { value: 'from nobody', writer: ana })
+      const entries = doc.getMap<{ value: unknown }>('conflicts')
+      for (const [key, held] of entries) if (held.value === 'from ana') entries.set(key, { value: 'from ana', writer: ben })
+      entries.set(`${field}|${record}|forged`, { value: 'from nobody', writer: ana })
     })
     await second.answer()
     for (const doc of [room.document, second.doc]) {
@@ -138,7 +138,7 @@ describe('a room flagging values set without sight of each other', () => {
     ])
   })
 
-  it('tells the Worker which writers its flags name', async () => {
+  it('tells the Worker which writers its conflict entries name', async () => {
     const { ana, ben, conflict, ask } = await scene()
     await conflict()
     expect(((await ask({ call: 'writers' })) as string[]).sort()).toEqual([ana, ben, 'merge'].sort())

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, readRecords, readSchema, type Past } from '@mind-meld/document/collab/operations'
-import { deleteField, deleteRecord, flagConflict, setValue } from '@mind-meld/document/collab/records'
+import { applyChanges, readRecords, readStructure, type Past } from '@mind-meld/document/collab/operations'
+import { deleteField, deleteRecord, addConflict, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { answerRoomCall } from '../src/agent'
 import { DEFAULT_HISTORY_DAYS, History, HistoryError, SESSION_GAP_MS, thinningFor, type Thinning } from '../src/history'
@@ -167,7 +167,7 @@ describe('recording changes', () => {
     expect(versions.map((entry) => entry.version)).toEqual([4, 3, 2, 1])
   })
 
-  it('reads the shape and the data of any step', async () => {
+  it('reads the structure and the data of any step', async () => {
     const world = await room()
     const ana = world.copy()
     const name = addField(ana, { name: 'Name', kind: 'text' })
@@ -232,7 +232,7 @@ describe('what a change was made on', () => {
     return { world, ana, name, record, edits }
   }
 
-  it('keeps with a step what its author had on screen, and nothing when their device did not say', async () => {
+  it('keeps with a step what its writer had on screen, and nothing when their device did not say', async () => {
     const { world, ana, name, record, edits } = await tasks()
     setValue(ana, record.id, name.id, 'a')
     await world.send(ana, 'ana')
@@ -277,7 +277,7 @@ describe('what a change was made on', () => {
   })
 })
 
-describe('where a merge lost something', () => {
+describe('where combining changes lost something', () => {
   async function shared() {
     const world = await room()
     const ana = world.copy()
@@ -288,7 +288,7 @@ describe('where a merge lost something', () => {
     return { world, ana, ben, name, record }
   }
 
-  it('flags two people setting the same value without seeing each other’s, with the one that lost', async () => {
+  it('keeps the value that lost when two people set the same one without seeing each other’s', async () => {
     const { world, ana, ben, name, record } = await shared()
     setValue(ana, record.id, name.id, 'from ana')
     setValue(ben, record.id, name.id, 'from ben')
@@ -296,42 +296,42 @@ describe('where a merge lost something', () => {
     await world.send(ben, 'ben')
 
     const kept = values(world.server)[0]![name.id]
-    const { flags } = await world.history.flags()
-    expect(flags).toHaveLength(1)
-    expect(flags[0]).toMatchObject({ kind: 'conflict', where: { map: 'records', id: record.id, key: name.id } })
-    expect(flags[0]!.kept!.value).toBe(kept)
-    expect([flags[0]!.kept!.by, flags[0]!.dropped.by].sort()).toEqual(['ana', 'ben'])
-    expect(flags[0]!.dropped.value).toBe(kept === 'from ana' ? 'from ben' : 'from ana')
+    const { flags: lost } = await world.history.lost()
+    expect(lost).toHaveLength(1)
+    expect(lost[0]).toMatchObject({ kind: 'conflict', where: { map: 'records', id: record.id, key: name.id } })
+    expect(lost[0]!.kept!.value).toBe(kept)
+    expect([lost[0]!.kept!.by, lost[0]!.dropped.by].sort()).toEqual(['ana', 'ben'])
+    expect(lost[0]!.dropped.value).toBe(kept === 'from ana' ? 'from ben' : 'from ana')
   })
 
-  it('flags nothing when one change was made after seeing the other', async () => {
+  it('loses nothing when one change was made after seeing the other', async () => {
     const { world, ana, ben, name, record } = await shared()
     setValue(ana, record.id, name.id, 'from ana')
     await world.send(ana, 'ana')
     Y.applyUpdate(ben, Y.encodeStateAsUpdate(world.server))
     setValue(ben, record.id, name.id, 'from ben')
     await world.send(ben, 'ben')
-    expect((await world.history.flags()).flags).toEqual([])
+    expect((await world.history.lost()).flags).toEqual([])
   })
 
-  it('flags nothing when someone offline changes what nobody else touched', async () => {
+  it('loses nothing when someone offline changes what nobody else touched', async () => {
     const { world, ana, ben, name, record } = await shared()
     const other = addRecord(ana, { values: { [name.id]: 'another' } })
     await world.send(ana, 'ana')
     setValue(ben, record.id, name.id, 'one')
     setValue(ben, record.id, name.id, 'two')
     await world.send(ben, 'ben')
-    expect((await world.history.flags()).flags).toEqual([])
+    expect((await world.history.lost()).flags).toEqual([])
     expect(other.id).not.toBe(record.id)
   })
 
-  it('flags nothing when both set the same value', async () => {
+  it('loses nothing when both set the same value', async () => {
     const { world, ana, ben, name, record } = await shared()
     setValue(ana, record.id, name.id, 'same')
     setValue(ben, record.id, name.id, 'same')
     await world.send(ana, 'ana')
     await world.send(ben, 'ben')
-    expect((await world.history.flags()).flags).toEqual([])
+    expect((await world.history.lost()).flags).toEqual([])
   })
 
   it('keeps a value written to a record that was removed meanwhile', async () => {
@@ -342,24 +342,24 @@ describe('where a merge lost something', () => {
     await world.send(ben, 'ben')
 
     expect(values(world.server)).toEqual([])
-    const { flags } = await world.history.flags()
-    expect(flags).toEqual([
+    const { flags: lost } = await world.history.lost()
+    expect(lost).toEqual([
       expect.objectContaining({ kind: 'late', reason: 'removed', where: { map: 'records', id: record.id, key: name.id }, dropped: { by: 'ben', value: 'too late' } }),
     ])
     // The step before the removal still shows the record it was meant for.
     expect(values(await world.history.at(1))).toEqual([{ [name.id]: 'start' }])
   })
 
-  it('flags a value written to a field that was removed meanwhile', async () => {
+  it('keeps as lost a value written to a field that was removed meanwhile', async () => {
     const { world, ana, ben, name, record } = await shared()
     deleteField(ana, name.id)
     await world.send(ana, 'ana')
-    setValue(ben, record.id, name.id, 'for the old shape')
+    setValue(ben, record.id, name.id, 'for the old structure')
     await world.send(ben, 'ben')
 
-    const { flags } = await world.history.flags()
-    expect(flags).toEqual([
-      expect.objectContaining({ kind: 'late', reason: 'no field', where: { map: 'records', id: record.id, key: name.id }, dropped: { by: 'ben', value: 'for the old shape' } }),
+    const { flags: lost } = await world.history.lost()
+    expect(lost).toEqual([
+      expect.objectContaining({ kind: 'late', reason: 'no field', where: { map: 'records', id: record.id, key: name.id }, dropped: { by: 'ben', value: 'for the old structure' } }),
     ])
   })
 
@@ -372,16 +372,16 @@ describe('where a merge lost something', () => {
     setValue(ben, record.id, name.id, 'from ben')
     await world.send(ana, 'ana')
     await world.send(ben, 'ben')
-    const [flag] = (await world.history.flags()).flags
-    expect([flag!.kept!, flag!.dropped].map(({ by, value }) => `${value} ${by}`).sort()).toEqual(['from ana ana', 'from ben ben'])
+    const [lost] = (await world.history.lost()).flags
+    expect([lost!.kept!, lost!.dropped].map(({ by, value }) => `${value} ${by}`).sort()).toEqual(['from ana ana', 'from ben ben'])
   })
 
-  it.todo('flags a value cleared by one person and set by another at once')
-  it.todo('flags text typed into a rich text field that was removed meanwhile')
+  it.todo('keeps as lost a value cleared by one person and set by another at once')
+  it.todo('keeps as lost text typed into a rich text field that was removed meanwhile')
 })
 
 describe('who sent what is written under a number', () => {
-  const AUTHORS = 'history:authors'
+  const WRITERS = 'history:authors'
 
   it('keeps one writer for each number while only one sends under it', async () => {
     const world = await room()
@@ -398,7 +398,7 @@ describe('who sent what is written under a number', () => {
       await world.send(ben, 'ben')
       Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server, Y.encodeStateVector(ana)))
     }
-    expect(world.store.data.get(AUTHORS)).toEqual({ [ana.clientID]: 'ana', [ben.clientID]: 'ben' })
+    expect(world.store.data.get(WRITERS)).toEqual({ [ana.clientID]: 'ana', [ben.clientID]: 'ben' })
   })
 
   it('names each part of a number by who sent it, and keeps the first part as it was', async () => {
@@ -419,7 +419,7 @@ describe('who sent what is written under a number', () => {
     ana.clientID = anas.client
     setValue(ana, record.id, name.id, 'from ana')
     await world.send(ana, 'ana')
-    expect(Object.values(world.store.data.get(AUTHORS) as object)).toEqual([[[0, 'ana'], [bens.clock, 'ben'], [bens.clock + 1, 'ana']]])
+    expect(Object.values(world.store.data.get(WRITERS) as object)).toEqual([[[0, 'ana'], [bens.clock, 'ben'], [bens.clock + 1, 'ana']]])
     expect([world.history.writerOf({ client: anas.client, clock: 0 }), world.history.writerOf(anas), world.history.writerOf(bens)]).toEqual(['ana', 'ana', 'ben'])
     expect(world.history.writerOf({ client: anas.client, clock: Y.getState(world.server.store, anas.client) - 1 })).toBe('ana')
     expect(world.history.writers().sort()).toEqual(['ana', 'ben'])
@@ -427,7 +427,7 @@ describe('who sent what is written under a number', () => {
 
   it('reads a number stored with one writer as theirs from its first clock', async () => {
     const store = storage()
-    await store.put({ [AUTHORS]: { 7: 'ana' } })
+    await store.put({ [WRITERS]: { 7: 'ana' } })
     const history = new History(store)
     await history.open(null, 0)
     expect([0, 40].map((clock) => history.writerOf({ client: 7, clock }))).toEqual(['ana', 'ana'])
@@ -438,7 +438,7 @@ describe('who sent what is written under a number', () => {
 })
 
 describe('handing the whole history to a device', () => {
-  it('gives a base and steps that rebuild every version, and the flags with them', async () => {
+  it('gives a base and steps that rebuild every version, and the lost values with them', async () => {
     const world = await room({ detailDays: 1, snapshotDays: 1 })
     const ana = world.copy()
     const name = addField(ana, { name: 'Name', kind: 'text' })
@@ -518,7 +518,7 @@ describe('compacting', () => {
     await world.compact()
     const versions = await world.steps()
     const oldest = world.history.oldest
-    // The first step changed the shape, so it stays apart from the two after it.
+    // The first step changed the structure, so it stays apart from the two after it.
     expect(versions.map(({ version, by, shape }) => ({ version, by, shape }))).toEqual([
       { version: 3, by: ['ben', 'ana'], shape: false },
       { version: 1, by: ['ana'], shape: true },
@@ -530,14 +530,14 @@ describe('compacting', () => {
     expect(world.history.bytes).toBeLessThanOrEqual(before)
   })
 
-  it('folds what has aged out of the history into the oldest state, and drops its flags', async () => {
+  it('folds what has aged out of the history into the oldest state, and drops its lost values', async () => {
     const { world, ana, name, record } = await aged()
     const ben = world.copy()
     setValue(ana, record.id, name.id, 'from ana')
     setValue(ben, record.id, name.id, 'from ben')
     await world.send(ana, 'ana')
     await world.send(ben, 'ben')
-    expect((await world.history.flags()).flags).toHaveLength(1)
+    expect((await world.history.lost()).flags).toHaveLength(1)
 
     world.pass(8 * DAY)
     Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
@@ -550,7 +550,7 @@ describe('compacting', () => {
     expect(versions.map((entry) => entry.version)).toEqual([oldest + 1])
     expect(values(await world.history.at(oldest))[0]![name.id]).toMatch(/^from /)
     expect(values(await world.history.at(oldest + 1))).toEqual([{ [name.id]: 'today' }])
-    expect((await world.history.flags()).flags).toEqual([])
+    expect((await world.history.lost()).flags).toEqual([])
     const keys = [...world.store.data.keys()]
     expect(keys.filter((key) => key.startsWith('history:entry:'))).toHaveLength(1)
     expect(keys.filter((key) => key.startsWith('history:flag:'))).toHaveLength(0)
@@ -729,11 +729,11 @@ describe('building several versions in one pass', () => {
       Y.applyUpdate(server, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server)), by)
       await history.flush()
     }
-    await send('ana', (doc) => flagConflict(doc, b!, title!, [{ value: 'Buy a can', by: 'ana' }, { value: 'Buy a jug', by: 'ben' }]))
+    await send('ana', (doc) => addConflict(doc, b!, title!, [{ value: 'Buy a can', by: 'ana' }, { value: 'Buy a jug', by: 'ben' }]))
     await send('ben', (doc) => applyChanges(doc, [{ op: 'set_values', record: a!, values: { [title!]: 'Water ferns', [notes!]: 'Use the *big* can.' } }, { op: 'count', record: a!, field: done!, by: 1 }]))
     await send('cy', (doc) => applyChanges(doc, [{ op: 'delete_record', record: b!, confirm: true }, { op: 'change_field', field: title!, name: 'Task' }]))
     await send('dee', (doc) => applyChanges(doc, [{ op: 'add_field', table: table!, name: 'Extra', kind: 'number' }]))
-    const read = (doc: Y.Doc) => ({ schema: readSchema(doc), records: readRecords(doc, { table }) })
+    const read = (doc: Y.Doc) => ({ structure: readStructure(doc), records: readRecords(doc, { table }) })
     return { store, history, server, read, table: table!, a: a!, b: b!, notes: notes! }
   }
 
@@ -769,8 +769,8 @@ describe('building several versions in one pass', () => {
     const early = read(found.get(1)!.doc)
     expect(early.records.map((record) => record.values)).toHaveLength(2)
     expect(early.records[1]!.conflicts).toBeDefined()
-    expect(early.schema.tables[0]!.fields.map((field) => field.name)).not.toContain('Extra')
-    expect(read(found.get(4)!.doc).schema.tables[0]!.fields.map((field) => field.name)).toContain('Extra')
+    expect(early.structure.tables[0]!.fields.map((field) => field.name)).not.toContain('Extra')
+    expect(read(found.get(4)!.doc).structure.tables[0]!.fields.map((field) => field.name)).toContain('Extra')
     expect(early).toEqual(read((await history.past(1)).doc))
   })
 

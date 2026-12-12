@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { RESTORES, type Restore } from './restore'
-import { shapeChanges } from './shape-diff'
-import { spotsOf, type Author, type Glow } from './spots'
+import { structureChanges } from './structure-diff'
+import { spotsOf, type NamedWriter, type Glow } from './spots'
 import type { Seen } from '../lib/seen'
 import { openingBlocks } from './outline'
 import type { Reading } from './reading'
@@ -28,7 +28,7 @@ export interface Download {
   base: string
   steps: { version: number; from: number; to: number; by: string[]; shape: boolean; seen?: Seen; update: string }[]
   flags: { version: number }[]
-  /** Each author's name by account id. An account that is gone is missing. */
+  /** Each writer's name by account id. An account that is gone is missing. */
   people: Record<string, string>
   /** Set when names could not be looked up, so a missing account is not taken for one that is gone. */
   unnamed?: true
@@ -39,16 +39,16 @@ export interface Changeset {
   from: number
   to: number
   by: string[]
-  shape: boolean
+  structure: boolean
   /** How much it changed, as the size of its changes in bytes. */
   size: number
   /** Which of `sessions` it is in. */
   session: number
-  /** How many times a merge in it lost something. */
+  /** How many times combining changes in it lost something. */
   conflicts: number
   /** Set when it brought an earlier version back: when that version was made. */
   restored?: number
-  /** What its author had on screen as they made it, where the room was told. */
+  /** What its writer had on screen as they made it, where the room was told. */
   seen?: Seen
 }
 
@@ -79,7 +79,7 @@ export interface Walk {
 }
 
 /**
- * Where a version shows what the author of a change had on screen: a block the
+ * Where a version shows what the writer of a change had on screen: a block the
  * document opens on, or a page of it. Null where the room was told nothing, or
  * the version no longer holds the block or the record.
  */
@@ -101,7 +101,7 @@ function bytesOf(base64: string): Uint8Array {
 export function openWalk(download: Download): Walk {
   const updates = download.steps.map((step) => bytesOf(step.update))
   const conflicts = new Map<number, number>()
-  for (const flag of download.flags) conflicts.set(flag.version, (conflicts.get(flag.version) ?? 0) + 1)
+  for (const lost of download.flags) conflicts.set(lost.version, (conflicts.get(lost.version) ?? 0) + 1)
 
   const changesets: Changeset[] = []
   const sessions: Session[] = []
@@ -116,7 +116,7 @@ export function openWalk(download: Download): Walk {
       sessions.push({ from: step.from, to: step.to, first: index, last: index, conflicts: lost })
     }
     const { version, from, to, by, shape, seen } = step
-    changesets.push({ version, from, to, by, shape, size: updates[index]!.length, session: sessions.length - 1, conflicts: lost, ...(seen ? { seen } : {}) })
+    changesets.push({ version, from, to, by, structure: shape, size: updates[index]!.length, session: sessions.length - 1, conflicts: lost, ...(seen ? { seen } : {}) })
   })
 
   // The state after changeset `key`; -1 is the state history starts from.
@@ -188,8 +188,8 @@ export function openWalk(download: Download): Walk {
       }
       const doc = after.stand(index).doc
       const was = before.stand(index - 1).doc
-      const shape: Spot[] = shapeChanges(was, doc).map((key) => [null, key])
-      return { doc, before: was, spots: [...wholeFields(wholeRecords(changedValues(shown.spots, was, doc), was, doc), was, doc), ...shape] }
+      const structure: Spot[] = structureChanges(was, doc).map((key) => [null, key])
+      return { doc, before: was, spots: [...wholeFields(wholeRecords(changedValues(shown.spots, was, doc), was, doc), was, doc), ...structure] }
     },
     destroy() {
       after.destroy()
@@ -199,22 +199,22 @@ export function openWalk(download: Download): Walk {
 }
 
 /** Who a history names for a writer id: the account, or the agent acting for it. `looked` is false when names could not be looked up. */
-export function authorOf(people: Record<string, string>, id: string, looked = true): Author {
+export function namedWriter(people: Record<string, string>, id: string, looked = true): NamedWriter {
   // An agent's changes take its person's colour, as they do while arriving live.
   return { id: accountOf(id) ?? id, name: writerName(id, people, looked) }
 }
 
-/** Everyone behind one changeset as one author: coloured as the first, named as all. */
-export function authorsOf(people: Record<string, string>, by: string[], looked = true): Author | null {
-  const authors = by.map((id) => authorOf(people, id, looked))
-  if (authors.length === 0) return null
-  return { id: authors[0]!.id, name: [...new Set(authors.map((author) => author.name))].join(', ') }
+/** Everyone behind one changeset as one writer: coloured as the first, named as all. */
+export function namedWriters(people: Record<string, string>, by: string[], looked = true): NamedWriter | null {
+  const writers = by.map((id) => namedWriter(people, id, looked))
+  if (writers.length === 0) return null
+  return { id: writers[0]!.id, name: [...new Set(writers.map((writer) => writer.name))].join(', ') }
 }
 
 /** A changeset's spots as the highlights a document view draws. */
-export function glowsOf(spots: Spot[], author: Author | null, hue: number, at: number): ReadonlyMap<string, Glow> {
+export function glowsOf(spots: Spot[], writer: NamedWriter | null, hue: number, at: number): ReadonlyMap<string, Glow> {
   const glows = new Map<string, Glow>()
-  for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, author, hue, at })
+  for (const [record, field] of spots) glows.set(`${record ?? ''}|${field ?? ''}`, { record, field, writer, hue, at })
   return glows
 }
 
@@ -250,8 +250,8 @@ export function changedValues(spots: Spot[], before: Y.Doc, after: Y.Doc): Spot[
   }
   return spots.filter(([record, field]) => {
     if (record === null || field === null) return true
-    const shape = after.getMap('fields').get(field)
-    if (!(shape instanceof Y.Map) || !HELD_ON_RECORD.has(shape.get('kind') as string)) return true
+    const entry = after.getMap('fields').get(field)
+    if (!(entry instanceof Y.Map) || !HELD_ON_RECORD.has(entry.get('kind') as string)) return true
     const was = held(before, record, field)
     return was === undefined || was !== held(after, record, field)
   })
@@ -260,7 +260,7 @@ export function changedValues(spots: Spot[], before: Y.Doc, after: Y.Doc): Spot[
 /**
  * A changeset's spots with a field it added, or changed the kind of, counted
  * once, as the field: every record's value is rewritten for the new kind, and
- * that is the one change to the shape, not a change to each record.
+ * that is the one change to the structure, not a change to each record.
  */
 export function wholeFields(spots: Spot[], before: Y.Doc, after: Y.Doc): Spot[] {
   const kind = (doc: Y.Doc, field: string): unknown => {
