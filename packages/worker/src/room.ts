@@ -14,7 +14,7 @@ import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
 import type { Env } from './env'
 import { collectionOverStorage, NOT_TAKING, recordDocumentBytes, type NotTaking } from './limits'
-import { SavedDocument } from './saved-document'
+import { FOLD_ASKED_STAGES, FOLD_WAKE_STAGES, SavedDocument } from './saved-document'
 import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT, removesOnly, sizeOf, type DocumentSize } from '@mind-meld/document/collab/fullness'
 import { slim } from '@mind-meld/document/collab/slim'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
@@ -67,6 +67,8 @@ const REPORT_BYTES = 64 * 1024
 export interface DiscardAnswer {
   storedBefore: number
   storedAfter: number
+  /** Set while part of the discard is still to be carried out: asking again carries out more. */
+  underway?: true
   reopened: boolean
 }
 
@@ -138,11 +140,18 @@ export class Room extends YServer<Env> {
    * socket. Forgotten in sleep, after which a copy is told each again once.
    */
   private told = new Map<string, Map<number, string>>()
+  /** Handlers under way, which a reload waits for: each may hold the document it began with. */
+  private busy = 0
+  private idle: (() => void) | null = null
+  /** Settles once a reload under way ends. No handler begins while one is. */
+  private reloading: Promise<void> | null = null
+  /** Stages of a fold left to it the next load carries out: one as the room wakes, more as it loads again for a request. */
+  private stages = FOLD_WAKE_STAGES
 
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<void> {
     this.ledger = { ...NEW_LEDGER, ...(await this.ctx.storage.get<Ledger>(LEDGER_KEY)) }
-    const loaded = await this.saved.load(this.document)
+    const loaded = await this.saved.load(this.document, Date.now, this.stages)
     this.size = sizeOf(this.document)
     if (loaded.exact) this.size.learn(loaded.bytes)
     else this.size.loadedFrom(loaded.bytes)
@@ -215,6 +224,10 @@ export class Room extends YServer<Env> {
    * rewritten: a room loads it from its last snapshot and the rows since.
    */
   override async onSave(): Promise<void> {
+    return this.within(() => this.save())
+  }
+
+  private async save(): Promise<void> {
     // An agent's write saves before it answers, and the save the library then
     // triggers for the same change has nothing left to write.
     if (!this.unsaved) return
@@ -241,12 +254,18 @@ export class Room extends YServer<Env> {
    */
   private async thinHistory(): Promise<void> {
     // Done while the room is awake for a change anyway: a timer would wake it for nothing.
-    if (!this.history.compactDue(Date.now())) return
-    try {
-      await this.saved.thinHistory(Date.now(), await retentionOf(this.env.DB, this.name))
-    } catch (err) {
-      console.error(`[room ${this.name}] history not thinned:`, err)
+    if (this.history.compactDue(Date.now())) {
+      try {
+        await this.saved.thinHistory(Date.now(), await retentionOf(this.env.DB, this.name), this.document)
+      } catch (err) {
+        console.error(`[room ${this.name}] history not thinned:`, err)
+      }
     }
+    // A fold the thinning left to the next load comes as the room sleeps; one changed without a pause for that long loads again here.
+    if (!this.saved.foldOverdue(Date.now())) return
+    await this.alone(() => this.reload(FOLD_ASKED_STAGES))
+    // What is left waits another day for the room to sleep, so one never left alone is held back at most once a day.
+    await this.saved.waitAgain(Date.now())
   }
 
   /**
@@ -269,6 +288,10 @@ export class Room extends YServer<Env> {
   }
 
   override async onMessage(connection: Connection<ConnState>, message: WSMessage): Promise<void> {
+    return this.within(() => this.receive(connection, message))
+  }
+
+  private async receive(connection: Connection<ConnState>, message: WSMessage): Promise<void> {
     if (message === CUSTOM_PREFIX + LOOK_AGAIN_MESSAGE) return this.lookAgain(connection)
     let removal = false
     if (typeof message !== 'string' && byteAt(message, 0) === SYNC_MESSAGE) {
@@ -342,10 +365,17 @@ export class Room extends YServer<Env> {
   }
 
   override async onRequest(request: Request): Promise<Response> {
+    return this.within(() => this.answer(request))
+  }
+
+  private async answer(request: Request): Promise<Response> {
     if (request.method === 'POST' && new URL(request.url).pathname === DISCARD_PATH) {
       return Response.json(await this.discardHistory(((await request.json()) as { before: number }).before))
     }
     if (request.method === 'GET' && new URL(request.url).pathname === SIZES_PATH) {
+      // A cut at a day the waiting fold reaches would free what that fold does: carried out first, every figure is exact.
+      if (this.saved.foldPending) await this.alone(() => this.reload(FOLD_ASKED_STAGES))
+      else if (this.saved.underway) await this.saved.tidyStep()
       const sizes = await this.saved.historySizes(this.document, Date.now())
       // The figures are read against what the collection stores, so the database is brought up to what they say.
       await this.accountForStorage()
@@ -388,11 +418,16 @@ export class Room extends YServer<Env> {
   private async discardHistory(before: number): Promise<DiscardAnswer> {
     await this.accountForStorage()
     const full = this.ledger.overStorage
-    const storedBefore = this.saved.bytes
-    await this.saved.discardHistory(this.document, before)
+    let storedBefore = 0
+    // Answered once the discard is carried out, so what it says is freed is.
+    await this.alone(async () => {
+      storedBefore = this.saved.bytes
+      if ((await this.saved.discardHistory(this.document, before)) || this.saved.foldPending) await this.reload(FOLD_ASKED_STAGES)
+      else if (this.saved.underway) await this.saved.tidyStep()
+    })
     await this.accountForStorage()
     this.askAgainIfTaking()
-    return { storedBefore, storedAfter: this.saved.bytes, reopened: full && !this.ledger.overStorage }
+    return { storedBefore, storedAfter: this.saved.bytes, reopened: full && !this.ledger.overStorage, ...(this.saved.underway ? { underway: true as const } : {}) }
   }
 
   private async historyBytes(query: URLSearchParams): Promise<Response> {
@@ -414,6 +449,80 @@ export class Room extends YServer<Env> {
     return new Response(body, { headers: { 'content-type': 'application/octet-stream' } })
   }
 
+  /** Run `handle`, one of the room's handlers, once no reload is under way, counted while it runs. */
+  private async within<T>(handle: () => Promise<T>): Promise<T> {
+    while (this.reloading) await this.reloading
+    this.busy++
+    try {
+      return await handle()
+    } finally {
+      this.busy--
+      if (this.busy === 0) this.idle?.()
+    }
+  }
+
+  /**
+   * Run `work` from inside a handler once every other handler has ended,
+   * letting none begin until it ends: those that arrive meanwhile wait, and
+   * run in turn once it has.
+   */
+  private async alone(work: () => Promise<void>): Promise<void> {
+    this.busy--
+    try {
+      while (this.reloading) await this.reloading
+      let release!: () => void
+      this.reloading = new Promise<void>((resolve) => (release = resolve))
+      try {
+        while (this.busy > 0) await new Promise<void>((resolve) => (this.idle = resolve))
+        this.idle = null
+        await work()
+      } finally {
+        this.reloading = null
+        release()
+      }
+    } finally {
+      this.busy++
+    }
+  }
+
+  /**
+   * Load the document again in place of the one the room holds, which goes
+   * first, so the two are never held at once: a large document fits an
+   * isolate once, not twice. Carries out up to `stages` stages of a fold
+   * left to the load (`History.foldInStages`). Everything
+   * the room holds unsaved is saved first, and the load ends as a wake does,
+   * asking every open copy for what the room lacks; the copies stay
+   * connected. Run alone. A load that fails resets the room, whose next wake
+   * loads it from what is stored.
+   */
+  private async reload(stages: number): Promise<void> {
+    await this.saved.save(this.document)
+    this.unsaved = false
+    await this.conflictGuard.flush()
+    this.letDocumentGo()
+    this.stages = stages
+    try {
+      await this.onStart()
+    } catch (err) {
+      console.error(`[room ${this.name}] document not loaded again:`, err)
+      this.ctx.abort('document not loaded again')
+      throw err
+    } finally {
+      this.stages = FOLD_WAKE_STAGES
+    }
+  }
+
+  /** Put a fresh, empty document in place of the room's, with everything watching it made anew; nothing keeps the old one. */
+  private letDocumentGo(): void {
+    // y-partyserver makes its document once and offers no way to load another; its class is not exported, so it is made from the one held.
+    const fresh = new (this.document.constructor as new () => typeof this.document)()
+    ;(this as unknown as { document: typeof fresh }).document = fresh
+    this.size = sizeOf(fresh)
+    this.writers = new RoomWriters(fresh, (client) => this.history.used(client))
+    this.conflictGuard = new ConflictGuard(this.ctx.storage)
+    this.savers = null
+  }
+
   private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {
     if (writes(call) || call.call === 'what_if') {
       // A room woken by this call has not yet asked whether its collection is
@@ -430,7 +539,7 @@ export class Room extends YServer<Env> {
       if (writes(call)) await this.checkConflicts()
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
-      if (writes(call)) await this.onSave()
+      if (writes(call)) await this.save()
       return Response.json({ result })
     } catch (err) {
       // A refusal for what the changes would do carries each consequence as data, for the agent to weigh.
@@ -441,6 +550,10 @@ export class Room extends YServer<Env> {
   }
 
   override async onConnect(connection: Connection<ConnState>, ctx: ConnectionContext): Promise<void> {
+    return this.within(() => this.join(connection, ctx))
+  }
+
+  private async join(connection: Connection<ConnState>, ctx: ConnectionContext): Promise<void> {
     const user = readUser(ctx.request)
     const role = ctx.request.headers.get(ACCESS_HEADERS.role) as Role | null
     if (!user || !role || !ROLES.includes(role)) {

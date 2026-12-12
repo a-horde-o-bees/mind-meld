@@ -19,6 +19,23 @@ const dayStart = (time: number) => Math.floor(time / DAY) * DAY
  */
 export const FILL_MOST_BYTES = 4 * 1024 * 1024
 
+/**
+ * How long a fold the history's thinning left to the next load waits for a
+ * room to load of itself, as one does once nobody has changed its document
+ * for a while. A room changed without a pause for longer loads its document
+ * again in place, holding changes back while it does (`Room.reload`).
+ */
+export const FOLD_WAIT_MS = DAY
+
+/**
+ * Stages of a fold (`History.foldInStages`) a load carries out before it
+ * loads the document: a wake takes one, a few seconds, so a room opens
+ * however long the fold; a load a person asked for, as a cut is, takes a
+ * few more and answers what it has freed so far.
+ */
+export const FOLD_WAKE_STAGES = 1
+export const FOLD_ASKED_STAGES = 4
+
 /** Storage takes and gives a bounded number of keys in one call. */
 const KEYS_PER_CALL = 100
 
@@ -145,7 +162,22 @@ export class SavedDocument {
    * a limit uncounted.
    */
   get bytes(): number {
-    return this.history.bytes + (this.holdsSnapshot && !this.madeByHistory ? this.snapshotBytes : 0)
+    return this.history.bytes + this.history.strayBytes + (this.holdsSnapshot && !this.madeByHistory ? this.snapshotBytes : 0)
+  }
+
+  /** Whether a fold, or deleting what one replaced, is still to be carried out. */
+  get underway(): boolean {
+    return this.history.foldPending || this.history.strayBytes > 0
+  }
+
+  /** Delete a bounded part of what folds replaced. */
+  tidyStep(): Promise<void> {
+    return this.history.tidyStep()
+  }
+
+  /** Count the wait of a fold still left from `now`, once a room has carried out what it could of it. */
+  waitAgain(now: number): Promise<void> {
+    return this.history.waitAgain(now)
   }
 
   /**
@@ -154,42 +186,44 @@ export class SavedDocument {
    * it would lose them. Answers what the document took as loaded, which its
    * contents do not pass.
    */
-  async load(doc: Y.Doc, clock: () => number = Date.now): Promise<Loaded> {
+  async load(doc: Y.Doc, clock: () => number = Date.now, stages = FOLD_WAKE_STAGES): Promise<Loaded> {
     this.clock = clock
-    const loaded = await this.loadFrom(doc, clock)
+    this.mendFailed = false
+    const loaded = await this.loadFrom(doc, clock, stages)
     // A day that ended while the room slept closes on the document as loaded, building nothing.
     this.history.makesDocument(!this.needed)
     await this.history.closeEnded(doc, clock())
     return loaded
   }
 
-  private async loadFrom(doc: Y.Doc, clock: () => number): Promise<Loaded> {
+  private async loadFrom(doc: Y.Doc, clock: () => number, stages: number): Promise<Loaded> {
     const loaded: Loaded = { bytes: 0, exact: false }
     const take = (update: Uint8Array) => {
       Y.applyUpdate(doc, update)
       loaded.bytes += update.byteLength
     }
-    let snapshot = await this.readSnapshot()
-    if (snapshot) take(snapshot)
-    this.snapshotBytes = snapshot?.byteLength ?? 0
-    await this.history.open(snapshot, clock())
-    const hadSnapshot = snapshot !== null
+    let snapshot: Uint8Array | null | undefined
+    await this.history.open(async () => (snapshot = await this.readSnapshot()), clock())
+    // In a document of the history's own, gone before this one holds anything, so the two are never held at once.
+    await this.history.foldInStages(stages)
+    await this.readThrough()
+    this.needed = Boolean(await this.storage.get<boolean>(SNAPSHOT_NEEDED_KEY))
+    this.madeByHistory = !this.needed && Boolean(await this.storage.get<boolean>(SNAPSHOT_MADE_KEY))
+    // A snapshot older than the oldest state, which the history makes, holds nothing the oldest state does not, and
+    // applying both would hold the document's state twice as the second is read.
+    if (this.through < this.history.oldest && this.madeByHistory) this.snapshotBytes = await this.storedSnapshotBytes()
+    else {
+      if (snapshot === undefined) snapshot = await this.readSnapshot()
+      if (snapshot) take(snapshot)
+      this.snapshotBytes = snapshot?.byteLength ?? 0
+    }
     snapshot = null
-
-    const through = await this.storage.get<number>(SNAPSHOT_THROUGH_KEY)
-    // A snapshot from before changes were saved a row at a time holds all of them.
-    this.through = through ?? this.history.head
-    if (through === undefined) await this.storage.put({ [SNAPSHOT_THROUGH_KEY]: this.through })
-
-    if (!hadSnapshot && this.through === this.history.oldest && this.history.oldestBytes > 0) take(await this.history.oldestState())
-
+    if (!this.holdsSnapshot && this.through === this.history.oldest && this.history.oldestBytes > 0) take(await this.history.oldestState())
     const pending = await this.history.changesSince(this.through, take)
     this.history.seal(this.through)
     // A snapshot saved here encodes the document as loaded.
     const exactly = (bytes: number): Loaded => ({ bytes, exact: true })
 
-    this.needed = Boolean(await this.storage.get<boolean>(SNAPSHOT_NEEDED_KEY))
-    this.madeByHistory = !this.needed && Boolean(await this.storage.get<boolean>(SNAPSHOT_MADE_KEY))
     if (!this.holdsSnapshot) {
       // Left by a room stopped before the snapshot it marked was written: no snapshot holds anything the history lacks.
       if (this.needed) await this.storage.delete([SNAPSHOT_NEEDED_KEY])
@@ -207,6 +241,23 @@ export class SavedDocument {
     }
     const rule = compactionRule({ rows: pending.rows, bytes: pending.bytes, newestAt: pending.newestAt, now: clock() })
     return rule ? exactly(await this.saveSnapshot(doc, rule, { rows: pending.rows, bytes: pending.bytes })) : loaded
+  }
+
+  /** Read the last history entry the snapshot holds. */
+  private async readThrough(): Promise<void> {
+    const through = await this.storage.get<number>(SNAPSHOT_THROUGH_KEY)
+    // A snapshot from before changes were saved a row at a time holds all of them.
+    this.through = through ?? this.history.head
+    if (through === undefined) await this.storage.put({ [SNAPSHOT_THROUGH_KEY]: this.through })
+  }
+
+  /** What the stored snapshot takes, read from its last chunk alone: every other is a whole chunk. */
+  private async storedSnapshotBytes(): Promise<number> {
+    const count = (await this.storage.get<number>(SNAPSHOT_COUNT_KEY)) ?? 0
+    this.chunkCount = count
+    if (count === 0) return 0
+    const last = await this.storage.get<ArrayBuffer>(snapshotKey(count - 1))
+    return last ? (count - 1) * CHUNK_BYTES + last.byteLength : 0
   }
 
   /** Whether a snapshot is stored apart from the history. */
@@ -308,11 +359,20 @@ export class SavedDocument {
    * a snapshot holds. Without one, the history alone makes the document, so
    * any of it may fold.
    */
-  async thinHistory(now: number, days: number): Promise<void> {
+  async thinHistory(now: number, days: number, live: Y.Doc | null = null): Promise<void> {
     const snapshot = this.holdsSnapshot
-    const oldest = this.history.oldest
-    await this.history.compact(now, thinningFor(days), snapshot ? this.through : this.history.head)
-    if (!snapshot && this.history.oldest !== oldest) await this.letSnapshotGo()
+    const folded = await this.history.compact(now, thinningFor(days), snapshot ? this.through : this.history.head, live)
+    if (folded === 'folded') await this.folded(live!)
+  }
+
+  /** Whether a fold is left to the next load, which must then be made into a fresh document. */
+  get foldPending(): boolean {
+    return this.history.foldPending
+  }
+
+  /** Whether a fold has been left to the next load for longer than a room waits for one to come of itself. */
+  foldOverdue(now: number): boolean {
+    return (this.history.foldWaited(now) ?? 0) >= FOLD_WAIT_MS
   }
 
   /**
@@ -322,15 +382,25 @@ export class SavedDocument {
    * after it already make the whole document. A snapshot goes as a load would
    * let it go, once replaying the history no longer needs one. An instant at
    * or after `now` discards every change, those made this very millisecond
-   * included.
+   * included. Answers true where the discard is carried out by the next load,
+   * which the caller then makes into a fresh document in place of `doc`: only
+   * a discard of every change takes its oldest state from `doc` itself.
    */
-  async discardHistory(doc: Y.Doc, before: number, now = Date.now()): Promise<void> {
+  async discardHistory(doc: Y.Doc, before: number, now = Date.now()): Promise<boolean> {
     await this.save(doc)
     const upTo = before >= now ? Number.POSITIVE_INFINITY : before
-    const oldest = this.history.oldest
-    await this.history.discard(upTo, this.history.head)
-    if (this.history.oldest === oldest) return
-    // A snapshot held is never let go unproven, so folding past what it holds loses nothing: a load applies it first.
+    const folded = await this.history.discard(upTo, this.history.head, now, doc)
+    if (folded === 'folded') await this.folded(doc)
+    return folded === 'at load'
+  }
+
+  /**
+   * After `doc` became the oldest state, the history alone makes it, as a
+   * load would show. A snapshot held is never let go unproven, so folding
+   * past what it holds loses nothing: a load applies it as well as the base.
+   */
+  private async folded(doc: Y.Doc): Promise<void> {
+    this.proven = true
     if (!this.holdsSnapshot || (await this.mayLetSnapshotGo(doc))) await this.letSnapshotGo()
   }
 
@@ -349,7 +419,7 @@ export class SavedDocument {
     const starts: number[] = []
     for (let start = dayStart(oldest); start <= now; start += DAY) starts.push(start)
     // A counted snapshot holds what the history does not, and no discard lets it go, so every discard frees only history.
-    const counted = stored > this.history.bytes
+    const counted = stored > this.history.bytes + this.history.strayBytes
     // Dropping everything folds every change into one oldest state: the document as the history makes it.
     const made = counted ? await this.history.at(this.history.head) : doc
     normalize(made)
@@ -360,12 +430,15 @@ export class SavedDocument {
     const history = this.history.sizes
     // As `fold` counts it: what the history takes, less the oldest state and every entry it folds, plus the state built from them.
     const dropAll = whole > history.base + entries ? history.bytes : history.bytes - history.base - entries + whole
-    const freed = [...answers.map((kept) => kept && kept.bytes), dropAll].map((kept) => (kept === null ? null : history.bytes - kept))
+    // What folds replaced and is not yet deleted goes with any discard, which tidies until none is left.
+    const held = history.bytes + this.history.strayBytes
+    const freed = [...answers.map((kept) => kept && kept.bytes), dropAll].map((kept) => (kept === null ? null : held - kept))
     const days = starts.map((start, index) => {
       const [frees, next] = [freed[index]!, freed[index + 1]!]
       return { day: new Date(start).toISOString().slice(0, 10), start, frees, bytes: frees === null || next === null ? null : next - frees }
     })
-    return { stored, contents: stored - freed[freed.length - 1]!, days, complete: !measuring || freed.every((each) => each !== null) }
+    // A day short of a fold under way reads null until the fold is carried out, which asking again brings closer.
+    return { stored, contents: stored - freed[freed.length - 1]!, days, complete: !this.history.foldPending && (!measuring || freed.every((each) => each !== null)) }
   }
 
   /**

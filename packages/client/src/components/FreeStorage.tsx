@@ -247,6 +247,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
       setProgress({ stage: 'failed', message: `“${row.title}” could not be ${choices.deleted.has(row.room) ? 'deleted' : 'cut back'}: ${messageOf(err)} Nothing after it was changed, and what remains is still chosen.` })
     }
     const before = figures.stored
+    const unfinished: string[] = []
     for (const [index, row] of pendingRows.entries()) {
       const deleting = choices.deleted.has(row.room)
       setProgress({ stage: 'running', done: index, of: pendingRows.length, doing: `${deleting ? 'Deleting' : 'Discarding the history of'} “${row.title}”` })
@@ -260,7 +261,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
           if (listDoc && row.listedId) deleteListed(listDoc, row.listedId)
           await forgetDoc(row.room).catch(() => {})
         } else {
-          await discardHistory(row.room, beforeOf(cutFor(row.measured, cutOf(choices, row.room)), Date.now()))
+          if ((await discardHistory(row.room, beforeOf(cutFor(row.measured, cutOf(choices, row.room)), Date.now()))).underway) unfinished.push(row.title)
         }
         done.push(row.room)
       } catch (err) {
@@ -273,7 +274,8 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
     setProgress(null)
     const after = await refresh()
     if (after) {
-      setOutcome(`Freed ${formatBytes(Math.max(0, before - after.used))}. ${collection.name} now stores ${formatBytes(after.used)} of ${formatBytes(after.limit)}.`)
+      const rest = unfinished.length === 0 ? '' : ` Part of what ${unfinished.map((title) => `“${title}”`).join(', ')} frees is still to go: more goes each time it is opened or cut back again.`
+      setOutcome(`Freed ${formatBytes(Math.max(0, before - after.used))}. ${collection.name} now stores ${formatBytes(after.used)} of ${formatBytes(after.limit)}.${rest}`)
     }
   }
 

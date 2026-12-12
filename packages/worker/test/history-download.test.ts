@@ -44,6 +44,12 @@ async function room() {
     await history.flush()
     now += 1000
   }
+  const loadAgain = async () => {
+    history = new History(store)
+    await history.open(null, now)
+    await history.foldInStages()
+    watch()
+  }
   const before = new Map<number, () => Promise<void>>()
   let midway: (() => Promise<void>) | null = null
   const pages: { mark: boolean; steps: { bytes: number; update?: string }[] }[] = []
@@ -98,6 +104,13 @@ async function room() {
     midway: (run: () => Promise<void>) => (midway = run),
     pass: (ms: number) => (now += ms),
     now: () => now,
+    /** Fold every step of a day ended by `before` up to `through`, carried out as the room's next load would. */
+    fold: async (before: number, through: number) => {
+      await history.discard(before, through, now)
+      await loadAgain()
+    },
+    /** The room loaded again over its storage, as it is after a sleep or as it loads again in place, carrying out any fold left to it. */
+    loadAgain,
     /** The room's storage wiped and a history begun afresh on the document as it stands. */
     reset: async () => {
       store.data.clear()
@@ -177,7 +190,7 @@ describe('a history downloaded in pages', () => {
     const world = await room()
     await filled(world, 4, 300_000)
     world.pass(3 * DAY)
-    await world.history.discard(world.now(), 3)
+    await world.fold(world.now(), 3)
     expect(world.history.oldest).toBe(3)
     const read = vi.spyOn(world.store, 'get')
     const download = await world.download()
@@ -242,7 +255,9 @@ describe('a history that changes while it is downloaded', () => {
     const { field, records } = await filled(world, 3, 300_000)
     for (const record of records) await world.edit('ana', () => setValue(world.server, record, field, 'x'))
     world.pass(3 * DAY)
-    world.before.set(2, () => world.history.compact(world.now(), { detailDays: 1, snapshotDays: 100 }, world.history.head))
+    world.before.set(2, async () => {
+      await world.history.compact(world.now(), { detailDays: 1, snapshotDays: 100 }, world.history.head)
+    })
     const download = await world.download()
     await holdsRoom(world, download)
     expect(world.firsts()).toBe(2)
@@ -252,7 +267,7 @@ describe('a history that changes while it is downloaded', () => {
   it('starts again when steps are folded into the oldest state', async () => {
     const { world } = await busy()
     world.pass(3 * DAY)
-    world.before.set(2, () => world.history.discard(world.now(), 2))
+    world.before.set(2, () => world.fold(world.now(), 2))
     const download = await world.download()
     await holdsRoom(world, download)
     expect(download.oldest).toBe(2)
@@ -263,12 +278,27 @@ describe('a history that changes while it is downloaded', () => {
     const world = await room()
     await filled(world, 6, 300_000)
     world.pass(3 * DAY)
-    await world.history.discard(world.now(), 3)
-    world.midway(() => world.history.discard(world.now(), 5))
+    await world.fold(world.now(), 3)
+    world.midway(() => world.fold(world.now(), 5))
     const download = await world.download()
     await holdsRoom(world, download)
     expect(download.oldest).toBe(5)
     expect(world.firsts()).toBe(2)
+  })
+
+  it('starts again when a fold left to the next load is carried out as the room loads again, and not for the asking', async () => {
+    for (const loads of [false, true]) {
+      const { world } = await busy()
+      world.pass(3 * DAY)
+      world.before.set(2, async () => {
+        expect(await world.history.discard(world.now(), 2, world.now())).toBe('at load')
+        if (loads) await world.loadAgain()
+      })
+      const download = await world.download()
+      await holdsRoom(world, download)
+      expect(download.oldest).toBe(loads ? 2 : 0)
+      expect(world.firsts()).toBe(loads ? 2 : 1)
+    }
   })
 
   it('starts again when the room begins its history afresh', async () => {

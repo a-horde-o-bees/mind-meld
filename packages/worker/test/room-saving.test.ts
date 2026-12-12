@@ -148,3 +148,8 @@ describe('a copy asking the room to look again as its tab comes back into view',
     expect(asked).not.toHaveBeenCalled()
   })
 })
+
+describe('an agent’s change', () => {
+  // A save the library starts on its own timer marks the change saved before it is stored, and a save asked for meanwhile finds nothing to do.
+  it.todo('is answered only once it is stored, even while a save the library timed is under way')
+})

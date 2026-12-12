@@ -250,15 +250,18 @@ describe('closing a day', () => {
       await awake.save()
     }
     // Ana's run, ended at 00:20, is folded away; Ben's, begun at 00:10 and going on to 00:25, is kept.
-    await awake.history.compact(START + DAY + HOUR / 3 + HOUR / 30, { detailDays: 0, snapshotDays: 0 }, awake.history.head)
-    const [kept] = (await awake.history.versions()).sessions.flatMap((session) => session.steps)
-    expect(kept!.from).toBeGreaterThan(START + DAY)
+    expect(await awake.history.compact(START + DAY + HOUR / 3 + HOUR / 30, { detailDays: 0, snapshotDays: 0 }, awake.history.head)).toBe('at load')
+    // The fold is carried out as the room loads again.
+    const folded = await room.wake()
+    const steps = (await folded.history.versions()).sessions.flatMap((session) => session.steps)
+    expect(steps.map((step) => step.by)).toEqual([['ben']])
+    expect(steps[0]!.from).toBeGreaterThan(START + DAY)
     room.pass(DAY)
-    const sizes = await awake.saved.historySizes(awake.doc, room.now())
+    const sizes = await folded.saved.historySizes(folded.doc, room.now())
     expect(sizes.days[0]).toMatchObject({ start: START, frees: 0 })
     const copy = await room.wake()
     const was = copy.saved.bytes
-    await copy.saved.discardHistory(copy.doc, START + DAY, room.now())
+    expect(await copy.saved.discardHistory(copy.doc, START + DAY, room.now())).toBe(false)
     expect(was - copy.saved.bytes).toBe(sizes.days[1]!.frees)
   })
 

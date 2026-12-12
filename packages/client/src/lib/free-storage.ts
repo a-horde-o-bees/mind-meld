@@ -36,10 +36,22 @@ export async function readCollectionStorage(collectionId: string): Promise<Colle
   return (await request(`/api/collections/${encodeURIComponent(collectionId)}/storage`, 'GET')) as CollectionStorage
 }
 
-export async function discardHistory(room: string, before: number): Promise<{ storedBefore: number; storedAfter: number }> {
-  return (await request(`/api/rooms/${encodeURIComponent(room)}/history/discard`, 'POST', { before })) as {
-    storedBefore: number
-    storedAfter: number
+/** The most times a discard is asked for while the room says part of it is still to be carried out. */
+export const DISCARD_ROUNDS = 30
+
+/**
+ * Discard a document's history before `before`. A room carries out a long
+ * discard a bounded part per request and says when some is left, so it is
+ * asked again, up to `DISCARD_ROUNDS` times: `underway` stays set only if the
+ * room still had some left then, of which it carries out more each time it
+ * loads. `storedBefore` is what the first answer said.
+ */
+export async function discardHistory(room: string, before: number): Promise<{ storedBefore: number; storedAfter: number; underway: boolean }> {
+  let first: number | null = null
+  for (let round = 1; ; round++) {
+    const answer = (await request(`/api/rooms/${encodeURIComponent(room)}/history/discard`, 'POST', { before })) as { storedBefore: number; storedAfter: number; underway?: boolean }
+    first ??= answer.storedBefore
+    if (!answer.underway || round >= DISCARD_ROUNDS) return { storedBefore: first, storedAfter: answer.storedAfter, underway: answer.underway === true }
   }
 }
 

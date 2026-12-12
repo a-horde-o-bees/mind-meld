@@ -151,7 +151,57 @@ interface Meta {
    * it closed with no step made since, and in a history with no step yet.
    */
   openDay?: number
+  /** Every entry up to this one is to be folded into the base, a stage at a time (`foldInStages`). */
+  folding?: number
+  /** When a fold was first left to the next load, until one is made. */
+  foldAsked?: number
+  /**
+   * The most the base may take as the fold left stands now: what it took when
+   * the fold was asked, plus what every entry folded since took. A checkpoint
+   * within it leaves the base and the entries still to fold taking no more
+   * than they did then, so the whole fold never stores more than before.
+   */
+  foldRoom?: number
+  /** What folds have replaced and is still to be deleted, which `tidy` deletes a bounded part of at a time. */
+  strays?: Strays
 }
+
+/**
+ * Rows a fold replaced: the base of `generation`, unless its `parts` are
+ * deleted already, and every entry and lost value at or before the base.
+ * They still take `bytes` in storage.
+ */
+interface Strays {
+  generation: number
+  parts: number
+  baseBytes: number
+  bytes: number
+}
+
+/**
+ * How much of a fold one stage carries out, and how much of what folds
+ * replaced one tidy deletes. A stage replays the base and then entries, and
+ * at the end of each stage writes the document as it then stands as the new
+ * base: that checkpoint is the stage's progress, kept however the room is
+ * stopped after it, and it costs a write of the whole base, so a stage is a
+ * few seconds of work rather than a page. Counted in entries and bytes, not
+ * time: a Worker's clock stands still while it computes.
+ */
+export interface FoldLimits {
+  /** Entries a stage replays before it writes its checkpoint. */
+  stageRows: number
+  /** Bytes of changes a stage replays before it writes its checkpoint. */
+  stageBytes: number
+  /** Entries one tidy deletes. */
+  tidyRows: number
+}
+
+// Measured in workerd on documents of 10 MB, a stage that replayed 5 MB of changes and wrote its checkpoint added under a
+// second to a load; these keep a stage to about that, a few seconds at the most.
+export const FOLD_LIMITS: FoldLimits = { stageRows: 10_000, stageBytes: 8 * 1024 * 1024, tidyRows: 10_000 }
+
+/** What a request to fold came to: nothing to fold, folded at once, or left to the next load. */
+export type Folded = 'none' | 'folded' | 'at load'
 
 interface Recorded {
   at: number
@@ -264,21 +314,28 @@ export class History {
   private readonly examined = new WeakMap<Y.Transaction, { structure: boolean; place: string | null; found: Loss[] }>()
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly storage: HistoryStorage) {}
+  constructor(
+    private readonly storage: HistoryStorage,
+    private readonly limits: FoldLimits = FOLD_LIMITS,
+  ) {}
 
   /**
    * Load what is stored, or start a history at the document as it stands:
    * `state` is the document before anything recorded here.
    */
-  async open(state: Uint8Array | null, now: number): Promise<void> {
+  async open(state: Uint8Array | null | (() => Promise<Uint8Array | null>), now: number): Promise<void> {
     const stored = await this.storage.get<Meta>(META_KEY)
     this.writersByClient = (await this.storage.get<Record<string, ClientWriters>>(WRITERS_KEY)) ?? {}
+    this.recent = null
+    this.measured = null
     if (stored) {
       this.meta = stored
+      if (stored.strays) await this.tidy()
       // While a day is due to close, which steps are in progress is asked before each change.
       if (this.dayDue(now)) await this.loadRecent()
       return
     }
+    if (typeof state === 'function') state = await state()
     const parts = splitSnapshot(state ?? new Uint8Array())
     this.meta = { next: 1, base: 0, baseGeneration: 0, baseParts: parts.length, baseBytes: state?.byteLength ?? 0, bytes: state?.byteLength ?? 0, compactedAt: now }
     await this.putAll({ ...chunks(parts, (part) => baseKey(0, part)), [META_KEY]: this.meta })
@@ -462,9 +519,10 @@ export class History {
   /**
    * Every change stored after `version`, oldest first: each handed to `take`
    * as it is read, so no more than a page of them is held at once, or
-   * without it gathered in `updates`.
+   * without it gathered in `updates`. Only those after `countedAfter` are
+   * counted.
    */
-  changesSince(version: number, take?: (update: Uint8Array) => void): Promise<Pending> {
+  changesSince(version: number, take?: (update: Uint8Array) => void, countedAfter = version): Promise<Pending> {
     return this.inTurn(async () => {
       const updates: Uint8Array[] = []
       const give = take ?? ((update: Uint8Array) => updates.push(update))
@@ -474,6 +532,7 @@ export class History {
       for await (const page of this.pages(Math.max(version, this.meta.base) + 1, this.meta.next)) {
         for (const entry of page) {
           give(await this.readUpdate(entry))
+          if (entry.version <= countedAfter) continue
           pending.rows += 1
           pending.bytes += entry.bytes
           pending.newestAt = Math.max(pending.newestAt, entry.to)
@@ -923,20 +982,20 @@ export class History {
    * `through` is folded: a room's snapshot holds only what came before it,
    * and reads the rest from here.
    */
-  compact(now: number, thinning: Thinning, through: number): Promise<void> {
+  compact(now: number, thinning: Thinning, through: number, live: Y.Doc | null = null): Promise<Folded> {
     return this.inTurn(async () => {
       await this.write()
       const all = await this.stored(this.meta.base + 1, this.meta.next)
-      // Left by a fold that was stopped before it finished clearing up.
-      const stray = await this.storage.list<StoredEntry>({ prefix: ENTRY, end: entryKey(this.meta.base + 1) })
-      await this.deleteAll([...stray.values()].flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]))
+      await this.tidy()
       const dropBefore = now - (thinning.detailDays + thinning.snapshotDays) * DAY
       const mergeBefore = now - thinning.detailDays * DAY
 
-      const folded = all.filter((entry) => entry.to < dropBefore && entry.version <= through)
-      if (folded.length > 0) await this.fold(folded)
+      // A base is the state some entry left, so only a run of entries from the oldest folds.
+      const end = all.findIndex((entry) => !(entry.to < dropBefore && entry.version <= through))
+      const folded = await this.foldOrAsk(end === -1 ? all : all.slice(0, end), live, now)
 
-      const aged = all.filter((entry) => !folded.includes(entry) && entry.to < mergeBefore)
+      // Entries waiting to be folded are left as they are, so the fold replays what was asked.
+      const aged = all.filter((entry) => entry.version > (this.meta.folding ?? this.meta.base) && entry.to < mergeBefore)
       let group: Entry[] = []
       const groups: Entry[][] = []
       const crosses = (entry: Entry) => dayOf(entry.from) !== dayOf(entry.to)
@@ -954,6 +1013,7 @@ export class History {
 
       this.meta.compactedAt = now
       await this.storage.put({ [META_KEY]: this.meta })
+      return folded
     })
   }
 
@@ -962,13 +1022,124 @@ export class History {
    * whatever the history is kept for. Entries go oldest first and stop at the
    * first one of a later day, or after `through`. A day holds every step in
    * progress when it closed, so no step is divided: a step still being made
-   * at midnight is folded whole with its day.
+   * at midnight is folded whole with its day. Folded at once only where it
+   * reaches the newest entry and `live` is the document the history makes;
+   * otherwise left to the next load, asked at `now`.
    */
-  discard(before: number, through: number): Promise<void> {
+  discard(before: number, through: number, now: number, live: Y.Doc | null = null): Promise<Folded> {
     return this.inTurn(async () => {
       await this.write()
       const folded = foldedBefore(await this.stored(this.meta.base + 1, this.meta.next), before).filter((entry) => entry.version <= through)
-      if (folded.length > 0) await this.fold(folded)
+      return this.foldOrAsk(folded, live, now)
+    })
+  }
+
+  /** Whether a fold is left to the next load, or part of one. */
+  get foldPending(): boolean {
+    return this.meta.folding !== undefined
+  }
+
+  /** How long a fold has been left to the next load at `now`, or null when none is. */
+  foldWaited(now: number): number | null {
+    return this.meta.folding === undefined ? null : now - (this.meta.foldAsked ?? now)
+  }
+
+  /** Count the wait of the fold left from `now`, as a room does once it has carried out what it could of it. */
+  async waitAgain(now: number): Promise<void> {
+    if (this.meta.folding === undefined) return
+    this.meta = { ...this.meta, foldAsked: now }
+    await this.storage.put({ [META_KEY]: this.meta })
+  }
+
+  /** What folds have replaced and is still stored, until tidied away. */
+  get strayBytes(): number {
+    return this.meta.strays?.bytes ?? 0
+  }
+
+  /** Delete a bounded part of what folds have replaced. */
+  tidyStep(): Promise<void> {
+    return this.inTurn(() => this.tidy())
+  }
+
+  /**
+   * Fold `entries`, a run from the oldest kept, into the base. The base is
+   * the document as the last of them left it, which a room holds only once
+   * every change is folded and nothing waits to be stored: then it is taken
+   * from `live`, the room's own document. Any other fold is left to the next
+   * load, which replays the history into the document it loads and takes the
+   * base on the way, so no second copy of the document is ever built.
+   */
+  private async foldOrAsk(entries: Entry[], live: Y.Doc | null, now: number): Promise<Folded> {
+    if (entries.length === 0) return 'none'
+    const last = entries[entries.length - 1]!
+    const left = { folding: this.meta.folding, foldAsked: this.meta.foldAsked, foldRoom: this.meta.foldRoom }
+    // Asked before anything else is written, so a fold stopped part-way is carried out by the next load.
+    const meta: Meta = { ...this.meta, folding: Math.max(this.meta.folding ?? 0, last.version), foldAsked: this.meta.foldAsked ?? now, foldRoom: this.meta.foldRoom ?? this.meta.baseBytes }
+    await this.storage.put({ [META_KEY]: meta })
+    this.meta = meta
+    if (!live || last.version !== this.meta.next - 1 || !this.makes || this.pending.length > 0 || !settled(live)) return 'at load'
+    if (await this.foldFrom(live, entries)) return 'folded'
+    await this.dropFold(left)
+    return 'none'
+  }
+
+  /** Forget the fold left to the next load, or go back to the one `left` there before. */
+  private async dropFold(left: { folding?: number; foldAsked?: number; foldRoom?: number } = {}): Promise<void> {
+    const { folding: _folding, foldAsked: _asked, foldRoom: _room, ...rest } = this.meta
+    const meta: Meta = left.folding === undefined ? rest : { ...rest, folding: left.folding, foldAsked: left.foldAsked, foldRoom: left.foldRoom }
+    await this.storage.put({ [META_KEY]: meta })
+    this.meta = meta
+  }
+
+  /**
+   * Carry out up to `stages` stages of the fold left, building the document
+   * in a copy of its own, which a room loads only before or in place of the
+   * document it holds, never beside it. A stage applies entries from where
+   * the base now stands until it has replayed as much as `limits` allow, then
+   * writes the document as it then stands as the base, which is the stage's
+   * progress: a stage stopped part-way leaves the base where the last one put
+   * it, and the next starts from there. A checkpoint that would store more
+   * than the base and entries it replaces is not written, and the stage goes
+   * on to the next page; the last, at the end of the fold, is then dropped as
+   * if never asked. Answers whether the whole fold is carried out.
+   */
+  foldInStages(stages = Number.POSITIVE_INFINITY): Promise<boolean> {
+    return this.inTurn(async () => {
+      if (this.meta.strays) await this.tidy()
+      const through = this.meta.folding
+      if (through === undefined) return true
+      if (through <= this.meta.base) {
+        await this.dropFold()
+        return true
+      }
+      const doc = new Y.Doc({ gc: true })
+      if (this.meta.baseParts > 0) Y.applyUpdate(doc, await this.readBase())
+      const bound = { rows: this.limits.stageRows, bytes: this.limits.stageBytes }
+      let folded: Entry[] = []
+      let replayed = { rows: 0, bytes: 0 }
+      let next = { ...bound }
+      let done = 0
+      for await (const page of this.pages(this.meta.base + 1, through)) {
+        for (const entry of page) {
+          Y.applyUpdate(doc, await this.readUpdate(entry))
+          folded.push(entryOf(entry))
+          replayed = { rows: replayed.rows + 1, bytes: replayed.bytes + entry.bytes }
+          if (entry.version === through || (replayed.rows < next.rows && replayed.bytes < next.bytes)) continue
+          // A checkpoint refused is tried again a quarter of a stage on, not at every entry: each try encodes the whole.
+          if (!(await this.foldFrom(doc, folded))) {
+            next = { rows: replayed.rows + Math.ceil(bound.rows / 4), bytes: replayed.bytes + Math.ceil(bound.bytes / 4) }
+            continue
+          }
+          folded = []
+          replayed = { rows: 0, bytes: 0 }
+          next = { ...bound }
+          if (++done >= stages) return false
+        }
+      }
+      if (folded.length > 0 && folded[folded.length - 1]!.version === through && (await this.foldFrom(doc, folded))) return true
+      // The end of the fold would store more than it frees: nothing more is folded.
+      await this.dropFold()
+      return true
     })
   }
 
@@ -1065,12 +1236,14 @@ export class History {
       const answers = befores.map((before) => {
         if (before > dayStart(now)) return null
         const folded = foldedBefore(all, before)
-        if (folded.length === 0) return unchanged
-        const last = folded[folded.length - 1]!
+        const last = folded[folded.length - 1]
+        // A fold under way carries out at least that much, so a cut short of it would free more than its figure.
+        if (this.meta.folding !== undefined && (last?.version ?? this.meta.base) < this.meta.folding) return null
+        if (!last) return unchanged
         const record = folded.length === all.length ? (whole === null ? null : { reach: last.version, base: whole }) : records.get(last.day)
         if (!record || record.reach !== last.version) return null
         const bytes = folded.reduce((sum, entry) => sum + entry.bytes, 0)
-        return grows(record.base, this.meta.baseBytes, bytes) ? unchanged : { reach: record.reach, bytes: this.meta.bytes - this.meta.baseBytes - bytes + record.base, base: record.base }
+        return grows(record.base, this.meta.foldRoom ?? this.meta.baseBytes, bytes) ? unchanged : { reach: record.reach, bytes: this.meta.bytes - this.meta.baseBytes - bytes + record.base, base: record.base }
       })
       return { answers, missing: days.some((day) => !holds(records.get(day), all, day)), entries: all.reduce((sum, entry) => sum + entry.bytes, 0) }
     })
@@ -1090,31 +1263,89 @@ export class History {
     })
   }
 
-  /** Fold `entries` into the base, unless the base built from them would take more than they and the base do now. */
-  private async fold(entries: Entry[]): Promise<void> {
+  /**
+   * Fold `entries`, every entry after the base up to the last of them, into
+   * the base, taking it from `doc`, the document as that last entry left it.
+   * Answers false, and writes nothing, where the base would take more than
+   * they and the base do now.
+   */
+  private async foldFrom(doc: Y.Doc, entries: Entry[]): Promise<boolean> {
     const last = entries[entries.length - 1]!
-    const doc = await this.build(last.version, true)
+    const folded = entries.reduce((sum, entry) => sum + entry.bytes, 0)
     normalize(doc)
     const base = Y.encodeStateAsUpdate(doc)
-    if (grows(base.byteLength, this.meta.baseBytes, entries.reduce((sum, entry) => sum + entry.bytes, 0))) return
-    const parts = splitSnapshot(base)
-    const previous = { generation: this.meta.baseGeneration, parts: this.meta.baseParts }
-    const generation = previous.generation + 1
-
-    this.meta.bytes += base.byteLength - this.meta.baseBytes - entries.reduce((sum, entry) => sum + entry.bytes, 0)
-    this.meta = { ...this.meta, base: last.version, baseGeneration: generation, baseParts: parts.length, baseBytes: base.byteLength }
-    this.recent = null
+    const room = this.meta.foldRoom ?? this.meta.baseBytes
+    if (grows(base.byteLength, room, folded)) return false
+    // Strays name one old base at a time: one a fold before this left is deleted first, as a tidy would.
+    let earlier = this.meta.strays
+    if (earlier && earlier.parts > 0) {
+      await this.deleteAll(Array.from({ length: earlier.parts }, (_, part) => baseKey(earlier!.generation, part)))
+      earlier = { ...earlier, parts: 0, bytes: Math.max(0, earlier.bytes - earlier.baseBytes) }
+    }
+    const generation = this.meta.baseGeneration + 1
     // The new base is written whole under its own keys before anything points
     // at it, and the old one goes only afterwards: a room stopped between the
     // two still has one complete base and the entries that follow it.
-    await this.putAll(chunks(parts, (part) => baseKey(generation, part)))
+    const parts = await this.writeBase(base, generation)
+    const strays: Strays = { generation: this.meta.baseGeneration, parts: this.meta.baseParts, baseBytes: this.meta.baseBytes, bytes: (earlier?.bytes ?? 0) + this.meta.baseBytes + folded }
+    const meta: Meta = { ...this.meta, bytes: this.meta.bytes + base.byteLength - this.meta.baseBytes - folded, base: last.version, baseGeneration: generation, baseParts: parts, baseBytes: base.byteLength, strays }
+    if ((meta.folding ?? 0) <= last.version) {
+      delete meta.folding
+      delete meta.foldAsked
+      delete meta.foldRoom
+    } else meta.foldRoom = room + folded
+    await this.storage.put({ [META_KEY]: meta })
+    this.meta = meta
+    this.recent = null
+    await this.tidy()
+    return true
+  }
+
+  /** Write `base` as generation `generation`, a call's worth of chunks at a time, so only those are held beside it. Answers how many it took. */
+  private async writeBase(base: Uint8Array, generation: number): Promise<number> {
+    const parts = Math.ceil(base.byteLength / CHUNK_BYTES)
+    for (let start = 0; start < parts; start += KEYS_PER_CALL) {
+      const call: Record<string, ArrayBuffer> = {}
+      for (let part = start; part < Math.min(parts, start + KEYS_PER_CALL); part++) call[baseKey(generation, part)] = base.slice(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES).buffer
+      await this.storage.put(call)
+    }
+    return parts
+  }
+
+  /**
+   * Delete a bounded part of what folds replaced: the old base, then
+   * entries, each one's changes before the entry itself, so no row is left
+   * that nothing names, then the values lost in them. What is still stored
+   * is counted until it is deleted. Deleting what is gone changes nothing,
+   * so a tidy stopped part-way is taken up by the next.
+   */
+  private async tidy(): Promise<void> {
+    const strays = this.meta.strays
+    if (!strays) return
+    let bytes = strays.bytes
+    if (strays.parts > 0) {
+      await this.deleteAll(Array.from({ length: strays.parts }, (_, part) => baseKey(strays.generation, part)))
+      bytes -= strays.baseBytes
+    }
+    let rows = 0
+    let left = true
+    while (left && rows < this.limits.tidyRows) {
+      const page = [...(await this.storage.list<StoredEntry>({ prefix: ENTRY, end: entryKey(this.meta.base + 1), limit: Math.min(ENTRIES_PER_PAGE, this.limits.tidyRows - rows) })).values()]
+      if (page.length === 0) {
+        const lost = await this.storage.list<LostValue>({ prefix: LOST, end: lostKey(this.meta.base + 1, 0), limit: Math.min(KEYS_PER_CALL, this.limits.tidyRows - rows) })
+        left = lost.size > 0
+        await this.deleteAll([...lost.keys()])
+        rows += lost.size
+        continue
+      }
+      await this.deleteAll(page.flatMap((entry) => Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))))
+      await this.deleteAll(page.map((entry) => entryKey(entry.version)))
+      bytes -= page.reduce((sum, entry) => sum + entry.bytes, 0)
+      rows += page.length
+    }
+    const { strays: _strays, ...rest } = this.meta
+    this.meta = left ? { ...rest, strays: { ...strays, parts: 0, bytes: Math.max(0, bytes) } } : rest
     await this.storage.put({ [META_KEY]: this.meta })
-    const lost = await this.storage.list<LostValue>({ prefix: LOST, end: lostKey(last.version + 1, 0) })
-    await this.deleteAll([
-      ...Array.from({ length: previous.parts }, (_, part) => baseKey(previous.generation, part)),
-      ...entries.flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]),
-      ...lost.keys(),
-    ])
   }
 
   private async mergeEntries(entries: Entry[]): Promise<void> {
@@ -1157,6 +1388,11 @@ export class History {
 /** Whether someone changed `place` after the entry at `index` of `recent`, which ends that entry: nothing adds to it any more. */
 function blocked(recent: { entry: Entry }[], index: number, place: string): boolean {
   return recent.slice(index + 1).some((other) => other.entry.place === place)
+}
+
+/** Whether `doc` holds no change waiting for one it builds on: a room's document stores such a change in no entry, yet encodes it. */
+function settled(doc: Y.Doc): boolean {
+  return doc.store.pendingStructs === null && doc.store.pendingDs === null
 }
 
 function grows(built: number, base: number, folded: number): boolean {
