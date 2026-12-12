@@ -220,7 +220,7 @@ describe("an agent's change to a full document or collection", () => {
 
   it('reads how full the document is with its structure', async () => {
     const { room, agent } = await withRecord()
-    const read = (await agent({ call: 'schema' })).body.result as { size: unknown }
+    const read = (await agent({ call: 'structure' })).body.result as { size: unknown }
     expect(read.size).toEqual({ bytes: Y.encodeStateAsUpdate(room.document).byteLength, limit: DOCUMENT_LIMIT, full: false })
   })
 })

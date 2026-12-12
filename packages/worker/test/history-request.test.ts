@@ -21,7 +21,7 @@ vi.mock('../src/history-names', async (original) => {
   }
 })
 
-const whole = { oldest: 0, base: '', steps: [{ version: 1, from: 1, to: 1, by: ['ana', 'agent:gone'], shape: false, update: '' }], flags: [] }
+const whole = { oldest: 0, base: '', steps: [{ version: 1, from: 1, to: 1, by: ['ana', 'agent:gone'], shape: false, update: '' }], lost: [] }
 
 let env: Env
 
@@ -45,13 +45,13 @@ describe('the history a person opens', () => {
   it('names each account it holds, and leaves out one that is gone', async () => {
     const response = await history()
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ ...whole, people: { ana: 'ana' } })
+    expect(await response.json()).toEqual({ ...whole, names: { ana: 'ana' } })
   })
 
   it('still answers when names cannot be looked up, saying so, so nobody reads as deleted', async () => {
     lookup.fails = true
     const response = await history()
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ ...whole, people: {}, unnamed: true })
+    expect(await response.json()).toEqual({ ...whole, names: {}, unnamed: true })
   })
 })

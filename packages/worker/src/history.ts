@@ -121,7 +121,7 @@ export interface Whole {
   base: Uint8Array
   /** Every entry after the base, oldest first, each with the changes it holds. */
   steps: (Step & { update: Uint8Array })[]
-  flags: LostValue[]
+  lost: LostValue[]
 }
 
 interface Meta {
@@ -716,12 +716,12 @@ export class History {
         }
       }
       const lost = await this.storage.list<LostValue>({ prefix: LOST, start: lostKey(this.meta.base + 1, 0) })
-      return { oldest: this.meta.base, base, steps, flags: [...lost.values()] }
+      return { oldest: this.meta.base, base, steps, lost: [...lost.values()] }
     })
   }
 
   /** Where combining changes lost something, newest first. Each names the version that still exists and holds its change. */
-  lost(query: { cursor?: string; limit?: number } = {}): Promise<{ flags: LostValue[]; next?: string }> {
+  lost(query: { cursor?: string; limit?: number } = {}): Promise<{ lost: LostValue[]; next?: string }> {
     return this.inTurn(async () => {
       await this.write()
       const limit = pageSize(query.limit)
@@ -730,7 +730,7 @@ export class History {
       const found = [...stored]
       const versions = await this.versionsHolding(found.slice(0, limit).map(([, lost]) => lost.version))
       const page = found.slice(0, limit).map(([, lost]) => ({ ...lost, version: versions.find((version) => version >= lost.version) ?? lost.version }))
-      return { flags: page, ...(found.length > limit ? { next: found[limit - 1]![0] } : {}) }
+      return { lost: page, ...(found.length > limit ? { next: found[limit - 1]![0] } : {}) }
     })
   }
 

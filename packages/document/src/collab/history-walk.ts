@@ -27,9 +27,9 @@ export interface Download {
   /** The state history starts from, base64; empty while it starts from an empty document. */
   base: string
   steps: { version: number; from: number; to: number; by: string[]; shape: boolean; seen?: Seen; update: string }[]
-  flags: { version: number }[]
+  lost: { version: number }[]
   /** Each writer's name by account id. An account that is gone is missing. */
-  people: Record<string, string>
+  names: Record<string, string>
   /** Set when names could not be looked up, so a missing account is not taken for one that is gone. */
   unnamed?: true
 }
@@ -101,7 +101,7 @@ function bytesOf(base64: string): Uint8Array {
 export function openWalk(download: Download): Walk {
   const updates = download.steps.map((step) => bytesOf(step.update))
   const conflicts = new Map<number, number>()
-  for (const lost of download.flags) conflicts.set(lost.version, (conflicts.get(lost.version) ?? 0) + 1)
+  for (const lost of download.lost) conflicts.set(lost.version, (conflicts.get(lost.version) ?? 0) + 1)
 
   const changesets: Changeset[] = []
   const sessions: Session[] = []

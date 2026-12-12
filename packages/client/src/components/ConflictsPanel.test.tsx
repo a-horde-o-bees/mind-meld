@@ -12,7 +12,7 @@ import { ConflictsBadge } from './ConflictsPanel'
 const text = (markup: string) => markup.replace(/<\/(div|section|h3|p)>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/ \n/g, '\n').trim()
 
 /** The list of conflicts, open, with each writer named from what the app learned. */
-function panel(doc: Y.Doc, learned = learn({}, [{ userId: 'u-ana', name: 'Ana' }, { userId: 'u-ben', name: 'Ben' }], { accounts: ['u-cleo', 'u-gone'], people: { 'u-cleo': 'Cleo' } })) {
+function panel(doc: Y.Doc, learned = learn({}, [{ userId: 'u-ana', name: 'Ana' }, { userId: 'u-ben', name: 'Ben' }], { accounts: ['u-cleo', 'u-gone'], names: { 'u-cleo': 'Cleo' } })) {
   const data = channelOf(doc)
   return text(
     renderToStaticMarkup(

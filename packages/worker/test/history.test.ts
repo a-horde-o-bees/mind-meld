@@ -296,7 +296,7 @@ describe('where combining changes lost something', () => {
     await world.send(ben, 'ben')
 
     const kept = values(world.server)[0]![name.id]
-    const { flags: lost } = await world.history.lost()
+    const { lost } = await world.history.lost()
     expect(lost).toHaveLength(1)
     expect(lost[0]).toMatchObject({ kind: 'conflict', where: { map: 'records', id: record.id, key: name.id } })
     expect(lost[0]!.kept!.value).toBe(kept)
@@ -311,7 +311,7 @@ describe('where combining changes lost something', () => {
     Y.applyUpdate(ben, Y.encodeStateAsUpdate(world.server))
     setValue(ben, record.id, name.id, 'from ben')
     await world.send(ben, 'ben')
-    expect((await world.history.lost()).flags).toEqual([])
+    expect((await world.history.lost()).lost).toEqual([])
   })
 
   it('loses nothing when someone offline changes what nobody else touched', async () => {
@@ -321,7 +321,7 @@ describe('where combining changes lost something', () => {
     setValue(ben, record.id, name.id, 'one')
     setValue(ben, record.id, name.id, 'two')
     await world.send(ben, 'ben')
-    expect((await world.history.lost()).flags).toEqual([])
+    expect((await world.history.lost()).lost).toEqual([])
     expect(other.id).not.toBe(record.id)
   })
 
@@ -331,7 +331,7 @@ describe('where combining changes lost something', () => {
     setValue(ben, record.id, name.id, 'same')
     await world.send(ana, 'ana')
     await world.send(ben, 'ben')
-    expect((await world.history.lost()).flags).toEqual([])
+    expect((await world.history.lost()).lost).toEqual([])
   })
 
   it('keeps a value written to a record that was removed meanwhile', async () => {
@@ -342,7 +342,7 @@ describe('where combining changes lost something', () => {
     await world.send(ben, 'ben')
 
     expect(values(world.server)).toEqual([])
-    const { flags: lost } = await world.history.lost()
+    const { lost } = await world.history.lost()
     expect(lost).toEqual([
       expect.objectContaining({ kind: 'late', reason: 'removed', where: { map: 'records', id: record.id, key: name.id }, dropped: { by: 'ben', value: 'too late' } }),
     ])
@@ -357,7 +357,7 @@ describe('where combining changes lost something', () => {
     setValue(ben, record.id, name.id, 'for the old structure')
     await world.send(ben, 'ben')
 
-    const { flags: lost } = await world.history.lost()
+    const { lost } = await world.history.lost()
     expect(lost).toEqual([
       expect.objectContaining({ kind: 'late', reason: 'no field', where: { map: 'records', id: record.id, key: name.id }, dropped: { by: 'ben', value: 'for the old structure' } }),
     ])
@@ -372,7 +372,7 @@ describe('where combining changes lost something', () => {
     setValue(ben, record.id, name.id, 'from ben')
     await world.send(ana, 'ana')
     await world.send(ben, 'ben')
-    const [lost] = (await world.history.lost()).flags
+    const [lost] = (await world.history.lost()).lost
     expect([lost!.kept!, lost!.dropped].map(({ by, value }) => `${value} ${by}`).sort()).toEqual(['from ana ana', 'from ben ben'])
   })
 
@@ -455,7 +455,7 @@ describe('handing the whole history to a device', () => {
     const whole = await world.history.whole()
     expect(whole.oldest).toBe(1)
     expect(whole.steps.map((step) => step.version)).toEqual([2, 3])
-    expect(whole.flags).toHaveLength(1)
+    expect(whole.lost).toHaveLength(1)
 
     const doc = new Y.Doc()
     Y.applyUpdate(doc, whole.base)
@@ -537,7 +537,7 @@ describe('compacting', () => {
     setValue(ben, record.id, name.id, 'from ben')
     await world.send(ana, 'ana')
     await world.send(ben, 'ben')
-    expect((await world.history.lost()).flags).toHaveLength(1)
+    expect((await world.history.lost()).lost).toHaveLength(1)
 
     world.pass(8 * DAY)
     Y.applyUpdate(ana, Y.encodeStateAsUpdate(world.server))
@@ -550,7 +550,7 @@ describe('compacting', () => {
     expect(versions.map((entry) => entry.version)).toEqual([oldest + 1])
     expect(values(await world.history.at(oldest))[0]![name.id]).toMatch(/^from /)
     expect(values(await world.history.at(oldest + 1))).toEqual([{ [name.id]: 'today' }])
-    expect((await world.history.lost()).flags).toEqual([])
+    expect((await world.history.lost()).lost).toEqual([])
     const keys = [...world.store.data.keys()]
     expect(keys.filter((key) => key.startsWith('history:entry:'))).toHaveLength(1)
     expect(keys.filter((key) => key.startsWith('history:flag:'))).toHaveLength(0)

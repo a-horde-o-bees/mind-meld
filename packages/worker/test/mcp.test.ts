@@ -144,6 +144,14 @@ describe('the tools an agent has', () => {
       }
     })
 
+    it('names tools and parts of the reference by the words the app uses for them', async () => {
+      const tools = await listed()
+      expect(tools.map((tool) => tool.name)).toContain('read_structure')
+      expect(CHANGE_GROUPS).toContain('structure')
+      const said = JSON.stringify([CHANGE_GROUPS, tools.map(({ name, description }) => ({ name, description }))])
+      expect(said).not.toMatch(/schema|shape/)
+    })
+
     it('says where each part of the reference is, in the tool that reads it', async () => {
       const describe = (await listed()).find((tool) => tool.name === 'describe_changes')!
       for (const group of CHANGE_GROUPS) expect(describe.description, group).toContain(`${group}: `)
@@ -164,7 +172,7 @@ describe('the tools an agent has', () => {
     expect(records.how).toContain('"@name"')
     expect(records.operations).toContain('add_record')
     expect(records.operations).not.toContain('add_field')
-    const structure = (await call('ana', 'describe_changes', { group: 'shape' })).result as unknown as { operations: string }
+    const structure = (await call('ana', 'describe_changes', { group: 'structure' })).result as unknown as { operations: string }
     expect(structure.operations).toContain('add_field')
     expect(structure.operations).not.toContain('add_block')
     const blocks = (await call('ana', 'describe_changes', { group: 'blocks' })).result as unknown as { operations: string }
@@ -192,7 +200,7 @@ describe('the tools an agent has', () => {
     const id = await newTasks()
     const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title', status: 't-status' } } }, html: '<ul id="tally"></ul>', script: "render('<li>' + (await data.read('tasks')).length + '</li>', '#tally')" }
     const made = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_block', block }] })).result as unknown as { id: string }[]
-    const full = (await call('ana', 'read_schema', { document: id, full: true })).result as unknown as { blocks: { id: string }[] }
+    const full = (await call('ana', 'read_structure', { document: id, full: true })).result as unknown as { blocks: { id: string }[] }
     expect(full.blocks.find((each) => each.id === made[0]!.id)).toMatchObject(block)
     // A field of another table is not one its script can be handed under this table.
     const refused = await call('ana', 'change_document', { document: id, changes: [{ op: 'change_block', block: made[0]!.id, set: { uses: { tasks: { table: 't-tasks', fields: { x: 'nothing' } } } } }] })
@@ -201,9 +209,9 @@ describe('the tools an agent has', () => {
 
   it('gives the structure of a document, and every detail only when asked', async () => {
     const id = await newTasks()
-    const outline = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { fields: { id: string; choices?: unknown }[] }[] }
+    const outline = (await call('ana', 'read_structure', { document: id })).result as unknown as { tables: { fields: { id: string; choices?: unknown }[] }[] }
     expect(outline.tables[0]!.fields.find((field) => field.id === 't-status')!.choices).toBe(4)
-    const full = (await call('ana', 'read_schema', { document: id, full: true })).result as unknown as { tables: { fields: { id: string; choices?: unknown[] }[] }[] }
+    const full = (await call('ana', 'read_structure', { document: id, full: true })).result as unknown as { tables: { fields: { id: string; choices?: unknown[] }[] }[] }
     expect(full.tables[0]!.fields.find((field) => field.id === 't-status')!.choices).toHaveLength(4)
   })
 
@@ -254,7 +262,7 @@ describe('the tools an agent has', () => {
     const id = await newTasks()
     expect((await call('ana', 'list_documents', { collection: shared })).result).toEqual([{ id, title: 'Chores', icon: '✅' }])
 
-    const structure = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { name: string; fields: { name: string }[] }[] }
+    const structure = (await call('ana', 'read_structure', { document: id })).result as unknown as { tables: { name: string; fields: { name: string }[] }[] }
     expect(structure).not.toHaveProperty('fields')
     expect(structure.tables.map((table) => table.name)).toEqual(['Tasks'])
     expect(structure.tables[0]!.fields.map((field) => field.name)).toEqual(['Task', 'Status', 'Assigned to', 'When', 'Notes', 'Part of'])
@@ -325,7 +333,7 @@ describe('the tools an agent has', () => {
 describe('what an agent may reach', () => {
   it('lets a reader read and refuses every change', async () => {
     const id = await newTasks()
-    expect((await call('ben', 'read_schema', { document: id })).result).toBeDefined()
+    expect((await call('ben', 'read_structure', { document: id })).result).toBeDefined()
     expect((await call('ben', 'read_records', { document: id, table: 't-tasks' })).result).toEqual({ records: [], total: 0 })
 
     const before = Y.encodeStateAsUpdate(world.docs.get(`doc_${id}`)!)
@@ -345,12 +353,12 @@ describe('what an agent may reach', () => {
     expect((await call('cy', 'list_collections')).result).toMatchObject([{ name: 'Private' }])
     expect((await call('cy', 'list_documents', { collection: shared })).error).toBe('No such collection.')
     expect((await call('cy', 'list_members', { collection: shared })).error).toBe('No such collection.')
-    for (const name of ['read_schema', 'read_records', 'read_history']) {
+    for (const name of ['read_structure', 'read_records', 'read_history']) {
       expect((await call('cy', name, { document: id })).error).toBe('No such document.')
     }
     expect((await call('cy', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })).error).toBe('No such document.')
-    expect((await call('cy', 'read_schema', { document: 'never-made' })).error).toBe('No such document.')
-    expect((await call('cy', 'read_schema', { document: '../index_x' })).error).toBe('No such document.')
+    expect((await call('cy', 'read_structure', { document: 'never-made' })).error).toBe('No such document.')
+    expect((await call('cy', 'read_structure', { document: '../index_x' })).error).toBe('No such document.')
   })
 
   it('follows a change of role at once', async () => {
@@ -366,7 +374,7 @@ describe('what an agent may reach', () => {
     await addPerson(db, 'ana', shared, 'cy@example.com', 'editor')
     expect((await call('cy', 'list_collections')).result).toMatchObject([{ name: 'Private' }])
     expect((await call('cy', 'list_documents', { collection: shared })).error).toBe('No such collection.')
-    expect((await call('cy', 'read_schema', { document: id })).error).toBe('No such document.')
+    expect((await call('cy', 'read_structure', { document: id })).error).toBe('No such document.')
     expect((await call('ana', 'list_members', { collection: shared })).result).toEqual([
       { id: 'ana', name: 'ana', role: 'editor' },
       { id: 'ben', name: 'ben', role: 'reader' },
@@ -400,15 +408,15 @@ describe('reading the past', () => {
     expect(history.versions[0]!.by).toEqual(['agent:ana'])
     const before = history.versions[1]!.version
 
-    const then = (await call('ben', 'read_schema', { document: id, version: before })).result as unknown as { tables: { fields: { name: string }[] }[] }
+    const then = (await call('ben', 'read_structure', { document: id, version: before })).result as unknown as { tables: { fields: { name: string }[] }[] }
     expect(then.tables[0]!.fields.map((field) => field.name)).toEqual(['Dish'])
     const records = (await call('ben', 'read_records', { document: id, table, version: before, values: true })).result as unknown as { records: { values: Record<string, unknown> }[] }
     expect(records.records.map((record) => record.values)).toEqual([{ [dish!]: 'Soup' }])
-    const now = (await call('ben', 'read_schema', { document: id })).result as unknown as { tables: { fields: { name: string }[] }[] }
+    const now = (await call('ben', 'read_structure', { document: id })).result as unknown as { tables: { fields: { name: string }[] }[] }
     expect(now.tables[0]!.fields.map((field) => field.name)).toEqual(['Meal'])
 
-    expect((await call('ben', 'read_schema', { document: id, version: 99 })).error).toMatch(/no version 99/)
-    expect((await call('ben', 'read_history', { document: id, lost: true })).result).toEqual({ flags: [], names: {} })
+    expect((await call('ben', 'read_structure', { document: id, version: 99 })).error).toMatch(/no version 99/)
+    expect((await call('ben', 'read_history', { document: id, lost: true })).result).toEqual({ lost: [], names: {} })
 
     const paged = (await call('ben', 'read_history', { document: id, limit: 2 })).result as unknown as { sessions: { steps: { version: number }[] }[]; next: string }
     expect(paged.sessions.flatMap((session) => session.steps)).toHaveLength(2)
@@ -446,7 +454,7 @@ describe('reading the past', () => {
 describe('what an agent reads of who set each value in conflict', () => {
   it('gives each candidate the writer id the room recorded and what that writer is called today', async () => {
     const id = await newTasks()
-    const structure = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { id: string; fields: { id: string; kind: string }[] }[] }
+    const structure = (await call('ana', 'read_structure', { document: id })).result as unknown as { tables: { id: string; fields: { id: string; kind: string }[] }[] }
     const table = structure.tables[0]!
     const text = table.fields.find((field) => field.kind === 'text')!.id
     const made = (await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: table.id, values: { [text]: 'Sweep' } }] })).result as unknown as { id: string }[]
@@ -467,7 +475,7 @@ describe('what an agent reads of who set each value in conflict', () => {
       { value: 'Wipe', by: 'gone', name: 'Deleted account' },
       { value: 'Sweep', by: 'unknown', name: 'Unknown' },
     ])
-    const after = (await call('ana', 'read_schema', { document: id })).result as unknown as { conflicts: { candidates: unknown[] }[] }
+    const after = (await call('ana', 'read_structure', { document: id })).result as unknown as { conflicts: { candidates: unknown[] }[] }
     expect(after.conflicts[0]!.candidates).toEqual([
       { value: 'Chore', by: 'agent', name: 'An agent' },
       { value: expect.any(String), by: 'unknown', name: 'Unknown' },
@@ -504,7 +512,7 @@ describe('what an agent is told a change would do, before it is made', () => {
       { change: 2, op: 'change_field', of: { kind: 'field', id: ids.dish, name: 'Meal' }, flagged: { unique: 2 } },
     ])
     expect(answered.error).toMatch(/Repeat the call with "confirm": true to make them all$/)
-    const fields = async () => ((await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { fields: { name: string }[] }[] }).tables[0]!.fields.map((field) => field.name)
+    const fields = async () => ((await call('ana', 'read_structure', { document: id })).result as unknown as { tables: { fields: { name: string }[] }[] }).tables[0]!.fields.map((field) => field.name)
     expect(await fields()).toEqual(['Dish', 'Spare'])
 
     expect((await call('ana', 'change_document', { document: id, changes, confirm: true })).result).toEqual([])
@@ -572,8 +580,8 @@ describe('putting the past back', () => {
     await call('ana', 'change_document', { document: id, changes: [{ op: 'restore_version', version: then.version }] })
     expect(await titles()).toEqual(['Kept', 'Gone'])
 
-    const whole = (await world.ask(`doc_${id}`, { call: 'history' })) as Omit<Download, 'people'>
-    const walk = openWalk({ ...whole, people: {} })
+    const whole = (await world.ask(`doc_${id}`, { call: 'history' })) as Omit<Download, 'names'>
+    const walk = openWalk({ ...whole, names: {} })
     const [record, version] = walk.changesets.slice(-2)
     expect(record).toMatchObject({ by: ['agent:ana'] })
     expect(record!.restored).toBeUndefined()
@@ -644,7 +652,7 @@ describe('blocks saved to place again', () => {
     tables: { id: string; name: string; fields: { id: string; name: string; kind: string }[] }[]
     blocks: { id: string; kind: string; in: string | null; name: string; opens?: string; of?: string }[]
   }
-  const structureOf = async (document: string) => (await call('ana', 'read_schema', { document, full: true })).result as unknown as Structure
+  const structureOf = async (document: string) => (await call('ana', 'read_structure', { document, full: true })).result as unknown as Structure
   const newFood = async () => ((await call('ana', 'create_document', { collection: shared, title: 'Lunch', template: 'restaurants' })).result as unknown as { id: string }).id
   /** The block Food orders opens on: its restaurants, whose rows open a restaurant's page. */
   interface SavedEntry {

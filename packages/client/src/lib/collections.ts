@@ -224,10 +224,10 @@ export function useCollections(userId: string): {
 
   const refresh = useCallback(async () => {
     try {
-      const payload = (await request('/api/collections', 'GET')) as { collections: Collection[]; invitations: ReceivedInvite[] }
+      const payload = (await request('/api/collections', 'GET')) as { collections: Collection[]; invites: ReceivedInvite[] }
       localStorage.setItem(cacheKey(userId), JSON.stringify(payload.collections))
       setCollections(payload.collections)
-      setInvites(payload.invitations)
+      setInvites(payload.invites)
     } catch {
       setCollections((current) => current ?? readCachedCollections(localStorage, userId))
     }
