@@ -58,7 +58,7 @@ Observed working on a local Worker with a scripted client: discovery, registrati
 
 ## Configuration
 
-Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.jsonc`](packages/worker/wrangler.jsonc) for each deployed environment. Anyone can sign up once the environment has its Turnstile keys; without them the Worker creates no new accounts. The rate limits and per-account caps are constants in [`packages/worker/src/limits.ts`](packages/worker/src/limits.ts).
+Every variable is documented where it is set: [`packages/worker/.env.example`](packages/worker/.env.example) for local development and secrets, and the comments in [`packages/worker/wrangler.jsonc`](packages/worker/wrangler.jsonc) for each deployed environment. Anyone can sign up once the environment has its Turnstile keys; without them the Worker creates no new accounts. The rate limits and the caps on accounts, collections and documents are constants in [`packages/worker/src/limits.ts`](packages/worker/src/limits.ts).
 
 ## Environments
 
