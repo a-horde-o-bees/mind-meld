@@ -1,6 +1,6 @@
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
-import { useMemo, useState, type ComponentProps, type DragEvent } from 'react'
+import { useEffect, useMemo, useState, type ComponentProps, type DragEvent } from 'react'
 import type * as Y from 'yjs'
 import {
   createFolder,
@@ -19,12 +19,17 @@ import { signOut } from '../lib/auth-client'
 import {
   canWrite,
   createCollection,
+  declineInvitation,
   deleteCollection,
   deletionQuestion,
+  groupCollections,
+  invitationText,
+  joinCollection,
   orderCollections,
   ordersForMove,
   renameCollection,
   type Collection,
+  type Invitation,
 } from '../lib/collections'
 import { dropVerdict, getTreeDrag, useTreeDrag, type TreeDrag } from '../lib/document-drag'
 import { matchesText, parseQuery } from '../lib/query'
@@ -38,6 +43,7 @@ import { Avatar, Menu, RenameInput } from './ui'
 
 export function Sidebar({
   collections,
+  invitations,
   self,
   activeId,
   onOpen,
@@ -46,6 +52,8 @@ export function Sidebar({
   onSettings,
 }: {
   collections: Collection[]
+  /** Collections this account is invited to and has not answered. */
+  invitations: Invitation[]
   self: Person
   activeId: string | null
   onOpen: (collection: Collection, item: CollectionItem) => void
@@ -68,15 +76,15 @@ export function Sidebar({
   }
   const actions = useDocumentActions(self.id)
 
-  const personal = collections.filter((collection) => collection.personal)
-  const shared = useMemo(() => {
-    const listed = collections.filter((collection) => !collection.personal)
-    if (!dropped) return listed
+  const { personal, editing, reading } = useMemo(() => {
+    const groups = groupCollections(collections)
+    if (!dropped) return groups
     const position = (collection: Collection) => {
       const index = dropped.indexOf(collection.id)
       return index === -1 ? dropped.length : index
     }
-    return [...listed].sort((a, b) => position(a) - position(b))
+    const placed = (group: Collection[]) => [...group].sort((a, b) => position(a) - position(b))
+    return { personal: groups.personal, editing: placed(groups.editing), reading: placed(groups.reading) }
   }, [collections, dropped])
 
   const sectionProps = (collection: Collection) => ({
@@ -91,14 +99,15 @@ export function Sidebar({
     onDropped: (drag: TreeDrag) => setDropping({ drag, target: collection }),
   })
 
-  const onDragEnd: ComponentProps<typeof DragDropProvider>['onDragEnd'] = (event) => {
+  // A collection moves only among those of its own group: editing or reading.
+  const onDragEnd = (group: Collection[]): ComponentProps<typeof DragDropProvider>['onDragEnd'] => (event) => {
     const source = event.operation.source
     if (event.canceled || !isSortable(source)) return
     const from = source.sortable.initialIndex
     const to = source.sortable.index
-    const orders = ordersForMove(shared, from, to)
+    const orders = ordersForMove(group, from, to)
     if (Object.keys(orders).length === 0) return
-    const next = shared.map((collection) => collection.id)
+    const next = group.map((collection) => collection.id)
     next.splice(to, 0, ...next.splice(from, 1))
     setDropped(next)
     void reporting(async () => {
@@ -143,8 +152,17 @@ export function Sidebar({
         {personal.map((collection) => (
           <CollectionSection key={collection.id} {...sectionProps(collection)} />
         ))}
-        <DragDropProvider sensors={DRAG_SENSORS} onDragEnd={onDragEnd}>
-          {shared.map((collection, index) => (
+        {invitations.map((invitation) => (
+          <InvitationEntry key={invitation.collectionId} invitation={invitation} onChanged={onChanged} />
+        ))}
+        <DragDropProvider sensors={DRAG_SENSORS} onDragEnd={onDragEnd(editing)}>
+          {editing.map((collection, index) => (
+            <SortableSection key={collection.id} index={index} {...sectionProps(collection)} />
+          ))}
+        </DragDropProvider>
+        {reading.length > 0 && <h2 className="sidebar__heading">Read only</h2>}
+        <DragDropProvider sensors={DRAG_SENSORS} onDragEnd={onDragEnd(reading)}>
+          {reading.map((collection, index) => (
             <SortableSection key={collection.id} index={index} {...sectionProps(collection)} />
           ))}
         </DragDropProvider>
@@ -190,6 +208,88 @@ export function Sidebar({
         </Menu>
       </footer>
     </nav>
+  )
+}
+
+/** A collection this account is invited to: not yet its own, so drawn subdued, and opened to join or decline. */
+function InvitationEntry({ invitation, onChanged }: { invitation: Invitation; onChanged: () => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        className="sidebar__invitation"
+        aria-haspopup="dialog"
+        title={invitationText(invitation)}
+        onClick={() => setOpen(true)}
+      >
+        <span className="sidebar__item-title">{invitation.name}</span>
+        <span className="sidebar__invitation-tag">Invitation</span>
+      </button>
+      {open && <InvitationDialog invitation={invitation} onChanged={onChanged} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+function InvitationDialog({
+  invitation,
+  onChanged,
+  onClose,
+}: {
+  invitation: Invitation
+  onChanged: () => Promise<void>
+  onClose: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const answer = async (action: (id: string) => Promise<void>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await action(invitation.collectionId)
+      onClose()
+      await onChanged()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That did not work.')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label={`Invitation to ${invitation.name}`}>
+      <div className="modal__panel">
+        <h2>Invitation to “{invitation.name}”</h2>
+        <p className="invitation__text">{invitationText(invitation)}</p>
+        <p className="detail__hint">
+          Join to see its documents and the people in it. Decline to remove the invitation; you can be invited again.
+        </p>
+        {error && (
+          <p className="people__error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="modal__actions">
+          <button type="button" className="button" onClick={onClose}>
+            Not now
+          </button>
+          <button type="button" className="button" disabled={busy} onClick={() => void answer(declineInvitation)}>
+            Decline
+          </button>
+          <button type="button" className="button button--primary" disabled={busy} onClick={() => void answer(joinCollection)}>
+            Join
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
 

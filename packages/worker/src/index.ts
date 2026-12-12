@@ -26,6 +26,9 @@ import { inviteEmail, sendMail } from './mailer'
 import {
   addPerson,
   cancelInvite,
+  declineInvitation,
+  joinCollection,
+  listInvitations,
   listPeople,
   personalRoomOf,
   personalRoomOfAddress,
@@ -365,7 +368,11 @@ async function handleCollectionRequest(
 
   if (id === '') {
     if (request.method === 'GET') {
-      return json({ collections: await listCollections(env.DB, user.id) })
+      const [collections, invitations] = await Promise.all([
+        listCollections(env.DB, user.id),
+        listInvitations(env.DB, user.id),
+      ])
+      return json({ collections, invitations })
     }
     if (request.method === 'POST') {
       return json({ collection: await createCollection(env.DB, user.id, (await body()).name) }, 201)
@@ -396,7 +403,7 @@ async function handleCollectionRequest(
       const { email, role } = await body()
       const added = await addPerson(env.DB, user.id, id, email, role)
       ctx.waitUntil(announce(env, user, id, added))
-      if (added.joined) ctx.waitUntil(tellCollectionsChanged(env, personalRoomOfAddress(env.DB, added.email)))
+      ctx.waitUntil(tellInvitationChanged(env, id, added.email))
       return json(added, 201)
     }
     return notAllowed()
@@ -430,11 +437,27 @@ async function handleCollectionRequest(
 
   if (resource === 'invites' && target !== undefined) {
     if (request.method !== 'DELETE') return notAllowed()
-    await cancelInvite(env.DB, user.id, id, target)
+    ctx.waitUntil(tellInvitationChanged(env, id, await cancelInvite(env.DB, user.id, id, target)))
+    return json({ ok: true })
+  }
+
+  if ((resource === 'join' || resource === 'decline') && target === undefined) {
+    if (request.method !== 'POST') return notAllowed()
+    if (resource === 'join') await joinCollection(env.DB, user.id, id)
+    else await declineInvitation(env.DB, user.id, id)
+    // The members' open people tables, and every open copy of this account's app.
+    const told = Promise.all([personalRoomsOfMembers(env.DB, id), personalRoomOf(env.DB, user.id)])
+    ctx.waitUntil(tellCollectionsChanged(env, told.then((rooms) => [...new Set(rooms.flat())])))
     return json({ ok: true })
   }
 
   return json({ error: 'not found' }, 404)
+}
+
+/** An invitation was made, changed or withdrawn: tell the invited person's open apps and the members' people tables. */
+function tellInvitationChanged(env: Env, collectionId: string, email: string): Promise<void> {
+  const rooms = Promise.all([personalRoomOfAddress(env.DB, email), personalRoomsOfMembers(env.DB, collectionId)])
+  return tellCollectionsChanged(env, rooms.then((each) => each.flat()))
 }
 
 const LAST_EDITOR_LEAVING =
@@ -456,17 +479,17 @@ async function announce(
   env: Env,
   inviter: SessionUser,
   collectionId: string,
-  added: { email: string; joined: boolean },
+  added: { email: string; role: 'editor' | 'reader'; hasAccount: boolean },
 ): Promise<void> {
   try {
     const collection = (await listCollections(env.DB, inviter.id)).find((each) => each.id === collectionId)
     if (!collection) return
     await sendMail(env, {
       to: added.email,
-      ...inviteEmail(inviter.name, collection.name, env.APP_URL, added.joined),
+      ...inviteEmail(inviter.name, collection.name, added.role, env.APP_URL, added.hasAccount),
     })
   } catch (err) {
-    // The person is already added; a failed notice must not undo or hide that.
+    // The person is already invited; a failed notice must not undo or hide that.
     console.error('[invite] notice not sent:', err)
   }
 }

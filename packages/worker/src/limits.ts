@@ -11,8 +11,8 @@ const DAY = 24 * HOUR
 const MB = 1024 * 1024
 
 export const CAPS = {
-  /** Shared collections one account may have created. The personal one is extra. */
-  collectionsPerAccount: 100,
+  /** Collections one account may edit, its Private one not counted. It may read any number. */
+  editedCollectionsPerAccount: 10,
   /** Stored size of every document one account created, added together. */
   storageBytesPerAccount: 100 * MB,
   /** Documents one account may have created, in every collection together. */
@@ -38,7 +38,7 @@ export const RATES = {
   changePassword: { ip: { max: 10, windowMs: 15 * MINUTE } },
   /** Agent apps introducing themselves, which needs no account and stores a row each time. */
   registerApp: { ip: { max: 20, windowMs: HOUR } },
-  /** Every person added sends an email, so this is what one account can make the app send. */
+  /** Every person invited is sent an email, so this is what one account can make the app send. */
   invite: { max: 20, windowMs: DAY },
 } as const
 

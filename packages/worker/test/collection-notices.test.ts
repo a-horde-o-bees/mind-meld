@@ -58,17 +58,63 @@ beforeEach(async () => {
 })
 
 describe('an open app hearing that its collections changed', () => {
-  it('is told when its account is added to a collection', async () => {
+  it('is told, with the members, when its account is invited or the invitation withdrawn', async () => {
     // An account has a personal collection from the first time its app loads.
     const bens = await personalRoom('ben')
+    const anas = await personalRoom('ana')
     const response = await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
     expect(response.status).toBe(201)
-    expect(told).toEqual([bens])
+    expect(told.sort()).toEqual([anas, bens].sort())
+
+    told = []
+    await asAna(`/api/collections/${household}/invites/ben@example.com`, 'DELETE')
+    expect(told.sort()).toEqual([anas, bens].sort())
   })
 
-  it('is told nothing for an invitation nobody has claimed', async () => {
+  it('tells only the members of an invitation for an address with no account', async () => {
+    const anas = await personalRoom('ana')
     await asAna(`/api/collections/${household}/members`, 'POST', { email: 'dee@example.com', role: 'editor' })
-    expect(told).toEqual([])
+    expect(told).toEqual([anas])
+  })
+
+  it('tells the members and the person when the person joins or declines', async () => {
+    const anas = await personalRoom('ana')
+    const bens = await personalRoom('ben')
+    await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'reader' })
+    told = []
+    signedIn.id = 'ben'
+    expect((await asAna(`/api/collections/${household}/join`, 'POST')).status).toBe(200)
+    expect(told.sort()).toEqual([anas, bens].sort())
+
+    const garden = (await createCollection(db, 'ana', 'Garden')).id
+    signedIn.id = 'ana'
+    await asAna(`/api/collections/${garden}/members`, 'POST', { email: 'ben@example.com', role: 'reader' })
+    told = []
+    signedIn.id = 'ben'
+    expect((await asAna(`/api/collections/${garden}/decline`, 'POST')).status).toBe(200)
+    expect(told.sort()).toEqual([anas, bens].sort())
+  })
+
+  it('hears its waiting invitations with its collections, and joins one there', async () => {
+    await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
+    signedIn.id = 'ben'
+    const listed = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string }[]; invitations: unknown[] }
+    expect(listed.collections.map((collection) => collection.name)).toEqual(['Private'])
+    expect(listed.invitations).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }])
+
+    await asAna(`/api/collections/${household}/join`, 'POST')
+    const after = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string; role: string }[]; invitations: unknown[] }
+    expect(after.collections.map((collection) => [collection.name, collection.role])).toEqual([['Private', 'editor'], ['Household', 'editor']])
+    expect(after.invitations).toEqual([])
+  })
+
+  it('answers a refusal at the limit in words', async () => {
+    for (let index = 0; index < 10; index += 1) await createCollection(db, 'ben', `b${index}`)
+    await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
+    signedIn.id = 'ben'
+    const refused = await asAna(`/api/collections/${household}/join`, 'POST')
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toEqual({ error: 'You can edit 10 collections. Leave one, or ask to be invited as a reader.' })
   })
 
   it('is told when its role changes or it is removed', async () => {

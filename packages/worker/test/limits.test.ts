@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CollectionError, createCollection, deleteCollection, resolveRoomAccess, unregisterDocument } from '../src/collections'
+import { CollectionError, createCollection, deleteCollection, listCollections, resolveRoomAccess, unregisterDocument } from '../src/collections'
 import type { Env } from '../src/env'
 import {
   accountUsage,
@@ -190,28 +190,47 @@ describe('per-account caps', () => {
     return err instanceof CollectionError ? err.status : err
   }
 
-  it('stops an account creating collections past its cap, until one is deleted', async () => {
+  it('stops an account creating a collection once it edits ten, the Private one not counted, and says what to do', async () => {
     const ana = await addUser(db, 'ana')
+    await listCollections(db, ana)
     const made = []
-    for (let index = 0; index < CAPS.collectionsPerAccount; index += 1) {
+    for (let index = 0; index < CAPS.editedCollectionsPerAccount; index += 1) {
       made.push(await createCollection(db, ana, `c${index}`))
     }
-    expect(await status(createCollection(db, ana, 'one more'))).toBe(403)
+    const refused = await createCollection(db, ana, 'one more').catch((err: unknown) => err)
+    expect(refused).toMatchObject({
+      status: 403,
+      message: 'You can edit 10 collections, and you would edit a new one too. Leave one to make another.',
+    })
+    expect(await db.prepare(`select count(*) as "n" from "collection" where "name" = 'one more'`).first()).toEqual({ n: 0 })
     await deleteCollection(db, ana, made[0]!.id)
     await createCollection(db, ana, 'one more')
   })
 
-  it('counts what an account created, not what others made it an editor of', async () => {
+  it('counts what an account edits, whoever created it, and not what it reads', async () => {
     const ana = await addUser(db, 'ana')
     const ben = await addUser(db, 'ben')
-    for (let index = 0; index < CAPS.collectionsPerAccount; index += 1) {
-      const collection = await createCollection(db, ben, `c${index}`)
-      await db
-        .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'editor')`)
-        .bind(collection.id, ana)
+    const role = async (collectionId: string, value: string) =>
+      db
+        .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, ?)`)
+        .bind(collectionId, ana, value)
         .run()
+    for (let index = 0; index < 20; index += 1) {
+      await db.prepare(`insert into "collection" ("id", "name", "createdAt") values (?, ?, 0)`).bind(`r${index}`, `r${index}`).run()
+      await role(`r${index}`, 'reader')
     }
     await createCollection(db, ana, 'mine')
+    for (let index = 0; index < CAPS.editedCollectionsPerAccount - 1; index += 1) {
+      await role((await createCollection(db, ben, `e${index}`)).id, 'editor')
+    }
+    expect(await status(createCollection(db, ana, 'eleventh'))).toBe(403)
+  })
+
+  it('lets two collections be created at once only within the limit', async () => {
+    const ana = await addUser(db, 'ana')
+    for (let index = 0; index < CAPS.editedCollectionsPerAccount - 1; index += 1) await createCollection(db, ana, `c${index}`)
+    const outcomes = await Promise.allSettled([createCollection(db, ana, 'x'), createCollection(db, ana, 'y')])
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected'])
   })
 
   it('stops an account creating documents past its cap, in every collection together, until one is deleted', async () => {

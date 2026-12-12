@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { canWrite, deletionQuestion, ordersForMove, readCachedCollections, removalQuestion, ROLE_LABELS, type Collection } from './collections'
+import {
+  canWrite,
+  deletionQuestion,
+  groupCollections,
+  invitationText,
+  invitedNotice,
+  ordersForMove,
+  readCachedCollections,
+  removalQuestion,
+  ROLE_LABELS,
+  waitingInvite,
+  type Collection,
+} from './collections'
 
 const household: Collection = { id: 'c1', name: 'Household', role: 'editor', personal: false, order: null }
 const storage = (value: string | null) => ({ getItem: () => value })
@@ -92,5 +104,45 @@ describe('asking before someone leaves or is removed', () => {
     expect(question).toContain('deletes the collection and its 4 documents for everyone, including 2 readers')
     expect(removalQuestion(household, [ana, ben], ana, 'ana', 1).question).toContain('its 1 document for everyone, including 1 reader.')
     expect(removalQuestion(household, [ana], ana, 'ana', 0).question).toContain('its 0 documents for everyone, including 0 readers.')
+  })
+})
+
+describe('grouping collections in the sidebar', () => {
+  it('puts Private first, then what the account edits, then what it only reads, each in its own order', () => {
+    const listed: Collection[] = [
+      { id: 'p', name: 'Private', role: 'editor', personal: true, order: null },
+      { id: 'r1', name: 'Club', role: 'reader', personal: false, order: 'a0' },
+      { id: 'e1', name: 'Home', role: 'editor', personal: false, order: 'a1' },
+      { id: 'r2', name: 'School', role: 'reader', personal: false, order: 'a2' },
+      { id: 'e2', name: 'Work', role: 'editor', personal: false, order: null },
+    ]
+    const groups = groupCollections(listed)
+    expect(groups.personal.map((each) => each.id)).toEqual(['p'])
+    expect(groups.editing.map((each) => each.id)).toEqual(['e1', 'e2'])
+    expect(groups.reading.map((each) => each.id)).toEqual(['r1', 'r2'])
+  })
+})
+
+describe('an invitation', () => {
+  it('says who invited the person, to do what, in which collection', () => {
+    expect(invitationText({ name: 'Home', role: 'editor', invitedBy: ['Ana'] })).toBe('Ana invited you to edit “Home”.')
+    expect(invitationText({ name: 'Home', role: 'editor', invitedBy: ['Ana', 'Ben'] })).toBe('Ana and Ben invited you to edit “Home”.')
+    expect(invitationText({ name: 'Home', role: 'reader', invitedBy: ['Ana', 'Ben', 'Cy'] })).toBe('Ana, Ben and Cy invited you to read “Home”.')
+  })
+
+  it('names nobody when nobody is recorded as inviting', () => {
+    expect(invitationText({ name: 'Home', role: 'reader', invitedBy: [] })).toBe('You are invited to read “Home”.')
+  })
+
+  it('shows as waiting in the people table, whether or not the address has an account', () => {
+    expect(waitingInvite({ hasAccount: false })).toBe('Invited, no account yet')
+    expect(waitingInvite({ hasAccount: true })).toBe('Invited, not joined yet')
+  })
+
+  it('tells the editor who invited what happens next', () => {
+    expect(invitedNotice({ email: 'ben@example.com', hasAccount: true })).toBe('ben@example.com is invited. They get access once they join.')
+    expect(invitedNotice({ email: 'cy@example.com', hasAccount: false })).toBe(
+      'cy@example.com has no account yet. They can join once they sign up with that address.',
+    )
   })
 })

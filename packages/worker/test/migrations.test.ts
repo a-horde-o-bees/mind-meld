@@ -67,3 +67,38 @@ describe('the history days migration', () => {
     expect(sqlite.prepare(`select count(*) as "n" from "history_default"`).get()).toEqual({ n: 2 })
   })
 })
+
+describe('the invitations migration', () => {
+  it('keeps every waiting invitation with no inviter, keeps inviters with their invitation, and drops the creator index', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    for (const file of files.filter((each) => each < '0014')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values ('ana', 'ana', 'ana@example.com', 1, 0, 0), ('ben', 'ben', 'ben@example.com', 1, 0, 0);
+      insert into "collection" ("id", "name", "createdAt", "createdBy") values ('c', 'Household', 0, 'ana');
+      insert into "collection_member" ("collectionId", "userId", "role") values ('c', 'ana', 'editor');
+      insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values ('c', 'cy@example.com', 'editor', 5), ('c', 'dee@example.com', 'reader', 6);
+    `)
+
+    apply(sqlite, files.find((each) => each.startsWith('0014'))!)
+
+    expect(sqlite.prepare(`select "email", "role", "createdAt" from "collection_invite" order by "email"`).all()).toEqual([
+      { email: 'cy@example.com', role: 'editor', createdAt: 5 },
+      { email: 'dee@example.com', role: 'reader', createdAt: 6 },
+    ])
+    expect(sqlite.prepare(`select count(*) as "n" from "collection_inviter"`).get()).toEqual({ n: 0 })
+    expect(sqlite.prepare(`select "userId", "role" from "collection_member"`).all()).toEqual([{ userId: 'ana', role: 'editor' }])
+    expect(sqlite.prepare(`select "name" from sqlite_master where "name" = 'collection_createdBy_idx'`).all()).toEqual([])
+
+    expect(() => sqlite.exec(`insert into "collection_inviter" values ('c', 'eve@example.com', 'ana', 7)`)).toThrow(/FOREIGN KEY/)
+    sqlite.exec(`insert into "collection_inviter" values ('c', 'cy@example.com', 'ana', 7), ('c', 'cy@example.com', 'ben', 8), ('c', 'dee@example.com', 'ana', 9)`)
+    sqlite.exec(`delete from "user" where "id" = 'ben'`)
+    expect(sqlite.prepare(`select "email", "userId" from "collection_inviter" order by "email"`).all()).toEqual([
+      { email: 'cy@example.com', userId: 'ana' },
+      { email: 'dee@example.com', userId: 'ana' },
+    ])
+    sqlite.exec(`delete from "collection_invite" where "email" = 'cy@example.com'`)
+    expect(sqlite.prepare(`select "email" from "collection_inviter"`).all()).toEqual([{ email: 'dee@example.com' }])
+    sqlite.exec(`delete from "collection" where "id" = 'c'`)
+    expect(sqlite.prepare(`select count(*) as "n" from "collection_inviter"`).get()).toEqual({ n: 0 })
+  })
+})

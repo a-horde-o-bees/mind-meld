@@ -1,5 +1,12 @@
-import { canWrite, CollectionError, membership, type Role } from './collections'
-import { RATES, withinRate } from './limits'
+import {
+  canWrite,
+  CollectionError,
+  EDIT_LIMIT_JOINING,
+  MAY_EDIT_ONE_MORE,
+  membership,
+  type Role,
+} from './collections'
+import { CAPS, RATES, withinRate } from './limits'
 
 /**
  * Who is in a collection, and how that changes. Kept beside `collections.ts`
@@ -15,9 +22,21 @@ export interface Member {
   role: Role
 }
 
+/** An invitation as the collection's members see it. */
 export interface Invite {
   email: string
   role: Role
+  /** Whether a confirmed account has the address, so the person can join now. */
+  hasAccount: boolean
+}
+
+/** An invitation as the invited person sees it, before they can see anything else of the collection. */
+export interface Invitation {
+  collectionId: string
+  name: string
+  role: Role
+  /** The names of the editors who invited them, first inviter first. Empty for an invitation made before inviters were kept. */
+  invitedBy: string[]
 }
 
 const ROLES: readonly Role[] = ['editor', 'reader']
@@ -65,17 +84,28 @@ export async function listPeople(
       .bind(collectionId)
       .all<Member>(),
     db
-      .prepare(`select "email", "role" from "collection_invite" where "collectionId" = ? order by "email"`)
+      .prepare(
+        `select i."email", i."role", exists (
+           select 1 from "user" u where lower(u."email") = i."email" and u."emailVerified" = 1
+         ) as "hasAccount" from "collection_invite" i where i."collectionId" = ? order by i."email"`,
+      )
       .bind(collectionId)
-      .all<Invite>(),
+      .all<Omit<Invite, 'hasAccount'> & { hasAccount: number }>(),
   ])
-  return { members: members.results, invites: invites.results }
+  return {
+    members: members.results,
+    invites: invites.results.map((invite) => ({ ...invite, hasAccount: invite.hasAccount === 1 })),
+  }
 }
 
 /**
- * Add an address to a collection. An address with a confirmed account joins at
- * once; any other waits as an invitation until that address signs up and
- * confirms, so nobody gains access by registering someone else's address.
+ * Invite an address to a collection. Nobody is put in a collection: the
+ * person joins or declines, and until then the invitation waits, whether or
+ * not the address has an account yet. An invitation waits for an address, not
+ * an account, so nobody gains access by registering someone else's address:
+ * only an account that has confirmed it sees the invitation. Every editor who
+ * invites the address is named on the one invitation, which offers the role
+ * last offered.
  */
 export async function addPerson(
   db: D1Database,
@@ -83,50 +113,117 @@ export async function addPerson(
   collectionId: string,
   email: unknown,
   role: unknown,
-): Promise<{ email: string; joined: boolean }> {
+): Promise<{ email: string; role: Role; hasAccount: boolean }> {
   const address = cleanEmail(email)
   const cleanedRole = cleanRole(role)
   await editorOfShared(db, userId, collectionId)
   if (!(await withinRate(db, `invite:user:${userId}`, RATES.invite))) {
-    throw new CollectionError(429, `An account can add ${RATES.invite.max} people a day. Try again tomorrow.`)
+    throw new CollectionError(429, `An account can invite ${RATES.invite.max} people a day. Try again tomorrow.`)
   }
 
-  const account = await db
-    .prepare(`select "id" from "user" where lower("email") = ? and "emailVerified" = 1`)
-    .bind(address)
-    .first<{ id: string }>()
+  const member = await db
+    .prepare(
+      `select 1 from "collection_member" m join "user" u on u."id" = m."userId"
+       where m."collectionId" = ? and lower(u."email") = ?`,
+    )
+    .bind(collectionId, address)
+    .first()
+  if (member) throw new CollectionError(400, 'That person is already a member.')
 
-  if (!account) {
-    await db
+  const now = Date.now()
+  await db.batch([
+    db
       .prepare(
         `insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values (?, ?, ?, ?)
          on conflict ("collectionId", "email") do update set "role" = excluded."role"`,
       )
-      .bind(collectionId, address, cleanedRole, Date.now())
-      .run()
-    return { email: address, joined: false }
-  }
-
-  const added = await db
-    .prepare(`insert or ignore into "collection_member" ("collectionId", "userId", "role") values (?, ?, ?)`)
-    .bind(collectionId, account.id, cleanedRole)
-    .run()
-  if (added.meta.changes === 0) throw new CollectionError(400, 'That person is already a member.')
-  return { email: address, joined: true }
+      .bind(collectionId, address, cleanedRole, now),
+    db
+      .prepare(
+        `insert or ignore into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values (?, ?, ?, ?)`,
+      )
+      .bind(collectionId, address, userId, now),
+  ])
+  const account = await db
+    .prepare(`select 1 from "user" where lower("email") = ? and "emailVerified" = 1`)
+    .bind(address)
+    .first()
+  return { email: address, role: cleanedRole, hasAccount: account !== null }
 }
 
-/** Turn every invitation waiting for this account's confirmed address into a membership. */
-export async function claimInvites(db: D1Database, userId: string): Promise<void> {
-  const confirmed = `select lower("email") from "user" where "id" = ? and "emailVerified" = 1`
+// The address an account has confirmed, which is the address its invitations wait for.
+const CONFIRMED = `(select lower("email") from "user" where "id" = ? and "emailVerified" = 1)`
+
+/** The invitations waiting for this account's confirmed address, oldest first. */
+export async function listInvitations(db: D1Database, userId: string): Promise<Invitation[]> {
+  const [invitations, inviters] = await Promise.all([
+    db
+      .prepare(
+        `select i."collectionId", c."name", i."role" from "collection_invite" i
+         join "collection" c on c."id" = i."collectionId"
+         where i."email" = ${CONFIRMED} and not exists (
+           select 1 from "collection_member" m where m."collectionId" = i."collectionId" and m."userId" = ?
+         )
+         order by i."createdAt", i."collectionId"`,
+      )
+      .bind(userId, userId)
+      .all<Omit<Invitation, 'invitedBy'>>(),
+    db
+      .prepare(
+        `select r."collectionId", u."name" from "collection_inviter" r join "user" u on u."id" = r."userId"
+         where r."email" = ${CONFIRMED} order by r."invitedAt", u."name"`,
+      )
+      .bind(userId)
+      .all<{ collectionId: string; name: string }>(),
+  ])
+  return invitations.results.map((invitation) => ({
+    ...invitation,
+    invitedBy: inviters.results.filter((row) => row.collectionId === invitation.collectionId).map((row) => row.name),
+  }))
+}
+
+async function invitationFor(db: D1Database, userId: string, collectionId: string): Promise<{ role: Role } | null> {
+  return db
+    .prepare(`select "role" from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}`)
+    .bind(collectionId, userId)
+    .first<{ role: Role }>()
+}
+
+/**
+ * Accept an invitation: become a member with the role it offers. An
+ * invitation to edit is refused while the account edits as many collections
+ * as it may, and keeps waiting.
+ */
+export async function joinCollection(db: D1Database, userId: string, collectionId: string): Promise<void> {
+  if (!(await invitationFor(db, userId, collectionId))) {
+    if (await membership(db, userId, collectionId)) return
+    throw new CollectionError(404, 'No such invitation.')
+  }
   await db.batch([
     db
       .prepare(
         `insert or ignore into "collection_member" ("collectionId", "userId", "role")
-         select "collectionId", ?, "role" from "collection_invite" where "email" = (${confirmed})`,
+         select i."collectionId", ?, i."role" from "collection_invite" i
+         where i."collectionId" = ? and i."email" = ${CONFIRMED} and (i."role" = 'reader' or ${MAY_EDIT_ONE_MORE})`,
       )
-      .bind(userId, userId),
-    db.prepare(`delete from "collection_invite" where "email" = (${confirmed})`).bind(userId),
+      .bind(userId, collectionId, userId, userId),
+    db
+      .prepare(
+        `delete from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}
+         and exists (select 1 from "collection_member" where "collectionId" = ? and "userId" = ?)`,
+      )
+      .bind(collectionId, userId, collectionId, userId),
   ])
+  if (!(await membership(db, userId, collectionId))) throw new CollectionError(403, EDIT_LIMIT_JOINING)
+}
+
+/** Turn an invitation down. Only the invitation goes, so the person can be invited again. */
+export async function declineInvitation(db: D1Database, userId: string, collectionId: string): Promise<void> {
+  const declined = await db
+    .prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}`)
+    .bind(collectionId, userId)
+    .run()
+  if (declined.meta.changes === 0) throw new CollectionError(404, 'No such invitation.')
 }
 
 export async function cancelInvite(
@@ -134,17 +231,21 @@ export async function cancelInvite(
   userId: string,
   collectionId: string,
   email: string,
-): Promise<void> {
+): Promise<string> {
   await editorOfShared(db, userId, collectionId)
+  const address = email.trim().toLowerCase()
   await db
     .prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ?`)
-    .bind(collectionId, email.trim().toLowerCase())
+    .bind(collectionId, address)
     .run()
+  return address
 }
 
 // Each guard below lives inside the one statement that makes the change. Two
 // editors leaving or demoting each other at the same moment would both pass a
-// check made in a separate query, and leave the collection with no editor.
+// check made in a separate query, and leave the collection with no editor;
+// two collections making one person an editor at once would both pass the
+// limit on what an account edits.
 const ANOTHER_EDITOR = `(select count(*) from "collection_member" where "collectionId" = ? and "role" = 'editor') > 1`
 
 export async function setRole(
@@ -161,11 +262,18 @@ export async function setRole(
   const changed = await db
     .prepare(
       `update "collection_member" set "role" = ? where "collectionId" = ? and "userId" = ?
-       and ("role" != 'editor' or ? = 'editor' or ${ANOTHER_EDITOR})`,
+       and ("role" != 'editor' or ? = 'editor' or ${ANOTHER_EDITOR})
+       and ("role" = 'editor' or ? != 'editor' or ${MAY_EDIT_ONE_MORE})`,
     )
-    .bind(cleanedRole, collectionId, targetUserId, cleanedRole, collectionId)
+    .bind(cleanedRole, collectionId, targetUserId, cleanedRole, collectionId, cleanedRole, targetUserId)
     .run()
-  if (changed.meta.changes === 0) throw new CollectionError(400, LAST_EDITOR)
+  if (changed.meta.changes > 0) return
+  if (cleanedRole !== 'editor') throw new CollectionError(400, LAST_EDITOR)
+  const person = await db.prepare(`select "name" from "user" where "id" = ?`).bind(targetUserId).first<{ name: string }>()
+  throw new CollectionError(
+    403,
+    `${person?.name ?? 'That person'} already edits ${CAPS.editedCollectionsPerAccount} collections, the most an account can. They can leave one, or stay a reader here.`,
+  )
 }
 
 /**
