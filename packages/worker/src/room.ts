@@ -7,6 +7,8 @@ import { RoomWriters } from './room-writers'
 import type { Found } from './history-flags'
 import { flagCollisions } from './conflicts'
 import { FlagRecords } from './flag-records'
+import { SavedSavers } from './saved-savers'
+import { collectionOfIndexRoom } from './routing'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
@@ -101,6 +103,8 @@ export class DocRoom extends YServer<Env> {
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
   private writers = new RoomWriters(this.document, (client) => this.history.used(client))
   private flags = new FlagRecords(this.ctx.storage)
+  /** On a collection's index alone, which keeps its saved blocks. */
+  private savers: SavedSavers | null = null
   /** What merges have chosen between since the room last flagged any. */
   private collided: Found[] = []
   /**
@@ -141,6 +145,10 @@ export class DocRoom extends YServer<Env> {
       (at) => this.history.writerOf(at),
       (origin) => this.authorOf(origin) === MERGE_AUTHOR,
     )
+    if (collectionOfIndexRoom(this.name) !== null) {
+      this.savers = new SavedSavers()
+      this.savers.watch(this.document, (origin) => this.authorOf(origin) === MERGE_AUTHOR)
+    }
     this.document.on('update', () => {
       this.unsaved = true
     })
@@ -159,6 +167,11 @@ export class DocRoom extends YServer<Env> {
       await this.flags.flush()
     } catch (err) {
       console.error(`[room ${this.name}] flags not reviewed:`, err)
+    }
+    try {
+      if (this.savers) this.writeAs(MERGE_AUTHOR, () => this.savers!.review(this.document, (at) => this.history.writerOf(at)))
+    } catch (err) {
+      console.error(`[room ${this.name}] savers not reviewed:`, err)
     }
   }
 
@@ -273,13 +286,18 @@ export class DocRoom extends YServer<Env> {
     await this.checkFlags()
   }
 
-  /** Undo what anyone but the room wrote to a flag, and keep a record of what the room wrote. */
+  /** Undo what anyone but the room wrote to a flag, and keep a record of what the room wrote. Record who saved what a change saved. */
   private async checkFlags(): Promise<void> {
     try {
       this.writeAs(MERGE_AUTHOR, () => this.flags.check(this.document))
       await this.flags.flush()
     } catch (err) {
       console.error(`[room ${this.name}] flags not checked:`, err)
+    }
+    try {
+      if (this.savers) this.writeAs(MERGE_AUTHOR, () => this.savers!.check(this.document, (at) => this.history.writerOf(at)))
+    } catch (err) {
+      console.error(`[room ${this.name}] savers not recorded:`, err)
     }
   }
 

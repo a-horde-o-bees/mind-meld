@@ -8,7 +8,10 @@ import { fieldsFor, matchFields, matchSlots, unfilled } from '@mind-meld/documen
 import type { Reading } from '@mind-meld/document/collab/reading'
 import { SchemaError } from '@mind-meld/document/collab/records'
 import { question } from '@mind-meld/document/lib/delete-prompt'
-import { calledAs, canMake, copyOf, deleteKept, hasCode, keepBlock, keepOver, liftBlock, listKept, exactFilling, newerFor, originOf, type Filling, type Kept, type From, type Saver, type SavedBlock, type TableSlot } from '@mind-meld/document/collab/saved-blocks'
+import { calledAs, canMake, codeSavedBy, copyOf, deleteKept, hasCode, keepBlock, keepOver, liftBlock, listKept, exactFilling, newerFor, originOf, saverOf, type Filling, type Kept, type From, type SavedBlock, type TableSlot } from '@mind-meld/document/collab/saved-blocks'
+import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
+import type { Member } from '../lib/collections'
+import { nameWriter, useWriterNames } from '../lib/writer-names'
 import type { Reach } from './RecordsView'
 
 /** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
@@ -17,25 +20,40 @@ export interface ShelfSource {
   label: string
   /** The collection's index, which keeps its saved blocks. */
   index: Y.Doc
+  /** The room of that index, which names who it recorded saving each. */
+  room: string
   /** Whether this person may save there, save over what is there and take it away. */
   canSave: boolean
-  /** The person looking, who is said to have saved what they save. */
-  me?: Saver
+  /** The account of the person looking, whose own saving reads as "you". */
+  me?: string
 }
 
 export interface Shelf extends ShelfSource {
   kept: Kept[]
+  /** What to call a writer the shelf records. */
+  nameOf: (writer: string) => string
 }
 
 export const Shelves = createContext<Shelf[]>([])
 
-/** The shelves a document can reach, each with what is saved on it now. There are never more than two: the document's collection and the person's own. */
-export function useShelves(sources: ShelfSource[]): Shelf[] {
+const NOBODY: readonly Member[] = []
+
+/**
+ * The shelves a document can reach, each with what is saved on it now and
+ * what to call who saved each. There are never more than two: the document's
+ * collection, whose members are `members`, and the person's own, whose only
+ * member they are.
+ */
+export function useShelves(sources: ShelfSource[], members: readonly Member[] | null): Shelf[] {
   const [first, second] = sources
   const one = useYValue(first?.index.getMap('blocks'), () => (first ? listKept(first.index) : []), [first?.index])
   const two = useYValue(second?.index.getMap('blocks'), () => (second ? listKept(second.index) : []), [second?.index])
-  return [...(first ? [{ ...first, kept: one }] : []), ...(second ? [{ ...second, kept: two }] : [])]
+  const nameOne = useWriterNames(first?.room ?? '', members, savers(one))
+  const nameTwo = useWriterNames(second?.room ?? '', NOBODY, savers(two))
+  return [...(first ? [{ ...first, kept: one, nameOf: nameOne }] : []), ...(second ? [{ ...second, kept: two, nameOf: nameTwo }] : [])]
 }
+
+const savers = (kept: Kept[]) => kept.flatMap((each) => (each.by === undefined ? [] : [each.by]))
 
 // Says whether it was made: a change the person chose not to make was not.
 function attempt(change: () => unknown): boolean {
@@ -54,10 +72,16 @@ function place(data: Channel, saved: SavedBlock, filling: Filling, at: { in?: st
   return changeAsking(data, [{ op: 'place_block', saved, filling: exactFilling(saved, filling), ...at }], (consequences) => window.confirm(question(consequences))) !== null
 }
 
-const from = (shelf: ShelfSource, kept: Kept): From => ({ collection: shelf.collection, block: kept.id, version: kept.version, ...(kept.by ? { by: kept.by } : {}) })
+const from = (shelf: ShelfSource, kept: Kept): From => ({ collection: shelf.collection, block: kept.id, version: kept.version })
+
+/** Who saved a block, as the collection recorded them: "you" for the person looking, and "Unknown" where nobody was recorded or that is not known yet. */
+export function saverSaid(shelf: Pick<Shelf, 'me' | 'nameOf'> | undefined, by: string | undefined): string {
+  if (by !== undefined && shelf?.me !== undefined && by === shelf.me) return 'you'
+  return (shelf?.nameOf ?? ((writer: string) => nameWriter(writer, {})))(by ?? UNKNOWN_WRITER)
+}
 
 /** That a saved block holds code, and who saved it, in a line. */
-const codeSaid = (shelf: ShelfSource, by: Saver | undefined) => `Contains code${by ? `, saved to ${shelf.label} by ${by.id === shelf.me?.id ? 'you' : by.name}` : ''}. It runs apart from the app and reaches only the tables it is wired to.`
+export const codeSaid = (shelf: Shelf, by: string | undefined) => `Contains code, saved to ${shelf.label} by ${saverSaid(shelf, by)}. It runs apart from the app and reaches only the tables it is wired to.`
 
 /**
  * What a block's ⋯ menu offers for keeping it: a second copy beside it, saving
@@ -96,7 +120,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
             onClick={() =>
               run(() => {
                 const { saved, wired, pieces } = liftBlock(doc, block.id)
-                const kept = keepBlock(shelf.index, calledAs(saved, shown), shelf.me)
+                const kept = keepBlock(shelf.index, calledAs(saved, shown))
                 // This block is the first copy of what was just saved, so it can be saved over it later.
                 data.change([{ op: 'set_origin', block: block.id, origin: { ...from(shelf, kept), filling: wired, pieces } }])
               })
@@ -113,7 +137,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
             run(() => {
               if (!window.confirm(`Save this over “${original.saved.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
               const { saved, wired, pieces } = liftBlock(doc, block.id, origin.filling)
-              const kept = keepOver(home.index, original.id, calledAs(saved, original.saved.name || shown), home.me)
+              const kept = keepOver(home.index, original.id, calledAs(saved, original.saved.name || shown))
               data.change([{ op: 'set_origin', block: block.id, origin: { ...from(home, kept), filling: wired, pieces } }])
             })
           }
@@ -418,19 +442,20 @@ export function LackingNotice({ reach, block }: { reach: Reach; block: Block }) 
 }
 
 /**
- * On a copy of a saved block that holds a coded block someone else saved:
- * that it contains code and who saved it. It asks nothing, since what the
- * code can reach is already bounded.
+ * On a copy of a saved block that holds a coded block: that it contains code
+ * and who saved it. Left out only where the person looking is recorded saving
+ * that code themselves. It asks nothing, since what the code can reach is
+ * already bounded.
  */
 export function CodeNotice({ reach, block }: { reach: Reach; block: Block }) {
   const shelves = useContext(Shelves)
   const origin = originOf(reach.doc, block.id)
-  if (!origin?.by) return null
-  const shelf = shelves.find((each) => each.collection === origin.collection)
-  if (origin.by.id === shelf?.me?.id || !origin.pieces.some((piece) => reach.shown.block(piece)?.kind === 'code')) return null
+  if (!origin || !origin.pieces.some((piece) => reach.shown.block(piece)?.kind === 'code')) return null
+  const shelf = origin.collection === '' ? undefined : shelves.find((each) => each.collection === origin.collection)
+  if (shelf && codeSavedBy((id) => reach.shown.block(id), origin, shelf.kept, shelf.me)) return null
   return (
     <p className="blocks__code" role="note">
-      Contains code, saved{shelf ? ` to ${shelf.label}` : ''} by {origin.by.name}. It runs apart from the app and reaches only the tables it is wired to.
+      Contains code, saved{shelf ? ` to ${shelf.label}` : ''} by {saverSaid(shelf, shelf ? saverOf(origin, shelf.kept) : undefined)}. It runs apart from the app and reaches only the tables it is wired to.
     </p>
   )
 }

@@ -22,12 +22,14 @@ vi.mock('../src/history-names', async (original) => {
 })
 
 let env: Env
+let household = ''
 const asked: unknown[] = []
 
 beforeEach(async () => {
   const db = migratedDatabase()
   await addUser(db, 'ana')
   const collection = await createCollection(db, 'ana', 'Household')
+  household = collection.id
   await resolveRoomAccess(db, 'ana', 'doc_first', collection.id)
   lookup.fails = false
   asked.length = 0
@@ -62,6 +64,18 @@ describe('the writers a person asks a document to name', () => {
     const response = await writers()
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: {}, unnamed: true })
+  })
+
+  it('names who a collection’s index records, for a member of the collection, as it names who saved a saved block', async () => {
+    const response = await writers(`index_${household}`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: { ana: 'ana' } })
+  })
+
+  it('answers nothing of a collection’s index the person is not a member of', async () => {
+    const response = await writers('index_other')
+    expect(response.status).toBe(404)
+    expect(asked).toEqual([])
   })
 
   it('answers nothing of a document the person cannot open', async () => {

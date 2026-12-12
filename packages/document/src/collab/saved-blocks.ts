@@ -5,6 +5,7 @@ import { makeId } from '../lib/id'
 import type { Filter } from '../lib/view'
 import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, listBlocks, many, outlineOf, type Block } from './blocks'
 import * as outline from './outline'
+import { UNKNOWN_WRITER } from '../lib/writers'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, FIELD_KINDS, getField, listChoices, listFields, listTables, SchemaError, setFieldSeveral, setFieldTarget, type Field, type FieldKind } from './records'
 
@@ -187,12 +188,10 @@ export interface Origin {
   pieces: string[]
   /** On a copy placed without everything it needs: what each id its blocks name in place of a table or field stands for. */
   lacking?: Record<string, Lacked>
-  /** On a copy that holds a coded block: who saved the block it was placed from. */
-  by?: Saver
 }
 
-/** Which saved block a copy is of, and who saved it. */
-export type From = Pick<Origin, 'collection' | 'block' | 'version' | 'by'>
+/** Which saved block a copy is of. Who saved it is not said here: a copy reads that from what its collection recorded, under `version`. */
+export type From = Pick<Origin, 'collection' | 'block' | 'version'>
 
 /** A table a copy was placed without, by what the saved block calls it, or with `field` a field of it. */
 export interface Lacked {
@@ -219,7 +218,9 @@ export function readOrigin(raw: unknown): Origin | null {
   if (!isObject(raw)) return null
   const texts = [raw.collection, raw.block, raw.version]
   if (!texts.every((each) => typeof each === 'string') || typeof raw.filling !== 'object' || raw.filling === null || !Array.isArray(raw.pieces)) return null
-  return raw as unknown as Origin
+  // Who saved it, as a copy placed earlier carries it, is whatever the placing app wrote.
+  const { by: _by, ...origin } = raw
+  return origin as unknown as Origin
 }
 
 /** Say where a block came from: the saved block it was placed from, or the one it was itself saved as. */
@@ -351,9 +352,8 @@ function copied(into: Y.Doc, saved: SavedBlock, full: Filling, holder: string | 
   const wired = wire(into, saved, lacking ? stood.filling : full, holder, ids, lacking)
   // What it lacks is kept with the copy even where nothing says which saved block it came from, since that is all that says what its blocks are missing.
   const kept = lacking ? { filling: Object.fromEntries(Object.entries(full).filter(([slot]) => stood.filling[slot] === full[slot])), lacking: stood.lacking } : { filling: full }
-  // Who saved it is kept only with code, which is all it is said for.
-  const { by, ...whence } = from ?? {}
-  return { wired, origin: from || lacking ? { collection: '', block: '', version: '', ...whence, ...(by && hasCode(saved) ? { by } : {}), ...kept, pieces } : undefined }
+  const whence = from ? { collection: from.collection, block: from.block, version: from.version } : {}
+  return { wired, origin: from || lacking ? { collection: '', block: '', version: '', ...whence, ...kept, pieces } : undefined }
 }
 
 /**
@@ -454,22 +454,14 @@ export interface Kept {
   version: string
   order: string
   saved: SavedBlock
-  /** Who saved it last, where that was said. */
-  by?: Saver
+  /**
+   * Who sent what it holds now, as a writer id of `lib/writers.ts`: what the
+   * collection's room recorded, never what an app or an agent said. Absent
+   * until the room has recorded this version, as on a device that saved it
+   * offline.
+   */
+  by?: string
 }
-
-/**
- * Who saved a block, as they were called then. It is what a collection's
- * members tell each other and no more: anyone who can change the collection
- * could have written it, so nothing is allowed or refused on its word.
- */
-export interface Saver {
-  /** An account id, with "agent:" before it for that person's agent. */
-  id: string
-  name: string
-}
-
-const readSaver = (raw: unknown): Saver | undefined => (isObject(raw) && typeof raw.id === 'string' && typeof raw.name === 'string' ? { id: raw.id, name: raw.name } : undefined)
 
 /** Whether a saved block holds a block someone coded. */
 export function hasCode(saved: SavedBlock): boolean {
@@ -512,12 +504,12 @@ const keptMap = (index: Y.Doc) => index.getMap<Y.Map<unknown>>('blocks')
 export function listKept(index: Y.Doc): Kept[] {
   const kept: Kept[] = []
   for (const [id, entry] of keptMap(index)) {
-    const [version, order, stored, said] = [entry.get('version'), entry.get('order'), entry.get('saved'), entry.get('by')]
+    const [version, order, stored] = [entry.get('version'), entry.get('order'), entry.get('saved')]
     if (typeof version !== 'string' || typeof order !== 'string' || typeof stored !== 'string') continue
     try {
       const saved = readSaved(JSON.parse(stored))
-      const by = typeof said === 'string' ? readSaver(JSON.parse(said)) : undefined
-      if (saved) kept.push({ id, version, order, saved, ...(by ? { by } : {}) })
+      const by = saverStamp(entry.get(SAVER))
+      if (saved) kept.push({ id, version, order, saved, ...(by?.version === version ? { by: by.by } : {}) })
     } catch {
       // Not JSON: left out like any other that cannot be read.
     }
@@ -525,21 +517,20 @@ export function listKept(index: Y.Doc): Kept[] {
   return kept.sort(byOrder)
 }
 
-/** Save a block to a collection. */
-export function keepBlock(index: Y.Doc, saved: SavedBlock, by?: Saver): Kept {
-  const kept: Kept = { id: makeId(), version: makeId(), order: keyBetween(listKept(index).at(-1)?.order ?? null, null), saved, ...(by ? { by } : {}) }
+/** Save a block to a collection. Who saved it is recorded by the collection's room, from who sent the change. */
+export function keepBlock(index: Y.Doc, saved: SavedBlock): Kept {
+  const kept: Kept = { id: makeId(), version: makeId(), order: keyBetween(listKept(index).at(-1)?.order ?? null, null), saved }
   index.transact(() => {
     const entry = keptMap(index).set(kept.id, new Y.Map<unknown>())
     entry.set('version', kept.version)
     entry.set('order', kept.order)
     entry.set('saved', JSON.stringify(saved))
-    if (by) entry.set('by', JSON.stringify(by))
   })
   return kept
 }
 
 /** Save a block over one a collection keeps, which every copy placed from it then shows as a newer version. */
-export function keepOver(index: Y.Doc, id: string, saved: SavedBlock, by?: Saver): Kept {
+export function keepOver(index: Y.Doc, id: string, saved: SavedBlock): Kept {
   const entry = keptMap(index).get(id)
   const order = entry?.get('order')
   if (!entry || typeof order !== 'string') throw new SchemaError('that saved block is gone')
@@ -547,11 +538,91 @@ export function keepOver(index: Y.Doc, id: string, saved: SavedBlock, by?: Saver
   index.transact(() => {
     entry.set('version', version)
     entry.set('saved', JSON.stringify(saved))
-    // What is kept now is this person's saving, or nobody's that was said.
-    if (by) entry.set('by', JSON.stringify(by))
-    else entry.delete('by')
   })
-  return { id, version, order, saved, ...(by ? { by } : {}) }
+  return { id, version, order, saved }
+}
+
+// Beside what a saved block holds: who sent it, with the version that was then, written by the collection's room alone.
+const SAVER = 'saver'
+
+function saverStamp(raw: unknown): { version: string; by: string } | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const stamp = JSON.parse(raw) as unknown
+    return isObject(stamp) && typeof stamp.version === 'string' && typeof stamp.by === 'string' ? { version: stamp.version, by: stamp.by } : null
+  } catch {
+    return null
+  }
+}
+
+/** Where something was written in a document: the number it was written under and the clock it was written at. */
+export interface WrittenAt {
+  client: number
+  clock: number
+}
+
+/**
+ * Record who saved each of a collection's saved blocks, or only those named:
+ * who sent what it holds and its version, as `writerAt` says from where they
+ * were written. Where the two were sent by different writers nobody is said
+ * to have saved it. Who a saved block says saved it, as an earlier app wrote
+ * it, is taken out. For the collection's room alone to call, inside its own
+ * writing: whatever anyone else writes there is written over the next time
+ * the room looks.
+ */
+export function recordSavers(index: Y.Doc, writerAt: (at: WrittenAt) => string, ids?: Iterable<string>): void {
+  const map = keptMap(index)
+  index.transact(() => {
+    for (const id of ids ?? [...map.keys()]) {
+      const entry = map.get(id)
+      if (!(entry instanceof Y.Map)) continue
+      if (entry.has('by')) entry.delete('by')
+      const [version, held, versioned] = [entry.get('version'), entry._map.get('saved'), entry._map.get('version')]
+      if (typeof version !== 'string' || !held || !versioned) {
+        if (entry.has(SAVER)) entry.delete(SAVER)
+        continue
+      }
+      const sender = writerAt(held.id)
+      const stamp = JSON.stringify({ version, by: sender === writerAt(versioned.id) ? sender : UNKNOWN_WRITER })
+      if (entry.get(SAVER) !== stamp) entry.set(SAVER, stamp)
+    }
+  })
+}
+
+/** The saved blocks a change to a collection's index touched, by id: the ones it added, took away or changed inside. */
+export function keptTouched(index: Y.Doc, tr: Y.Transaction): string[] {
+  const map = keptMap(index) as Y.AbstractType<any>
+  const ids: string[] = []
+  for (const [type, keys] of tr.changed) {
+    if (type === map) ids.push(...[...keys].filter((key): key is string => key !== null))
+    else if (type._item?.parent === map && typeof type._item.parentSub === 'string') ids.push(type._item.parentSub)
+  }
+  return ids
+}
+
+/** Who the collection recorded saving the block a copy was placed from, or undefined where that is not known: it is gone, has been saved over since, or is not recorded yet. */
+export function saverOf(origin: Origin, kept: Kept[]): string | undefined {
+  const one = kept.find((each) => each.id === origin.block)
+  return one?.version === origin.version ? one.by : undefined
+}
+
+/**
+ * Whether a copy's code is what `me` saved, with `blockOf` reading the
+ * document's blocks by id, which is when a copy need not say
+ * it holds code: what it was placed from is recorded as saved by `me`, and its
+ * coded blocks still hold the markup and script that was saved. A copy whose
+ * saved block was saved over or is gone, whose saving is not recorded yet, or
+ * whose code was changed since is not.
+ */
+export function codeSavedBy(blockOf: (id: string) => Block | null | undefined, origin: Origin, kept: Kept[], me: string | undefined): boolean {
+  if (me === undefined || saverOf(origin, kept) !== me) return false
+  const saved = kept.find((each) => each.id === origin.block)!.saved
+  if (saved.blocks.length !== origin.pieces.length) return false
+  return saved.blocks.every((piece, at) => {
+    const block = blockOf(origin.pieces[at]!)
+    if (piece.block.kind !== 'code' && block?.kind !== 'code') return true
+    return piece.block.kind === 'code' && block?.kind === 'code' && piece.block.html === block.html && piece.block.script === block.script
+  })
 }
 
 export function deleteKept(index: Y.Doc, id: string): void {

@@ -81,9 +81,11 @@ describe('the views and panels that read a document only through the channel', (
         // Take no document.
         'calledAs',
         'canMake',
+        'codeSavedBy',
         'exactFilling',
         'hasCode',
         'newerFor',
+        'saverOf',
         // The index's own reads and writes.
         'deleteKept',
         'keepBlock',

@@ -271,7 +271,6 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
 }
 
 export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO_SHELVES }: Props) {
-  const saved = useShelves(shelves)
   // An empty document offers its starting shapes, and the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
@@ -288,6 +287,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
 
   const doc = handle.doc
   const members = useMembers(collectionId)
+  const saved = useShelves(shelves, members)
   const data = useChannel(doc, members ?? NO_MEMBERS)
   const shown = useReading(data)
   const readOnly = useReadOnly()
