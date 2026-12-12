@@ -1,3 +1,5 @@
+import { AGENT_PREFIX, AGENT_WRITER, writerName } from '@mind-meld/document/lib/writers'
+
 /**
  * What a room has to remember across sleeps, apart from the document itself.
  * Kept apart from the room so the arithmetic can be tested without a Durable
@@ -54,7 +56,8 @@ export function authorsMessage(authors: Author[]): string {
  * it takes their colour, or nobody in particular when they cannot be named.
  */
 export function agentAuthor(client: number, user: { id: string; name: string } | null): Author {
-  return user ? { client, id: user.id, name: `Agent of ${user.name}` } : { client, id: 'agent', name: 'An agent' }
+  if (!user) return { client, id: AGENT_WRITER, name: writerName(AGENT_WRITER, {}) }
+  return { client, id: user.id, name: writerName(`${AGENT_PREFIX}${user.id}`, { [user.id]: user.name }) }
 }
 
 /** The number a copy says it writes under, from the address it connected with. */

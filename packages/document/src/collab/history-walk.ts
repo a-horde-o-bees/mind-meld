@@ -5,6 +5,7 @@ import { spotsOf, type Author, type Glow } from './spots'
 import type { Seen } from '../lib/seen'
 import { openingBlocks } from './outline'
 import type { Reading } from './reading'
+import { accountOf, writerName } from '../lib/writers'
 
 /**
  * A document's whole history, walked on this device.
@@ -29,6 +30,8 @@ export interface Download {
   flags: { version: number }[]
   /** Each author's name by account id. An account that is gone is missing. */
   people: Record<string, string>
+  /** Set when names could not be looked up, so a missing account is not taken for one that is gone. */
+  unnamed?: true
 }
 
 export interface Changeset {
@@ -195,24 +198,15 @@ export function openWalk(download: Download): Walk {
   }
 }
 
-const AGENT_PREFIX = 'agent:'
-
-/** Who a history names for an author id: the account, or the agent acting for it. */
-export function authorOf(people: Record<string, string>, id: string): Author {
-  if (id === 'agent') return { id, name: 'An agent' }
-  // The room itself, flagging values that two people set without seeing each other's.
-  if (id === 'merge') return { id, name: 'Mind Meld' }
-  const agent = id.startsWith(AGENT_PREFIX)
-  const account = agent ? id.slice(AGENT_PREFIX.length) : id
-  const known = people[account]
-  const name = known ?? 'Deleted account'
+/** Who a history names for a writer id: the account, or the agent acting for it. `looked` is false when names could not be looked up. */
+export function authorOf(people: Record<string, string>, id: string, looked = true): Author {
   // An agent's changes take its person's colour, as they do while arriving live.
-  return { id: account, name: agent ? `Agent of ${known ?? 'deleted account'}` : name }
+  return { id: accountOf(id) ?? id, name: writerName(id, people, looked) }
 }
 
 /** Everyone behind one changeset as one author: coloured as the first, named as all. */
-export function authorsOf(people: Record<string, string>, by: string[]): Author | null {
-  const authors = by.map((id) => authorOf(people, id))
+export function authorsOf(people: Record<string, string>, by: string[], looked = true): Author | null {
+  const authors = by.map((id) => authorOf(people, id, looked))
   if (authors.length === 0) return null
   return { id: authors[0]!.id, name: [...new Set(authors.map((author) => author.name))].join(', ') }
 }

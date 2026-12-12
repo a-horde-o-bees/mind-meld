@@ -15,16 +15,17 @@ import { indexRoomOf } from '../src/routing'
 import { agentServer, CHANGE_GROUPS, ToolError, TOOLS } from '../src/mcp'
 import { addMember, addUser, migratedDatabase } from './d1'
 
-/** Rooms as plain documents, answering as a room does. */
+/** Rooms as plain documents, answering as a room does. Every change is recorded as `writer`'s. */
 function rooms() {
   const docs = new Map<string, Y.Doc>()
+  const said = { writer: 'agent:ana' }
   const histories = new Map<string, History>()
   const ask = async (room: string, call: RoomCall) => {
     if (!docs.has(room)) {
       docs.set(room, new Y.Doc())
       histories.set(room, new History(memoryStorage()))
       await histories.get(room)!.open(null, Date.now())
-      histories.get(room)!.watch(docs.get(room)!, () => 'agent:ana')
+      histories.get(room)!.watch(docs.get(room)!, () => said.writer)
     }
     try {
       return await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
@@ -34,7 +35,7 @@ function rooms() {
       throw err
     }
   }
-  return { docs, ask }
+  return { docs, ask, said }
 }
 
 let db: D1Database
@@ -370,13 +371,38 @@ describe('reading the past', () => {
     expect(now.tables[0]!.fields.map((field) => field.name)).toEqual(['Meal'])
 
     expect((await call('ben', 'read_schema', { document: id, version: 99 })).error).toMatch(/no version 99/)
-    expect((await call('ben', 'read_history', { document: id, lost: true })).result).toEqual({ flags: [] })
+    expect((await call('ben', 'read_history', { document: id, lost: true })).result).toEqual({ flags: [], names: {} })
 
     const paged = (await call('ben', 'read_history', { document: id, limit: 2 })).result as unknown as { sessions: { steps: { version: number }[] }[]; next: string }
     expect(paged.sessions.flatMap((session) => session.steps)).toHaveLength(2)
     const rest = (await call('ben', 'read_history', { document: id, limit: 2, cursor: paged.next })).result as unknown as { sessions: { steps: { version: number }[] }[]; next?: string }
     expect(rest.sessions.flatMap((session) => session.steps.map((step) => step.version))).toEqual([history.versions[2]!.version])
     expect(rest.next).toBeUndefined()
+  })
+
+  it('names every writer it lists as they are called now, a former member and a deleted account among them', async () => {
+    const id = await newTasks()
+    await addUser(db, 'dee')
+    await addMember(db, shared, 'dee', 'editor')
+    for (const writer of ['dee', 'agent:dee', 'gone', 'agent:gone', 'agent', 'merge', 'unknown']) {
+      world.said.writer = writer
+      await call('ana', 'change_document', { document: id, changes: [{ op: 'add_table', name: `By ${writer}` }] })
+    }
+    await db.prepare(`delete from "collection_member" where "userId" = 'dee'`).run()
+    await db.prepare(`update "user" set "name" = '' where "id" = 'ana'`).run()
+
+    const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[] }[]; names: Record<string, string> }
+    expect(read.sessions.flatMap((session) => session.by)).toContain('dee')
+    expect(read.names).toEqual({
+      'agent:ana': 'Agent of ana@example.com',
+      dee: 'dee',
+      'agent:dee': 'Agent of dee',
+      gone: 'Deleted account',
+      'agent:gone': 'Agent of deleted account',
+      agent: 'An agent',
+      merge: 'Mind Meld',
+      unknown: 'Unknown',
+    })
   })
 })
 
@@ -592,7 +618,7 @@ describe('blocks saved to place again', () => {
     const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
     const saved = (await save('ana', { document: chores, block: made })) as unknown as { id: string; code?: boolean; by?: string }
     expect(saved).toMatchObject({ code: true })
-    expect(saved.by).toMatch(/’s agent$/)
+    expect(saved.by).toBe('Agent of ana')
     // A saved block with no code says nothing of who saved it.
     const food = await newFood()
     expect(await save('ana', { document: food, block: opening(await shapeOf(food)).id, name: 'Places to eat' })).not.toHaveProperty('code')
@@ -600,6 +626,14 @@ describe('blocks saved to place again', () => {
     const other = await newTasks()
     const [{ id: copy }] = (await call('ana', 'change_document', { document: other, changes: [{ op: 'place_block', saved: saved.id }] })).result as unknown as [{ id: string }]
     expect(originOf(world.docs.get(`doc_${other}`)!, copy)!.by).toMatchObject({ id: 'agent:ana' })
+  })
+
+  it('names who saved a block by their address when they have no name, never by a blank', async () => {
+    await db.prepare(`update "user" set "name" = '' where "id" = 'ana'`).run()
+    const chores = await newTasks()
+    const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render('0')" }
+    const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
+    expect(((await save('ana', { document: chores, block: made })) as unknown as { by?: string }).by).toBe('Agent of ana@example.com')
   })
 
   it('places a saved block lacking what the document has none of when asked to, says what each block lacks, and wires it when it is placed again', async () => {
