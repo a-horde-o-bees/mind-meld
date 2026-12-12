@@ -4,6 +4,8 @@ import type { Collision } from '@mind-meld/document/collab/collisions'
 import type { Reading } from '@mind-meld/document/collab/reading'
 import type { Candidate, Field, FieldKind } from '@mind-meld/document/collab/records'
 import { KIND_LABELS } from './RecordsView'
+import { useWriterName } from '../lib/writer-names'
+import { UNKNOWN_NAME } from '@mind-meld/document/lib/writers'
 
 const quoted = (name: string | undefined) => `“${name || 'Untitled'}”`
 
@@ -54,9 +56,13 @@ function limitsIn(stored: string): string {
   return said.length > 0 ? said.join(', ').replace(/^./, (first) => first.toUpperCase()) : 'None'
 }
 
-/** A candidate in words. A position is a sort key that says nothing to a reader, so it goes by whose it is. */
-function valueOf(shown: Reading, collision: Collision, value: unknown, by: string | null): string {
-  if (collision.key === 'order' || collision.key === '$order') return by ? `Where ${by} put it` : 'Where it is now'
+/**
+ * A candidate in words. A position is a sort key that says nothing to a
+ * reader, so it goes by whose it is, or, where nobody was recorded, by
+ * whether it is where the thing is now.
+ */
+function valueOf(shown: Reading, collision: Collision, value: unknown, by: string, standing: boolean): string {
+  if (collision.key === 'order' || collision.key === '$order') return by !== UNKNOWN_NAME ? `Where ${by} put it` : standing ? 'Where it is now' : 'Somewhere else'
   if ((collision.key === 'over' || collision.key === 'sum' || collision.key === 'nameBy') && typeof value === 'string') return shown.field(value)?.name || 'A field that is gone'
   if (collision.key === 'over' && value === null) return 'Nothing'
   if (collision.key === 'sum' && value === null) return 'Count them'
@@ -98,6 +104,7 @@ const placeKey = ({ map, id, key }: Collision) => `${map}|${id}|${key}`
  * is settled by keeping one of its values. Draws nothing when there is none.
  */
 export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: Channel; shown: Reading; readOnly: boolean; open: ConflictsOpen | null; onOpen: (open: ConflictsOpen | null) => void }) {
+  const nameOf = useWriterName()
   const cells = shown.conflicts()
   const places = shown.collisions()
   const count = cells.length + places.length
@@ -123,7 +130,7 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
               at={cells[at] === first ? pointed : undefined}
               title={`Row ${quoted(shown.title(record))} · ${field.name || 'Untitled'}`}
               note="Counts as empty until one is kept"
-              candidates={candidates.map((each) => ({ label: cellValue(shown, field, each.value), by: each.by, keep: () => data.change([{ op: 'settle_conflict', record: record.id, field: field.id, value: each.value }]) }))}
+              candidates={candidates.map((each) => ({ label: cellValue(shown, field, each.value), by: nameOf(each.by), keep: () => data.change([{ op: 'settle_conflict', record: record.id, field: field.id, value: each.value }]) }))}
               readOnly={readOnly}
             />
           ))}
@@ -138,12 +145,15 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
                 at={collision === firstPlace ? pointed : undefined}
                 title={`${what} · ${aspect}`}
                 note={stands ? undefined : 'Takes no effect until one is kept'}
-                candidates={collision.candidates.map((each) => ({
-                  label: valueOf(shown, collision, each.value, each.by),
-                  by: each.by,
-                  standing: stands && JSON.stringify(each.value) === JSON.stringify(collision.standing),
-                  keep: () => data.change([{ op: 'settle_conflict', map: collision.map, id: collision.id, key: collision.key, value: each.value }]),
-                }))}
+                candidates={collision.candidates.map((each) => {
+                  const standing = stands && JSON.stringify(each.value) === JSON.stringify(collision.standing)
+                  return {
+                    label: valueOf(shown, collision, each.value, nameOf(each.by), standing),
+                    by: nameOf(each.by),
+                    standing,
+                    keep: () => data.change([{ op: 'settle_conflict', map: collision.map, id: collision.id, key: collision.key, value: each.value }]),
+                  }
+                })}
                 readOnly={readOnly}
               />
             )
@@ -165,7 +175,7 @@ function Conflict({
 }: {
   title: string
   note?: string
-  candidates: { label: string; by: string | null; standing?: boolean; keep: () => void }[]
+  candidates: { label: string; by: string; standing?: boolean; keep: () => void }[]
   readOnly: boolean
   /** It is one of those the list was opened to show. */
   pointed?: boolean

@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { UNKNOWN_WRITER } from '../lib/writers'
 
 /**
  * Where the room keeps the values two people set at one name, setting or
@@ -15,9 +16,43 @@ export interface Place {
   key: string
 }
 
+/** One value set at a place, and the writer the room recorded sending it: see `lib/writers.ts`. */
 export interface Held {
   value: unknown
-  by: string | null
+  by: string
+}
+
+/**
+ * Who set a flagged value, as the room recorded it. A flag is stored with its
+ * writer under `writer`; one stored with a name under `by` was written before
+ * names were looked up when shown, and nothing recorded says whose it was.
+ */
+export function writerOf(held: unknown): string {
+  const writer = typeof held === 'object' && held !== null ? (held as { writer?: unknown }).writer : undefined
+  return typeof writer === 'string' && writer !== '' ? writer : UNKNOWN_WRITER
+}
+
+/** What a flag stores for one value and its writer. */
+export const flagEntry = (value: unknown, by: string): { value: unknown; writer: string } => ({ value, writer: by })
+
+/** The maps that hold flagged values: a record's own value under `conflicts`, and a name, setting or place under `collisions`. */
+export const FLAG_MAPS = ['conflicts', 'collisions'] as const
+export type FlagMap = (typeof FLAG_MAPS)[number]
+
+/** The place a flag in `map` is kept for, read from its key. */
+export function placeOfFlag(map: FlagMap, key: string): Place | null {
+  const parts = key.split('|')
+  if (map === 'conflicts') {
+    const [field, record] = parts
+    return field && record && parts.length === 3 ? { map: 'records', id: record, key: field } : null
+  }
+  const [of, id, at] = parts
+  return of && id && at && parts.length === 4 ? { map: of, id, key: at } : null
+}
+
+/** Where the flags of a place are kept, and the start of each of their keys. */
+export function flagsOf(place: Place): { map: FlagMap; prefix: string } {
+  return place.map === 'records' && !place.key.startsWith('$') ? { map: 'conflicts', prefix: `${place.key}|${place.id}|` } : { map: 'collisions', prefix: prefixOf(place) }
 }
 
 /**
@@ -61,13 +96,14 @@ export function openCollisions(doc: Y.Doc): (Place & { stored: unknown; candidat
     if (!entry) continue
     const open = found.get(prefixOf(place)) ?? { ...place, stored: plain(entry.get(key)), candidates: [] }
     found.set(prefixOf(place), open)
-    const { value, by } = held as { value?: unknown; by?: unknown }
-    if (!open.candidates.some((other) => same(other.value, plain(value)))) open.candidates.push({ value: plain(value), by: typeof by === 'string' ? by : null })
+    const { value } = held as { value?: unknown }
+    if (!open.candidates.some((other) => same(other.value, plain(value)))) open.candidates.push({ value: plain(value), by: writerOf(held) })
   }
   const listed: (Place & { stored: unknown; candidates: Held[] })[] = []
   for (const open of found.values()) {
-    // What is stored may be what someone wrote since without having seen the flag: a candidate like the others.
-    if (!open.candidates.some((other) => same(other.value, open.stored))) open.candidates.push({ value: open.stored, by: null })
+    // What is stored may be what someone wrote since without having seen the flag: a candidate like the others,
+    // which the room flags with its writer as it arrives. One it has not flagged has nobody recorded.
+    if (!open.candidates.some((other) => same(other.value, open.stored))) open.candidates.push({ value: open.stored, by: UNKNOWN_WRITER })
     if (open.candidates.length > 1) listed.push(open)
   }
   return listed

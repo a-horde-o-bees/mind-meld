@@ -199,8 +199,8 @@ export interface ReadRecord {
   id: string
   /** By field id: what is stored under a field whose kind it does not fit, left by a change of kind until someone writes or clears the field. */
   unfit?: Record<string, Value>
-  /** By field id: the values people set without seeing each other's, none of them the record's until the field is written. */
-  conflicts?: Record<string, { value: Value; by?: string }[]>
+  /** By field id: the values people set without seeing each other's, each with the writer the room recorded setting it, none of them the record's until the field is written. */
+  conflicts?: Record<string, { value: Value; by: string }[]>
   /** The fields whose value is unsettled, which are absent from `values`: each field in `conflicts`, and each calculated field worked out from a value in conflict. */
   unsettled?: string[]
   /** By field id. Text is Markdown, a reference that holds several is the ids it points at, a schedule is its pattern. */
@@ -248,7 +248,7 @@ function describe(doc: Y.Doc, record: RecordItem, fields: Field[]): ReadRecord {
     id: record.id,
     ...(record.unfit ? { unfit: record.unfit } : {}),
     ...(record.conflicts
-      ? { conflicts: Object.fromEntries(Object.entries(record.conflicts).map(([field, candidates]) => [field, candidates.map(({ value, by }) => ({ value, ...(by === null ? {} : { by }) }))])) }
+      ? { conflicts: Object.fromEntries(Object.entries(record.conflicts).map(([field, candidates]) => [field, candidates.map(({ value, by }) => ({ value, by }))])) }
       : {}),
     ...(unsettled.length > 0 ? { unsettled } : {}),
     values,

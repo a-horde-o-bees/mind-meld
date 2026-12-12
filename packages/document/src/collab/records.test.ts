@@ -811,7 +811,7 @@ describe("changing a field's kind", () => {
     const field = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, { values: { [field.id]: 'later' } })
     flagConflict(doc, record.id, field.id, [{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }])
-    expect(listRecords(doc)[0]!.conflicts![field.id]).toEqual([{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }, { value: 'later', by: null }])
+    expect(listRecords(doc)[0]!.conflicts![field.id]).toEqual([{ value: 'ana', by: 'Ana' }, { value: null, by: 'Ben' }, { value: 'later', by: 'unknown' }])
   })
 
   it('flags nothing on a field that holds no value of its own, or that is gone', () => {
@@ -819,11 +819,11 @@ describe("changing a field's kind", () => {
     const list = addField(doc, { name: 'Body', kind: 'richtext' })
     const gone = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, {})
-    flagConflict(doc, record.id, gone.id, [{ value: 'a', by: null }, { value: 'b', by: null }])
+    flagConflict(doc, record.id, gone.id, [{ value: 'a', by: 'unknown' }, { value: 'b', by: 'unknown' }])
     deleteField(doc, gone.id)
     expect(doc.getMap('conflicts').size).toBe(0)
-    expect(flagConflict(doc, record.id, list.id, [{ value: 'a', by: null }])).toBe(false)
-    expect(flagConflict(doc, record.id, gone.id, [{ value: 'a', by: null }])).toBe(false)
+    expect(flagConflict(doc, record.id, list.id, [{ value: 'a', by: 'unknown' }])).toBe(false)
+    expect(flagConflict(doc, record.id, gone.id, [{ value: 'a', by: 'unknown' }])).toBe(false)
   })
 
   it('does not call the id of a deleted choice unfit', () => {

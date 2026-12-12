@@ -371,7 +371,7 @@ describe('what a view reads of the conflicts through the channel', () => {
     const doc = laidOut()
     const places = tableNamed(doc, 'Restaurants')
     const diner = listRecords(doc, inTable(places))[0]!
-    flagConflict(doc, diner.id, fieldNamed(doc, places, 'Notes'), [{ value: 'Open late', by: 'Ana' }, { value: 'Shut', by: null }])
+    flagConflict(doc, diner.id, fieldNamed(doc, places, 'Notes'), [{ value: 'Open late', by: 'Ana' }, { value: 'Shut', by: 'unknown' }])
     flagCollision(doc, { map: 'fields', id: fieldNamed(doc, places, 'Notes'), key: 'name' }, [{ value: 'Remarks', by: 'Ben' }])
     const reading = readingOf(channelOf(doc))
     const cells = (found: { record: RecordItem; field: { id: string }; candidates: unknown[] }[]) => found.map(({ record, field, candidates }) => ({ record: record.id, field: field.id, candidates })).sort((a, b) => (a.record + a.field < b.record + b.field ? -1 : 1))

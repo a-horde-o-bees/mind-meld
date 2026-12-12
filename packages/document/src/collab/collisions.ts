@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { makeId } from '../lib/id'
-import { clearCollision, collisionsMap, entryAt, openCollisions, plain, prefixOf, same, settingAt, type Held, type Place } from './collision-flags'
+import { clearCollision, collisionsMap, entryAt, flagEntry, openCollisions, plain, prefixOf, same, settingAt, type Held, type Place } from './collision-flags'
 import { CHANGEABLE_KINDS, FIELD_KINDS, getField, setFieldKind, type FieldKind } from './records'
 
 /**
@@ -16,7 +16,7 @@ export type { Place }
 export interface Collision extends Place {
   /** Only where what the merge kept stands meanwhile, as at a name, a kind or a place: what the document holds there now. */
   standing?: unknown
-  /** Every value set there, what is stored among them, with who set it when the room knew. */
+  /** Every value set there, what is stored among them, each with the writer the room recorded setting it. */
   candidates: Held[]
 }
 
@@ -38,7 +38,7 @@ export function flagCollision(doc: Y.Doc, place: Place, candidates: Held[]): boo
   if ([place.map, place.id, place.key].some((part) => part.includes('|')) || !entryAt(doc, place) || candidates.length === 0) return false
   doc.transact(() => {
     // A key of its own for each, so flags raised for two merges never replace one another.
-    for (const each of candidates) collisionsMap(doc).set(`${prefixOf(place)}${makeId()}`, { value: plain(each.value), by: each.by })
+    for (const each of candidates) collisionsMap(doc).set(`${prefixOf(place)}${makeId()}`, flagEntry(plain(each.value), each.by))
   })
   return true
 }

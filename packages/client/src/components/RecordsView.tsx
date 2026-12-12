@@ -41,6 +41,7 @@ import { numberOf, type Numbering } from '@mind-meld/document/lib/numbering'
 import { broken, ruled } from '@mind-meld/document/lib/rules'
 import { BASIC, iconAfter, type Template } from '@mind-meld/document/collab/templates'
 import { listPeople, type Member } from '../lib/collections'
+import { useWriterName, useWriterNames, WriterNames } from '../lib/writer-names'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { readSeen, type Seen } from '@mind-meld/document/lib/seen'
 import { setMode } from '../lib/doc-mode'
@@ -178,17 +179,23 @@ export function useReading(data: Channel): Reading {
   return useMemo(() => readingOf(data), [data, changes])
 }
 
-/** Who can open a collection: the people a person field picks from. Offline the list stays empty and a person field shows remembered names. */
-function useMembers(collectionId: string): Member[] {
-  const [members, setMembers] = useState<Member[]>([])
+/**
+ * Who can open a collection: the people a person field picks from. Offline the
+ * list stays empty and a person field shows remembered names. Null until the
+ * list has been asked for, whether or not it came.
+ */
+function useMembers(collectionId: string): Member[] | null {
+  const [members, setMembers] = useState<Member[] | null>(null)
   useEffect(() => {
     let current = true
-    setMembers([])
+    setMembers(null)
     listPeople(collectionId).then(
       (people) => {
         if (current) setMembers(people.members)
       },
-      () => {},
+      () => {
+        if (current) setMembers([])
+      },
     )
     return () => {
       current = false
@@ -196,6 +203,8 @@ function useMembers(collectionId: string): Member[] {
   }, [collectionId])
   return members
 }
+
+const NO_MEMBERS: Member[] = []
 
 /** The channel onto a document, which asks at each change who is in the collection, so a person picked just after the list of members arrives is known by name. */
 function useChannel(doc: Y.Doc, members: Member[]): Channel {
@@ -223,14 +232,19 @@ export function useReach(doc: Y.Doc): Reach {
   return useMemo(() => ({ doc, data, shown }), [doc, data, shown])
 }
 
-/** Hand the views inside what they read a document through, and who is in its collection. */
-function Reads({ doc, data, shown, members, children }: { doc: Y.Doc; data: Channel; shown: Reading; members: Member[]; children: ReactNode }) {
+/** Hand the views inside what they read a document through, who is in its collection, and what to call who wrote what it records. */
+function Reads({ room, doc, data, shown, asked, children }: { room: string; doc: Y.Doc; data: Channel; shown: Reading; asked: Member[] | null; children: ReactNode }) {
+  const members = asked ?? NO_MEMBERS
   const personNames = useCallback((id: string) => personName(doc, members, id), [doc, members])
+  const writers = useMemo(() => [...shown.conflicts().flatMap(({ candidates }) => candidates), ...shown.collisions().flatMap(({ candidates }) => candidates)].map((each) => each.by), [shown])
+  const writerNames = useWriterNames(room, asked, writers)
   return (
     <Members.Provider value={members}>
       <Data.Provider value={data}>
         <Shown.Provider value={shown}>
-          <PersonNames.Provider value={personNames}>{children}</PersonNames.Provider>
+          <PersonNames.Provider value={personNames}>
+            <WriterNames.Provider value={writerNames}>{children}</WriterNames.Provider>
+          </PersonNames.Provider>
         </Shown.Provider>
       </Data.Provider>
     </Members.Provider>
@@ -270,7 +284,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
 
   const doc = handle.doc
   const members = useMembers(collectionId)
-  const data = useChannel(doc, members)
+  const data = useChannel(doc, members ?? NO_MEMBERS)
   const shown = useReading(data)
   const readOnly = useReadOnly()
   const editedAt = useLastEdit(handle, indexDoc, item.id, item.updatedAt, readOnly)
@@ -301,7 +315,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
   }
 
   return (
-    <Reads doc={doc} data={data} shown={shown} members={members}>
+    <Reads room={handle.room} doc={doc} data={data} shown={shown} asked={members}>
       <div className="doc">
         <div className="doc__body doc__body--table">
           <DocMeta editedAt={editedAt} handle={handle}>
@@ -398,10 +412,10 @@ interface BodyProps {
  */
 export function DocumentBody(props: BodyProps) {
   const members = useMembers(props.collectionId)
-  const data = useChannel(props.handle.doc, members)
+  const data = useChannel(props.handle.doc, members ?? NO_MEMBERS)
   const shown = useReading(data)
   return (
-    <Reads doc={props.handle.doc} data={data} shown={shown} members={members}>
+    <Reads room={props.handle.room} doc={props.handle.doc} data={data} shown={shown} asked={members}>
       <DocumentPage {...props} />
     </Reads>
   )
@@ -582,6 +596,7 @@ function FieldValue({
  */
 function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading; field: Field; record: RecordItem; rivals: Candidate[]; readOnly: boolean }) {
   const data = useData()
+  const nameOf = useWriterName()
   return (
     <div className="records__conflict" role="group" aria-label={`${field.name}: edits in conflict`}>
       <span className="records__conflict-note" title={CONFLICT_NOTE}>
@@ -592,7 +607,7 @@ function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading
           <div className="records__candidate-value">
             {each.value === null ? <em>Empty</em> : <ValueCell from={from} field={field} record={{ ...record, values: { ...record.values, [field.id]: each.value } }} readOnly />}
           </div>
-          {each.by !== null && <span className="records__candidate-by">{each.by}</span>}
+          <span className="records__candidate-by">{nameOf(each.by)}</span>
           {!readOnly && (
             <button type="button" className="records__candidate-keep" aria-label={`Keep ${each.value === null ? 'it empty' : String(each.value)}`} onClick={() => data.change([setting(record.id, field, each.value)])}>
               Keep
