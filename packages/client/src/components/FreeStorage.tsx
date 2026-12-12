@@ -9,6 +9,7 @@ import {
   beginsFrom,
   canFree,
   chartPaths,
+  chartScale,
   cutAt,
   cutForTyped,
   cutLabel,
@@ -19,7 +20,6 @@ import {
   hasOwnCut,
   KEEP_ALL,
   measure,
-  needed,
   NO_CHOICES,
   positionOf,
   readCollectionStorage,
@@ -63,8 +63,9 @@ const AT_ONCE = 3
 const ASK_AGAIN_MS = 1000
 
 /**
- * Each document's figures, asked for once it is wanted, largest first, and
- * asked again while the room says its answer is not yet whole.
+ * Each document's figures, asked for once it is wanted, a few at a time,
+ * largest first, and asked again while the room says its answer is not yet
+ * whole.
  */
 function useSizes(rank: (room: string) => number) {
   const [loaded, setLoaded] = useState<ReadonlyMap<string, Loaded>>(new Map())
@@ -165,7 +166,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
   const [choices, setChoices] = useState<Choices>(NO_CHOICES)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [outcome, setOutcome] = useState<string | null>(null)
-  // Bumped when the figures are fetched afresh, so every row in view asks again.
+  // Bumped when the figures are fetched afresh, so every document is asked again.
   const [generation, setGeneration] = useState(0)
 
   const loadStorage = useCallback(async () => {
@@ -223,12 +224,16 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
     return axisOf(starts, now)
   }, [rows, createdAt, now])
 
-  const figures = totals(rows, choices)
-  const missing = needed(rows, choices)
+  // Every chart shares the scale of the largest day of any document, so each is asked for up front.
   const { want } = sizes
+  const rooms = rows.map((row) => row.room).join(' ')
   useEffect(() => {
-    for (const room of missing) want(room)
-  }, [missing.join(' '), want])
+    if (rooms) for (const room of rooms.split(' ')) want(room)
+  }, [rooms, generation, want])
+  // A document marked to be deleted still counts, so marking it leaves every other chart as it is.
+  const scale = useMemo(() => chartScale(rows.flatMap((row) => (row.measured ? [row.measured] : []))), [rows])
+
+  const figures = totals(rows, choices)
 
   const pendingRows = rows.filter((row) => rowFigure(row, choices).pending)
 
@@ -294,8 +299,8 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
         <p className="free__intro">
           Every document in {collection.name}, with the history it keeps. Drag the slider at the top to discard history older than a
           date. Drag a document’s handle to give it a date of its own, which the slider then leaves alone. The height of each chart is
-          how much each day’s history frees, each document on its own scale, so a document with little to free draws nearly flat. What a
-          document holds now is always kept unless you delete the document.
+          how much each day’s history frees, on one scale shared by every document, so a taller chart always frees more. What a document
+          holds now is always kept unless you delete the document.
         </p>
 
         {storageError && (
@@ -370,9 +375,9 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
                   row={row}
                   loaded={sizes.loaded.get(row.room) ?? null}
                   axis={axis}
+                  scale={scale}
                   now={now}
                   choices={choices}
-                  onVisible={() => sizes.want(row.room)}
                   onRetry={() => sizes.retry(row.room)}
                   onChoices={setChoices}
                 />
@@ -409,50 +414,34 @@ function DocumentRow({
   row,
   loaded,
   axis,
+  scale,
   now,
   choices,
-  onVisible,
   onRetry,
   onChoices,
 }: {
   row: Listed
   loaded: Loaded | null
   axis: Axis
+  scale: number
   now: number
   choices: Choices
-  onVisible: () => void
   onRetry: () => void
   onChoices: (change: (current: Choices) => Choices) => void
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const visible = useRef(onVisible)
-  visible.current = onVisible
-  useEffect(() => {
-    const element = ref.current
-    if (!element) return
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        visible.current()
-        observer.disconnect()
-      }
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-
   const figure = rowFigure(row, choices)
   const cut = cutOf(choices, row.room)
   const own = hasOwnCut(choices, row.room)
   const deleted = figure.deleted
 
   return (
-    <div ref={ref} className={`free__row free__doc${deleted ? ' is-deleted' : ''}`}>
+    <div className={`free__row free__doc${deleted ? ' is-deleted' : ''}`}>
       <div className="free__name">
         <div className="free__path">{row.path}</div>
         <div className="free__title">{row.title}</div>
       </div>
       <div className="free__chart-cell">
-        <Chart measured={row.measured} axis={axis} cut={deleted ? DROP_ALL : cut} deleted={deleted} />
+        <Chart measured={row.measured} axis={axis} scale={scale} cut={deleted ? DROP_ALL : cut} deleted={deleted} />
         {!row.measured && (
           <div className="free__loading">
             {loaded?.error ? (
@@ -510,10 +499,10 @@ function DocumentRow({
 }
 
 /** A document's history by day, split at its cut into what is kept and what goes. */
-function Chart({ measured, axis, cut, deleted }: { measured: Measured | null; axis: Axis; cut: Cut; deleted: boolean }) {
+function Chart({ measured, axis, scale, cut, deleted }: { measured: Measured | null; axis: Axis; scale: number; cut: Cut; deleted: boolean }) {
   const id = useId()
-  // Drawn once per answer: moving a cut moves only the clip.
-  const paths = useMemo(() => (measured ? chartPaths(measured, axis) : null), [measured, axis])
+  // Drawn again only when the figures or the scale change: moving a cut moves only the clip.
+  const paths = useMemo(() => (measured ? chartPaths(measured, axis, scale) : null), [measured, axis, scale])
   const at = positionOf(cut, axis)
   return (
     <div className={`free__chart${deleted ? ' is-deleted' : ''}`}>

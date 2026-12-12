@@ -5,6 +5,7 @@ import {
   beginsFrom,
   canFree,
   chartPaths,
+  chartScale,
   cutAt,
   cutForTyped,
   cutLabel,
@@ -14,7 +15,6 @@ import {
   fullness,
   KEEP_ALL,
   measure,
-  needed,
   NO_CHOICES,
   positionOf,
   rejoined,
@@ -123,14 +123,12 @@ describe('the total', () => {
     const figures = totals(rows, withAll(NO_CHOICES, D3))
     expect(figures).toMatchObject({ frees: null, after: null, unknown: 1 })
     expect(canFree(figures)).toBe(false)
-    expect(needed(rows, withAll(NO_CHOICES, D3))).toEqual(['c'])
   })
 
-  it('needs no figures while nothing is cut, and has nothing to free', () => {
+  it('is known while nothing is cut, and has nothing to free', () => {
     const figures = totals(rows, NO_CHOICES)
     expect(figures).toEqual({ stored: 1800, frees: 0, after: 1800, pending: 0, unknown: 0 })
     expect(canFree(figures)).toBe(false)
-    expect(needed(rows, NO_CHOICES)).toEqual([])
   })
 
   it('can be freed once something is chosen and all of it is known', () => {
@@ -208,29 +206,42 @@ describe('the date of a cut', () => {
 })
 
 describe('a document’s chart', () => {
-  it('places each day at the middle of its day on the axis, on its own scale, from where its history starts', () => {
+  const axis = { first: D1, days: 3 }
+  const heightsOf = (line: string) => line.split(' L').map((point) => Math.round((100 - Number(point.replace(/^M/, '').split(',')[1])) * 100) / 100)
+  const daily = (bytes: (number | null)[]) =>
+    measure(sizes({ days: bytes.map((each, index) => ({ day: '', start: D1 + index * DAY, frees: 0, bytes: each })) }))
+
+  it('places each day at the middle of its day on the axis, from where its history starts', () => {
     const measured = measure(sizes({ days: [{ day: '2026-12-02', start: D2, frees: 0, bytes: 50 }, { day: '2026-12-03', start: D3, frees: 50, bytes: 100 }] }))
-    const { line, area } = chartPaths(measured, { first: D1, days: 3 })
+    const { line, area } = chartPaths(measured, axis, 100)
     expect(line).toBe('M1.5,52.00 L2.5,4.00')
     expect(area).toBe('M1,100 L1,52.00 L1.5,52.00 L2.5,4.00 L3,4.00 L3,100 Z')
   })
 
-  it('draws a document whose days free a negligible share of it as a near-flat line', () => {
-    // Like a document that only grew: 140 KB stored, about 22 bytes freed a day.
-    const flat = measure(sizes({ stored: 140_000, days: [0, 1, 2].map((index) => ({ day: '', start: D1 + index * DAY, frees: index * 22, bytes: 22 })) }))
-    const heights = chartPaths(flat, { first: D1, days: 3 }).line.split(' L').map((point) => 100 - Number(point.split(',')[1]))
-    expect(Math.max(...heights)).toBeLessThan(1)
+  it('shares one scale across documents, the largest day of any, so heights compare between them', () => {
+    const heavy = daily([1000, 3000, 2000])
+    const light = daily([100, 300, 200])
+    const scale = chartScale([heavy, light])
+    expect(scale).toBe(3000)
+    expect(heightsOf(chartPaths(heavy, axis, scale).line)).toEqual([32, 96, 64])
+    expect(heightsOf(chartPaths(light, axis, scale).line)).toEqual([3.2, 9.6, 6.4])
   })
 
-  it('draws a document whose days free several percent of it on the scale of its largest day', () => {
-    // Like a journal of 142 KB whose days free 6 to 14 KB each.
-    const busy = measure(sizes({ stored: 142_000, days: [6_000, 14_000, 9_000].map((bytes, index) => ({ day: '', start: D1 + index * DAY, frees: 0, bytes })) }))
-    const heights = chartPaths(busy, { first: D1, days: 3 }).line.split(' L').map((point) => 100 - Number(point.split(',')[1]))
-    expect(heights.map((height) => Math.round(height))).toEqual([41, 96, 62])
+  it('takes its scale only from days measured', () => {
+    expect(chartScale([daily([null, 40, null]), daily([10, null])])).toBe(40)
+    expect(chartScale([daily([null, null])])).toBe(0)
+  })
+
+  it('draws flat when every day of every document is zero', () => {
+    const empty = [daily([0, 0, 0]), daily([0, null])]
+    const scale = chartScale(empty)
+    expect(scale).toBe(0)
+    for (const measured of empty) expect(chartPaths(measured, axis, scale).line).not.toContain('NaN')
+    expect(heightsOf(chartPaths(empty[0]!, axis, scale).line)).toEqual([0, 0, 0])
   })
 
   it('draws a day not yet measured on the baseline', () => {
     const measured = measure(sizes({ stored: 100, complete: false, days: [{ day: '2026-12-01', start: D1, frees: 0, bytes: null }, { day: '2026-12-02', start: D2, frees: null, bytes: 10 }] }))
-    expect(chartPaths(measured, { first: D1, days: 3 }).line).toBe('M0.5,100.00 L1.5,4.00')
+    expect(chartPaths(measured, axis, 10).line).toBe('M0.5,100.00 L1.5,4.00')
   })
 })

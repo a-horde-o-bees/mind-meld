@@ -204,11 +204,6 @@ export function totals(rows: readonly Row[], choices: Choices): Totals {
 /** Whether the choices can be carried out: something is chosen, and everything it frees is known. */
 export const canFree = (figures: Totals): boolean => figures.frees !== null && figures.pending > 0
 
-/** Documents whose figures the choices need and that are not yet measured, in the order given. */
-export function needed(rows: readonly Row[], choices: Choices): string[] {
-  return rows.filter((row) => rowFigure(row, choices).frees === null).map((row) => row.room)
-}
-
 /** How full a collection would be: past 90% a warning, past its limit a danger. */
 export function fullness(bytes: number, limit: number): 'fine' | 'warn' | 'danger' {
   if (bytes > limit) return 'danger'
@@ -288,27 +283,24 @@ export function beginsFrom(cut: Cut, locale?: string, timeZone?: string): string
   return new Intl.DateTimeFormat(locale, { timeZone, dateStyle: 'full', timeStyle: 'short' }).format(cut)
 }
 
-/**
- * The least a chart's full height stands for, as a share of what its
- * document stores: a day that frees a negligible share of the document then
- * draws as a near-flat line, where on the document's own scale alone a few
- * bytes would fill the chart.
- */
-export const CHART_FLOOR_SHARE = 0.02
+/** The bytes a chart's full height stands for, shared by every document's chart: the most any one day added to any of them. */
+export function chartScale(all: Iterable<Measured>): number {
+  let scale = 0
+  for (const measured of all) for (const bytes of measured.added) if (bytes !== null && bytes > scale) scale = bytes
+  return scale
+}
 
 /**
  * A document's chart over the axis, in a box `days` wide and 100 high: what
  * each day's history frees, at the middle of its day, as a line and as the
- * area under it, on the document's own scale: the larger of the day that
- * frees most and `CHART_FLOOR_SHARE` of what it stores. Days not yet
- * measured, and a day that frees nothing, sit on the baseline.
+ * area under it, with `scale` bytes at full height. Days not yet measured,
+ * and a day that frees nothing, sit on the baseline.
  */
-export function chartPaths(measured: Measured, axis: Axis): { line: string; area: string } {
+export function chartPaths(measured: Measured, axis: Axis, scale: number): { line: string; area: string } {
   if (measured.first === null || measured.added.length === 0) return { line: '', area: '' }
   const offset = Math.round((measured.first - axis.first) / DAY)
   const heights = measured.added.map((bytes) => Math.max(0, bytes ?? 0))
-  const scale = Math.max(...heights, measured.stored * CHART_FLOOR_SHARE)
-  const points = heights.map((bytes, index) => `${offset + index + 0.5},${(100 - (scale > 0 ? (bytes / scale) * 96 : 0)).toFixed(2)}`)
+  const points = heights.map((bytes, index) => `${offset + index + 0.5},${(100 - (scale > 0 ? (Math.min(bytes, scale) / scale) * 96 : 0)).toFixed(2)}`)
   const line = `M${points.join(' L')}`
   const right = offset + heights.length
   return { line, area: `M${offset},100 L${offset},${points[0]!.split(',')[1]} L${points.join(' L')} L${right},${points[points.length - 1]!.split(',')[1]} L${right},100 Z` }
