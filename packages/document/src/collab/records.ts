@@ -9,7 +9,7 @@ import { makeId } from '../lib/id'
 import { nest } from '../lib/nest'
 import type { Loss } from '../lib/delete-prompt'
 import { UNSETTLED, isUnsettled, type Placing, type Unsettled, type Verdict } from '../lib/unsettled'
-import { clearPlaceConflict, conflictEntry, unsettledConfiguration, writerOf, type FieldConfigPart, type TableConfigPart } from './conflict-entries'
+import { clearPlaceConflict, conflictEntry, conflictsMap, prefixOf, unsettledConfiguration, valueOfEntry, writerOf, type FieldConfigPart, type TableConfigPart } from './conflict-entries'
 import { UNKNOWN_WRITER } from '../lib/writers'
 
 export type { FieldConfigPart, TableConfigPart }
@@ -174,11 +174,10 @@ const countsMap = (doc: Y.Doc) => doc.getMap<unknown>('counts')
 const peopleMap = (doc: Y.Doc) => doc.getMap<unknown>('people')
 
 // Yjs settles two values set at once by keeping one and forgetting the other.
-// The room copies both here as it combines them, one key per value, so the
-// field shows as in conflict on every device until someone settles it. Keyed
-// by field, then record, like the maps above.
-const conflictsMap = (doc: Y.Doc) => doc.getMap<unknown>('conflicts')
-const conflictPrefix = (field: string, record: string) => `${field}|${record}|`
+// The room copies both into the conflicts map as it combines them, one key per
+// value, so the field shows as in conflict on every device until someone
+// settles it.
+const conflictPrefix = (field: string, record: string) => prefixOf({ map: 'records', id: record, key: field })
 
 const linkKey = (field: string, from: string, to: string) => `${field}|${from}|${to}`
 
@@ -401,9 +400,10 @@ function clamp(index: number, max: number): number {
 export function deleteField(doc: Y.Doc, id: string): void {
   doc.transact(() => {
     fieldsMap(doc).delete(id)
-    for (const map of [linksMap(doc), outcomesMap(doc), countsMap(doc), conflictsMap(doc)]) {
+    for (const map of [linksMap(doc), outcomesMap(doc), countsMap(doc)]) {
       for (const key of map.keys()) if (key.split('|')[0] === id) map.delete(key)
     }
+    for (const key of conflictsMap(doc).keys()) if (valueOfEntry(key)?.field === id) conflictsMap(doc).delete(key)
     emptyRichText(doc, (field) => field === id)
     for (const [choiceId, entry] of choicesMap(doc)) if (entry.get('field') === id) choicesMap(doc).delete(choiceId)
     for (const entry of recordsMap(doc).values()) if (entry.has(id)) entry.delete(id)
@@ -632,11 +632,11 @@ type ConflictedValues = ReadonlyMap<string, Candidate[]>
 function conflictedValues(doc: Y.Doc): Map<string, Candidate[]> {
   const conflicted = new Map<string, Candidate[]>()
   for (const [key, held] of conflictsMap(doc)) {
-    const [field, record] = key.split('|')
-    if (!field || !record || typeof held !== 'object' || held === null) continue
+    const of = valueOfEntry(key)
+    if (!of || typeof held !== 'object' || held === null) continue
     const { value } = held as { value?: unknown }
     if (!isStored(value)) continue
-    const at = `${field}|${record}`
+    const at = `${of.field}|${of.record}`
     conflicted.set(at, [...(conflicted.get(at) ?? []), { value, by: writerOf(held) }])
   }
   return conflicted
@@ -833,7 +833,10 @@ export function setValue(doc: Y.Doc, recordId: string, fieldId: string, value: V
 /** Every field of a record that is in conflict, wherever the record sits. */
 export function listConflicts(doc: Y.Doc): { record: RecordItem; field: Field; candidates: Candidate[] }[] {
   const places = new Set<string>()
-  for (const key of conflictsMap(doc).keys()) places.add(key.split('|').slice(0, 2).join('|'))
+  for (const key of conflictsMap(doc).keys()) {
+    const at = valueOfEntry(key)
+    if (at) places.add(`${at.field}|${at.record}`)
+  }
   const fields = allFields(doc)
   const found: { record: RecordItem; field: Field; candidates: Candidate[] }[] = []
   for (const place of places) {
@@ -1189,7 +1192,10 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
     }
     for (const key of outcomesMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) outcomesMap(doc).delete(key)
     for (const key of countsMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) countsMap(doc).delete(key)
-    for (const key of conflictsMap(doc).keys()) if (doomed.has(key.split('|')[1]!)) conflictsMap(doc).delete(key)
+    for (const key of conflictsMap(doc).keys()) {
+      const at = valueOfEntry(key)
+      if (at && doomed.has(at.record)) conflictsMap(doc).delete(key)
+    }
     emptyRichText(doc, (_field, record) => doomed.has(record))
   })
 }
@@ -1264,7 +1270,7 @@ export function setFieldSeveral(doc: Y.Doc, fieldId: string, several: boolean): 
     }
     if (several) entry.set('several', true)
     else entry.delete('several')
-    for (const key of [...conflictsMap(doc).keys()]) if (key.split('|')[0] === fieldId) conflictsMap(doc).delete(key)
+    for (const key of [...conflictsMap(doc).keys()]) if (valueOfEntry(key)?.field === fieldId) conflictsMap(doc).delete(key)
   })
 }
 

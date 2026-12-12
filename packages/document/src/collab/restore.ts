@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { valueOfEntry } from './conflict-entries'
 import { withBelongings } from './records'
 
 /**
@@ -67,7 +68,7 @@ export function restoreInto(live: Y.Doc, version: Y.Doc, mark: Restore & { id: s
 /** Where a table's record keeps the id of its table. */
 const TABLE = '$field'
 /** Maps whose entries belong to one record's field, keyed `field|record` and on. */
-const BESIDE = ['links', 'outcomes', 'counts', 'conflicts']
+const BESIDE = ['links', 'outcomes', 'counts']
 
 const entries = (doc: Y.Doc, name: string) => doc.getMap<unknown>(name)
 const recordOf = (doc: Y.Doc, id: string) => entries(doc, 'records').get(id) as Y.Map<unknown> | undefined
@@ -120,6 +121,10 @@ export function restoreField(live: Y.Doc, version: Y.Doc, record: string, field:
         return of === field && owner === record
       })
     }
+    matchKeys(entries(live, 'conflicts'), entries(version, 'conflicts'), (key) => {
+      const at = valueOfEntry(key)
+      return at?.field === field && at.record === record
+    })
     const text = `${RICH_PREFIX}${field}|${record}`
     if (live.share.has(text) || version.share.has(text)) matchText(live.getXmlFragment(text), version.getXmlFragment(text))
     changed = transaction.changed.size > 0
@@ -152,7 +157,11 @@ export function restoreRecord(live: Y.Doc, version: Y.Doc, record: string): bool
       const [, from, to] = key.split('|')
       return (back.has(from!) || back.has(to!)) && here(from) && here(to)
     })
-    for (const name of ['outcomes', 'counts', 'conflicts']) matchKeys(entries(live, name), entries(version, name), (key) => back.has(key.split('|')[1]!))
+    for (const name of ['outcomes', 'counts']) matchKeys(entries(live, name), entries(version, name), (key) => back.has(key.split('|')[1]!))
+    matchKeys(entries(live, 'conflicts'), entries(version, 'conflicts'), (key) => {
+      const at = valueOfEntry(key)
+      return at !== null && back.has(at.record)
+    })
     for (const name of version.share.keys()) {
       if (name.startsWith(RICH_PREFIX) && back.has(name.split('|')[2]!)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))
     }
@@ -190,12 +199,16 @@ export function restoreRemovedField(live: Y.Doc, version: Y.Doc, field: string):
       const [of, from, to] = key.split('|')
       return of === field && here(from) && here(to)
     })
-    for (const name of ['outcomes', 'counts', 'conflicts']) {
+    for (const name of ['outcomes', 'counts']) {
       matchKeys(entries(live, name), entries(version, name), (key) => {
         const [of, record] = key.split('|')
         return of === field && here(record)
       })
     }
+    matchKeys(entries(live, 'conflicts'), entries(version, 'conflicts'), (key) => {
+      const at = valueOfEntry(key)
+      return at?.field === field && here(at.record)
+    })
     for (const name of version.share.keys()) {
       const [, of, record] = name.split('|')
       if (name.startsWith(RICH_PREFIX) && of === field && here(record)) matchText(live.getXmlFragment(name), version.getXmlFragment(name))

@@ -38,8 +38,8 @@ import { useRoute } from '../lib/router'
 import type { ListedDocument, Person } from '@mind-meld/document/lib/types'
 import { CollectionTree } from './CollectionTree'
 import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
-import { MembersDialog } from './MembersDialog'
-import { Avatar, Menu, RenameInput } from './ui'
+import { CollectionSettingsDialog } from './CollectionSettingsDialog'
+import { Avatar, Menu } from './ui'
 
 
 export function Sidebar({
@@ -296,6 +296,60 @@ function InviteDialog({
 
 type SectionProps = ComponentProps<typeof CollectionSection>
 
+/** A collection's name, which shows and hides its documents. */
+export function CollectionHeading({
+  name,
+  collapsed,
+  handleRef,
+  onToggle,
+}: {
+  name: string
+  collapsed: boolean
+  handleRef?: (element: Element | null) => void
+  onToggle: () => void
+}) {
+  return (
+    <button type="button" className="sidebar__group" ref={handleRef} aria-expanded={!collapsed} onClick={onToggle}>
+      <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+      <span className="sidebar__item-title">{name}</span>
+    </button>
+  )
+}
+
+/** The items of a shared collection's `⋯` menu. */
+export function CollectionActions({
+  writable,
+  manageable,
+  onSettings,
+  onFreeStorage,
+  onDelete,
+}: {
+  writable: boolean
+  /** An editor of a collection that is not the personal one. */
+  manageable: boolean
+  onSettings: () => void
+  onFreeStorage: () => void
+  onDelete: () => void
+}) {
+  return (
+    <>
+      <button type="button" onClick={onSettings}>
+        Settings
+      </button>
+      {writable && (
+        <button type="button" onClick={onFreeStorage}>
+          Free up storage
+        </button>
+      )}
+      {manageable && (
+        <button type="button" className="is-danger" onClick={onDelete}>
+          Delete collection
+        </button>
+      )}
+    </>
+  )
+}
+
 /** A collection that can be dragged by its heading to a new place among the others. */
 function SortableSection({ index, ...props }: SectionProps & { index: number }) {
   const { ref, handleRef, isDragSource } = useSortable({ id: props.collection.id, index })
@@ -337,8 +391,7 @@ function CollectionSection({
     listDoc,
   ])
   const [collapsed, setCollapsed] = useState(false)
-  const [showingMembers, setShowingMembers] = useState(false)
-  const [renaming, setRenaming] = useState<'collection' | null>(null)
+  const [showingSettings, setShowingSettings] = useState(false)
 
   const writable = canWrite(collection)
   useReadOnlyGuard(listDoc, !writable)
@@ -392,11 +445,9 @@ function CollectionSection({
     onDropped(now)
   }
 
-  const rename = (name: string) => {
-    void reporting(async () => {
-      await renameCollection(collection.id, name)
-      await onChanged()
-    })
+  const rename = async (name: string) => {
+    await renameCollection(collection.id, name)
+    await onChanged()
   }
 
   /** Close and forget, on this device, a collection that was deleted. */
@@ -426,33 +477,12 @@ function CollectionSection({
       }}
     >
       <div className="sidebar__collection">
-        {renaming === 'collection' ? (
-          <RenameInput
-            value={collection.name}
-            label="Collection name"
-            onDone={(name) => {
-              setRenaming(null)
-              if (name !== null) rename(name)
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className="sidebar__group"
-            ref={handleRef}
-            aria-expanded={!collapsed}
-            title={manageable ? 'Double-click to rename' : undefined}
-            onClick={() => setCollapsed((current) => !current)}
-            onDoubleClick={() => {
-              if (!manageable) return
-              // The two clicks of a double-click each toggled the section.
-              setRenaming('collection')
-            }}
-          >
-            <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-            <span className="sidebar__item-title">{collection.name}</span>
-          </button>
-        )}
+        <CollectionHeading
+          name={collection.name}
+          collapsed={collapsed}
+          handleRef={handleRef}
+          onToggle={() => setCollapsed((current) => !current)}
+        />
 
         {writable && (
           <Menu label="+" title={`New in ${collection.name}`} align="right">
@@ -473,41 +503,27 @@ function CollectionSection({
         {!collection.personal && (
           <Menu label="⋯" title={`${collection.name} actions`} align="right">
             {(close) => (
-              <>
-                {!collection.personal && (
-                  <button type="button" onClick={() => { setShowingMembers(true); close() }}>
-                    Share
-                  </button>
-                )}
-                {writable && (
-                  <button type="button" onClick={() => { navigate({ page: 'storage', collectionId: collection.id }); close() }}>
-                    Free up storage
-                  </button>
-                )}
-                {manageable && (
-                  <>
-                    <button type="button" onClick={() => { setRenaming('collection'); close() }}>
-                      Rename
-                    </button>
-                    <button type="button" className="is-danger" onClick={() => { removeCollection(); close() }}>
-                      Delete collection
-                    </button>
-                  </>
-                )}
-              </>
+              <CollectionActions
+                writable={writable}
+                manageable={manageable}
+                onSettings={() => { setShowingSettings(true); close() }}
+                onFreeStorage={() => { navigate({ page: 'storage', collectionId: collection.id }); close() }}
+                onDelete={() => { removeCollection(); close() }}
+              />
             )}
           </Menu>
         )}
       </div>
 
-      {showingMembers && (
-        <MembersDialog
+      {showingSettings && (
+        <CollectionSettingsDialog
           collection={collection}
           self={self}
           documents={documents.length}
-          onClose={() => setShowingMembers(false)}
+          onRename={rename}
+          onClose={() => setShowingSettings(false)}
           onLeft={(deleted) => {
-            setShowingMembers(false)
+            setShowingSettings(false)
             if (deleted) {
               void forgetCollection()
               return

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addPlaceConflict, listPlaceConflicts, settlePlaceConflict, type Place } from './place-conflicts'
-import { entriesOf, placeOfEntry } from './conflict-entries'
-import { addTable, deleteField, deleteRecord, duplicates, getField, getRecord, inTable, listTables, lossOf, moveRecord, referringFields, renameField, setCalculation, setFieldHidden, setFieldListed, setFieldOwned, setFieldRules, setFieldTarget, setFieldUnique, setNameField, type Value } from './records'
+import { clearPlaceConflict, placeOfEntry, valueOfEntry } from './conflict-entries'
+import { addConflict, addTable, deleteField, deleteRecord, listConflicts, setValue, duplicates, getField, getRecord, inTable, listTables, lossOf, moveRecord, referringFields, renameField, setCalculation, setFieldHidden, setFieldListed, setFieldOwned, setFieldRules, setFieldTarget, setFieldUnique, setNameField, type Value } from './records'
 import { recordName, recordTitle } from './rows'
 import { addField, addRecord, listFields, listRecords, things, THINGS } from './things'
 import { broken } from '../lib/rules'
@@ -321,9 +321,9 @@ describe('who a conflict entry says set each value', () => {
     const field = addField(doc, { name: 'Name', kind: 'text' })
     const record = addRecord(doc, { values: { [field.id]: 'first' } })
     addPlaceConflict(doc, { map: 'fields', id: field.id, key: 'name' }, [{ value: 'Title', by: 'u-ana' }])
-    doc.getMap('collisions').set(`fields|${field.id}|name|old`, { value: 'Label', by: 'Ben' })
-    doc.getMap('conflicts').set(`${field.id}|${record.id}|old`, { value: 'second', by: 'Ben' })
-    doc.getMap('conflicts').set(`${field.id}|${record.id}|new`, { value: 'third', writer: 'agent:u-ana' })
+    doc.getMap('conflicts').set(`fields|${field.id}|name|old`, { value: 'Label', by: 'Ben' })
+    doc.getMap('conflicts').set(`records|${record.id}|${field.id}|old`, { value: 'second', by: 'Ben' })
+    doc.getMap('conflicts').set(`records|${record.id}|${field.id}|new`, { value: 'third', writer: 'agent:u-ana' })
     expect(listPlaceConflicts(doc)[0]!.candidates).toEqual([
       { value: 'Title', by: 'u-ana' },
       { value: 'Label', by: 'unknown' },
@@ -337,12 +337,79 @@ describe('who a conflict entry says set each value', () => {
   })
 
   it('is kept by the place it is in conflict at, read back from its key', () => {
-    const place = { map: 'fields', id: 'f1', key: 'name' }
-    expect(entriesOf(place)).toEqual({ map: 'collisions', prefix: 'fields|f1|name|' })
-    expect(placeOfEntry('collisions', 'fields|f1|name|x1')).toEqual(place)
-    expect(entriesOf({ map: 'records', id: 'r1', key: 'f1' })).toEqual({ map: 'conflicts', prefix: 'f1|r1|' })
-    expect(placeOfEntry('conflicts', 'f1|r1|x1')).toEqual({ map: 'records', id: 'r1', key: 'f1' })
-    expect(entriesOf({ map: 'records', id: 'r1', key: '$order' })).toEqual({ map: 'collisions', prefix: 'records|r1|$order|' })
-    expect(placeOfEntry('conflicts', 'f1|r1')).toBeNull()
+    expect(placeOfEntry('fields|f1|name|x1')).toEqual({ map: 'fields', id: 'f1', key: 'name' })
+    expect(placeOfEntry('records|r1|f1|x1')).toEqual({ map: 'records', id: 'r1', key: 'f1' })
+    expect(placeOfEntry('records|r1|$order|x1')).toEqual({ map: 'records', id: 'r1', key: '$order' })
+    expect(placeOfEntry('records|r1|f1')).toBeNull()
+    expect(valueOfEntry('records|r1|f1|x1')).toEqual({ record: 'r1', field: 'f1' })
+    expect(valueOfEntry('records|r1|$order|x1')).toBeNull()
+    expect(valueOfEntry('fields|f1|name|x1')).toBeNull()
+  })
+})
+
+describe('a record’s values and every other place in conflict, kept in one map', () => {
+  function scene() {
+    const doc = new Y.Doc()
+    const name = addField(doc, { name: 'Name', kind: 'text' })
+    const note = addField(doc, { name: 'Note', kind: 'text' })
+    const record = addRecord(doc, { values: { [name.id]: 'first', [note.id]: 'a' } })
+    const other = addRecord(doc, { values: { [name.id]: 'one' } })
+    const order = { map: 'records', id: record.id, key: '$order' }
+    const label = { map: 'fields', id: name.id, key: 'name' }
+    addConflict(doc, record.id, name.id, [{ value: 'second', by: 'u-ana' }])
+    addConflict(doc, record.id, note.id, [{ value: 'b', by: 'u-ana' }])
+    addConflict(doc, other.id, name.id, [{ value: 'two', by: 'u-ben' }])
+    addPlaceConflict(doc, order, [{ value: 'zz', by: 'u-ben' }])
+    addPlaceConflict(doc, label, [{ value: 'Title', by: 'u-ana' }])
+    const keys = () => [...doc.getMap('conflicts').keys()].map((key) => key.split('|').slice(0, 3).join('|')).sort()
+    return { doc, name, note, record, other, order, label, keys }
+  }
+
+  it('holds every entry under its place in the one map', () => {
+    const { doc, name, note, record, other, keys } = scene()
+    expect(doc.share.has('collisions')).toBe(false)
+    expect(keys()).toEqual(
+      [`records|${record.id}|${name.id}`, `records|${record.id}|${note.id}`, `records|${other.id}|${name.id}`, `records|${record.id}|$order`, `fields|${name.id}|name`].sort(),
+    )
+  })
+
+  it('lists a value in conflict only as a value, and a name or a place only as a place', () => {
+    const { doc, name, note, record, other } = scene()
+    expect(listPlaceConflicts(doc).map((each) => `${each.map}|${each.id}|${each.key}`).sort()).toEqual([`fields|${name.id}|name`, `records|${record.id}|$order`].sort())
+    expect(listConflicts(doc).map((each) => `${each.record.id}|${each.field.id}`).sort()).toEqual([`${record.id}|${name.id}`, `${record.id}|${note.id}`, `${other.id}|${name.id}`].sort())
+    expect(getRecord(doc, record.id)!.conflicts?.[name.id]?.map((each) => each.value)).toEqual(['second', 'first'])
+  })
+
+  it('settles a record’s place and leaves its values in conflict, and settles a value and leaves its place in conflict', () => {
+    const { doc, name, record, order, keys } = scene()
+    settlePlaceConflict(doc, order, 'zz')
+    expect(keys()).not.toContain(`records|${record.id}|$order`)
+    expect(keys()).toContain(`records|${record.id}|${name.id}`)
+    expect(getRecord(doc, record.id)!.conflicts).toHaveProperty(name.id)
+
+    const again = scene()
+    setValue(again.doc, again.record.id, again.name.id, 'second')
+    expect(again.keys()).not.toContain(`records|${again.record.id}|${again.name.id}`)
+    expect(again.keys()).toEqual(expect.arrayContaining([`records|${again.record.id}|$order`, `records|${again.record.id}|${again.note.id}`, `fields|${again.name.id}|name`]))
+    expect(listPlaceConflicts(again.doc)).toHaveLength(2)
+  })
+
+  it('clears no value in conflict as though it were a place', () => {
+    const { doc, name, record, keys } = scene()
+    const before = keys()
+    clearPlaceConflict(doc, { map: 'records', id: record.id, key: name.id })
+    expect(keys()).toEqual(before)
+  })
+
+  it('takes out a deleted record’s values in conflict and leaves every other entry', () => {
+    const { doc, name, record, other, keys } = scene()
+    deleteRecord(doc, record.id)
+    expect(keys()).toEqual([`records|${other.id}|${name.id}`, `records|${record.id}|$order`, `fields|${name.id}|name`].sort())
+  })
+
+  it('takes out a deleted field’s values in conflict and leaves every other entry', () => {
+    const { doc, name, note, record, keys } = scene()
+    deleteField(doc, name.id)
+    expect(keys()).toEqual([`records|${record.id}|${note.id}`, `records|${record.id}|$order`, `fields|${name.id}|name`].sort())
   })
 })
