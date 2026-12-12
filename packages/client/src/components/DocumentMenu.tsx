@@ -112,7 +112,7 @@ function Items({ item, collection, collections, indexDoc, selfId, onRename, clos
       </button>
       <button
         type="button"
-        title="Offer this document's fields and views, without its content, under From template"
+        title="Offer this document's structure and blocks, without its records, under From template"
         onClick={() => {
           void reporting(async () => {
             await saveAsTemplate(item, collection.id, indexDoc)

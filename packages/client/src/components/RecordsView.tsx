@@ -41,7 +41,7 @@ import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf, type Numbering } from '@mind-meld/document/lib/numbering'
 import { broken, ruled } from '@mind-meld/document/lib/rules'
 import { BASIC, iconAfter, type Template } from '@mind-meld/document/collab/templates'
-import { listPeople, type Member } from '../lib/collections'
+import { listMembers, type Member } from '../lib/collections'
 import { useWriterName, useWriterNames, WriterNames } from '../lib/writer-names'
 import { chooseView, useChosenView } from '../lib/chosen-view'
 import { readSeen, type Seen } from '@mind-meld/document/lib/seen'
@@ -192,7 +192,7 @@ function useMembers(collectionId: string): Member[] | null {
   useEffect(() => {
     let current = true
     setMembers(null)
-    listPeople(collectionId).then(
+    listMembers(collectionId).then(
       (people) => {
         if (current) setMembers(people.members)
       },
@@ -297,7 +297,7 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
   const canShape = hasShape(doc) && !readOnly
   const [, navigate] = useRoute()
   const shaping = useShaping(item.id) && canShape
-  // What edit mode has on screen: the document itself, every block it holds, or its data model.
+  // What edit mode has on screen: the document itself, every block it holds, or its structure.
   const [part, setPart] = useState<'page' | 'blocks' | 'model'>('page')
   const [conflicts, setConflicts] = useState<ConflictsOpen | null>(null)
   const openConflicts = useCallback((records: string[] = [], places: string[] = []) => setConflicts({ records, places }), [])
@@ -355,7 +355,7 @@ export function RecordsView({ collectionId, collectionName, item, handle, indexD
                 [
                   ['page', 'This page'],
                   ['blocks', 'All blocks'],
-                  ['model', 'Data model'],
+                  ['model', 'Structure'],
                 ] as const
               ).map(([to, label]) => (
                 <button key={to} type="button" role="tab" aria-selected={part === to} className={part === to ? 'is-active' : ''} onClick={() => setPart(to)}>
@@ -627,17 +627,17 @@ function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading
 }
 
 const CONFLICT_NOTE = 'These were entered at the same time, each without seeing the other. Neither counts until one is kept.'
-const SETTING_NOTE = 'This was set at the same time by different people, each without seeing the other. It takes no effect until one is kept.'
+const CONFIGURATION_NOTE = 'This was set at the same time by different people, each without seeing the other. It takes no effect until one is kept.'
 
 /**
  * What stands for something unsettled because it, or something it is worked
  * out from, is in conflict: the word, marked as a value in conflict is,
- * opening the list of conflicts at those of `records`, or at the settings
- * `places` names as `map|id|key`, where the list is on screen.
+ * opening the list of conflicts at those of `records`, or at the
+ * configuration `places` names as `map|id|key`, where the list is on screen.
  */
 export function UnsettledMark({ records, places }: { records?: string[]; places?: string[] }) {
   const openConflicts = useContext(OpenConflicts)
-  const note = places ? SETTING_NOTE : CONFLICT_NOTE
+  const note = places ? CONFIGURATION_NOTE : CONFLICT_NOTE
   const words = (
     <>
       <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
@@ -757,7 +757,7 @@ type Through = Record<string, Value>
 
 const NO_RECORDS: ReadonlySet<string> = new Set()
 
-/** The comparison a view's own sort amounts to, or none where it has no sort. */
+/** The comparison a block's own sort amounts to, or none where it has no sort. */
 function sortOf(shown: Reading, fields: Field[], sort: Sort[] | undefined): ((a: RecordItem, b: RecordItem) => number) | undefined {
   if (!sort || sort.length === 0) return undefined
   return sorter(sort, Object.fromEntries(fields.flatMap((field) => (valueOrder(shown, field) ? [[field.id, valueOrder(shown, field)!]] : []))))

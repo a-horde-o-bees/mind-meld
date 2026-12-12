@@ -367,7 +367,7 @@ describe('what a view reads of the blocks through the channel', () => {
 })
 
 describe('what a view reads of the conflicts through the channel', () => {
-  it('holds every value in conflict in every table, and every name, setting and place in conflict, as storage does', () => {
+  it('holds every value in conflict in every table, and all names, configuration and places in conflict, as storage does', () => {
     const doc = laidOut()
     const places = tableNamed(doc, 'Restaurants')
     const diner = listRecords(doc, inTable(places))[0]!
@@ -383,7 +383,7 @@ describe('what a view reads of the conflicts through the channel', () => {
     expect(reading.collisions()).toHaveLength(1)
   })
 
-  it('holds each setting in conflict as storage does: unset, listed as unsettled on its field or table, and with no standing value', () => {
+  it('holds configuration in conflict as storage does: unset, listed as unsettled on its field or table, and with no standing value', () => {
     const doc = kitchen()
     const places = tableNamed(doc, 'Restaurants')
     const orders = tableNamed(doc, 'Orders')

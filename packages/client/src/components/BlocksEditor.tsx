@@ -9,7 +9,7 @@ import { blockKey } from '@mind-meld/document/collab/shape-diff'
 import { SchemaError, nests, type Field } from '@mind-meld/document/collab/records'
 import { HOLDERS, UPCOMING_DAYS } from '@mind-meld/document/lib/block'
 import { question } from '@mind-meld/document/lib/delete-prompt'
-import { summarisePage } from '../lib/properties'
+import { summariseConfiguration } from '../lib/configuration'
 import { AGGREGATES, type Aggregate, type Filter, type Sort } from '@mind-meld/document/lib/view'
 import { CodedSource, CodedWiring } from './CodedSetup'
 import { FILTERABLE, FilterValue, GROUPABLE, NUMERIC, TESTS, blank, type Test } from './Filters'
@@ -176,7 +176,7 @@ function BlockHead({ reach, block, index, count, standing }: { reach: Reach; blo
  * and list inside it, before each says its own. An upcoming block is in date
  * order and only narrows.
  */
-function BlockProperties({ shown, block, set }: { shown: Reading; block: Exclude<Block, { kind: 'field' | 'text' | 'code' }>; set: (patch: Record<string, unknown>) => void }) {
+function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Exclude<Block, { kind: 'field' | 'text' | 'code' }>; set: (patch: Record<string, unknown>) => void }) {
   const over = block.kind === 'table' || block.kind === 'list' ? block : null
   const rows = many(block) ? block : null
   const fields = rows ? shown.fields(rows.of, { includeHidden: true }) : [...new Set(block.kind === 'record' ? [block.of, ...tablesInside(shown, block.id)] : tablesInside(shown, block.id))].flatMap((table) => shown.fields(table, { includeHidden: true }))
@@ -214,7 +214,7 @@ function BlockProperties({ shown, block, set }: { shown: Reading; block: Exclude
         ))}
     </select>
   )
-  const summary = summarisePage({
+  const summary = summariseConfiguration({
     readOnly: rows?.readOnly === true,
     search: over?.search === true,
     groups: groups.map((id) => nameOf(fieldOf(id))),
@@ -228,7 +228,7 @@ function BlockProperties({ shown, block, set }: { shown: Reading; block: Exclude
   })
   return (
     <div className="views__props">
-      <div className="shape__label">Properties</div>
+      <div className="shape__label">Configuration</div>
       <Expandable summary={summary} of={called(shown, block)}>
         {() => (
           <div className="level shape__props-panel views__props-panel">
@@ -368,7 +368,7 @@ function BlockProperties({ shown, block, set }: { shown: Reading; block: Exclude
 /** One block: what it is wired to, how it is set up, and the blocks inside it, each a card of its own within this one. */
 function BlockCard({ reach, handle, block, index, count, standing, alone = false }: { reach: Reach; handle?: DocHandle; block: Block; index: number; count: number; standing: string | null; /** Without the blocks inside it, which are set up where they stand. */ alone?: boolean }) {
   const { doc, data, shown } = reach
-  // Leaving a key out where it is cleared: a property given as null is removed from what is stored.
+  // Leaving a key out where it is cleared: a part of the configuration given as null is removed from what is stored.
   const set = (patch: Record<string, unknown>) => attempt(() => data.change([{ op: 'change_block', block: block.id, set: Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value])) }]))
   const tables = shown.tables()
   const held = HOLDERS.includes(block.kind) ? blocksIn(shown, block.id) : null
@@ -495,7 +495,7 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
       const workable = fields.flatMap((field) => AGGREGATES.filter((kind) => kind === 'count' || NUMERIC.includes(field.kind)).map((kind): Aggregate => ({ field: field.id, kind })))
       shows = (
         <>
-          {check(all, (next) => set({ fields: next ? 'all' : listed }), 'Show all fields', 'Every field of the table as the data model has them, new ones included. Unticked, the block keeps the fields it has.')}
+          {check(all, (next) => set({ fields: next ? 'all' : listed }), 'Show all fields', 'Every field the table has, new ones included. Unticked, the block keeps the fields it has.')}
           {!all && (
             <Ordered<string>
               label={block.kind === 'table' ? 'Columns' : 'Each line shows'}
@@ -581,7 +581,7 @@ function BlockCard({ reach, handle, block, index, count, standing, alone = false
       <LackingNotice reach={reach} block={block} />
       <CodeNotice reach={reach} block={block} />
       <div className="level">{wiring}</div>
-      {block.kind !== 'field' && block.kind !== 'text' && block.kind !== 'code' && <BlockProperties shown={shown} block={block} set={set} />}
+      {block.kind !== 'field' && block.kind !== 'text' && block.kind !== 'code' && <BlockConfiguration shown={shown} block={block} set={set} />}
       {shows}
       {held && !alone && (
         <div className="blocks__inside">
@@ -617,7 +617,7 @@ function standings(shown: Reading): (block: Block) => string {
   }
 }
 
-/** One block's name, wiring and properties, opened where the block stands on the page. The blocks inside it are set up where they stand. */
+/** One block's name, wiring and configuration, opened where the block stands on the page. The blocks inside it are set up where they stand. */
 export function BlockSetup({ reach, handle, block }: { reach: Reach; handle?: DocHandle; block: Block }) {
   const beside = blocksIn(reach.shown, block.in)
   return <BlockCard reach={reach} handle={handle} block={block} index={beside.findIndex((each) => each.id === block.id)} count={beside.length} standing={block.in === null ? standings(reach.shown)(block) : null} alone />

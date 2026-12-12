@@ -596,13 +596,13 @@ describe('references that hold several', () => {
     expect(getRecord(doc, ids.c)!.values).toEqual({})
     expect(getRecord(doc, ids.a)!.links).toBeUndefined()
 
-    // What was removed does not come back with the setting.
+    // What was removed does not come back when several is turned on again.
     setFieldSeveral(doc, ids.field, true)
     expect(edges(doc, ids.field)).toEqual([`${ids.a}>${ids.c}`, `${ids.b}>${ids.a}`].sort())
     expect(lossOf(doc, { trim: ids.field }).values).toBe(0)
   })
 
-  it('is a setting of reference fields only', () => {
+  it('is part of the configuration of reference fields only', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' }).id
     expect(() => setFieldSeveral(doc, title, true)).toThrow(SchemaError)

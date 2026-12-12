@@ -69,7 +69,7 @@ async function editorOfShared(db: D1Database, userId: string, collectionId: stri
   if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can do that.')
 }
 
-export async function listPeople(
+export async function listMembers(
   db: D1Database,
   userId: string,
   collectionId: string,

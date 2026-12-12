@@ -19,7 +19,7 @@ const blocksMap = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('blocks')
 // entry by whichever device typed first, a second device typing first too would replace it.
 const TEXT_PREFIX = 'bt|'
 
-// Properties that are lists or objects are stored as JSON: each is replaced whole.
+// Parts of a block's configuration that are lists or objects are stored as JSON: each is replaced whole.
 const WHOLE = new Set(['fields', 'filters', 'sort', 'groupBy', 'aggregates', 'numbering', 'uses'])
 
 function stored(entry: Y.Map<unknown>): Record<string, unknown> {

@@ -5,7 +5,7 @@ import {
   cancelInvite,
   canWrite,
   invitedNotice,
-  listPeople,
+  listMembers,
   removalQuestion,
   removeMember,
   ROLE_LABELS,
@@ -23,7 +23,7 @@ import { Avatar } from './ui'
 
 const ROLES = Object.keys(ROLE_LABELS) as Role[]
 
-export function PeopleDialog({
+export function MembersDialog({
   collection,
   self,
   documents,
@@ -47,7 +47,7 @@ export function PeopleDialog({
   const editor = canWrite(collection)
 
   const load = useCallback(async () => {
-    const [listed, days] = await Promise.all([listPeople(collection.id), readCollectionRetention(collection.id)])
+    const [listed, days] = await Promise.all([listMembers(collection.id), readCollectionRetention(collection.id)])
     setPeople(listed)
     setRetention(days)
   }, [collection.id])
@@ -101,9 +101,9 @@ export function PeopleDialog({
   }
 
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-label={`People in ${collection.name}`}>
+    <div className="modal" role="dialog" aria-modal="true" aria-label={`Members of ${collection.name}`}>
       <div className="modal__panel">
-        <h2>People in “{collection.name}”</h2>
+        <h2>Members of “{collection.name}”</h2>
 
         {!people && !error && <p className="detail__hint">Loading…</p>}
 
@@ -112,7 +112,7 @@ export function PeopleDialog({
             <table className="people__table">
               <thead>
                 <tr>
-                  <th scope="col">Person</th>
+                  <th scope="col">Member</th>
                   <th scope="col">Role</th>
                   <th scope="col">
                     <span className="visually-hidden">Actions</span>

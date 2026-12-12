@@ -18,7 +18,7 @@ export function Ordered<T>({
   items: T[]
   describe: (item: T) => string
   detail?: (item: T, replace: (next: T) => void) => ReactNode
-  /** Among a thing's properties, where an empty list is said by its Add alone. */
+  /** Among a thing's configuration, where an empty list is said by its Add alone. */
   bare?: boolean
   options: { label: string; item: T }[]
   onChange: (next: T[]) => void

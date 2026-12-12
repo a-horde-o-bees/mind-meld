@@ -1,6 +1,6 @@
 /**
- * What is set on a page, said in a line each for the summary shown while its
- * properties are closed. Only what is set is said.
+ * What is set in a block's configuration, said in a line each for the summary
+ * shown while its configuration is closed. Only what is set is said.
  */
 
 /** Things applied one within the next: "Group by Who, then by Status". */
@@ -14,7 +14,7 @@ export function allOf(lead: string, parts: string[]): string | null {
   return parts.length === 0 ? null : `${lead} ${parts.join(' and ')}`
 }
 
-export interface PageSummary {
+export interface ConfigurationSummary {
   readOnly: boolean
   search: boolean
   /** The names of the fields gathered by, outermost first. */
@@ -34,17 +34,17 @@ export interface PageSummary {
   children?: string
 }
 
-export function summarisePage(page: PageSummary): string[] {
+export function summariseConfiguration(configuration: ConfigurationSummary): string[] {
   return [
-    page.readOnly ? 'Read only' : null,
-    page.search ? 'Search box' : null,
-    chained('Group by', page.groups),
-    page.emptyGroups && page.groups.length > 0 ? 'Empty groups shown' : null,
-    chained('Sort by', page.sorts),
-    allOf('Filter where', page.filters),
-    page.opens === null ? null : `Row opens ${page.opens}`,
-    page.nestBy ? `Nest by ${page.nestBy}` : null,
-    page.children ? `Children column ${page.children}` : null,
-    page.numbered ? 'Numbered' : null,
+    configuration.readOnly ? 'Read only' : null,
+    configuration.search ? 'Search box' : null,
+    chained('Group by', configuration.groups),
+    configuration.emptyGroups && configuration.groups.length > 0 ? 'Empty groups shown' : null,
+    chained('Sort by', configuration.sorts),
+    allOf('Filter where', configuration.filters),
+    configuration.opens === null ? null : `Row opens ${configuration.opens}`,
+    configuration.nestBy ? `Nest by ${configuration.nestBy}` : null,
+    configuration.children ? `Children column ${configuration.children}` : null,
+    configuration.numbered ? 'Numbered' : null,
   ].filter((line): line is string => line !== null)
 }

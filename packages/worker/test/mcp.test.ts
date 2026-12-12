@@ -199,7 +199,7 @@ describe('the tools an agent has', () => {
     expect((refused as { error?: string }).error).toContain('no field nothing')
   })
 
-  it('gives an outline of a document, and every detail only when asked', async () => {
+  it('gives the structure of a document, and every detail only when asked', async () => {
     const id = await newTasks()
     const outline = (await call('ana', 'read_schema', { document: id })).result as unknown as { tables: { fields: { id: string; choices?: unknown }[] }[] }
     expect(outline.tables[0]!.fields.find((field) => field.id === 't-status')!.choices).toBe(4)
