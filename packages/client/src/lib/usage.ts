@@ -1,9 +1,16 @@
 import { request } from './collections'
 
-/** What the account has used of each cap, as the server counts it. */
+/** What one collection stores of what it may, as the server counts it. */
+export interface CollectionUsage {
+  id: string
+  name: string
+  used: number
+  limit: number
+}
+
+/** Every collection the account is in, Private first and the rest in the order of its panel. */
 export interface Usage {
-  storage: { used: number; limit: number }
-  documents: { used: number; limit: number }
+  collections: CollectionUsage[]
 }
 
 export async function readUsage(): Promise<Usage> {
@@ -25,8 +32,4 @@ export function formatBytes(bytes: number, locale?: string): string {
   const megabytes = Math.max(1, bytes / MB)
   const shown = megabytes < 10 ? Math.floor(megabytes * 10) / 10 : Math.floor(megabytes)
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(shown)} MB`
-}
-
-export function formatCount(count: number, locale?: string): string {
-  return new Intl.NumberFormat(locale).format(count)
 }

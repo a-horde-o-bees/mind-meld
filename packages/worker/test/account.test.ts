@@ -10,7 +10,7 @@ import {
   revokeAgentApp,
 } from '../src/account'
 import { getAuth } from '../src/auth'
-import { createCollection, listCollections, resolveRoomAccess } from '../src/collections'
+import { createCollection, listCollections, orderCollections, resolveRoomAccess } from '../src/collections'
 import type { Env } from '../src/env'
 import worker from '../src/index'
 import { CAPS } from '../src/limits'
@@ -297,18 +297,28 @@ describe('the account routes', () => {
     expect(await (await send(given, 'GET', '/api/account/agents', cookie)).json()).toEqual({ apps: [] })
   })
 
-  it('tell the signed-in account what it has used of its own caps', async () => {
+  it('tell the signed-in account what each collection it is in stores, Private first, whoever created it', async () => {
     const given = env()
-    const shared = (await createCollection(db, 'ana', 'Household')).id
-    await addMember(db, shared, 'ben', 'editor')
-    await resolveRoomAccess(db, 'ana', 'doc_a', shared)
+    const shared = (await createCollection(db, 'ben', 'Household')).id
+    await addMember(db, shared, 'ana', 'reader')
+    const work = (await createCollection(db, 'ana', 'Work')).id
     await resolveRoomAccess(db, 'ben', 'doc_bens', shared)
-    await db.prepare(`update "document" set "bytes" = 1500 where "room" = 'doc_a'`).run()
+    await resolveRoomAccess(db, 'ana', 'doc_work', work)
+    await db.prepare(`update "document" set "bytes" = 1500 where "room" = 'doc_bens'`).run()
+    await db.prepare(`update "document" set "bytes" = 700 where "room" = 'doc_work'`).run()
+    const cookie = await signIn(given, 'ana')
+    const personal = (await listCollections(db, 'ana')).find((collection) => collection.personal)!.id
+    // In the order of ana's own panel, where she keeps Work above Household.
+    await orderCollections(db, 'ana', { [work]: 'a', [shared]: 'b' })
 
-    const usage = await send(given, 'GET', '/api/usage', await signIn(given, 'ana'))
+    const usage = await send(given, 'GET', '/api/usage', cookie)
+    const limit = CAPS.storageBytesPerCollection
     expect(await usage.json()).toEqual({
-      storage: { used: 1500, limit: CAPS.storageBytesPerAccount },
-      documents: { used: 1, limit: CAPS.documentsPerAccount },
+      collections: [
+        { id: personal, name: 'Private', used: 0, limit },
+        { id: work, name: 'Work', used: 700, limit },
+        { id: shared, name: 'Household', used: 1500, limit },
+      ],
     })
   })
 

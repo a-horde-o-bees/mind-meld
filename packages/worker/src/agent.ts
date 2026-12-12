@@ -132,7 +132,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'fla
       const now = Date.now()
       const icon = call.icon ?? DEFAULT_ICONS.doc
       // Listed under an id the Worker chose, because the document is
-      // registered against its creator's storage before it is listed.
+      // registered against its collection's storage before it is listed.
       adoptItem(doc, { id: call.id, type: 'doc', title: call.title, icon, order: '', folder: null, createdAt: now, createdBy: call.author, updatedAt: now, ...(call.base ? { base: call.base } : {}) })
       return { id: call.id, title: call.title, icon }
     }

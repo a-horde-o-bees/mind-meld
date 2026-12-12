@@ -15,7 +15,7 @@ import {
 } from '../lib/account'
 import { signOutEverywhere } from '../lib/auth-client'
 import { readAccountRetention, resetAccountRetention, saveAccountRetention, type AccountRetention } from '../lib/retention'
-import { formatBytes, formatCount, readUsage, type Usage } from '../lib/usage'
+import { formatBytes, readUsage, type Usage } from '../lib/usage'
 import { DIFF_MARKS, readAppearance, saveAppearance, type Appearance } from '../lib/appearance'
 import { PALETTES, hueAt, shadeOf } from '../collab/colours'
 import { RetentionForm } from './RetentionForm'
@@ -254,18 +254,30 @@ function Storage() {
 
   return (
     <Section title="Storage">
+      <StorageFigures usage={usage} failed={failed} />
+    </Section>
+  )
+}
+
+/** What each collection stores of what it may, or why that is not shown. */
+export function StorageFigures({ usage, failed }: { usage: Usage | null; failed: boolean }) {
+  return (
+    <>
       <p className="detail__hint">
-        Every document you create counts towards your account, in whichever collection it is, including its history.
+        Each collection has storage of its own. Every document in it counts towards it, with its history, whoever created it.
       </p>
       {!usage && !failed && <p className="detail__hint">Loading…</p>}
-      {failed && <p className="detail__hint">What your account has used could not be loaded. Open settings again once you are online.</p>}
+      {failed && <p className="detail__hint">What your collections store could not be loaded. Open settings again once you are online.</p>}
       {usage && (
-        <>
-          <p>Storage: {formatBytes(usage.storage.used)} of {formatBytes(usage.storage.limit)}</p>
-          <p>Documents: {formatCount(usage.documents.used)} of {formatCount(usage.documents.limit)}</p>
-        </>
+        <ul className="settings__usage">
+          {usage.collections.map((collection) => (
+            <li key={collection.id}>
+              {collection.name}: {formatBytes(collection.used)} of {formatBytes(collection.limit)}
+            </li>
+          ))}
+        </ul>
       )}
-    </Section>
+    </>
   )
 }
 
@@ -293,7 +305,7 @@ function HistoryDefaults() {
     <Section title="Change history">
       <p className="detail__hint">
         How many days the documents you create keep their history, unless an editor of their collection set a number of its own.
-        History counts towards your storage, and shortening it discards what is older for good.
+        History counts towards its collection's storage, and shortening it discards what is older for good.
       </p>
       {!limits && !error && <p className="detail__hint">Loading…</p>}
       {limits && (
