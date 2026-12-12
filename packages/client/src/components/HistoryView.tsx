@@ -104,7 +104,7 @@ export function HistoryView({
   const [picking, setPicking] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [picked, setPicked] = useState<Picked | null>(null)
-  // Whether the version shows its shape in place of its views.
+  // Whether the version shows its shape in place of its blocks.
   const [shape, setShape] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -302,8 +302,8 @@ export function HistoryView({
           </span>
           <span>{dayAndTime(changeset.to)}</span>
           {shaped(shown.after.reading) && (
-            <button type="button" className="history__part" aria-pressed={shape} title={shape ? 'Show what the document held at this version' : 'Show the fields, tables and views at this version'} onClick={() => setShape(!shape)}>
-              {shape ? 'Show document' : 'Show shape'}
+            <button type="button" className="history__part" aria-pressed={shape} title={shape ? 'Show what the document held at this version' : 'Show the tables, fields and blocks at this version'} onClick={() => setShape(!shape)}>
+              {shape ? 'Show document' : 'Show structure'}
             </button>
           )}
           <ViewMenu shown={now} documentId={item.id} onHome={() => navigate({ collectionId, type: item.type, id: item.id })} />
@@ -346,7 +346,7 @@ export function HistoryView({
         {restoring && (
           <div className="history__confirm" role="alertdialog" aria-label="Restore this version?">
             <h2>Restore the version of {dayAndTime(changeset.to)}?</h2>
-            <p>The whole document, its shape and everything in it, goes back to how it was then, for everyone in it.</p>
+            <p>The whole document, its structure and everything in it, goes back to how it was then, for everyone in it.</p>
             <p>Nothing is lost. The restore is saved as a new change on top of the history, so every version since, including the one live now, can still be opened and restored.</p>
             <div className="modal__actions">
               <button

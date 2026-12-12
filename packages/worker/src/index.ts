@@ -33,7 +33,7 @@ import {
   declineInvitation,
   joinCollection,
   listInvitations,
-  listPeople,
+  listMembers,
   personalRoomOf,
   personalRoomOfAddress,
   personalRoomsOfMembers,
@@ -464,7 +464,7 @@ async function handleCollectionRequest(
   }
 
   if (resource === 'members' && target === undefined) {
-    if (request.method === 'GET') return json(await listPeople(env.DB, user.id, id))
+    if (request.method === 'GET') return json(await listMembers(env.DB, user.id, id))
     if (request.method === 'POST') {
       const { email, role } = await body()
       const added = await addPerson(env.DB, user.id, id, email, role)

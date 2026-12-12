@@ -206,7 +206,7 @@ export async function createDocument(
   return created
 }
 
-/** Offer a document's structure, without its content, as a starting shape to everyone in its collection. */
+/** Offer a document's structure and blocks, without its data, as a template to everyone in its collection. */
 export async function saveAsTemplate(item: CollectionItem, collectionId: string, index: Y.Doc): Promise<SavedTemplate> {
   const room = roomFor(item.type, item.id)
   const source = acquireDoc(room, collectionId)

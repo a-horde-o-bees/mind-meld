@@ -157,7 +157,7 @@ describe('restoring one change', () => {
     const version = copy(doc)
 
     deleteChoice(doc, packed)
-    expect(fieldBlocked(doc, version, first, status)).toBe('The option it held has since been removed.')
+    expect(fieldBlocked(doc, version, first, status)).toBe('The choice it held has since been removed.')
     deleteField(doc, notes)
     expect(fieldBlocked(doc, version, first, notes)).toBe('This field has since been removed.')
     deleteRecord(doc, second)

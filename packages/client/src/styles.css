@@ -3228,12 +3228,12 @@ textarea.table__input {
   font-size: 15px;
 }
 
-.shape__properties {
+.shape__configuration {
   max-width: 320px;
   margin-bottom: 12px;
 }
 
-.shape__properties .level {
+.shape__configuration .level {
   padding: 0;
   min-width: 0;
 }

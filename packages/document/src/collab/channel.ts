@@ -56,7 +56,7 @@ export type Change =
   | { op: 'settle_conflict'; record: string; field: string; value: Value }
   /** `in` is the block it goes inside, null for the top of the document; without `index` it goes last there. */
   | { op: 'add_block'; block: BlockProps; in?: string | null; index?: number; id?: string }
-  /** Only the properties given change, and one given as null is cleared. */
+  /** Only the configuration given changes, and a part given as null is cleared. */
   | { op: 'change_block'; block: string; set: Record<string, unknown> }
   | { op: 'move_block'; block: string; in?: string | null; index?: number }
   | { op: 'delete_block'; block: string }

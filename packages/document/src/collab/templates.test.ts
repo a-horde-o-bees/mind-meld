@@ -153,7 +153,7 @@ describe('templates', () => {
     expect(opening).not.toHaveProperty('tick')
   })
 
-  it('starts a plain table showing every field its data model gains', () => {
+  it('starts a plain table showing every field its table gains', () => {
     const plain = new Y.Doc()
     applyTemplate(plain, TEMPLATES.find((each) => each.key === 'table')!)
     expect(openingOn(plain, null)).toMatchObject({ of: 'b-rows', fields: 'all' })

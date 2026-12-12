@@ -51,11 +51,11 @@ To check a change in the running app, follow the README's "Getting started" once
 
 This repo uses no spec framework or planning tool, even when one is installed on the machine, and keeps no per-change spec, design or proposal files. Every change follows the same loop, built only from this file, the `implementer` agent and the pull request template. The session agent is the one the user talks to. It plans and reviews, and `implementer` does the building. One `implementer` builds one piece of work: changes that depend on each other and are reviewed together. Each piece lands as one pull request. It is resumed for what review sends back on that piece, and a different piece of work starts a fresh one, so no agent carries context the work in hand does not need. The session agent makes a change itself when writing the instructions for it would take longer than making it: it already knows the exact edit, and nothing has to be explored or checked in the running app. Such a change gets the same checks, the same review list and the same landing.
 
-- **Clarify** what the request leaves open (below).
-- **Plan.** The session agent describes what is planned, divided into its pieces of work and the order they land in, and builds only after the user signs off. The plan is thrown away once the work lands.
-- **Instruct.** The session agent hands `implementer` a set of instructions: what to change, each behaviour that must hold, and what should be seen in the app afterwards.
-- **Build.** `implementer` makes the change with its tests (see Testing), runs the checks for what it changed (see Commands), and checks in the running app that what was meant to change has changed. Where the change can be seen, it saves a screenshot of each case and lists them in its report, and the session agent passes them on when the piece lands. It never commits or pushes.
-- **Review.** The session agent reads the uncommitted diff, answers what `implementer` raised, and sends adjustments and fixes back to the same `implementer` until the instructions are met and nothing in the diff is one of:
+1. **Clarify** what the request leaves open (below).
+2. **Plan.** The session agent describes what is planned, divided into its pieces of work and the order they land in, and builds only after the user signs off. The plan is thrown away once the work lands.
+3. **Instruct.** The session agent hands `implementer` a set of instructions: what to change, each behaviour that must hold, and what should be seen in the app afterwards.
+4. **Build.** `implementer` makes the change with its tests (see Testing), runs the checks for what it changed (see Commands), and checks in the running app that what was meant to change has changed. Where the change can be seen, it saves a screenshot of each case and lists them in its report, and the session agent passes them on when the piece lands. It never commits or pushes.
+5. **Review.** The session agent reads the uncommitted diff, answers what `implementer` raised, and sends adjustments and fixes back to the same `implementer` until the instructions are met and nothing in the diff is one of:
    - a bug fix without a test that failed before it
    - a comment that restates code, tells history or holds a placeholder
    - a configuration, secret or pipeline change without the matching README change
@@ -63,7 +63,7 @@ This repo uses no spec framework or planning tool, even when one is installed on
    - personal data in any file
    - a change unrelated to the task
    - anything that contradicts a design rule, or a change to a rule that the repo owner has not confirmed (see Design rules)
-- **Land.** Only when the review has nothing left to send back, the session agent:
+6. **Land.** Only when the review has nothing left to send back, the session agent:
    - brings the branch up to the latest `dev`, since another session may have landed work on it meanwhile, then runs the checks once more on the final diff and stops on a failure;
    - stages the files that belong to the change by name and commits them, with a title of at most 72 characters in the imperative;
    - pushes the branch and opens a pull request into `dev` under the template's two headings. The Summary says why the change was made, what was settled with the user and what was ruled out, and names each design rule changed;

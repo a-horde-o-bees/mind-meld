@@ -53,7 +53,7 @@ const KEPT_HERE = 'What you change here stays on this device and is sent once th
 export function indicatorOf(status: 'connecting' | 'connected' | 'offline', saving: Saving, readOnly: boolean, collection: { id: string; name: string }): Indicator {
   if (status === 'connecting') return { tone: 'connecting', label: 'Connecting', title: 'Reconnecting…', notSaving: null }
   if (status === 'offline') return { tone: 'offline', label: 'Offline', title: 'Working offline — changes are saved on this device and will sync when you reconnect', notSaving: null }
-  if (saving.taking || readOnly) return { tone: 'connected', label: 'Live', title: 'Changes are syncing with the team', notSaving: null }
+  if (saving.taking || readOnly) return { tone: 'connected', label: 'Live', title: 'Changes are syncing with everyone in the collection', notSaving: null }
   return {
     tone: 'not-saving',
     label: 'Not saving',

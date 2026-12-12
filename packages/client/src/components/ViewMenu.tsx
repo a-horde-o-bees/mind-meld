@@ -4,7 +4,7 @@ import { chooseView, useChosenView } from '../lib/chosen-view'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
 import { Menu } from './ui'
 
-const HISTORY = 'Version history'
+const HISTORY = 'History'
 
 /**
  * The chooser of what the document shows: one of the blocks it opens through,
