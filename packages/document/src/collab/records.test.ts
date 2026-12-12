@@ -274,6 +274,27 @@ describe('records', () => {
     expect(() => setValue(doc, item.id, title.id, 'x')).toThrow(SchemaError)
     expect(() => setValue(doc, task.id, step.id, 'x')).toThrow(SchemaError)
   })
+
+  it('keeps order keys short as records are added at the end', () => {
+    const doc = new Y.Doc()
+    const orders: string[] = []
+    for (let i = 0; i < 1000; i += 1) orders.push(addRecord(doc).order)
+    expect(Math.max(...orders.map((order) => order.length))).toBeLessThanOrEqual(3)
+    expect(listRecords(doc).map((record) => record.order)).toEqual(orders)
+  })
+
+  it('keeps order keys short as records are moved to the start', () => {
+    const doc = new Y.Doc()
+    const ids: string[] = []
+    for (let i = 0; i < 1000; i += 1) {
+      const id = addRecord(doc).id
+      moveRecord(doc, id, 0)
+      ids.unshift(id)
+    }
+    const listed = listRecords(doc)
+    expect(listed.map((record) => record.id)).toEqual(ids)
+    expect(Math.max(...listed.map((record) => record.order.length))).toBeLessThanOrEqual(3)
+  })
 })
 
 describe('nesting by a reference to the same table', () => {
