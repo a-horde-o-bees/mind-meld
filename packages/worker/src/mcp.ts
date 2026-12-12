@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { TEMPLATE_KEYS, templateBase, templateIcon, type RoomCall } from './agent'
 import { canWrite, CollectionError, listCollections, membership, registerDocument, resolveRoomAccess, type RoomAccess } from './collections'
 import { listMembers } from './members'
-import { indexRoomOf, isValidRoom } from './routing'
+import { listRoomOf, isValidRoom } from './routing'
 import { DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
 import { makeId } from '@mind-meld/document/lib/id'
 import { writerName } from '@mind-meld/document/lib/writers'
@@ -59,7 +59,7 @@ async function documentAccess(access: AgentAccess, id: string, write: boolean): 
 
 /**
  * A list of changes as a room takes it, with the people a person field may
- * name. A saved block is kept by a collection, so a change that places one is
+ * name. A saved block is saved to a collection, so a change that places one is
  * handed what the collection holds.
  */
 async function prepared(access: AgentAccess, collectionId: string, given: Record<string, unknown>[]): Promise<{ changes: Record<string, unknown>[]; people: Record<string, string> }> {
@@ -70,8 +70,8 @@ async function prepared(access: AgentAccess, collectionId: string, given: Record
       if (change.op !== 'place_block' || typeof change.saved !== 'string') return change
       const from = typeof change.collection === 'string' ? change.collection : collectionId
       await collectionRole(access, from, false)
-      const kept = (await access.rooms(indexRoomOf(from), { call: 'kept', id: change.saved })) as { id: string; version: string; saved: unknown }
-      return { ...change, saved: kept.saved, from: { collection: from, block: kept.id, version: kept.version } }
+      const entry = (await access.rooms(listRoomOf(from), { call: 'kept', id: change.saved })) as { id: string; version: string; saved: unknown }
+      return { ...change, saved: entry.saved, from: { collection: from, block: entry.id, version: entry.version } }
     }),
   )
   return { changes, people }
@@ -204,7 +204,7 @@ export const TOOLS = [
     readOnly: true,
     run: async (access, args) => {
       await collectionRole(access, args.collection, false)
-      return access.rooms(indexRoomOf(args.collection), { call: 'items' })
+      return access.rooms(listRoomOf(args.collection), { call: 'items' })
     },
   }),
   tool({
@@ -225,9 +225,9 @@ export const TOOLS = [
       // Registering counts it against the collection, so it comes before the
       // document is listed: a refusal then leaves nothing behind.
       await registerDocument(access.db, access.userId, room, args.collection)
-      const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template), base: templateBase(args.template) } : {}) })
+      const listed = await access.rooms(listRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template), base: templateBase(args.template) } : {}) })
       if (args.template) await access.rooms(room, { call: 'template', key: args.template })
-      return access.origin ? { ...(item as object), link: `${access.origin}/#/${encodeURIComponent(args.collection)}/doc/${id}` } : item
+      return access.origin ? { ...(listed as object), link: `${access.origin}/#/${encodeURIComponent(args.collection)}/doc/${id}` } : listed
     },
   }),
   tool({
@@ -239,7 +239,7 @@ export const TOOLS = [
     run: async (access, args) => {
       const title = cleanTitle(args.title)
       const { collectionId } = await documentAccess(access, args.document, true)
-      return access.rooms(indexRoomOf(collectionId), { call: 'rename_item', id: args.document, title })
+      return access.rooms(listRoomOf(collectionId), { call: 'rename_item', id: args.document, title })
     },
   }),
   tool({
@@ -315,7 +315,7 @@ export const TOOLS = [
       const { changes, people } = await prepared(access, collectionId, args.changes)
       const result = await access.rooms(room, { call: 'change', changes, people, ...(args.confirm ? { confirm: true } : {}) })
       // The collection's list is where the app reads when a document last changed.
-      await access.rooms(indexRoomOf(collectionId), { call: 'touch_item', id: args.document })
+      await access.rooms(listRoomOf(collectionId), { call: 'touch_item', id: args.document })
       return result
     },
   }),
@@ -342,20 +342,20 @@ export const TOOLS = [
     readOnly: false,
     run: async (access, args) => {
       await collectionRole(access, args.collection, args.save !== undefined || args.delete !== undefined)
-      const index = indexRoomOf(args.collection)
-      if (args.delete !== undefined) await access.rooms(index, { call: 'drop_kept', id: args.delete })
+      const list = listRoomOf(args.collection)
+      if (args.delete !== undefined) await access.rooms(list, { call: 'drop_kept', id: args.delete })
       if (args.save) {
         const { document, block, over } = args.save
         const { room } = await documentAccess(access, document, true)
         // Saved over another, it keeps what that one is called unless it is given a name.
-        const name = args.save.name ? cleanTitle(args.save.name) : over ? ((await access.rooms(index, { call: 'kept', id: over })) as { saved: { name: string } }).saved.name : undefined
+        const name = args.save.name ? cleanTitle(args.save.name) : over ? ((await access.rooms(list, { call: 'kept', id: over })) as { saved: { name: string } }).saved.name : undefined
         const lifted = (await access.rooms(room, { call: 'lift', block, ...(name ? { name } : {}), ...(over ? { over: { collection: args.collection, block: over } } : {}) })) as { saved: unknown; wired: Record<string, string>; pieces: string[] }
         // The room records who saved it: the person's agent, as history says it.
-        const kept = (await access.rooms(index, { call: 'keep', saved: lifted.saved, ...(over ? { over } : {}) })) as { id: string; version: string }
+        const added = (await access.rooms(list, { call: 'keep', saved: lifted.saved, ...(over ? { over } : {}) })) as { id: string; version: string }
         // The block is the first copy of what was saved, so it can be saved over it later.
-        await access.rooms(room, { call: 'adopt', block, origin: { collection: args.collection, block: kept.id, version: kept.version, filling: lifted.wired, pieces: lifted.pieces } })
+        await access.rooms(room, { call: 'adopt', block, origin: { collection: args.collection, block: added.id, version: added.version, filling: lifted.wired, pieces: lifted.pieces } })
       }
-      const listed = (await access.rooms(index, { call: 'kept' })) as { saver?: { by: string; name?: string } }[]
+      const listed = (await access.rooms(list, { call: 'kept' })) as { saver?: { by: string; name?: string } }[]
       const savers = listed.flatMap((each) => (each.saver ? [each.saver] : []))
       if (savers.length === 0) return listed
       const names = await namesFor(access, savers.map((each) => each.by))

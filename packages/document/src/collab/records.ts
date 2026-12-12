@@ -9,21 +9,21 @@ import { makeId } from '../lib/id'
 import { nest } from '../lib/nest'
 import type { Loss } from '../lib/delete-prompt'
 import { UNSETTLED, isUnsettled, type Placing, type Unsettled, type Verdict } from '../lib/unsettled'
-import { clearCollision, flagEntry, unsettledConfiguration, writerOf, type FieldConfigPart, type TableConfigPart } from './collision-flags'
+import { clearPlaceConflict, conflictEntry, unsettledConfiguration, writerOf, type FieldConfigPart, type TableConfigPart } from './conflict-entries'
 import { UNKNOWN_WRITER } from '../lib/writers'
 
 export type { FieldConfigPart, TableConfigPart }
 
 /**
- * Schema-based document: a schema of fields and the records that fill them,
- * both stored in the document so they sync and merge together.
+ * Structured document: a structure of fields and the records that fill them,
+ * both stored in the document so they sync and combine together.
  *
  * Everything lives in flat top-level maps keyed by id (tables, fields, choices,
  * records) and belonging is a pointer, never a nested container. Two devices
  * that each add a table's first record while offline would otherwise each
- * create the container, and the merge would keep only one.
+ * create the container, and combining would keep only one.
  *
- * Yjs enforces no schema, so every write goes through this module and every
+ * Yjs enforces no structure, so every write goes through this module and every
  * read tolerates what another client may have written anyway.
  */
 
@@ -40,7 +40,7 @@ export interface Field {
   hidden: boolean
   /** The table whose records this field describes; null for the document's own records. */
   parent: string | null
-  /** Values are expected to differ between the records of a list. Never enforced: duplicates are flagged when read. */
+  /** Values are expected to differ between the records of a list. Never enforced: duplicates are conflicted when read. */
   unique: boolean
   /** On a calculated field: what it counts, or adds up when a number field is named. */
   calc: Calculation | null
@@ -52,7 +52,7 @@ export interface Field {
   owned: boolean
   /** On a reference field: it holds any number of records, each as a link of its own, where it otherwise holds one as a value. */
   several: boolean
-  /** A value is expected on every record. Like every rule here, flagged when read and never enforced. */
+  /** A value is expected on every record. Like every rule here, conflicted when read and never enforced. */
   required: boolean
   /** What the field is for, in the words of whoever set it up. */
   description: string
@@ -132,19 +132,19 @@ export interface Candidate {
   by: string
 }
 
-export class SchemaError extends Error {}
+export class RefusedChange extends Error {}
 
 type Entry = Y.Map<unknown>
 
 const fieldsMap = (doc: Y.Doc) => doc.getMap<Entry>('fields')
 const choicesMap = (doc: Y.Doc) => doc.getMap<Entry>('choices')
 const recordsMap = (doc: Y.Doc) => doc.getMap<Entry>('records')
-// One key per link, so the same link made on two devices merges into one and
+// One key per link, so the same link made on two devices combines into one and
 // different links never overwrite each other, as values in one array would.
 // The value is the link's order key among the links from the same record.
 const linksMap = (doc: Y.Doc) => doc.getMap<unknown>('links')
 // One key per occurrence that something happened to. Completing the same
-// occurrence on two offline devices writes the same key, so it merges into
+// occurrence on two offline devices writes the same key, so it combines into
 // one outcome instead of two completions.
 const outcomesMap = (doc: Y.Doc) => doc.getMap<Entry>('outcomes')
 // Each formatted text is a top-level fragment of its own, named for its field
@@ -166,7 +166,7 @@ function emptyRichText(doc: Y.Doc, matches: (field: string, record: string) => b
 
 // A counter is one subtotal per device session and reads as their sum. Two
 // devices adding to one stored number would each write their own total and the
-// merge would keep one of them; each writing only its own subtotal keeps both.
+// combining would keep one of them; each writing only its own subtotal keeps both.
 const countsMap = (doc: Y.Doc) => doc.getMap<unknown>('counts')
 
 // The name each picked person had when they were picked, so a record still
@@ -174,7 +174,7 @@ const countsMap = (doc: Y.Doc) => doc.getMap<unknown>('counts')
 const peopleMap = (doc: Y.Doc) => doc.getMap<unknown>('people')
 
 // Yjs settles two values set at once by keeping one and forgetting the other.
-// The room copies both here as it merges them, one key per value, so the
+// The room copies both here as it combines them, one key per value, so the
 // field shows as in conflict on every device until someone settles it. Keyed
 // by field, then record, like the maps above.
 const conflictsMap = (doc: Y.Doc) => doc.getMap<unknown>('conflicts')
@@ -274,7 +274,7 @@ export function getField(doc: Y.Doc, id: string): Field | null {
 
 // Writing a part of the configuration settles it, as writing a value does: whoever writes has seen every candidate this copy holds.
 function settles(doc: Y.Doc, map: 'fields' | 'tables', id: string, ...keys: string[]): void {
-  for (const key of keys) clearCollision(doc, { map, id, key })
+  for (const key of keys) clearPlaceConflict(doc, { map, id, key })
 }
 
 /** The fields of the document's own records, or of one table's, in order. */
@@ -290,7 +290,7 @@ export function listFields(
 
 function requireField(doc: Y.Doc, id: string): Field {
   const field = getField(doc, id)
-  if (!field) throw new SchemaError(`no field ${id}`)
+  if (!field) throw new RefusedChange(`no field ${id}`)
   return field
 }
 
@@ -300,13 +300,13 @@ function lastOrder(items: { order: string }[]): string | null {
 
 export function addField(
   doc: Y.Doc,
-  // A template passes its own id, so applying it twice merges into one field.
+  // A template passes its own id, so applying it twice combines into one field.
   input: { name: string; kind: FieldKind; parent: string; id?: string },
 ): Field {
-  if (!isKind(input.kind)) throw new SchemaError(`unknown field kind ${String(input.kind)}`)
+  if (!isKind(input.kind)) throw new RefusedChange(`unknown field kind ${String(input.kind)}`)
   const parent = input.parent
-  if (typeof parent !== 'string') throw new SchemaError('a field belongs to a table')
-  if (!tablesMap(doc).has(parent)) throw new SchemaError(`no table ${parent}`)
+  if (typeof parent !== 'string') throw new RefusedChange('a field belongs to a table')
+  if (!tablesMap(doc).has(parent)) throw new RefusedChange(`no table ${parent}`)
   const id = input.id ?? makeId()
   const order = keyBetween(lastOrder(listFields(doc, parent, { includeHidden: true })), null)
   doc.transact(() => {
@@ -349,13 +349,13 @@ export function addTable(doc: Y.Doc, name: string, givenId?: string): Table {
 
 export function renameTable(doc: Y.Doc, id: string, name: string): void {
   const entry = tablesMap(doc).get(id)
-  if (!entry) throw new SchemaError(`no table ${id}`)
+  if (!entry) throw new RefusedChange(`no table ${id}`)
   entry.set('name', name)
 }
 
 /** Remove a table with its fields and its records. A reference that pointed into it reads as empty afterwards. */
 export function deleteTable(doc: Y.Doc, id: string): void {
-  if (!tablesMap(doc).has(id)) throw new SchemaError(`no table ${id}`)
+  if (!tablesMap(doc).has(id)) throw new RefusedChange(`no table ${id}`)
   doc.transact(() => {
     for (const record of listRecords(doc, inTable(id))) deleteRecord(doc, record.id)
     for (const field of listFields(doc, id, { includeHidden: true })) deleteField(doc, field.id)
@@ -365,8 +365,8 @@ export function deleteTable(doc: Y.Doc, id: string): void {
 
 /** Say which table's records a reference field points at. */
 export function setFieldTarget(doc: Y.Doc, fieldId: string, table: string): void {
-  if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
-  if (typeof table !== 'string' || !tablesMap(doc).has(table)) throw new SchemaError(`no table ${String(table)}`)
+  if (requireField(doc, fieldId).kind !== 'reference') throw new RefusedChange(`field ${fieldId} is not a reference`)
+  if (typeof table !== 'string' || !tablesMap(doc).has(table)) throw new RefusedChange(`no table ${String(table)}`)
   fieldsMap(doc).get(fieldId)!.set('target', table)
 }
 
@@ -422,7 +422,7 @@ export function listChoices(doc: Y.Doc, fieldId: string): Choice[] {
 }
 
 export function addChoice(doc: Y.Doc, fieldId: string, name: string, givenId?: string): Choice {
-  if (requireField(doc, fieldId).kind !== 'choice') throw new SchemaError('only a choice field has choices')
+  if (requireField(doc, fieldId).kind !== 'choice') throw new RefusedChange('only a choice field has choices')
   const id = givenId ?? makeId()
   const order = keyBetween(lastOrder(listChoices(doc, fieldId)), null)
   doc.transact(() => {
@@ -437,7 +437,7 @@ export function addChoice(doc: Y.Doc, fieldId: string, name: string, givenId?: s
 
 export function renameChoice(doc: Y.Doc, id: string, name: string): void {
   const entry = choicesMap(doc).get(id)
-  if (!entry) throw new SchemaError(`no choice ${id}`)
+  if (!entry) throw new RefusedChange(`no choice ${id}`)
   entry.set('name', name)
 }
 
@@ -526,16 +526,16 @@ function linkedTargets(doc: Y.Doc, fields: ReadonlyMap<string, Field>, of?: stri
 
 /**
  * What a read sees of a field that holds one value on a stored record: the
- * candidates when two or more that fit are flagged, and otherwise the value
+ * candidates when two or more that fit are in conflict, and otherwise the value
  * that stands, which may not fit. Once all candidates but one no longer fit,
  * as when the records or choices the others named are deleted, that one stands.
  */
-function standing(doc: Y.Doc, flagged: Flagged, field: Field, id: string, entry: Entry): { candidates: Candidate[] } | { value: unknown } {
+function standing(doc: Y.Doc, conflicted: ConflictedValues, field: Field, id: string, entry: Entry): { candidates: Candidate[] } | { value: unknown } {
   const value = entry.get(field.id)
-  const rivals = flagged.get(`${field.id}|${id}`)
+  const rivals = conflicted.get(`${field.id}|${id}`)
   if (!rivals) return { value }
   // What is stored is the one Yjs happened to keep, or what someone wrote
-  // since without having seen the flag: a candidate like the others.
+  // since without having seen the conflict: a candidate like the others.
   const stored = value === undefined ? null : value
   const candidates: Candidate[] = []
   for (const each of [...rivals, { value: stored, by: UNKNOWN_WRITER }]) {
@@ -546,16 +546,16 @@ function standing(doc: Y.Doc, flagged: Flagged, field: Field, id: string, entry:
 }
 
 /** The records a stored record points at through a reference field: all it holds, or its one value. A reference in conflict points at none of its candidates. */
-function targetsOf(doc: Y.Doc, linked: Linked, flagged: Flagged, field: Field, id: string, entry: Entry): string[] {
+function targetsOf(doc: Y.Doc, linked: Linked, conflicted: ConflictedValues, field: Field, id: string, entry: Entry): string[] {
   if (field.several) return linked.get(`${field.id}|${id}`) ?? []
-  const held = standing(doc, flagged, field, id, entry)
+  const held = standing(doc, conflicted, field, id, entry)
   return 'value' in held && typeof held.value === 'string' && fits(doc, field, held.value) ? [held.value] : []
 }
 
 /** The records a reference field in conflict on a stored record could settle on pointing at. */
-function candidateTargets(doc: Y.Doc, flagged: Flagged, field: Field, id: string, entry: Entry): string[] {
+function candidateTargets(doc: Y.Doc, conflicted: ConflictedValues, field: Field, id: string, entry: Entry): string[] {
   if (field.several) return []
-  const held = standing(doc, flagged, field, id, entry)
+  const held = standing(doc, conflicted, field, id, entry)
   return 'candidates' in held ? held.candidates.flatMap((each) => (typeof each.value === 'string' ? [each.value] : [])) : []
 }
 
@@ -569,7 +569,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
  * adds up is in conflict on a record it reads, or a reference in conflict
  * could settle on pointing at its record.
  */
-function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged: Flagged, level?: string | null): Derive {
+function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, conflicted: ConflictedValues, level?: string | null): Derive {
   const tallies = new Map<string, number>()
   for (const [key, value] of countsMap(doc)) {
     if (!isNumber(value)) continue
@@ -585,10 +585,10 @@ function deriver(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged
       for (const field of calculations) {
         const over = fields.get(field.calc!.over)!
         if (level !== over.parent) continue
-        for (const owner of candidateTargets(doc, flagged, over, id, entry)) unsure.add(`${field.id}|${owner}`)
-        const owners = targetsOf(doc, linked, flagged, over, id, entry)
+        for (const owner of candidateTargets(doc, conflicted, over, id, entry)) unsure.add(`${field.id}|${owner}`)
+        const owners = targetsOf(doc, linked, conflicted, over, id, entry)
         const sum = field.calc!.sum === null ? null : fields.get(field.calc!.sum)!
-        const held = sum === null ? { value: 1 } : sum.kind === 'counter' ? { value: tallies.get(`${sum.id}|${id}`) } : standing(doc, flagged, sum, id, entry)
+        const held = sum === null ? { value: 1 } : sum.kind === 'counter' ? { value: tallies.get(`${sum.id}|${id}`) } : standing(doc, conflicted, sum, id, entry)
         for (const owner of owners) {
           const key = `${field.id}|${owner}`
           if ('candidates' in held) unsure.add(key)
@@ -626,20 +626,20 @@ function readsFrom(fields: Map<string, Field>, field: Field, calc: Calculation):
   return sum?.parent === from && (sum.kind === 'number' || sum.kind === 'counter') ? from : undefined
 }
 
-type Flagged = ReadonlyMap<string, Candidate[]>
+type ConflictedValues = ReadonlyMap<string, Candidate[]>
 
-/** The values flagged against each field of each record, by `field|record`. */
-function flaggedValues(doc: Y.Doc): Map<string, Candidate[]> {
-  const flagged = new Map<string, Candidate[]>()
+/** The values conflicted against each field of each record, by `field|record`. */
+function conflictedValues(doc: Y.Doc): Map<string, Candidate[]> {
+  const conflicted = new Map<string, Candidate[]>()
   for (const [key, held] of conflictsMap(doc)) {
     const [field, record] = key.split('|')
     if (!field || !record || typeof held !== 'object' || held === null) continue
     const { value } = held as { value?: unknown }
     if (!isStored(value)) continue
     const at = `${field}|${record}`
-    flagged.set(at, [...(flagged.get(at) ?? []), { value, by: writerOf(held) }])
+    conflicted.set(at, [...(conflicted.get(at) ?? []), { value, by: writerOf(held) }])
   }
-  return flagged
+  return conflicted
 }
 
 const isStored = (value: unknown): value is Value => value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
@@ -655,7 +655,7 @@ function byLevel(fields: Map<string, Field>): Map<string | null, Field[]> {
   return levels
 }
 
-function readRecord(doc: Y.Doc, levels: Map<string | null, Field[]>, derive: Derive, flagged: Flagged, linked: Linked, id: string, entry: Entry): RecordItem | null {
+function readRecord(doc: Y.Doc, levels: Map<string | null, Field[]>, derive: Derive, conflicted: ConflictedValues, linked: Linked, id: string, entry: Entry): RecordItem | null {
   const order = entry.get(ORDER)
   const parent = readParent(entry)
   if (typeof order !== 'string' || parent === undefined) return null
@@ -677,7 +677,7 @@ function readRecord(doc: Y.Doc, levels: Map<string | null, Field[]>, derive: Der
       else if (derived !== undefined) values[field.id] = derived
       continue
     }
-    const held = standing(doc, flagged, field, id, entry)
+    const held = standing(doc, conflicted, field, id, entry)
     if ('candidates' in held) {
       conflicts[field.id] = held.candidates
       unsettled.push(field.id)
@@ -720,14 +720,14 @@ function readAt(doc: Y.Doc, parent: RecordItem['parent'], entries: Iterable<[str
   const own = levels.get(level) ?? []
   // A calculation reads the links of the reference field it counts over, which sits at another level.
   const read = new Map([...own, ...own.flatMap((field) => (field.calc ? [fields.get(field.calc.over)] : []))].flatMap((field) => (field ? [[field.id, field] as const] : [])))
-  const flagged = flaggedValues(doc)
+  const conflicted = conflictedValues(doc)
   const counted = own.some((field) => field.kind === 'calculated') ? linkedTargets(doc, read) : NO_LINKS
-  const derive = deriver(doc, fields, counted, flagged, level)
+  const derive = deriver(doc, fields, counted, conflicted, level)
   const linked = of !== undefined ? linkedTargets(doc, read, of) : counted !== NO_LINKS ? counted : linkedTargets(doc, read)
   const records: RecordItem[] = []
   for (const [id, entry] of entries) {
     if (!under(readParent(entry), parent)) continue
-    const record = readRecord(doc, levels, derive, flagged, linked, id, entry)
+    const record = readRecord(doc, levels, derive, conflicted, linked, id, entry)
     if (record) records.push(record)
   }
   return records
@@ -753,17 +753,17 @@ function ordersAt(doc: Y.Doc, parent: RecordItem['parent']): { id: string; order
 
 function requireRecord(doc: Y.Doc, id: string): RecordItem {
   const record = getRecord(doc, id)
-  if (!record) throw new SchemaError(`no record ${id}`)
+  if (!record) throw new RefusedChange(`no record ${id}`)
   return record
 }
 
 function checkValue(doc: Y.Doc, record: { parent: RecordItem['parent'] }, fieldId: string, value: unknown): void {
   const field = requireField(doc, fieldId)
   if (field.parent !== (record.parent?.field ?? null)) {
-    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+    throw new RefusedChange(`field ${fieldId} does not belong to this record`)
   }
-  if (field.several) throw new SchemaError(`field ${fieldId} holds several records: add and remove its links`)
-  if (!fits(doc, field, value)) throw new SchemaError(`value does not fit ${field.kind} field ${fieldId}`)
+  if (field.several) throw new RefusedChange(`field ${fieldId} holds several records: add and remove its links`)
+  if (!fits(doc, field, value)) throw new RefusedChange(`value does not fit ${field.kind} field ${fieldId}`)
 }
 
 /**
@@ -782,12 +782,12 @@ export function holds(record: RecordItem, fieldId: string, value: Value): Verdic
 
 export function addRecord(
   doc: Y.Doc,
-  // A starting shape passes its own id, so applying it twice merges into one record.
+  // A template passes its own id, so applying it twice combines into one record.
   input: { parent: NonNullable<RecordItem['parent']>; values?: Record<string, Value>; id?: string },
 ): RecordItem {
   const parent = input?.parent
-  if (!parent) throw new SchemaError('a record belongs to a table')
-  if (!(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) throw new SchemaError(`no table ${parent.field}`)
+  if (!parent) throw new RefusedChange('a record belongs to a table')
+  if (!(parent.record === TABLE_OWNER && tablesMap(doc).has(parent.field))) throw new RefusedChange(`no table ${parent.field}`)
   // A record made among those that point at one through a field that holds several starts with that link.
   const fields = allFields(doc)
   const pointed = Object.entries(input.values ?? {}).filter(([fieldId, value]) => fields.get(fieldId)?.several && value !== null)
@@ -795,8 +795,8 @@ export function addRecord(
   for (const [fieldId, value] of Object.entries(given)) checkValue(doc, { parent }, fieldId, value)
   for (const [fieldId, value] of pointed) {
     const field = fields.get(fieldId)!
-    if (field.parent !== parent.field) throw new SchemaError(`field ${fieldId} does not belong to this record`)
-    if (typeof value !== 'string' || !fits(doc, field, value)) throw new SchemaError(`value does not fit ${field.kind} field ${fieldId}`)
+    if (field.parent !== parent.field) throw new RefusedChange(`field ${fieldId} does not belong to this record`)
+    if (typeof value !== 'string' || !fits(doc, field, value)) throw new RefusedChange(`value does not fit ${field.kind} field ${fieldId}`)
   }
   // A field's default fills in only what was not said: a value given as null stays empty.
   const values: Record<string, Value> = {}
@@ -847,11 +847,11 @@ export function listConflicts(doc: Y.Doc): { record: RecordItem; field: Field; c
 }
 
 /**
- * Flag a field of a record as holding values set without sight of each other.
- * The room calls this as it merges them, the one moment both are known.
- * Answers false when there is nothing here to flag them on.
+ * Put a field of a record in conflict, holding values set without sight of each other.
+ * The room calls this as it combines them, the one moment both are known.
+ * Answers false when there is nothing here to hold them on.
  */
-export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, candidates: { value: unknown; by: string }[]): boolean {
+export function addConflict(doc: Y.Doc, recordId: string, fieldId: string, candidates: { value: unknown; by: string }[]): boolean {
   const field = allFields(doc).get(fieldId)
   const entry = recordsMap(doc).get(recordId)
   if (!field || !entry || field.several || ['richtext', 'counter', 'calculated'].includes(field.kind)) return false
@@ -859,8 +859,8 @@ export function flagConflict(doc: Y.Doc, recordId: string, fieldId: string, cand
   const held = candidates.filter((each): each is Candidate => isStored(each.value))
   if (held.length === 0) return false
   doc.transact(() => {
-    // A key of its own for each, so flags raised for two merges never replace one another.
-    for (const each of held) conflictsMap(doc).set(`${conflictPrefix(fieldId, recordId)}${makeId()}`, flagEntry(each.value, each.by))
+    // A key of its own for each, so the entries of two combinings never replace one another.
+    for (const each of held) conflictsMap(doc).set(`${conflictPrefix(fieldId, recordId)}${makeId()}`, conflictEntry(each.value, each.by))
   })
   return true
 }
@@ -904,7 +904,7 @@ export function nests(field: Field): boolean {
 export function moveInOutline(doc: Y.Doc, id: string, shown: string[], to: number, nestBy: string): void {
   const record = requireRecord(doc, id)
   const field = requireField(doc, nestBy)
-  if (!nests(field) || field.parent !== (record.parent?.field ?? null)) throw new SchemaError(`field ${nestBy} does not nest this record`)
+  if (!nests(field) || field.parent !== (record.parent?.field ?? null)) throw new RefusedChange(`field ${nestBy} does not nest this record`)
   const list = new Map(nest(listRecords(doc, record.parent), nestBy).map((other) => [other.id, other]))
   const inside = (other: string): boolean => {
     for (let at = list.get(other)?.under ?? null; at !== null; at = list.get(at)?.under ?? null) if (at === id) return true
@@ -943,7 +943,7 @@ export function valuesOf(doc: Y.Doc, fieldId: string): string[] {
 
 /** Whether the page of a record a reference field points at lists the records that point there. */
 export function setFieldListed(doc: Y.Doc, fieldId: string, listed: boolean): void {
-  if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
+  if (requireField(doc, fieldId).kind !== 'reference') throw new RefusedChange(`field ${fieldId} is not a reference`)
   doc.transact(() => {
     if (listed) fieldsMap(doc).get(fieldId)!.delete('unlisted')
     else fieldsMap(doc).get(fieldId)!.set('unlisted', true)
@@ -956,7 +956,7 @@ export function setFieldListed(doc: Y.Doc, fieldId: string, listed: boolean): vo
  * that does is deleted with it; one that does not only loses what it pointed at.
  */
 export function setFieldOwned(doc: Y.Doc, fieldId: string, owned: boolean): void {
-  if (requireField(doc, fieldId).kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
+  if (requireField(doc, fieldId).kind !== 'reference') throw new RefusedChange(`field ${fieldId} is not a reference`)
   doc.transact(() => {
     if (owned) fieldsMap(doc).get(fieldId)!.set('owned', true)
     else fieldsMap(doc).get(fieldId)!.delete('owned')
@@ -999,7 +999,7 @@ export function referrers(doc: Y.Doc, fieldId: string, recordId: string): Placin
 
 /** Name a person in a person field, or clear it with null, remembering what they were called. */
 export function setPerson(doc: Y.Doc, recordId: string, fieldId: string, person: { id: string; name: string } | null): void {
-  if (requireField(doc, fieldId).kind !== 'person') throw new SchemaError(`field ${fieldId} does not hold a person`)
+  if (requireField(doc, fieldId).kind !== 'person') throw new RefusedChange(`field ${fieldId} does not hold a person`)
   doc.transact(() => {
     setValue(doc, recordId, fieldId, person?.id ?? null)
     if (person) peopleMap(doc).set(person.id, person.name)
@@ -1014,15 +1014,15 @@ export function rememberedName(doc: Y.Doc, personId: string): string | null {
 
 /**
  * Add `by` to a counter, or take away with a negative number. Counts made on
- * devices that could not see each other all survive the merge.
+ * devices that could not see each other all survive combining.
  */
 export function countBy(doc: Y.Doc, recordId: string, fieldId: string, by: number): void {
   const field = requireField(doc, fieldId)
-  if (field.kind !== 'counter') throw new SchemaError(`field ${fieldId} is not a counter`)
+  if (field.kind !== 'counter') throw new RefusedChange(`field ${fieldId} is not a counter`)
   if (field.parent !== (requireRecord(doc, recordId).parent?.field ?? null)) {
-    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+    throw new RefusedChange(`field ${fieldId} does not belong to this record`)
   }
-  if (!isNumber(by)) throw new SchemaError('a counter counts by a number')
+  if (!isNumber(by)) throw new RefusedChange('a counter counts by a number')
   const key = `${fieldId}|${recordId}|${doc.clientID}`
   const mine = countsMap(doc).get(key)
   countsMap(doc).set(key, (isNumber(mine) ? mine : 0) + by)
@@ -1040,7 +1040,7 @@ interface Belonging {
 function belonging(doc: Y.Doc): Belonging {
   const fields = allFields(doc)
   const linked = linkedTargets(doc, fields)
-  const flagged = flaggedValues(doc)
+  const conflicted = conflictedValues(doc)
   const owning = [...fields.values()].filter((field) => field.owned)
   const tied: Belonging = { owned: new Map(), owners: new Map() }
   const add = <T>(into: Map<string, T[]>, key: string, item: T) => into.set(key, [...(into.get(key) ?? []), item])
@@ -1048,7 +1048,7 @@ function belonging(doc: Y.Doc): Belonging {
     const level = readParent(entry)?.field ?? null
     for (const field of owning) {
       // A value left from before the field was pointed elsewhere names a record this one does not belong to.
-      const targets = field.parent === level ? targetsOf(doc, linked, flagged, field, recordId, entry).filter((target) => target !== recordId) : []
+      const targets = field.parent === level ? targetsOf(doc, linked, conflicted, field, recordId, entry).filter((target) => target !== recordId) : []
       if (targets.length === 0) continue
       add(tied.owners, recordId, targets)
       for (const target of targets) if (!tied.owned.get(target)?.includes(recordId)) add(tied.owned, target, recordId)
@@ -1088,14 +1088,14 @@ export type Removal = { record: string } | { table: string } | { field: string }
 // By record, of the records `needed` names, the fields it holds something in.
 // Text with nothing in it, an unticked checkbox, a counter at nothing and a
 // calculated value are nothing anyone would have to put back.
-function filledIn(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagged: Flagged, needed: (id: string, entry: Entry) => boolean): Map<string, Set<string>> {
+function filledIn(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, conflicted: ConflictedValues, needed: (id: string, entry: Entry) => boolean): Map<string, Set<string>> {
   const filled = new Map<string, Set<string>>()
   const mark = (record: string, field: string) => filled.set(record, (filled.get(record) ?? new Set<string>()).add(field))
-  const derive = deriver(doc, fields, linked, flagged)
+  const derive = deriver(doc, fields, linked, conflicted)
   const levels = byLevel(fields)
   for (const [id, entry] of recordsMap(doc)) {
     if (!needed(id, entry)) continue
-    const record = readRecord(doc, levels, derive, flagged, linked, id, entry)
+    const record = readRecord(doc, levels, derive, conflicted, linked, id, entry)
     if (!record) continue
     for (const [fieldId, value] of Object.entries(record.values)) {
       const kind = fields.get(fieldId)!.kind
@@ -1125,7 +1125,7 @@ function filledIn(doc: Y.Doc, fields: Map<string, Field>, linked: Linked, flagge
 export function lossOf(doc: Y.Doc, removal: Removal): Loss {
   const fields = allFields(doc)
   const linked = linkedTargets(doc, fields)
-  const flagged = flaggedValues(doc)
+  const conflicted = conflictedValues(doc)
   const level = (entry: Entry) => readParent(entry)?.field ?? null
   if ('choice' in removal) {
     const of = choicesMap(doc).get(removal.choice)?.get('field')
@@ -1134,7 +1134,7 @@ export function lossOf(doc: Y.Doc, removal: Removal): Loss {
       field?.kind === 'choice'
         ? [...recordsMap(doc)].filter(([id, entry]) => {
             if (level(entry) !== field.parent) return false
-            const held = standing(doc, flagged, field, id, entry)
+            const held = standing(doc, conflicted, field, id, entry)
             return 'candidates' in held ? held.candidates.some((each) => each.value === removal.choice) : held.value === removal.choice
           })
         : []
@@ -1156,7 +1156,7 @@ export function lossOf(doc: Y.Doc, removal: Removal): Loss {
   const gone = goingWith(belonging(doc), named)
   // What was filled in matters only on a record that goes, and on one at the level of a field that goes.
   const goneLevels = new Set([...goneFields].flatMap((id) => (fields.has(id) ? [fields.get(id)!.parent] : [])))
-  const filled = filledIn(doc, fields, linked, flagged, (id, entry) => gone.has(id) || goneLevels.has(level(entry)))
+  const filled = filledIn(doc, fields, linked, conflicted, (id, entry) => gone.has(id) || goneLevels.has(level(entry)))
   const levels = byLevel(fields)
   const loss: Loss = { records: 0, belonging: 0, values: 0, stopped: [] }
   for (const [id, entry] of recordsMap(doc)) {
@@ -1168,7 +1168,7 @@ export function lossOf(doc: Y.Doc, removal: Removal): Loss {
       continue
     }
     for (const field of levels.get(level(entry)) ?? []) {
-      if (goneFields.has(field.id) ? filled.get(id)?.has(field.id) : field.kind === 'reference' && [...targetsOf(doc, linked, flagged, field, id, entry), ...candidateTargets(doc, flagged, field, id, entry)].some((target) => gone.has(target))) loss.values += 1
+      if (goneFields.has(field.id) ? filled.get(id)?.has(field.id) : field.kind === 'reference' && [...targetsOf(doc, linked, conflicted, field, id, entry), ...candidateTargets(doc, conflicted, field, id, entry)].some((target) => gone.has(target))) loss.values += 1
     }
   }
   for (const field of fields.values()) {
@@ -1196,7 +1196,7 @@ export function deleteRecord(doc: Y.Doc, id: string): void {
 
 function requireSeveral(doc: Y.Doc, fieldId: string): Field {
   const field = requireField(doc, fieldId)
-  if (!field.several) throw new SchemaError(`field ${fieldId} is not a reference that holds several records`)
+  if (!field.several) throw new RefusedChange(`field ${fieldId} is not a reference that holds several records`)
   return field
 }
 
@@ -1220,8 +1220,8 @@ export function listLinks(doc: Y.Doc, fieldId: string): Link[] {
 
 export function addLink(doc: Y.Doc, fieldId: string, from: string, to: string): void {
   const field = requireSeveral(doc, fieldId)
-  if ((requireRecord(doc, from).parent?.field ?? null) !== field.parent) throw new SchemaError(`field ${fieldId} does not belong to record ${from}`)
-  if (!fits(doc, field, to)) throw new SchemaError(`record ${to} is not one field ${fieldId} points at`)
+  if ((requireRecord(doc, from).parent?.field ?? null) !== field.parent) throw new RefusedChange(`field ${fieldId} does not belong to record ${from}`)
+  if (!fits(doc, field, to)) throw new RefusedChange(`record ${to} is not one field ${fieldId} points at`)
   if (linksMap(doc).has(linkKey(fieldId, from, to))) return
   const siblings = listLinks(doc, fieldId).filter((link) => link.from === from)
   linksMap(doc).set(linkKey(fieldId, from, to), keyBetween(lastOrder(siblings), null))
@@ -1230,7 +1230,7 @@ export function addLink(doc: Y.Doc, fieldId: string, from: string, to: string): 
 /** Move a link to `index` among the links from the same record. */
 export function moveLink(doc: Y.Doc, fieldId: string, from: string, to: string, index: number): void {
   const key = linkKey(fieldId, from, to)
-  if (!linksMap(doc).has(key)) throw new SchemaError('no such link')
+  if (!linksMap(doc).has(key)) throw new RefusedChange('no such link')
   const siblings = listLinks(doc, fieldId).filter((link) => link.from === from && link.to !== to)
   linksMap(doc).set(key, orderForIndex(siblings.map((link) => link.order), clamp(index, siblings.length)))
 }
@@ -1246,7 +1246,7 @@ export function removeLink(doc: Y.Doc, fieldId: string, from: string, to: string
  */
 export function setFieldSeveral(doc: Y.Doc, fieldId: string, several: boolean): void {
   const field = requireField(doc, fieldId)
-  if (field.kind !== 'reference') throw new SchemaError(`field ${fieldId} is not a reference`)
+  if (field.kind !== 'reference') throw new RefusedChange(`field ${fieldId} is not a reference`)
   if (field.several === several) return
   const entry = fieldsMap(doc).get(fieldId)!
   const mine = [...recordsMap(doc)].filter(([, record]) => (readParent(record)?.field ?? null) === field.parent)
@@ -1272,7 +1272,7 @@ const UNIQUE_KINDS: FieldKind[] = ['text', 'number', 'date', 'link', 'document']
 
 /** Mark a field as expected to hold a different value on every record of a list. */
 export function setFieldUnique(doc: Y.Doc, fieldId: string, unique: boolean): void {
-  if (!UNIQUE_KINDS.includes(requireField(doc, fieldId).kind)) throw new SchemaError(`field ${fieldId} cannot be marked unique`)
+  if (!UNIQUE_KINDS.includes(requireField(doc, fieldId).kind)) throw new RefusedChange(`field ${fieldId} cannot be marked unique`)
   doc.transact(() => {
     fieldsMap(doc).get(fieldId)!.set('unique', unique)
     settles(doc, 'fields', fieldId, 'unique')
@@ -1285,7 +1285,7 @@ export function setFieldRules(doc: Y.Doc, fieldId: string, rules: { required?: b
   const entry = fieldsMap(doc).get(fieldId)!
   doc.transact(() => {
     if (rules.required !== undefined) {
-      if (rules.required && !REQUIRABLE.includes(field.kind)) throw new SchemaError(`a ${field.kind} field cannot be required`)
+      if (rules.required && !REQUIRABLE.includes(field.kind)) throw new RefusedChange(`a ${field.kind} field cannot be required`)
       entry.set('required', rules.required)
       settles(doc, 'fields', fieldId, 'required')
     }
@@ -1295,7 +1295,7 @@ export function setFieldRules(doc: Y.Doc, fieldId: string, rules: { required?: b
     }
     if (rules.defaultValue !== undefined) {
       if (rules.defaultValue === null) entry.delete('default')
-      else if (!DEFAULTABLE.includes(field.kind) || !fits(doc, field, rules.defaultValue)) throw new SchemaError(`value does not fit as the default of ${field.kind} field ${fieldId}`)
+      else if (!DEFAULTABLE.includes(field.kind) || !fits(doc, field, rules.defaultValue)) throw new RefusedChange(`value does not fit as the default of ${field.kind} field ${fieldId}`)
       else entry.set('default', rules.defaultValue)
       settles(doc, 'fields', fieldId, 'default')
     }
@@ -1360,7 +1360,7 @@ function converted(doc: Y.Doc, field: Field, to: FieldKind, value: unknown): Val
 export function setFieldKind(doc: Y.Doc, fieldId: string, kind: FieldKind): void {
   const field = requireField(doc, fieldId)
   if (field.kind === kind) return
-  if (!canChangeKind(field) || !CHANGEABLE_KINDS.includes(kind)) throw new SchemaError(`a ${field.kind} field cannot become ${String(kind)}`)
+  if (!canChangeKind(field) || !CHANGEABLE_KINDS.includes(kind)) throw new RefusedChange(`a ${field.kind} field cannot become ${String(kind)}`)
   doc.transact(() => {
     // Set first, so the choices a text field's values turn into have a choice field to belong to.
     fieldsMap(doc).get(fieldId)!.set('kind', kind)
@@ -1399,13 +1399,13 @@ export function duplicates(records: RecordItem[], fieldId: string): Set<string> 
  */
 export function setCalculation(doc: Y.Doc, fieldId: string, calc: Calculation): void {
   const field = requireField(doc, fieldId)
-  if (field.kind !== 'calculated') throw new SchemaError(`field ${fieldId} is not calculated`)
+  if (field.kind !== 'calculated') throw new RefusedChange(`field ${fieldId} is not calculated`)
   requireField(doc, calc.over)
   const fields = allFields(doc)
-  if (readsFrom(fields, field, { over: calc.over, sum: null }) === undefined) throw new SchemaError(`field ${calc.over} is not a reference that points at these records`)
+  if (readsFrom(fields, field, { over: calc.over, sum: null }) === undefined) throw new RefusedChange(`field ${calc.over} is not a reference that points at these records`)
   if (calc.sum !== null) {
     requireField(doc, calc.sum)
-    if (readsFrom(fields, field, calc) === undefined) throw new SchemaError(`field ${calc.sum} is not a number of the records read`)
+    if (readsFrom(fields, field, calc) === undefined) throw new RefusedChange(`field ${calc.sum} is not a number of the records read`)
   }
   doc.transact(() => {
     const entry = fieldsMap(doc).get(fieldId)!
@@ -1439,10 +1439,10 @@ export function listOutcomes(doc: Y.Doc, fieldId: string, recordId: string): Out
 
 /** Record what happened to one occurrence, named by the date its pattern gave it. */
 export function setOutcome(doc: Y.Doc, fieldId: string, recordId: string, outcome: Outcome): void {
-  if (requireField(doc, fieldId).kind !== 'schedule') throw new SchemaError(`field ${fieldId} is not a schedule`)
+  if (requireField(doc, fieldId).kind !== 'schedule') throw new RefusedChange(`field ${fieldId} is not a schedule`)
   requireRecord(doc, recordId)
   for (const date of [outcome.scheduled, outcome.on, outcome.movedTo]) {
-    if (date !== undefined && !DATE_ONLY(date)) throw new SchemaError(`not a date: ${String(date)}`)
+    if (date !== undefined && !DATE_ONLY(date)) throw new RefusedChange(`not a date: ${String(date)}`)
   }
   const entry = new Y.Map<unknown>()
   entry.set('state', outcome.state)
@@ -1459,10 +1459,10 @@ export function clearOutcome(doc: Y.Doc, fieldId: string, recordId: string, sche
 /** The formatted text one record holds in a rich text field, for an editor to bind to. */
 export function richText(doc: Y.Doc, recordId: string, fieldId: string): Y.XmlFragment {
   const field = requireField(doc, fieldId)
-  if (field.kind !== 'richtext') throw new SchemaError(`field ${fieldId} is not rich text`)
+  if (field.kind !== 'richtext') throw new RefusedChange(`field ${fieldId} is not rich text`)
   const record = requireRecord(doc, recordId)
   if (field.parent !== (record.parent?.field ?? null)) {
-    throw new SchemaError(`field ${fieldId} does not belong to this record`)
+    throw new RefusedChange(`field ${fieldId} does not belong to this record`)
   }
   return doc.getXmlFragment(richKey(fieldId, recordId))
 }
@@ -1490,9 +1490,9 @@ export function nameField(doc: Y.Doc, level: string | null): Field | undefined |
 
 export function setNameField(doc: Y.Doc, table: string, fieldId: string): void {
   const holder = typeof table === 'string' ? tablesMap(doc).get(table) : undefined
-  if (!holder) throw new SchemaError(`no table ${String(table)}`)
+  if (!holder) throw new RefusedChange(`no table ${String(table)}`)
   const field = getField(doc, fieldId)
-  if (!field || field.parent !== table || field.kind !== 'text') throw new SchemaError(`field ${fieldId} is not a text field of ${table}`)
+  if (!field || field.parent !== table || field.kind !== 'text') throw new RefusedChange(`field ${fieldId} is not a text field of ${table}`)
   doc.transact(() => {
     holder.set('nameBy', fieldId)
     settles(doc, 'tables', table, 'nameBy')

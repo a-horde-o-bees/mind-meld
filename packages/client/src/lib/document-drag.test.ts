@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { dropVerdict, type TreeDrag } from './document-drag'
-import type { CollectionItem } from '@mind-meld/document/lib/types'
+import type { ListedDocument } from '@mind-meld/document/lib/types'
 
-const item = { id: 'd1', type: 'doc', title: 'Plan' } as CollectionItem
+const listed = { id: 'd1', type: 'doc', title: 'Plan' } as ListedDocument
 const folder = { id: 'f1', title: 'Trips', order: 'a', parent: null, flag: null }
-const documentDrag: TreeDrag = { collectionId: 'a', index: new Y.Doc(), entry: { kind: 'doc', item } }
-const folderDrag: TreeDrag = { collectionId: 'a', index: new Y.Doc(), entry: { kind: 'folder', folder } }
+const documentDrag: TreeDrag = { collectionId: 'a', list: new Y.Doc(), entry: { kind: 'doc', listed } }
+const folderDrag: TreeDrag = { collectionId: 'a', list: new Y.Doc(), entry: { kind: 'folder', folder } }
 
 describe('dropVerdict', () => {
   it('leaves a drag inside its own collection to the tree', () => {

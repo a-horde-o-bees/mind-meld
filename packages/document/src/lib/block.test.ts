@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldsNamedBy, parseBlock, renamed, settle, handedOn, refined, rowMatches, rowActions, topOf, wireName, type BlockProps } from './block'
+import { fieldsNamedBy, parseBlock, renamed, settle, handedOn, refined, rowMatches, rowActions, topOf, wireName, type BlockConfig } from './block'
 
 describe('a block read from storage', () => {
   it('reads each kind back with what it is wired to and how it is set up', () => {
@@ -190,7 +190,7 @@ describe('the block at the top that a block sits in', () => {
 })
 
 describe('renaming what a block names', () => {
-  const blocks: BlockProps[] = [
+  const blocks: BlockConfig[] = [
     {
       kind: 'table',
       of: 'orders',

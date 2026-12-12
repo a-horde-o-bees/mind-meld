@@ -96,7 +96,7 @@ export async function recordDocumentBytes(db: D1Database, room: string, bytes: n
 
 /**
  * Whether the collection a document is in stores more than it may. A room no
- * collection lists as a document, such as a collection's index, is never
+ * collection lists as a document, such as a collection's list, is never
  * closed by this: deleting documents from a full collection goes through it.
  */
 export async function collectionOverStorage(db: D1Database, room: string): Promise<boolean> {

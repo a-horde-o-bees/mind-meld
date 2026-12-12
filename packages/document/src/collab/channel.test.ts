@@ -19,7 +19,7 @@ describe('the channel a block reaches a document through', () => {
     const [made] = data.change([{ op: 'add_record', table: 'tasks', values: { title: 'Water plants' } }])
     data.change([{ op: 'set_values', record: made!.id, values: { title: 'Water the plants' } }])
     expect(data.read({ table: 'tasks' })).toEqual([{ id: made!.id, values: { title: 'Water the plants' } }])
-    expect(data.schema().tables.map((table) => table.name)).toEqual(['Tasks'])
+    expect(data.structure().tables.map((table) => table.name)).toEqual(['Tasks'])
   })
 
   it('makes a list of changes whole or not at all', () => {
@@ -54,7 +54,7 @@ describe('the channel a block reaches a document through', () => {
     expect(data.read({ table: 'tasks' })).toEqual([])
   })
 
-  it('changes the shape too, refusing to delete a choice records hold, counting them, until the call accepts it', () => {
+  it('changes the structure too, refusing to delete a choice records hold, counting them, until the call accepts it', () => {
     const data = channelOf(tasks())
     const [, urgent] = data.change([
       { op: 'add_field', table: 'tasks', name: 'Priority', kind: 'choice', as: 'priority' },
@@ -70,9 +70,9 @@ describe('the channel a block reaches a document through', () => {
     }
     expect(refused).toBeInstanceOf(NeedsAccepting)
     expect((refused as NeedsAccepting).consequences).toMatchObject([{ change: 0, op: 'delete_choice', structure: true, emptied: 1 }])
-    expect(data.schema().tables[0]!.fields[0]).toMatchObject({ name: 'Urgency', choices: [{ id: urgent!.id }] })
+    expect(data.structure().tables[0]!.fields[0]).toMatchObject({ name: 'Urgency', choices: [{ id: urgent!.id }] })
     data.change([{ op: 'delete_choice', choice: urgent!.id }], { confirm: true })
-    expect(data.schema().tables[0]!.fields[0]).toMatchObject({ name: 'Urgency', choices: [] })
+    expect(data.structure().tables[0]!.fields[0]).toMatchObject({ name: 'Urgency', choices: [] })
   })
 
   it('asks who is in the collection at each change, not when it was made', () => {
@@ -193,7 +193,7 @@ describe('what a removal of a table or a field would lose, as the channel counts
     const field = refusal(data, [{ op: 'delete_field', field: 'title' }])
     expect(field).toBeInstanceOf(NeedsAccepting)
     expect((field as NeedsAccepting).consequences).toEqual([{ change: 0, op: 'delete_field', of: { kind: 'field', id: 'title', name: 'Task' }, structure: true, emptied: 2 }])
-    expect(data.schema().tables.map((each) => each.fields.length)).toEqual([2])
+    expect(data.structure().tables.map((each) => each.fields.length)).toEqual([2])
   })
 })
 
@@ -260,7 +260,7 @@ describe('what a change does beyond what it names, answered before it is made', 
     expect(refusedBy(data, [{ op: 'delete_block', block: 'words' }]).consequences).toEqual([{ change: 0, op: 'delete_block', of: { kind: 'block', id: 'words', name: 'Words' }, structure: true }])
     const [empty] = data.change([{ op: 'add_table', name: 'Spare' }])
     expect(refusedBy(data, [{ op: 'delete_table', table: empty!.id }]).consequences).toEqual([{ change: 0, op: 'delete_table', of: { kind: 'table', id: empty!.id, name: 'Spare' }, structure: true }])
-    expect(data.schema().tables).toHaveLength(3)
+    expect(data.structure().tables).toHaveLength(3)
   })
 
   it('counts the records holding a choice, and names the blocks filtering by it', () => {
@@ -287,14 +287,14 @@ describe('what a change does beyond what it names, answered before it is made', 
     const { data } = kitchen()
     expect(refusedBy(data, [{ op: 'delete_block', block: 'home' }]).consequences).toMatchObject([{ of: { name: 'Home' }, inside: 2 }])
     expect(refusedBy(data, [{ op: 'delete_block', block: 'page' }]).consequences).toMatchObject([{ of: { name: 'Restaurant' }, openedBy: ['Every place'] }])
-    expect(data.schema().blocks).toHaveLength(6)
+    expect(data.structure().blocks).toHaveLength(6)
   })
 
   it('counts the values a change of kind leaves unfit, and changes a kind unasked where every value fits', () => {
     const { data, ids } = kitchen()
     expect(refusedBy(data, [{ op: 'change_field', field: ids.notes!, kind: 'number' }]).consequences).toEqual([{ change: 0, op: 'change_field', of: { kind: 'field', id: ids.notes, name: 'Notes' }, unfit: 1 }])
     data.change([{ op: 'change_field', field: ids.dish!, kind: 'choice' }])
-    expect(data.schema().tables[1]!.fields.find((field) => field.id === ids.dish)!.kind).toBe('choice')
+    expect(data.structure().tables[1]!.fields.find((field) => field.id === ids.dish)!.kind).toBe('choice')
   })
 
   it('counts the records a rule would flag: duplicates, blanks and values past a limit', () => {
@@ -307,7 +307,7 @@ describe('what a change does beyond what it names, answered before it is made', 
     expect(refusedBy(data, [{ op: 'change_field', field: ids.notes!, kind: 'number' }]).consequences).toEqual([{ change: 0, op: 'change_field', of: { kind: 'field', id: ids.notes, name: 'Notes' }, unfit: 1 }])
     // Unique where no two records share a value: nothing is flagged, so nothing is asked.
     data.change([{ op: 'change_field', field: ids.notes!, unique: true }])
-    expect(data.schema().tables[1]!.fields.find((field) => field.id === ids.notes)).toMatchObject({ unique: true })
+    expect(data.structure().tables[1]!.fields.find((field) => field.id === ids.notes)).toMatchObject({ unique: true })
   })
 
   it('counts the records a reference cut back to one leaves with only their first', () => {
@@ -347,7 +347,7 @@ describe('what a change does beyond what it names, answered before it is made', 
       [0, 'delete_record'],
       [2, 'delete_field'],
     ])
-    expect(data.schema().tables[1]!.fields.map((field) => field.name)).toContain('Dish')
+    expect(data.structure().tables[1]!.fields.map((field) => field.name)).toContain('Dish')
     expect(data.read({ table: ids.places! })).toHaveLength(3)
   })
 
@@ -372,7 +372,7 @@ describe('what a change does beyond what it names, answered before it is made', 
       { confirm: true },
     )
     expect(data.read({ table: ids.places! })).toHaveLength(2)
-    expect(data.schema().blocks.map((block) => block.id)).not.toContain('home')
+    expect(data.structure().blocks.map((block) => block.id)).not.toContain('home')
     expect(data.read({ record: ids.soup! })[0]!.unfit).toEqual({ [ids.notes!]: 'seven' })
   })
 

@@ -4,7 +4,7 @@
  *
  * This is what makes manual reordering safe under concurrency. Moving an item
  * rewrites one string field on one item, so two people dragging different rows
- * at the same time merge cleanly. Reordering by splicing a `Y.Array` instead
+ * at the same time combine cleanly. Reordering by splicing a `Y.Array` instead
  * means delete-then-insert, which is exactly the shape that duplicates or drops
  * a row when two moves interleave.
  *

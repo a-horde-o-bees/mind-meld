@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { addField, addRecord, addTable, deleteRecord, getRecord, inTable, listRecords, lossOf, moveRecord, setCalculation, setFieldTarget, setValue, SchemaError } from './records'
+import { addField, addRecord, addTable, deleteRecord, getRecord, inTable, listRecords, lossOf, moveRecord, setCalculation, setFieldTarget, setValue, RefusedChange } from './records'
 
 /** Two tables of records, a reference from one into the other with a count over it, and the ids of each. */
 function shop(count = 30) {
@@ -75,7 +75,7 @@ describe('finding a record', () => {
     })
     expect(listRecords(doc, { record: made[0]!, field: what.id })).toEqual([])
     expect(getRecord(doc, 'nested')).toBeNull()
-    expect(() => setValue(doc, 'nested', what.id, 'x')).toThrow(SchemaError)
+    expect(() => setValue(doc, 'nested', what.id, 'x')).toThrow(RefusedChange)
     expect(listRecords(doc, inTable('orders')).map((record) => record.id)).toEqual(made)
   })
 

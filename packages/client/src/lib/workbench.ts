@@ -1,9 +1,9 @@
-import type { ItemType } from '@mind-meld/document/lib/types'
+import type { ListedType } from '@mind-meld/document/lib/types'
 
-/** An open document. Its title and icon live in its collection's index. */
+/** An open document. Its title and icon live in its collection's list. */
 export interface Tab {
   collectionId: string
-  type: ItemType
+  type: ListedType
   id: string
 }
 

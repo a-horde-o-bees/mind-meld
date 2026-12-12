@@ -6,11 +6,11 @@ import {
   createFolder,
   deleteFolder,
   listFolders,
-  itemsMap,
-  listItems,
+  listedMap,
+  listedDocuments,
   TYPE_LABELS,
-} from '@mind-meld/document/collab/collection-index'
-import { forgetDoc, indexRoomFor, roomFor } from '../collab/docs'
+} from '@mind-meld/document/collab/collection-list'
+import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
 import { createDocument } from '../collab/transfer'
 import { NewDocumentItems } from './NewDocumentMenu'
@@ -35,7 +35,7 @@ import { dropVerdict, getTreeDrag, useTreeDrag, type TreeDrag } from '../lib/doc
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
 import { useRoute } from '../lib/router'
-import type { CollectionItem, Person } from '@mind-meld/document/lib/types'
+import type { ListedDocument, Person } from '@mind-meld/document/lib/types'
 import { CollectionTree } from './CollectionTree'
 import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
 import { MembersDialog } from './MembersDialog'
@@ -57,7 +57,7 @@ export function Sidebar({
   invites: ReceivedInvite[]
   self: Person
   activeId: string | null
-  onOpen: (collection: Collection, item: CollectionItem) => void
+  onOpen: (collection: Collection, listed: ListedDocument) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
   onSettings: () => void
@@ -70,9 +70,9 @@ export function Sidebar({
   const transfer = (kind: 'move' | 'copy') => {
     if (!dropping) return
     const { drag, target } = dropping
-    if (drag.entry.kind === 'folder') void actions.transferFolder(kind, drag.entry.folder, drag.index, drag.collectionId, target)
-    else if (kind === 'move') void actions.move(drag.entry.item, drag.index, target)
-    else void actions.copy(drag.entry.item, drag.collectionId, target)
+    if (drag.entry.kind === 'folder') void actions.transferFolder(kind, drag.entry.folder, drag.list, drag.collectionId, target)
+    else if (kind === 'move') void actions.move(drag.entry.listed, drag.list, target)
+    else void actions.copy(drag.entry.listed, drag.collectionId, target)
     setDropping(null)
   }
   const actions = useDocumentActions(self.id)
@@ -175,7 +175,7 @@ export function Sidebar({
 
       {dropping && (
         <TransferDialog
-          title={dropping.drag.entry.kind === 'folder' ? dropping.drag.entry.folder.title || 'Untitled' : dropping.drag.entry.item.title || 'Untitled'}
+          title={dropping.drag.entry.kind === 'folder' ? dropping.drag.entry.folder.title || 'Untitled' : dropping.drag.entry.listed.title || 'Untitled'}
           target={dropping.target.name}
           note={dropping.drag.entry.kind === 'folder' ? 'Everything in the folder goes with it.' : undefined}
           onMove={() => transfer('move')}
@@ -274,7 +274,7 @@ function InviteDialog({
           Join to see its documents and its members. Decline to remove the invite; you can be invited again.
         </p>
         {error && (
-          <p className="people__error" role="alert">
+          <p className="members__error" role="alert">
             {error}
           </p>
         )}
@@ -321,7 +321,7 @@ function CollectionSection({
   self: Person
   search: string
   activeId: string | null
-  onOpen: (collection: Collection, item: CollectionItem) => void
+  onOpen: (collection: Collection, listed: ListedDocument) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
   /** A document or folder of another collection was dropped on this one. */
@@ -331,33 +331,33 @@ function CollectionSection({
   handleRef?: (element: Element | null) => void
   dragging?: boolean
 }) {
-  const handle = useDoc(indexRoomFor(collection.id), collection.id)
-  const indexDoc = handle?.doc ?? null
-  const items = useYValue(indexDoc ? itemsMap(indexDoc) : null, () => (indexDoc ? listItems(indexDoc) : []), [
-    indexDoc,
+  const handle = useDoc(listRoomFor(collection.id), collection.id)
+  const listDoc = handle?.doc ?? null
+  const documents = useYValue(listDoc ? listedMap(listDoc) : null, () => (listDoc ? listedDocuments(listDoc) : []), [
+    listDoc,
   ])
   const [collapsed, setCollapsed] = useState(false)
   const [showingMembers, setShowingMembers] = useState(false)
   const [renaming, setRenaming] = useState<'collection' | null>(null)
 
   const writable = canWrite(collection)
-  useReadOnlyGuard(indexDoc, !writable)
+  useReadOnlyGuard(listDoc, !writable)
   const manageable = writable && !collection.personal
 
   const searching = search.trim() !== ''
-  const folderCount = indexDoc ? listFolders(indexDoc).length : 0
+  const folderCount = listDoc ? listFolders(listDoc).length : 0
   const visible = useMemo(() => {
     const query = parseQuery(search)
-    return items.filter((item) => matchesText(query, `${item.title} ${TYPE_LABELS[item.type]}`))
-  }, [items, search])
+    return documents.filter((listed) => matchesText(query, `${listed.title} ${TYPE_LABELS[listed.type]}`))
+  }, [documents, search])
 
-  const shapes = (folder: string | null, close: () => void) =>
-    indexDoc && (
+  const newDocumentItems = (folder: string | null, close: () => void) =>
+    listDoc && (
       <NewDocumentItems
-        indexDoc={indexDoc}
+        listDoc={listDoc}
         onPick={(starter) => {
           close()
-          void reporting(async () => onOpen(collection, await createDocument(indexDoc, collection.id, starter, self.id, folder)))
+          void reporting(async () => onOpen(collection, await createDocument(listDoc, collection.id, starter, self.id, folder)))
         }}
       />
     )
@@ -401,14 +401,14 @@ function CollectionSection({
 
   /** Close and forget, on this device, a collection that was deleted. */
   const forgetCollection = async () => {
-    const rooms = items.map((item) => roomFor(item.type, item.id))
+    const rooms = documents.map((listed) => roomFor(listed.type, listed.id))
     onClosed(collection.id)
     await onChanged()
-    await Promise.all([...rooms, indexRoomFor(collection.id)].map((room) => forgetDoc(room).catch(() => {})))
+    await Promise.all([...rooms, listRoomFor(collection.id)].map((room) => forgetDoc(room).catch(() => {})))
   }
 
   const removeCollection = () => {
-    if (!window.confirm(deletionQuestion(collection, items.length))) return
+    if (!window.confirm(deletionQuestion(collection, documents.length))) return
     void reporting(async () => {
       await deleteCollection(collection.id)
       await forgetCollection()
@@ -458,13 +458,13 @@ function CollectionSection({
           <Menu label="+" title={`New in ${collection.name}`} align="right">
             {(close) => (
               <>
-                {indexDoc && (
-                  <button type="button" onClick={() => { createFolder(indexDoc, 'New folder'); setCollapsed(false); close() }}>
+                {listDoc && (
+                  <button type="button" onClick={() => { createFolder(listDoc, 'New folder'); setCollapsed(false); close() }}>
                     <span aria-hidden="true">📁</span> Folder
                   </button>
                 )}
                 <div className="menu__label">New document</div>
-                {shapes(null, close)}
+                {newDocumentItems(null, close)}
               </>
             )}
           </Menu>
@@ -504,7 +504,7 @@ function CollectionSection({
         <MembersDialog
           collection={collection}
           self={self}
-          documents={items.length}
+          documents={documents.length}
           onClose={() => setShowingMembers(false)}
           onLeft={(deleted) => {
             setShowingMembers(false)
@@ -518,31 +518,31 @@ function CollectionSection({
         />
       )}
 
-      {!collapsed && indexDoc && searching && (
-        visible.map((item) => (
-          <div key={item.id} className={`sidebar__item ${item.id === activeId ? 'is-active' : ''}`}>
-            <button type="button" className="sidebar__open" onClick={() => onOpen(collection, item)}>
-              <span aria-hidden="true">{item.icon}</span>
-              <span className="sidebar__item-title">{item.title || 'Untitled'}</span>
+      {!collapsed && listDoc && searching && (
+        visible.map((listed) => (
+          <div key={listed.id} className={`sidebar__item ${listed.id === activeId ? 'is-active' : ''}`}>
+            <button type="button" className="sidebar__open" onClick={() => onOpen(collection, listed)}>
+              <span aria-hidden="true">{listed.icon}</span>
+              <span className="sidebar__item-title">{listed.title || 'Untitled'}</span>
             </button>
           </div>
         ))
       )}
 
-      {!collapsed && indexDoc && !searching && (
+      {!collapsed && listDoc && !searching && (
         <CollectionTree
-          doc={indexDoc}
+          doc={listDoc}
           label={`Documents in ${collection.name}`}
           writable={writable}
           activeId={activeId}
-          onOpen={(item) => onOpen(collection, item)}
+          onOpen={(listed) => onOpen(collection, listed)}
           collectionId={collection.id}
-          itemMenu={(item, rename) => (
+          listedMenu={(listed, rename) => (
             <DocumentMenu
-              item={item}
+              listed={listed}
               collection={collection}
               collections={collections}
-              indexDoc={indexDoc}
+              listDoc={listDoc}
               selfId={self.id}
               onRename={rename}
             />
@@ -554,21 +554,21 @@ function CollectionSection({
                   <button type="button" onClick={() => { rename(); close() }}>
                     Rename
                   </button>
-                  <button type="button" onClick={() => { createFolder(indexDoc, 'New folder', folder.id); close() }}>
+                  <button type="button" onClick={() => { createFolder(listDoc, 'New folder', folder.id); close() }}>
                     New folder here
                   </button>
                   <Destinations
                     collection={collection}
                     collections={collections}
                     close={close}
-                    onMove={(target) => void actions.transferFolder('move', folder, indexDoc, collection.id, target)}
-                    onCopy={(target) => void actions.transferFolder('copy', folder, indexDoc, collection.id, target)}
+                    onMove={(target) => void actions.transferFolder('move', folder, listDoc, collection.id, target)}
+                    onCopy={(target) => void actions.transferFolder('copy', folder, listDoc, collection.id, target)}
                   />
-                  <button type="button" className="is-danger" title="What is inside moves up a level" onClick={() => { deleteFolder(indexDoc, folder.id); close() }}>
+                  <button type="button" className="is-danger" title="What is inside moves up a level" onClick={() => { deleteFolder(listDoc, folder.id); close() }}>
                     Delete folder
                   </button>
                   <div className="menu__label">New document here</div>
-                  {shapes(folder.id, close)}
+                  {newDocumentItems(folder.id, close)}
                 </>
               )}
             </Menu>
@@ -576,8 +576,8 @@ function CollectionSection({
         />
       )}
 
-      {!collapsed && (searching ? visible.length === 0 : items.length === 0 && folderCount === 0) && (
-        <p className="sidebar__empty">{items.length === 0 ? 'Nothing here yet' : 'No matches'}</p>
+      {!collapsed && (searching ? visible.length === 0 : documents.length === 0 && folderCount === 0) && (
+        <p className="sidebar__empty">{documents.length === 0 ? 'Nothing here yet' : 'No matches'}</p>
       )}
     </section>
   )

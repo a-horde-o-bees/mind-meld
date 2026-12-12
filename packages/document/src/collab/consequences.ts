@@ -2,7 +2,7 @@ import type * as Y from 'yjs'
 import type { Loss } from '../lib/delete-prompt'
 import { broken, ruled } from '../lib/rules'
 import { UNSETTLED } from '../lib/unsettled'
-import type { Filter } from '../lib/view'
+import type { Filter } from '../lib/arrange'
 import * as blocks from './blocks'
 import { called, inside, many } from './outline'
 import * as records from './records'
@@ -60,8 +60,8 @@ const fresh = <T>(before: Set<T>, after: Set<T>): number => [...after].filter((e
 function lackingByBlock(doc: Y.Doc): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>()
   for (const block of blocks.listBlocks(doc)) {
-    const { id: _id, in: _in, order: _order, ...props } = block
-    const lacks = new Set(blocks.lacks(doc, props as blocks.BlockProps).map((lack) => lack.id))
+    const { id: _id, in: _in, order: _order, ...config } = block
+    const lacks = new Set(blocks.lacks(doc, config as blocks.BlockConfig).map((lack) => lack.id))
     for (const filter of ((block as { filters?: Filter[] }).filters ?? [])) {
       if ((filter.test === 'is' || filter.test === 'isNot') && typeof filter.value === 'string' && records.getField(doc, filter.field)?.kind === 'choice' && !records.getChoice(doc, filter.value)) lacks.add(filter.value)
     }
@@ -70,7 +70,7 @@ function lackingByBlock(doc: Y.Doc): Map<string, Set<string>> {
   return found
 }
 
-// What any change to the shape can stop or leave lacking, read before it and compared after.
+// What any change to the structure can stop or leave lacking, read before it and compared after.
 function around(doc: Y.Doc): () => Pick<Found, 'stopped' | 'lacking'> {
   const working = records.workingCalculations(doc)
   const lacking = lackingByBlock(doc)

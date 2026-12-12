@@ -93,8 +93,8 @@ describe('reading a long history', () => {
     expect(records.map((record) => record.reach)).toEqual(ends)
     for (const record of records) expect(record.base).toBe(Y.encodeStateAsUpdate((await history.past(record.reach)).doc).byteLength)
 
-    await history.flags()
-    // Days past the detailed period merge into one entry each, apart from the change of shape that made the field.
+    await history.lost()
+    // Days past the detailed period merge into one entry each, apart from the change of structure that made the field.
     await history.compact(now(), { detailDays: 0, snapshotDays: 365 }, history.head)
     const merged = (await history.versions()).sessions.flatMap((session) => session.steps)
     expect(merged).toHaveLength(4)

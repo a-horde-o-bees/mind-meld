@@ -3,7 +3,7 @@ import { Plugin, PluginKey } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import { ySyncPluginKey } from 'y-prosemirror'
 import { nobody, shadeOf } from '../collab/colours'
-import { GLOW_MS, type Author, type Highlights } from '../collab/highlights'
+import { GLOW_MS, type NamedWriter, type Highlights } from '../collab/highlights'
 
 /** A stretch of text someone else just changed, by its writer, or by its number while the server has not said who sent it. Empty when what they did was take text out. */
 export interface TextGlow {
@@ -56,13 +56,13 @@ const key = new PluginKey<TextGlow[]>('glow')
 const FADE = 'fade'
 const RENAME = 'rename'
 
-function tag(author: Author, hue: number): HTMLElement {
+function tag(writer: NamedWriter, hue: number): HTMLElement {
   const element = document.createElement('span')
   element.className = 'lit-text__tag'
   element.style.setProperty('--lit-hue', String(hue))
   element.style.setProperty('--lit-shade', `${shadeOf(hue)}%`)
   element.style.animationDuration = `${GLOW_MS}ms`
-  element.textContent = author.name
+  element.textContent = writer.name
   return element
 }
 
@@ -70,10 +70,10 @@ function tag(author: Author, hue: number): HTMLElement {
 export function glowPlugin(highlights: Highlights, now: () => number = Date.now): Plugin<TextGlow[]> {
   /** Who the highlights were last drawn under, so they are drawn again when that changes. */
   let drawnAs = ''
-  const authorsOf = (glows: TextGlow[]) => glows.map((glow) => highlights.authorOf(glow.writer))
+  const writersOf = (glows: TextGlow[]) => glows.map((glow) => highlights.namedWriter(glow.writer))
   /** The glows with each that arrived before the server said who sent it taking the writer it has said since. */
   const settled = (glows: TextGlow[]) => glows.map((glow) => (glow.writer === null ? { ...glow, writer: highlights.writerOf(glow.client) } : glow))
-  const signature = (authors: Author[]) => authors.map((author) => `${author.id}:${author.name}`).join('|')
+  const signature = (writers: NamedWriter[]) => writers.map((writer) => `${writer.id}:${writer.name}`).join('|')
   return new Plugin<TextGlow[]>({
     key,
     state: {
@@ -97,8 +97,8 @@ export function glowPlugin(highlights: Highlights, now: () => number = Date.now)
     props: {
       decorations(state) {
         const glows = key.getState(state) ?? []
-        const authors = authorsOf(glows)
-        drawnAs = signature(authors)
+        const writers = writersOf(glows)
+        drawnAs = signature(writers)
         if (glows.length === 0) return null
         const at = now()
         const size = state.doc.content.size
@@ -107,23 +107,23 @@ export function glowPlugin(highlights: Highlights, now: () => number = Date.now)
         // Newest first, so each person's name sits on their latest change only.
         for (let index = glows.length - 1; index >= 0; index -= 1) {
           const glow = glows[index]!
-          const author = authors[index]!
+          const writer = writers[index]!
           const from = Math.min(glow.from, size)
           const to = Math.min(glow.to, size)
           if (to > from) {
-            const hue = highlights.hueOf(author)
+            const hue = highlights.hueOf(writer)
             decorations.push(
               Decoration.inline(from, to, {
-                class: nobody(author) ? 'lit-text lit-text--unnamed' : 'lit-text',
+                class: nobody(writer) ? 'lit-text lit-text--unnamed' : 'lit-text',
                 // Redrawn text restarts its animation, so each drawing starts
                 // the fade from as far along as the highlight already is.
                 style: `--lit-hue:${hue};--lit-shade:${shadeOf(hue)}%;animation-duration:${GLOW_MS}ms;animation-delay:-${at - glow.at}ms`,
               }),
             )
           }
-          if (!tagged.has(author.id)) {
-            tagged.add(author.id)
-            decorations.push(Decoration.widget(from, () => tag(author, highlights.hueOf(author)), { side: -1, key: `${author.id}:${author.name}:${glow.at}`, ignoreSelection: true }))
+          if (!tagged.has(writer.id)) {
+            tagged.add(writer.id)
+            decorations.push(Decoration.widget(from, () => tag(writer, highlights.hueOf(writer)), { side: -1, key: `${writer.id}:${writer.name}:${glow.at}`, ignoreSelection: true }))
           }
         }
         return DecorationSet.create(state.doc, decorations)
@@ -134,7 +134,7 @@ export function glowPlugin(highlights: Highlights, now: () => number = Date.now)
       // The server can say whose a change is just after it arrives, as one from another tab of this browser does.
       const unsubscribe = highlights.subscribe(() => {
         const glows = key.getState(editor.state) ?? []
-        if (glows.length > 0 && signature(authorsOf(settled(glows))) !== drawnAs) editor.dispatch(editor.state.tr.setMeta(key, RENAME))
+        if (glows.length > 0 && signature(writersOf(settled(glows))) !== drawnAs) editor.dispatch(editor.state.tr.setMeta(key, RENAME))
       })
       return {
         update(view) {

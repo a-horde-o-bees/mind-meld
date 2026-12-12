@@ -69,7 +69,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Outcome({ error, notice }: { error: string | null; notice?: string | null }) {
   if (error) {
     return (
-      <p className="people__error" role="alert">
+      <p className="members__error" role="alert">
         {error}
       </p>
     )
@@ -437,12 +437,12 @@ function AgentApps() {
         <p className="detail__hint">No agent app is connected. One appears here after you approve it.</p>
       )}
       {apps && apps.length > 0 && (
-        <ul className="people">
+        <ul className="members">
           {apps.map((app) => (
-            <li key={app.clientId} className="people__row">
-              <span className="people__who">
+            <li key={app.clientId} className="members__row">
+              <span className="members__who">
                 <span>{app.name || 'Unnamed app'}</span>
-                <span className="people__email">{[siteOf(app), approvedOn(app)].filter(Boolean).join(' · ')}</span>
+                <span className="members__email">{[siteOf(app), approvedOn(app)].filter(Boolean).join(' · ')}</span>
               </span>
               <button type="button" className="button" onClick={() => revoke(app)}>
                 Revoke

@@ -6,7 +6,7 @@ import { request } from './collections'
 /**
  * Naming the writers a document records, as the app shows them: a conflict's
  * candidates. Today's names come from the collection's members, and for any
- * other account the flags name, from the server. What was learned is kept on
+ * other account its history and conflicts name, from the server. What was learned is kept on
  * the device, so offline a writer reads as last known.
  */
 
@@ -15,7 +15,7 @@ const KEPT = 'mind-meld:writer-names'
 /** What this device last learned each account is called, by account id: null for an account that is gone. */
 export type Learned = Record<string, string | null>
 
-/** What the server answers for the accounts a document's flags name. `unnamed` says nobody could look them up. */
+/** What the server answers for the accounts a document's history and conflicts name. `unnamed` says nobody could look them up. */
 export interface WritersAnswer {
   accounts: string[]
   people: Record<string, string>

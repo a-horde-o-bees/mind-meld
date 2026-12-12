@@ -1,6 +1,6 @@
 import { canWrite, CollectionError, membership } from './collections'
 import { DEFAULT_HISTORY_DAYS, RETENTION_MOST_DAYS } from './history'
-import { collectionOfIndexRoom } from './routing'
+import { collectionOfListRoom } from './routing'
 
 /**
  * How many days of history are kept, and who says. A collection's editors set it for
@@ -27,7 +27,7 @@ function clean(input: { days?: unknown }): number {
 
 /** How many days a room keeps its history. */
 export async function retentionOf(db: D1Database, room: string): Promise<number> {
-  const indexOf = collectionOfIndexRoom(room)
+  const indexOf = collectionOfListRoom(room)
   if (indexOf) return (await db.prepare(OF_COLLECTION).bind(indexOf).first<Row>())?.days ?? DEFAULT_HISTORY_DAYS
   const row = await db
     .prepare(

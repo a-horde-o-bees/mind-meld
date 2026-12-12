@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { below, level, nest, outline } from './nest'
-import { arrange } from './view'
+import { arrange } from './arrange'
 
 const records = (pointing: Record<string, string | null>) => Object.entries(pointing).map(([id, parent]) => ({ id, values: { parent } }))
 const placed = (pointing: Record<string, string | null>, field: string | null = 'parent') => Object.fromEntries(nest(records(pointing), field).map((record) => [record.id, record.closes === null ? record.under : `top, closes under ${record.closes}`]))

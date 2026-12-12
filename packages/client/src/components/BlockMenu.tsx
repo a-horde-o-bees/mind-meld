@@ -1,6 +1,6 @@
 import { openingBlocks, openingName, openingOn } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
-import { chooseView, useChosenView } from '../lib/chosen-view'
+import { chooseBlock, useChosenBlock } from '../lib/chosen-block'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
 import { Menu } from './ui'
 
@@ -11,7 +11,7 @@ const HISTORY = 'History'
  * or its history. It names the one on screen. Choosing a block while the
  * document is being changed leaves it being changed.
  */
-export function ViewMenu({
+export function BlockMenu({
   shown,
   documentId,
   onHome,
@@ -23,8 +23,8 @@ export function ViewMenu({
   onHome: () => void
 }) {
   const chosen = useMode(documentId)
-  const mode: Exclude<DocMode, 'shape'> = chosen === 'history' ? 'history' : 'view'
-  const picked = useChosenView(documentId)
+  const mode: Exclude<DocMode, 'edit'> = chosen === 'history' ? 'history' : 'view'
+  const picked = useChosenBlock(documentId)
   const offered = openingBlocks(shown).map((block, at) => ({ id: block.id, name: openingName(block, at) }))
   const on = openingOn(shown, picked)?.id ?? null
   const current = offered.find((each) => each.id === on)
@@ -52,7 +52,7 @@ export function ViewMenu({
                   aria-checked={active}
                   className={active ? 'is-active' : ''}
                   onClick={() => {
-                    chooseView(documentId, block.id)
+                    chooseBlock(documentId, block.id)
                     if (chosen === 'history') setMode(documentId, 'view')
                     onHome()
                     close()

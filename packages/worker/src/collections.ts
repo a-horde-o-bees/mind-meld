@@ -1,5 +1,5 @@
 import { CAPS } from './limits'
-import { collectionOfIndexRoom } from './routing'
+import { collectionOfListRoom } from './routing'
 
 /**
  * Collections: who belongs to each, and which collection every document is in.
@@ -265,10 +265,10 @@ export async function resolveRoomAccess(
   room: string,
   claimedCollectionId: string | null,
 ): Promise<RoomAccess | null> {
-  const indexed = collectionOfIndexRoom(room)
-  if (indexed !== null) {
-    const member = await membership(db, userId, indexed)
-    return member ? { collectionId: indexed, role: member.role } : null
+  const listCollection = collectionOfListRoom(room)
+  if (listCollection !== null) {
+    const member = await membership(db, userId, listCollection)
+    return member ? { collectionId: listCollection, role: member.role } : null
   }
 
   let document = await documentAccess(db, userId, room)
@@ -306,7 +306,7 @@ export async function resolveRoomAccess(
  * refusal leaves nothing behind, and say why when the collection refuses it.
  */
 export async function registerDocument(db: D1Database, userId: string, room: string, collectionId: string): Promise<RoomAccess> {
-  if (collectionOfIndexRoom(room) !== null) throw new CollectionError(404, 'No such document.')
+  if (collectionOfListRoom(room) !== null) throw new CollectionError(404, 'No such document.')
   const access = await resolveRoomAccess(db, userId, room, collectionId)
   if (access) return access
   const member = await membership(db, userId, collectionId)
@@ -327,14 +327,14 @@ export async function registerDocument(db: D1Database, userId: string, room: str
  * document never reveals that it is there.
  */
 export async function locateDocument(db: D1Database, userId: string, room: string): Promise<string | null> {
-  if (collectionOfIndexRoom(room) !== null) return null
+  if (collectionOfListRoom(room) !== null) return null
   const document = await documentAccess(db, userId, room)
   return document?.role ? document.collectionId : null
 }
 
 /** Remove a document's registration, for a member allowed to delete it. */
 export async function unregisterDocument(db: D1Database, userId: string, room: string): Promise<void> {
-  if (collectionOfIndexRoom(room) !== null) throw new CollectionError(404, 'No such document.')
+  if (collectionOfListRoom(room) !== null) throw new CollectionError(404, 'No such document.')
   const document = await documentAccess(db, userId, room)
   if (!document?.role) throw new CollectionError(404, 'No such document.')
   if (!canWrite(document.role)) throw new CollectionError(403, 'Readers cannot delete documents.')
@@ -344,10 +344,10 @@ export async function unregisterDocument(db: D1Database, userId: string, room: s
 /**
  * Put a document in another collection, for someone who can write in both.
  * Only the registration changes: the room, its id and its content stay, so
- * links to the document keep working and offline edits still merge.
+ * links to the document keep working and offline edits still combine.
  */
 export async function moveDocument(db: D1Database, userId: string, room: string, targetCollectionId: unknown): Promise<void> {
-  if (collectionOfIndexRoom(room) !== null) throw new CollectionError(404, 'No such document.')
+  if (collectionOfListRoom(room) !== null) throw new CollectionError(404, 'No such document.')
   if (typeof targetCollectionId !== 'string') throw new CollectionError(400, 'Name the collection to move it to.')
   const document = await documentAccess(db, userId, room)
   if (!document?.role) throw new CollectionError(404, 'No such document.')

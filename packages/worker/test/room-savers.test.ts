@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addBlock } from '@mind-meld/document/collab/blocks'
-import { keepBlock, keepOver, liftBlock, listKept, type SavedBlock } from '@mind-meld/document/collab/saved-blocks'
+import { saveBlock, saveOver, liftBlock, listSaved, type SavedBlock } from '@mind-meld/document/collab/saved-blocks'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { ACCESS_HEADERS, AGENT_PATH, DocRoom, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
 import { FakeSocket, readSync, STEP_1, STEP_2, syncMessage, UPDATE } from './room-harness'
@@ -18,14 +18,14 @@ function coded(script = "render('0')"): SavedBlock {
 
 const entry = (doc: Y.Doc, id: string) => doc.getMap<Y.Map<unknown>>('blocks').get(id)!
 
-/** The index room of a collection ana and ben both edit, whose copies write to it over sockets. */
+/** The list room of a collection ana and ben both edit, whose copies write to it over sockets. */
 async function scene() {
   const db = migratedDatabase()
   const ana = await addUser(db, 'ana')
   const ben = await addUser(db, 'ben')
   const collection = await createCollection(db, ana, 'Household')
   await addMember(db, collection.id, ben, 'editor')
-  const name = indexRoomOf(collection.id)
+  const name = listRoomOf(collection.id)
   await resolveRoomAccess(db, ana, name, null)
   const storage = memoryStorage()
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
@@ -100,43 +100,43 @@ describe('who saved a saved block', () => {
     const anas = await open(ana)
     const bens = await open(ben)
     // Ben's app says Ana saved it, as an app once wrote who saved a block.
-    const kept = await bens.write((doc) => {
-      const made = keepBlock(doc, coded())
+    const added = await bens.write((doc) => {
+      const made = saveBlock(doc, coded())
       entry(doc, made.id).set('by', JSON.stringify({ id: ana, name: 'Ana' }))
       return made
     })
     await anas.answer()
-    expect(listKept(anas.doc)).toMatchObject([{ id: kept.id, by: ben }])
-    expect(entry(anas.doc, kept.id).has('by')).toBe(false)
+    expect(listSaved(anas.doc)).toMatchObject([{ id: added.id, by: ben }])
+    expect(entry(anas.doc, added.id).has('by')).toBe(false)
   })
 
   it('is put back when an editor writes someone else in, so a forged saver cannot pass for the one looking', async () => {
     const { ana, ben, open } = await scene()
     const anas = await open(ana)
     const bens = await open(ben)
-    const kept = await bens.write((doc) => keepBlock(doc, coded()))
+    const added = await bens.write((doc) => saveBlock(doc, coded()))
     await anas.answer()
     // Ben writes in that Ana saved it, as the room writes it.
-    await bens.write((doc) => entry(doc, kept.id).set('saver', JSON.stringify({ version: kept.version, by: ana })))
+    await bens.write((doc) => entry(doc, added.id).set('saver', JSON.stringify({ version: added.version, by: ana })))
     await anas.answer()
     await bens.answer()
-    expect(listKept(anas.doc)[0]!.by).toBe(ben)
-    expect(listKept(bens.doc)[0]!.by).toBe(ben)
+    expect(listSaved(anas.doc)[0]!.by).toBe(ben)
+    expect(listSaved(bens.doc)[0]!.by).toBe(ben)
   })
 
   it('is whoever saved it over, and nobody where what it holds was written by someone who did not save it', async () => {
     const { ana, ben, open } = await scene()
     const anas = await open(ana)
     const bens = await open(ben)
-    const kept = await bens.write((doc) => keepBlock(doc, coded()))
+    const added = await bens.write((doc) => saveBlock(doc, coded()))
     await anas.answer()
-    const over = await anas.write((doc) => keepOver(doc, kept.id, coded('render(1)')))
+    const over = await anas.write((doc) => saveOver(doc, added.id, coded('render(1)')))
     await bens.answer()
-    expect(listKept(bens.doc)[0]).toMatchObject({ version: over.version, by: ana })
+    expect(listSaved(bens.doc)[0]).toMatchObject({ version: over.version, by: ana })
     // Ben puts his script in Ana's saved block and leaves her version on it.
-    await bens.write((doc) => entry(doc, kept.id).set('saved', JSON.stringify(coded('render(2)'))))
+    await bens.write((doc) => entry(doc, added.id).set('saved', JSON.stringify(coded('render(2)'))))
     await anas.answer()
-    expect(listKept(anas.doc)[0]).toMatchObject({ version: over.version, by: 'unknown' })
+    expect(listSaved(anas.doc)[0]).toMatchObject({ version: over.version, by: 'unknown' })
   })
 
   it('is the person’s agent where their agent saved it', async () => {
@@ -144,7 +144,7 @@ describe('who saved a saved block', () => {
     const bens = await open(ben)
     const { id } = (await agent(ana, { call: 'keep', saved: coded() })) as { id: string }
     await bens.answer()
-    expect(listKept(bens.doc)).toMatchObject([{ id, by: `agent:${ana}` }])
+    expect(listSaved(bens.doc)).toMatchObject([{ id, by: `agent:${ana}` }])
     expect(await agent(ana, { call: 'kept' })).toMatchObject([{ id, code: true, saver: { by: `agent:${ana}` } }])
   })
 
@@ -153,15 +153,15 @@ describe('who saved a saved block', () => {
     const bens = await world.open(world.ben)
     // A room that did not record savers, as before rooms did.
     ;(world.room as unknown as { savers: unknown }).savers = null
-    const kept = await bens.write((doc) => {
-      const made = keepBlock(doc, coded())
+    const added = await bens.write((doc) => {
+      const made = saveBlock(doc, coded())
       entry(doc, made.id).set('by', JSON.stringify({ id: world.ana, name: 'Ana' }))
       return made
     })
-    expect(listKept(bens.doc)[0]).not.toHaveProperty('by')
+    expect(listSaved(bens.doc)[0]).not.toHaveProperty('by')
     await world.sleep()
     const anas = await world.open(world.ana)
-    expect(listKept(anas.doc)).toMatchObject([{ id: kept.id, by: world.ben }])
-    expect(entry(anas.doc, kept.id).has('by')).toBe(false)
+    expect(listSaved(anas.doc)).toMatchObject([{ id: added.id, by: world.ben }])
+    expect(entry(anas.doc, added.id).has('by')).toBe(false)
   })
 })

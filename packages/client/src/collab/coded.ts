@@ -1,7 +1,7 @@
 import type { Wire } from '@mind-meld/document/lib/block'
 import { question } from '@mind-meld/document/lib/delete-prompt'
 import { changeAsking, type Change, type Channel } from '@mind-meld/document/collab/channel'
-import { OperationError, type Created, type FieldShape, type ReadRecord } from '@mind-meld/document/collab/operations'
+import { OperationError, type Created, type FieldStructure, type ReadRecord } from '@mind-meld/document/collab/operations'
 import type { FieldKind } from '@mind-meld/document/collab/records'
 import { UNKNOWN_NAME } from '@mind-meld/document/lib/writers'
 
@@ -24,7 +24,7 @@ export interface CodedField {
   several?: true
 }
 
-export interface CodedShape {
+export interface CodedStructure {
   /** The tables the block is wired to that are still there, by what the script calls each. */
   tables: Record<string, { name: string; fields: Record<string, CodedField> }>
   /** The record the block is handed where it sits inside a record block. */
@@ -57,7 +57,7 @@ interface WiredTable {
   name: string
   nameBy?: string
   /** By what the script calls each. */
-  fields: Map<string, FieldShape>
+  fields: Map<string, FieldStructure>
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -66,14 +66,14 @@ const quoted = (names: Iterable<string>) => [...names].map((name) => `"${name}"`
 // The changes a script can ask for: all of them to records, none to tables, fields or blocks.
 const RECORD_OPS = ['add_record', 'set_values', 'move_record', 'delete_record', 'count', 'add_link', 'remove_link', 'set_outcome', 'clear_outcome']
 
-export function codedChannel(data: Channel, uses: Record<string, Wire>, context: CodedContext = {}): { shape(): CodedShape; answer(call: unknown, args: unknown): unknown } {
+export function codedChannel(data: Channel, uses: Record<string, Wire>, context: CodedContext = {}): { structure(): CodedStructure; answer(call: unknown, args: unknown): unknown } {
   const wired = (): Map<string, WiredTable> => {
-    const tables = data.schema().tables
+    const tables = data.structure().tables
     const found = new Map<string, WiredTable>()
     for (const [name, wire] of Object.entries(uses)) {
       const table = tables.find((each) => each.id === wire.table)
       if (!table) continue
-      const fields = new Map<string, FieldShape>()
+      const fields = new Map<string, FieldStructure>()
       for (const [called, id] of Object.entries(wire.fields ?? {})) {
         const field = table.fields.find((each) => each.id === id)
         if (field) fields.set(called, field)
@@ -83,7 +83,7 @@ export function codedChannel(data: Channel, uses: Record<string, Wire>, context:
     return found
   }
 
-  const shape = (): CodedShape => {
+  const structure = (): CodedStructure => {
     const tables = wired()
     const calledBy = new Map([...tables].map(([name, table]) => [table.id, name]))
     return {
@@ -118,7 +118,7 @@ export function codedChannel(data: Channel, uses: Record<string, Wire>, context:
     return table
   }
 
-  const fieldCalled = (table: WiredTable, name: unknown): FieldShape => {
+  const fieldCalled = (table: WiredTable, name: unknown): FieldStructure => {
     const field = typeof name === 'string' ? table.fields.get(name) : undefined
     if (!field) throw new OperationError(`${typeof name === 'string' ? `"${name}"` : 'that'} is not a field this block is wired to in the table ${table.name || 'Untitled'}: it is wired to ${quoted(table.fields.keys())}`)
     return field
@@ -207,7 +207,7 @@ export function codedChannel(data: Channel, uses: Record<string, Wire>, context:
   }
 
   return {
-    shape,
+    structure,
     answer(call, args) {
       if (call === 'read') return read(args)
       if (call === 'change') return change(args)

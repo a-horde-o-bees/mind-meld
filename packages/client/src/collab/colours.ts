@@ -1,5 +1,5 @@
-import { MERGE_WRITER, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
-import type { Author } from './highlights'
+import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
+import type { NamedWriter } from './highlights'
 
 /**
  * The colour each person's changes show in, in one document on this device.
@@ -9,7 +9,7 @@ import type { Author } from './highlights'
  */
 export interface Colours {
   /** The hue for a person, taking the next free one the first time they are asked for. */
-  hueOf(author: Author | null): number
+  hueOf(writer: NamedWriter | null): number
 }
 
 /**
@@ -73,20 +73,20 @@ export function paint(hue: number, property: '--lit-hue' | '--hue' = '--lit-hue'
  * named, or by the system itself. They show in one muted colour and take
  * none of the colours handed out to people.
  */
-export function nobody(author: Author | null): boolean {
-  return !author || author.id === UNKNOWN_WRITER || author.id === MERGE_WRITER
+export function nobody(writer: NamedWriter | null): boolean {
+  return !writer || writer.id === UNKNOWN_WRITER || writer.id === SYSTEM_WRITER
 }
 
 export function createColours(): Colours {
   // The order people appeared in, so a change of palette recolours them all.
   const given = new Map<string, number>()
   return {
-    hueOf(author) {
-      if (!author || nobody(author)) return 0
-      let position = given.get(author.id)
+    hueOf(writer) {
+      if (!writer || nobody(writer)) return 0
+      let position = given.get(writer.id)
       if (position === undefined) {
         position = given.size
-        given.set(author.id, position)
+        given.set(writer.id, position)
       }
       return hueAt(position)
     },

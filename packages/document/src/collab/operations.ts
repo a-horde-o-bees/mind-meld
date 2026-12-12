@@ -1,11 +1,11 @@
 import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
-import { arrange, sorted } from '../lib/view'
+import { arrange, sorted } from '../lib/arrange'
 import { nest } from '../lib/nest'
 import { UNSETTLED, isUnsettled } from '../lib/unsettled'
-import { listCollisions, settleCollision, type Collision } from './collisions'
+import { listPlaceConflicts, settlePlaceConflict, type PlaceConflict } from './place-conflicts'
 import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
-import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
+import { handedOn, refined, type BlockConfig, type Passed } from '../lib/block'
 import type { Limits } from '../lib/rules'
 import { consequenceSaid } from '../lib/delete-prompt'
 import { foresee, type Consequence } from './consequences'
@@ -17,13 +17,13 @@ import * as restoring from './restore'
 import { applyTemplate, TEMPLATES } from './templates'
 import { makeId } from '../lib/id'
 import { recordName, recordTitle } from './rows'
-import { SchemaError, type Field, type FieldKind, type RecordItem, type Value } from './records'
+import { RefusedChange, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
 /**
- * The typed layer as plain data: a document's shape and records read out as
+ * The typed layer as plain data: a document's structure and records read out as
  * JSON, and changes described as a list of named operations. An agent, or any
  * interface that is not this app's own code, works with a document only
- * through here, so everything it writes is something every view can read.
+ * through here, so everything it writes is something every block can read.
  */
 
 export class OperationError extends Error {
@@ -49,7 +49,7 @@ export class NeedsAccepting extends OperationError {
   }
 }
 
-export interface FieldShape {
+export interface FieldStructure {
   id: string
   name: string
   kind: FieldKind
@@ -79,11 +79,11 @@ interface Naming {
   unsettled?: records.TableConfigPart[]
 }
 
-export interface DocumentShape {
+export interface DocumentStructure {
   /** The tables the document keeps its records in, each with the text field its records are named by. */
-  tables: ({ id: string; name: string; fields: FieldShape[] } & Naming)[]
+  tables: ({ id: string; name: string; fields: FieldStructure[] } & Naming)[]
   /** The document's blocks, which are everything it shows, each straight before what it holds and the blocks in one holder in their order. */
-  blocks: (BlockProps & {
+  blocks: (BlockConfig & {
     id: string
     in: string | null
     /** On a block wired to a table or field the document does not hold: what it lacks, in words. */
@@ -92,15 +92,15 @@ export interface DocumentShape {
     opensMissing?: true
   })[]
   /** Names, configuration and places that people set without seeing each other's change. Configuration in conflict takes no effect until it is settled; at a name, a kind or a place `standing` is what holds meanwhile. */
-  conflicts?: Collision[]
+  conflicts?: PlaceConflict[]
 }
 
-const conflictsOf = (doc: Y.Doc): { conflicts?: Collision[] } => {
-  const found = listCollisions(doc)
+const conflictsOf = (doc: Y.Doc): { conflicts?: PlaceConflict[] } => {
+  const found = listPlaceConflicts(doc)
   return found.length > 0 ? { conflicts: found } : {}
 }
 
-function shapeOf(doc: Y.Doc, field: Field): FieldShape {
+function fieldStructure(doc: Y.Doc, field: Field): FieldStructure {
   return {
     id: field.id,
     name: field.name,
@@ -126,14 +126,14 @@ function namedBy(doc: Y.Doc, table: string): Naming {
   return isUnsettled(field) ? { unsettled: ['nameBy'] } : field ? { nameBy: field.id } : {}
 }
 
-function shapesUnder(doc: Y.Doc, table: string): FieldShape[] {
-  return records.listFields(doc, table, { includeHidden: true }).map((field) => shapeOf(doc, field))
+function fieldStructures(doc: Y.Doc, table: string): FieldStructure[] {
+  return records.listFields(doc, table, { includeHidden: true }).map((field) => fieldStructure(doc, field))
 }
 
-export function readSchema(doc: Y.Doc): DocumentShape {
+export function readStructure(doc: Y.Doc): DocumentStructure {
   const held = new Set(blocks.listBlocks(doc).map((block) => block.id))
   return {
-    tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...namedBy(doc, id), fields: shapesUnder(doc, id) })),
+    tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...namedBy(doc, id), fields: fieldStructures(doc, id) })),
     blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => {
       const lacking = saving.lackingOf(doc, block.id)
       return {
@@ -151,7 +151,7 @@ export interface OutlineField {
   name: string
   kind: FieldKind
   hidden?: true
-  /** How many choices a choice field has. Their ids come with the full schema. */
+  /** How many choices a choice field has. Their ids come with the full structure. */
   choices?: number
   target?: string
   /** The configuration in conflict, which takes no effect until it is settled. */
@@ -164,9 +164,9 @@ export interface OutlineTable extends Naming {
   fields: OutlineField[]
 }
 
-export interface DocumentOutline {
+export interface StructureSummary {
   tables: OutlineTable[]
-  conflicts?: Collision[]
+  conflicts?: PlaceConflict[]
 }
 
 function outlineOf(doc: Y.Doc, table: string): Omit<OutlineTable, 'id' | 'name'> {
@@ -186,11 +186,11 @@ function outlineOf(doc: Y.Doc, table: string): Omit<OutlineTable, 'id' | 'name'>
 }
 
 /**
- * A document's shape at a glance: each table's fields by id, name and kind,
+ * A document's structure at a glance: each table's fields by id, name and kind,
  * and the field its records are named by. Enough to find one's way around;
- * choices, blocks and the rest come with `readSchema`.
+ * choices, blocks and the rest come with `readStructure`.
  */
-export function readOutline(doc: Y.Doc): DocumentOutline {
+export function readStructureSummary(doc: Y.Doc): StructureSummary {
   return { tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) })), ...conflictsOf(doc) }
 }
 
@@ -621,11 +621,11 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
         return null
       }
       const place = { map: text(args, 'map'), id: text(args, 'id'), key: text(args, 'key') }
-      const open = listCollisions(doc).find((each) => each.map === place.map && each.id === place.id && each.key === place.key)
+      const open = listPlaceConflicts(doc).find((each) => each.map === place.map && each.id === place.id && each.key === place.key)
       if (!open) throw new OperationError('no conflict is open there')
       const kept = open.candidates.find((each) => JSON.stringify(each.value) === JSON.stringify(args.value ?? null))
       if (!kept) throw new OperationError('"value" must be one of the conflict\'s candidates')
-      settleCollision(doc, place, kept.value)
+      settlePlaceConflict(doc, place, kept.value)
       return null
     }
     case 'add_block':
@@ -754,7 +754,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       const key = text(args, 'template')
       const template = TEMPLATES.find((each) => each.key === key)
       if (!template) throw new OperationError(`no template "${key}"`)
-      if (blocks.hasShape(doc)) throw new OperationError('a template is applied only to a document that has no tables, fields or blocks yet')
+      if (blocks.hasStructure(doc)) throw new OperationError('a template is applied only to a document that has no tables, fields or blocks yet')
       applyTemplate(doc, template)
       return null
     }
@@ -930,7 +930,7 @@ function makeAll(into: Y.Doc, changes: unknown[], context: ChangeContext, found?
       if (id !== null) created.push({ change, ...(as === undefined ? {} : { as }), id })
       if (id !== null && as !== undefined) named.set(as, id)
     } catch (err) {
-      if (err instanceof OperationError || err instanceof SchemaError || err instanceof TextConflict) {
+      if (err instanceof OperationError || err instanceof RefusedChange || err instanceof TextConflict) {
         throw new OperationError(`change ${change} (${op}): ${err.message}`, err instanceof OperationError ? err.reason : err.message)
       }
       throw err

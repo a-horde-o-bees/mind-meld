@@ -38,7 +38,7 @@ function everything(): Y.Doc {
     { op: 'change_field', field: owner!, target: people! },
     asChange({ op: 'change_field', field: count!, calc: { over: owner!, sum: null } }),
   ])
-  const choices = data.schema().tables.find((table) => table.id === tasks)!.fields.find((field) => field.id === status)!.choices!.map((choice) => choice.id)
+  const choices = data.structure().tables.find((table) => table.id === tasks)!.fields.find((field) => field.id === status)!.choices!.map((choice) => choice.id)
   const [ana] = data.change([{ op: 'add_record', table: people!, values: { [id('person')]: 'Ana' } }]).map((each) => each.id)
   const records: string[] = []
   for (let index = 0; index < 40; index++) {
@@ -132,7 +132,7 @@ describe('slimming a loaded document', () => {
     slimmed.on('update', (update: Uint8Array) => fromSlimmed.push(update))
 
     const data = channelOf(slimmed)
-    const tasks = data.schema().tables.find((table) => table.name === 'Tasks')!
+    const tasks = data.structure().tables.find((table) => table.name === 'Tasks')!
     const name = tasks.fields.find((field) => field.name === 'Name')!.id
     const notes = tasks.fields.find((field) => field.name === 'Notes')!.id
     const [first] = data.read({ table: tasks.id }) as { id: string }[]
@@ -159,7 +159,7 @@ describe('slimming a loaded document', () => {
 
     expect(Y.encodeStateAsUpdate(slimmed)).toEqual(Y.encodeStateAsUpdate(plain))
     expect(readable(slimmed)).toBe(readable(plain))
-    expect(channelOf(plain).schema()).toEqual(data.schema())
+    expect(channelOf(plain).structure()).toEqual(data.structure())
     expect(channelOf(plain).read({ table: tasks.id })).toEqual(data.read({ table: tasks.id }))
     // A peer integrates the same items in another order, so its maps list their keys in another order.
     expect(Y.equalSnapshots(Y.snapshot(peer), Y.snapshot(slimmed))).toBe(true)
@@ -171,7 +171,7 @@ describe('slimming a loaded document', () => {
     slim(doc)
     const peer = loaded(doc)
     const data = channelOf(peer)
-    const tasks = data.schema().tables.find((table) => table.name === 'Tasks')!
+    const tasks = data.structure().tables.find((table) => table.name === 'Tasks')!
     const name = tasks.fields.find((field) => field.name === 'Name')!.id
     const before = Y.encodeStateVector(doc)
     data.change([{ op: 'add_record', table: tasks.id, values: { [name]: 'Arrived' } }])

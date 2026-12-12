@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { CollectionError, createCollection, resolveRoomAccess } from '../src/collections'
 import { DEFAULT_HISTORY_DAYS } from '../src/history'
 import { readAccountRetention, readCollectionRetention, retentionOf, setAccountRetention, setCollectionRetention } from '../src/retention'
-import { indexRoomOf } from '../src/routing'
+import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 let db: D1Database
@@ -33,7 +33,7 @@ describe('how long a document keeps its history', () => {
     await resolveRoomAccess(db, ana, 'doc_a', shared)
     expect(await retentionOf(db, 'doc_a')).toEqual(DEFAULT_HISTORY_DAYS)
     expect(await retentionOf(db, 'doc_unlisted')).toEqual(DEFAULT_HISTORY_DAYS)
-    expect(await retentionOf(db, indexRoomOf(shared))).toEqual(DEFAULT_HISTORY_DAYS)
+    expect(await retentionOf(db, listRoomOf(shared))).toEqual(DEFAULT_HISTORY_DAYS)
   })
 
   it('follows the default of the account that created it, and nobody else’s', async () => {
@@ -49,7 +49,7 @@ describe('how long a document keeps its history', () => {
     await setAccountRetention(db, ben, WEEK)
     await setCollectionRetention(db, ana, shared, YEAR)
     expect(await retentionOf(db, 'doc_b')).toEqual(360)
-    expect(await retentionOf(db, indexRoomOf(shared))).toEqual(360)
+    expect(await retentionOf(db, listRoomOf(shared))).toEqual(360)
 
     expect(await setCollectionRetention(db, ana, shared, null)).toBeNull()
     expect(await retentionOf(db, 'doc_b')).toEqual(7)

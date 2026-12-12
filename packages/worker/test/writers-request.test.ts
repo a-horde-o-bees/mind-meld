@@ -52,7 +52,7 @@ beforeEach(async () => {
 const writers = (room = 'doc_first') => worker.fetch(new Request(`https://planner.example.com/api/rooms/${room}/writers`), env, { waitUntil: () => {} } as unknown as ExecutionContext)
 
 describe('the writers a person asks a document to name', () => {
-  it('names each account its flags name, and leaves out one that is gone', async () => {
+  it('names each account its conflict entries name, and leaves out one that is gone', async () => {
     const response = await writers()
     expect(response.status).toBe(200)
     expect(asked).toEqual([{ call: 'writers' }])
@@ -66,13 +66,13 @@ describe('the writers a person asks a document to name', () => {
     expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: {}, unnamed: true })
   })
 
-  it('names who a collection’s index records, for a member of the collection, as it names who saved a saved block', async () => {
+  it('names who a collection’s list records, for a member of the collection, as it names who saved a saved block', async () => {
     const response = await writers(`index_${household}`)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: { ana: 'ana' } })
   })
 
-  it('answers nothing of a collection’s index the person is not a member of', async () => {
+  it('answers nothing of a collection’s list the person is not a member of', async () => {
     const response = await writers('index_other')
     expect(response.status).toBe(404)
     expect(asked).toEqual([])

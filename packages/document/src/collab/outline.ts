@@ -1,7 +1,7 @@
-import { BLOCK_PROPS, CODE_MOST, HOLDERS, fieldsNamedBy, type Block, type BlockKind, type BlockProps, type Shown } from '../lib/block'
+import { BLOCK_CONFIG, CODE_MOST, HOLDERS, fieldsNamedBy, type Block, type BlockKind, type BlockConfig, type Shown } from '../lib/block'
 import { byOrder } from '../lib/fractional'
 import { isUnsettled, type Unsettled } from '../lib/unsettled'
-import { nests, SchemaError, type Choice, type Field, type Table } from './records'
+import { nests, RefusedChange, type Choice, type Field, type Table } from './records'
 import type { FieldSlot, Filling, SavedBlock, TableSlot } from './saved-blocks'
 
 /**
@@ -92,7 +92,7 @@ export function handedIn(at: Outline, holder: string | null): string | null {
 }
 
 // The table whose record a block has to be handed to show anything, or null when it needs none.
-function needs(at: Outline, block: BlockProps): string | null {
+function needs(at: Outline, block: BlockConfig): string | null {
   if (block.kind === 'field') return at.field(block.field)?.parent ?? null
   if (many(block) && block.through) return at.field(block.through)?.target?.level ?? null
   return null
@@ -109,7 +109,7 @@ export interface Lack {
  * fields that are not there. A block that lacks anything shows nothing of
  * the document until it is wired to what is.
  */
-export function lacks(at: Outline, block: BlockProps): Lack[] {
+export function lacks(at: Outline, block: BlockConfig): Lack[] {
   const tables = new Set(at.tables().map((table) => table.id))
   const named = block.kind === 'code' ? Object.values(block.uses ?? {}).map((wire) => wire.table) : 'of' in block ? [block.of] : []
   const gone = (ids: string[], what: Lack['what'], there: (id: string) => boolean) => [...new Set(ids)].filter((id) => !there(id)).map((id): Lack => ({ id, what }))
@@ -117,40 +117,40 @@ export function lacks(at: Outline, block: BlockProps): Lack[] {
 }
 
 /** Refuse a block that cannot stand in a holder as it is wired. */
-export function checkBlock(at: Outline, block: BlockProps, holder: string | null): void {
-  for (const id of fieldsNamedBy(block)) if (!at.field(id)) throw new SchemaError(`no field ${id}`)
+export function checkBlock(at: Outline, block: BlockConfig, holder: string | null): void {
+  for (const id of fieldsNamedBy(block)) if (!at.field(id)) throw new RefusedChange(`no field ${id}`)
   const handed = handedIn(at, holder)
   if (block.kind === 'field') {
-    if (handed === null || at.field(block.field)!.parent !== handed) throw new SchemaError(`a field block sits in a block that hands it a record of its field's table`)
+    if (handed === null || at.field(block.field)!.parent !== handed) throw new RefusedChange(`a field block sits in a block that hands it a record of its field's table`)
     return
   }
   if (block.kind === 'text' || block.kind === 'stack' || block.kind === 'tabs' || block.kind === 'columns') return
   if (block.kind === 'code') {
     for (const [name, wire] of Object.entries(block.uses ?? {})) {
-      if (!at.tables().some((table) => table.id === wire.table)) throw new SchemaError(`no table ${wire.table}`)
-      for (const id of Object.values(wire.fields ?? {})) if (at.field(id)!.parent !== wire.table) throw new SchemaError(`field ${id} is not a field of table ${wire.table}, which the script calls "${name}"`)
+      if (!at.tables().some((table) => table.id === wire.table)) throw new RefusedChange(`no table ${wire.table}`)
+      for (const id of Object.values(wire.fields ?? {})) if (at.field(id)!.parent !== wire.table) throw new RefusedChange(`field ${id} is not a field of table ${wire.table}, which the script calls "${name}"`)
     }
-    for (const part of ['html', 'script'] as const) if ((block[part]?.length ?? 0) > CODE_MOST) throw new SchemaError(`a coded block's ${part} holds at most ${CODE_MOST} characters`)
+    for (const part of ['html', 'script'] as const) if ((block[part]?.length ?? 0) > CODE_MOST) throw new RefusedChange(`a coded block's ${part} holds at most ${CODE_MOST} characters`)
     return
   }
-  if (!at.tables().some((table) => table.id === block.of)) throw new SchemaError(`no table ${block.of}`)
+  if (!at.tables().some((table) => table.id === block.of)) throw new RefusedChange(`no table ${block.of}`)
   // A record block inside another block lays out the record it is handed there, so it is of that record's table.
   if (block.kind === 'record') {
-    if (holder !== null && handed !== block.of) throw new SchemaError(`a record block inside another is of the table whose record it is handed there`)
+    if (holder !== null && handed !== block.of) throw new RefusedChange(`a record block inside another is of the table whose record it is handed there`)
     return
   }
   const within = new Set(at.fields(block.of, { includeHidden: true }).map((field) => field.id))
-  for (const id of fieldsNamedBy(block)) if (!within.has(id)) throw new SchemaError(`field ${id} is not a field of table ${block.of}`)
+  for (const id of fieldsNamedBy(block)) if (!within.has(id)) throw new RefusedChange(`field ${id} is not a field of table ${block.of}`)
   if (block.through) {
     const through = at.field(block.through)!
-    if (through.kind !== 'reference' || through.target === null) throw new SchemaError(`field ${block.through} is not a reference`)
-    if (handed === null || handed !== needs(at, block)) throw new SchemaError(`"through" is for a block inside one that hands it a record of the table field ${block.through} points at`)
+    if (through.kind !== 'reference' || through.target === null) throw new RefusedChange(`field ${block.through} is not a reference`)
+    if (handed === null || handed !== needs(at, block)) throw new RefusedChange(`"through" is for a block inside one that hands it a record of the table field ${block.through} points at`)
   }
   if (block.opens) {
     // Blocks are made in any order, so one that is not there yet is checked when the list of changes is whole.
     const target = at.block(block.opens)
     if (target && !(target.in === null && (target.kind === 'record' || (block.kind !== 'upcoming' && (target.kind === 'table' || target.kind === 'list'))) && target.of === block.of)) {
-      throw new SchemaError(
+      throw new RefusedChange(
         block.kind === 'upcoming'
           ? `a line of an upcoming block opens a record block of the same table at the top of the document, and ${block.opens} is not one`
           : `a row opens a block at the top of the document that shows records of the same table, and ${block.opens} is not one`,
@@ -158,19 +158,19 @@ export function checkBlock(at: Outline, block: BlockProps, holder: string | null
     }
   }
   if (block.kind === 'upcoming') {
-    if (at.field(block.field)!.kind !== 'schedule') throw new SchemaError(`field ${block.field} is not a schedule`)
+    if (at.field(block.field)!.kind !== 'schedule') throw new RefusedChange(`field ${block.field} is not a schedule`)
     return
   }
-  if (block.nestBy && !nests(at.field(block.nestBy)!)) throw new SchemaError(`field ${block.nestBy} cannot nest: it is not a reference that holds one record of its own table`)
-  if (block.kind === 'list' && block.tick && at.field(block.tick)!.kind !== 'checkbox') throw new SchemaError(`field ${block.tick} is not a checkbox`)
+  if (block.nestBy && !nests(at.field(block.nestBy)!)) throw new RefusedChange(`field ${block.nestBy} cannot nest: it is not a reference that holds one record of its own table`)
+  if (block.kind === 'list' && block.tick && at.field(block.tick)!.kind !== 'checkbox') throw new RefusedChange(`field ${block.tick} is not a checkbox`)
 }
 
 /** Refuse a holder that is not there or holds no blocks. */
 export function checkHolder(at: Outline, holder: string | null): void {
   if (holder === null) return
   const block = at.block(holder)
-  if (!block) throw new SchemaError(`no block ${holder}`)
-  if (!HOLDERS.includes(block.kind)) throw new SchemaError(`${a(block.kind)} block holds no blocks`)
+  if (!block) throw new RefusedChange(`no block ${holder}`)
+  if (!HOLDERS.includes(block.kind)) throw new RefusedChange(`${a(block.kind)} block holds no blocks`)
 }
 
 /** Every block inside a block, at every depth. */
@@ -189,13 +189,13 @@ export function inside(all: Block[], id: string): string[] {
 }
 
 /** Whether a block of this kind can be placed in a holder, for an editor to offer only what fits. */
-export function fitsIn(at: Outline, block: BlockProps, holder: string | null): boolean {
+export function fitsIn(at: Outline, block: BlockConfig, holder: string | null): boolean {
   try {
     checkHolder(at, holder)
     checkBlock(at, block, holder)
     return true
   } catch (err) {
-    if (err instanceof SchemaError) return false
+    if (err instanceof RefusedChange) return false
     throw err
   }
 }
@@ -205,7 +205,7 @@ export interface Offer {
   kind: BlockKind
   /** What sets it apart from the others of its kind, or empty where the kind says it all. */
   label: string
-  block: BlockProps
+  block: BlockConfig
 }
 
 /**
@@ -292,9 +292,9 @@ export function holdersFor(at: Outline, id: string): Block[] {
   const all = at.blocks()
   const block = all.find((each) => each.id === id)
   if (!block) return []
-  const { id: _id, in: was, order: _order, ...props } = block
+  const { id: _id, in: was, order: _order, ...config } = block
   const within = new Set([id, ...inside(all, id)])
-  return outlineBlocks(at).filter((each) => HOLDERS.includes(each.kind) && !within.has(each.id) && each.id !== was && fitsIn(at, props as BlockProps, each.id))
+  return outlineBlocks(at).filter((each) => HOLDERS.includes(each.kind) && !within.has(each.id) && each.id !== was && fitsIn(at, config as BlockConfig, each.id))
 }
 
 /** How many blocks a block holds, at every depth. */
@@ -311,15 +311,15 @@ export function countInside(at: Outline, id: string): number {
  */
 export function rewiring(at: Outline, id: string, of: string): Record<string, unknown> | null {
   const block = at.block(id)
-  if (!block) throw new SchemaError(`no block ${id}`)
-  if (block.kind === 'upcoming') throw new SchemaError('an upcoming block is wired to a schedule field: change its "of" and "field" together')
-  if (block.kind !== 'table' && block.kind !== 'list' && block.kind !== 'record') throw new SchemaError(`${a(block.kind)} block is of no table`)
+  if (!block) throw new RefusedChange(`no block ${id}`)
+  if (block.kind === 'upcoming') throw new RefusedChange('an upcoming block is wired to a schedule field: change its "of" and "field" together')
+  if (block.kind !== 'table' && block.kind !== 'list' && block.kind !== 'record') throw new RefusedChange(`${a(block.kind)} block is of no table`)
   if (block.of === of) return null
   if (block.kind === 'record') {
-    if (countInside(at, id) > 0) throw new SchemaError('a record block that holds blocks keeps its table: they are wired to its fields')
+    if (countInside(at, id) > 0) throw new RefusedChange('a record block that holds blocks keeps its table: they are wired to its fields')
     return { of, filters: null, sort: null, groupBy: null }
   }
-  const cleared = Object.fromEntries(BLOCK_PROPS[block.kind].filter((key) => !['of', 'fields', 'search', 'readOnly', 'children', 'numbering'].includes(key)).map((key) => [key, null]))
+  const cleared = Object.fromEntries(BLOCK_CONFIG[block.kind].filter((key) => !['of', 'fields', 'search', 'readOnly', 'children', 'numbering'].includes(key)).map((key) => [key, null]))
   return { ...cleared, of, fields: 'all' }
 }
 

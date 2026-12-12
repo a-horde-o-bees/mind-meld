@@ -1,24 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import {
-  adoptItem,
+  adoptListed,
   createFolder,
-  createItem,
+  listDocument,
   deleteTemplate,
   listTemplates,
   saveTemplate,
   deleteFolder,
   folderContents,
-  getItem,
+  getListed,
   listChildren,
   listFolders,
-  listItems,
+  listedDocuments,
   moveFolder,
-  moveItem,
+  moveListed,
   plantFolders,
-  touchItem,
+  touchListed,
   TOUCH_EVERY_MS,
-} from './collection-index'
+} from './collection-list'
 
 function pair(seed: (doc: Y.Doc) => void): [Y.Doc, Y.Doc] {
   const a = new Y.Doc()
@@ -34,9 +34,9 @@ function sync(a: Y.Doc, b: Y.Doc): void {
 }
 
 const inFolder = (doc: Y.Doc, folder: string | null) =>
-  listItems(doc)
-    .filter((item) => item.folder === folder)
-    .map((item) => item.title)
+  listedDocuments(doc)
+    .filter((listed) => listed.folder === folder)
+    .map((listed) => listed.title)
 
 describe('folders in a collection', () => {
   it('nest to any depth and keep their order among siblings', () => {
@@ -54,15 +54,15 @@ describe('folders in a collection', () => {
   it('files a document into a folder and orders it among that folder\'s documents', () => {
     const doc = new Y.Doc()
     const trips = createFolder(doc, 'Trips')
-    createItem(doc, 'doc', 'Packing', 'u', trips.id)
-    createItem(doc, 'doc', 'Budget', 'u', trips.id)
-    const loose = createItem(doc, 'doc', 'Itinerary', 'u')
+    listDocument(doc, 'doc', 'Packing', 'u', trips.id)
+    listDocument(doc, 'doc', 'Budget', 'u', trips.id)
+    const loose = listDocument(doc, 'doc', 'Itinerary', 'u')
     expect(inFolder(doc, null)).toEqual(['Itinerary'])
-    moveItem(doc, loose.id, 1, trips.id)
+    moveListed(doc, loose.id, 1, trips.id)
     expect(inFolder(doc, trips.id)).toEqual(['Packing', 'Itinerary', 'Budget'])
-    moveItem(doc, loose.id, 0)
+    moveListed(doc, loose.id, 0)
     expect(inFolder(doc, trips.id)).toEqual(['Itinerary', 'Packing', 'Budget'])
-    moveItem(doc, loose.id, 0, null)
+    moveListed(doc, loose.id, 0, null)
     expect(inFolder(doc, null)).toEqual(['Itinerary'])
   })
 
@@ -81,7 +81,7 @@ describe('folders in a collection', () => {
     const trips = createFolder(doc, 'Trips')
     const japan = createFolder(doc, 'Japan', trips.id)
     const tokyo = createFolder(doc, 'Tokyo', japan.id)
-    createItem(doc, 'doc', 'Rail pass', 'u', japan.id)
+    listDocument(doc, 'doc', 'Rail pass', 'u', japan.id)
     deleteFolder(doc, japan.id)
     expect(listFolders(doc).find((folder) => folder.id === tokyo.id)!.parent).toBe(trips.id)
     expect(inFolder(doc, trips.id)).toEqual(['Rail pass'])
@@ -89,12 +89,12 @@ describe('folders in a collection', () => {
 
   it('shows a document at the top when its folder was deleted on another device', () => {
     let trips = ''
-    let item = ''
+    let listed = ''
     const [a, b] = pair((doc) => {
       trips = createFolder(doc, 'Trips').id
-      item = createItem(doc, 'doc', 'Budget', 'u').id
+      listed = listDocument(doc, 'doc', 'Budget', 'u').id
     })
-    moveItem(a, item, 0, trips)
+    moveListed(a, listed, 0, trips)
     deleteFolder(b, trips)
     sync(a, b)
     expect(inFolder(a, null)).toEqual(['Budget'])
@@ -111,8 +111,8 @@ describe('folders in a collection', () => {
     expect(moveFolder(a, one, two, 0)).toBe(true)
     expect(moveFolder(b, two, one, 0)).toBe(true)
     sync(a, b)
-    const shape = (doc: Y.Doc) => listFolders(doc).map((folder) => [folder.id, folder.parent, folder.flag])
-    expect(shape(a)).toEqual(shape(b))
+    const tree = (doc: Y.Doc) => listFolders(doc).map((folder) => [folder.id, folder.parent, folder.flag])
+    expect(tree(a)).toEqual(tree(b))
     const lifted = listFolders(a).filter((folder) => folder.flag === 'loop')
     expect(lifted.map((folder) => folder.id)).toEqual([one < two ? one : two])
     expect(lifted[0]!.parent).toBeNull()
@@ -135,35 +135,35 @@ describe('folders in a collection', () => {
     const from = new Y.Doc()
     const to = new Y.Doc()
     const trips = createFolder(from, 'Trips')
-    const moved = createItem(from, 'doc', 'Budget', 'u', trips.id)
-    adoptItem(to, moved)
-    expect(listItems(to)[0]).toMatchObject({ id: moved.id, folder: null })
+    const moved = listDocument(from, 'doc', 'Budget', 'u', trips.id)
+    adoptListed(to, moved)
+    expect(listedDocuments(to)[0]).toMatchObject({ id: moved.id, folder: null })
   })
 
   it('orders folders and documents together, wherever each is dropped', () => {
     const doc = new Y.Doc()
-    const budget = createItem(doc, 'doc', 'Budget', 'u')
+    const budget = listDocument(doc, 'doc', 'Budget', 'u')
     const trips = createFolder(doc, 'Trips')
-    createItem(doc, 'doc', 'Notes', 'u')
-    const names = () => listChildren(doc, null).map((child) => (child.kind === 'folder' ? child.folder.title : child.item.title))
+    listDocument(doc, 'doc', 'Notes', 'u')
+    const names = () => listChildren(doc, null).map((child) => (child.kind === 'folder' ? child.folder.title : child.listed.title))
     expect(names()).toEqual(['Budget', 'Trips', 'Notes'])
     moveFolder(doc, trips.id, null, 0)
     expect(names()).toEqual(['Trips', 'Budget', 'Notes'])
-    moveItem(doc, budget.id, 2)
+    moveListed(doc, budget.id, 2)
     expect(names()).toEqual(['Trips', 'Notes', 'Budget'])
   })
 
   it('can still place an entry beside two that were given the same key on different devices', () => {
     const [a, b] = pair((doc) => {
-      createItem(doc, 'doc', 'First', 'u')
+      listDocument(doc, 'doc', 'First', 'u')
     })
-    createItem(a, 'doc', 'From a', 'u')
+    listDocument(a, 'doc', 'From a', 'u')
     createFolder(b, 'From b')
     sync(a, b)
     const tied = listChildren(a, null)
     expect(tied[1]!.order).toBe(tied[2]!.order)
     const first = tied[0]!.id
-    moveItem(a, first, 2)
+    moveListed(a, first, 2)
     sync(a, b)
     expect(listChildren(a, null).map((child) => child.id)).toEqual(listChildren(b, null).map((child) => child.id))
     expect(listChildren(a, null).at(-1)!.id).toBe(first)
@@ -171,8 +171,8 @@ describe('folders in a collection', () => {
 
   it('lists a new document under the icon it was created with', () => {
     const doc = new Y.Doc()
-    const made = createItem(doc, 'doc', 'New task list', 'u1', null, '✅')
-    expect(listItems(doc).find((item) => item.id === made.id)?.icon).toBe('✅')
+    const made = listDocument(doc, 'doc', 'New task list', 'u1', null, '✅')
+    expect(listedDocuments(doc).find((listed) => listed.id === made.id)?.icon).toBe('✅')
   })
 })
 
@@ -182,17 +182,17 @@ describe('carrying a folder to another collection', () => {
     const trips = createFolder(from, 'Trips')
     const spain = createFolder(from, 'Spain', trips.id)
     createFolder(from, 'Elsewhere')
-    const plan = createItem(from, 'doc', 'Plan', 'u1', trips.id)
-    const hotels = createItem(from, 'doc', 'Hotels', 'u1', spain.id)
-    createItem(from, 'doc', 'Loose', 'u1')
+    const plan = listDocument(from, 'doc', 'Plan', 'u1', trips.id)
+    const hotels = listDocument(from, 'doc', 'Hotels', 'u1', spain.id)
+    listDocument(from, 'doc', 'Loose', 'u1')
     return { from, trips, spain, plan, hotels }
   }
 
   it('finds every folder and document under it, at any depth, and nothing beside it', () => {
     const { from, trips } = tree()
-    const { folders, items } = folderContents(from, trips.id)
+    const { folders, documents } = folderContents(from, trips.id)
     expect(folders.map((folder) => folder.title)).toEqual(['Trips', 'Spain'])
-    expect(items.map((item) => item.title).sort()).toEqual(['Hotels', 'Plan'])
+    expect(documents.map((listed) => listed.title).sort()).toEqual(['Hotels', 'Plan'])
   })
 
   it('recreates the folders with their names and nesting, last at the top of the other collection', () => {
@@ -209,22 +209,22 @@ describe('carrying a folder to another collection', () => {
     const { from, trips, plan } = tree()
     const to = new Y.Doc()
     const ids = plantFolders(to, folderContents(from, trips.id).folders)
-    adoptItem(to, plan, { folder: ids.get(trips.id)!, order: plan.order })
-    expect(getItem(to, plan.id)).toMatchObject({ title: 'Plan', folder: ids.get(trips.id), order: plan.order })
+    adoptListed(to, plan, { folder: ids.get(trips.id)!, order: plan.order })
+    expect(getListed(to, plan.id)).toMatchObject({ title: 'Plan', folder: ids.get(trips.id), order: plan.order })
   })
 })
 
 describe('when a document last changed', () => {
-  it('is recorded on its item at most once a minute, and never moved back', () => {
+  it('is recorded on its listed document at most once a minute, and never moved back', () => {
     const doc = new Y.Doc()
-    const item = createItem(doc, 'doc', 'Plan', 'u1')
-    const made = getItem(doc, item.id)!.updatedAt
-    expect(touchItem(doc, item.id, made + TOUCH_EVERY_MS - 1)).toBe(false)
-    expect(touchItem(doc, item.id, made + TOUCH_EVERY_MS)).toBe(true)
-    expect(getItem(doc, item.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
-    expect(touchItem(doc, item.id, made)).toBe(false)
-    expect(getItem(doc, item.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
-    expect(touchItem(doc, 'gone', made)).toBe(false)
+    const listed = listDocument(doc, 'doc', 'Plan', 'u1')
+    const made = getListed(doc, listed.id)!.updatedAt
+    expect(touchListed(doc, listed.id, made + TOUCH_EVERY_MS - 1)).toBe(false)
+    expect(touchListed(doc, listed.id, made + TOUCH_EVERY_MS)).toBe(true)
+    expect(getListed(doc, listed.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
+    expect(touchListed(doc, listed.id, made)).toBe(false)
+    expect(getListed(doc, listed.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
+    expect(touchListed(doc, 'gone', made)).toBe(false)
   })
 })
 
@@ -242,12 +242,12 @@ describe('saved templates', () => {
 
   it('remembers the plain kind a document started as, through a move to another collection', () => {
     const from = new Y.Doc()
-    const item = createItem(from, 'doc', 'Groceries', 'ana', null, '📋', 'list')
-    expect(getItem(from, item.id)!.base).toBe('list')
+    const listed = listDocument(from, 'doc', 'Groceries', 'ana', null, '📋', 'list')
+    expect(getListed(from, listed.id)!.base).toBe('list')
     const to = new Y.Doc()
-    adoptItem(to, getItem(from, item.id)!)
-    expect(getItem(to, item.id)!.base).toBe('list')
-    expect(createItem(from, 'doc', 'Old', 'ana').base).toBeUndefined()
+    adoptListed(to, getListed(from, listed.id)!)
+    expect(getListed(to, listed.id)!.base).toBe('list')
+    expect(listDocument(from, 'doc', 'Old', 'ana').base).toBeUndefined()
   })
 })
 
@@ -255,8 +255,8 @@ describe('saved templates', () => {
 describe('listing a new document', () => {
   it('lists it under an id chosen beforehand, as one registered with the server before it is listed is', () => {
     const doc = new Y.Doc()
-    const created = createItem(doc, 'doc', 'Chores', 'u', null, undefined, undefined, 'chosen')
+    const created = listDocument(doc, 'doc', 'Chores', 'u', null, undefined, undefined, 'chosen')
     expect(created.id).toBe('chosen')
-    expect(getItem(doc, 'chosen')).toMatchObject({ title: 'Chores' })
+    expect(getListed(doc, 'chosen')).toMatchObject({ title: 'Chores' })
   })
 })

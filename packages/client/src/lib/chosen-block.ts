@@ -17,15 +17,15 @@ function remembered(documentId: string): string | null {
   }
 }
 
-export function chosenView(documentId: string): string | null {
+export function chosenBlock(documentId: string): string | null {
   return chosen.get(documentId) ?? remembered(documentId)
 }
 
-export function chooseView(documentId: string, view: string): void {
-  if (chosenView(documentId) === view) return
-  chosen.set(documentId, view)
+export function chooseBlock(documentId: string, block: string): void {
+  if (chosenBlock(documentId) === block) return
+  chosen.set(documentId, block)
   try {
-    localStorage.setItem(key(documentId), view)
+    localStorage.setItem(key(documentId), block)
   } catch {
     // Without storage the choice lasts as long as the page.
   }
@@ -37,6 +37,6 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export function useChosenView(documentId: string): string | null {
-  return useSyncExternalStore(subscribe, () => chosenView(documentId))
+export function useChosenBlock(documentId: string): string | null {
+  return useSyncExternalStore(subscribe, () => chosenBlock(documentId))
 }

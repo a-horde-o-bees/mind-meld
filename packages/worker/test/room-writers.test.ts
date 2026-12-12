@@ -82,7 +82,7 @@ async function scene() {
   /** Hold the next search for past versions until released. */
   const holdPasts = () => pastsHeld[pastsHeld.push(gate()) - 1]!
 
-  /** Every author a copy has been told of. */
+  /** Every writer a copy has been told of. */
   const announced = (copy: { socket: FakeSocket }) =>
     copy.socket.received
       .filter((message): message is string => typeof message === 'string' && message.startsWith('__YPS:authors:'))
@@ -114,7 +114,7 @@ function gate(): Gate {
 }
 
 describe('the numbers a room writes under itself', () => {
-  it("names each person's agent and the room's own flags rightly, all in one wake", async () => {
+  it("names each person's agent and the room's own conflict entries rightly, all in one wake", async () => {
     const { room, open, agent, writersOf } = await scene()
     const first = await open('ana')
     const second = await open('ben')
@@ -133,9 +133,9 @@ describe('the numbers a room writes under itself', () => {
     })
     await second.answer()
     await first.write((doc) => setValue(doc, record, field, 'from ana'))
-    const flags = await writersOf(() => second.write((doc) => setValue(doc, record, field, 'from ben')), [first.doc, second.doc])
+    const entries = await writersOf(() => second.write((doc) => setValue(doc, record, field, 'from ben')), [first.doc, second.doc])
     expect(listRecords(room.document)[0]!.conflicts?.[field]).toHaveLength(2)
-    expect([...flags.values()]).toEqual(['merge'])
+    expect([...entries.values()]).toEqual(['merge'])
 
     // Each writes under the same number for as long as the room is awake.
     expect([...(await writersOf(() => agent('ana', 'Errands'))).keys()]).toEqual([...anas.keys()])

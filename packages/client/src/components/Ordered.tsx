@@ -32,8 +32,8 @@ export function Ordered<T>({
     return `${said}#${turn}`
   })
   return (
-    <div className="views__ordered">
-      <div className="shape__label">{label}</div>
+    <div className="blocks__ordered">
+      <div className="structure__label">{label}</div>
       <DragDropProvider
         sensors={DRAG_SENSORS}
         onDragEnd={(event) => {
@@ -45,7 +45,7 @@ export function Ordered<T>({
           onChange(next)
         }}
       >
-        <ul className="shape__fields">
+        <ul className="structure__fields">
           {items.map((item, at) => (
             <OrderedRow key={keys[at]} id={keys[at]!} index={at} name={describe(item)} bare={bare} onRemove={() => onChange(items.filter((_, index) => index !== at))}>
               {detail?.(item, (next) => onChange(items.map((each, index) => (index === at ? next : each))))}
@@ -53,7 +53,7 @@ export function Ordered<T>({
           ))}
         </ul>
       </DragDropProvider>
-      {items.length === 0 && !bare && <p className="shape__hint">Nothing yet.</p>}
+      {items.length === 0 && !bare && <p className="structure__hint">Nothing yet.</p>}
       {options.length > 0 && (
         <Menu label="+ Add" title={`Add to ${label.toLowerCase()}`} align="left" className="records__add">
           {(close) => (
@@ -81,15 +81,15 @@ export function Ordered<T>({
 function OrderedRow({ id, index, name, bare, onRemove, children }: { id: string; index: number; name: string; bare: boolean; onRemove: () => void; children?: ReactNode }) {
   const { ref, handleRef, isDragSource } = useSortable({ id, index })
   return (
-    <li ref={ref} className={isDragSource ? 'shape__item is-dragging' : 'shape__item'}>
-      <div className="shape__field">
+    <li ref={ref} className={isDragSource ? 'structure__item is-dragging' : 'structure__item'}>
+      <div className="structure__field">
         <button type="button" className="checklist__grip" ref={handleRef} title="Drag to reorder" aria-label={`Drag ${name} to reorder`}>
           ⠿
         </button>
-        {!bare && <span className="views__item">{name}</span>}
+        {!bare && <span className="blocks__item">{name}</span>}
         {children}
-        <span className="shape__tools">
-          <button type="button" className="shape__tool is-danger" title={`Take ${name} off this page. Nothing stored is deleted.`} onClick={onRemove}>
+        <span className="structure__tools">
+          <button type="button" className="structure__tool is-danger" title={`Take ${name} off this page. Nothing stored is deleted.`} onClick={onRemove}>
             Remove
           </button>
         </span>

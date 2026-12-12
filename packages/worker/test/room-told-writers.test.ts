@@ -9,7 +9,7 @@ import { addMember, addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
 import { FakeSocket, readSync, STEP_1, STEP_2, syncMessage, UPDATE } from './room-harness'
 
-const AUTHORS = '__YPS:authors:'
+const WRITERS_MESSAGE = '__YPS:authors:'
 
 /** A room ana, ben and cy share, whose copies connect as the app's do and write to it over sockets. */
 async function scene() {
@@ -90,10 +90,10 @@ function heard(copy: { doc: Y.Doc; socket: FakeSocket; since: number }) {
   let announcements = 0
   copy.socket.received.forEach((message, at) => {
     if (typeof message === 'string') {
-      if (!message.startsWith(AUTHORS)) return
+      if (!message.startsWith(WRITERS_MESSAGE)) return
       if (at >= copy.since) announcements += 1
       // `id` is what the room once announced in place of a writer.
-      for (const each of JSON.parse(message.slice(AUTHORS.length)) as { client: number; writer?: string; id?: string }[]) writers.set(each.client, each.writer ?? each.id!)
+      for (const each of JSON.parse(message.slice(WRITERS_MESSAGE.length)) as { client: number; writer?: string; id?: string }[]) writers.set(each.client, each.writer ?? each.id!)
       return
     }
     const sync = readSync(message)
@@ -145,7 +145,7 @@ describe('who a room tells its copies writes under each number', () => {
     expect([...unnamed]).toEqual([])
   })
 
-  it('names the flags the room raises itself as its own', async () => {
+  it('names the conflict entries the room writes itself as its own', async () => {
     const { open } = await scene()
     const watcher = await open('cy')
     const first = await open('ana')
@@ -198,8 +198,8 @@ describe('who a room tells its copies writes under each number', () => {
     anas.doc.clientID = victim
     await anas.write((doc) => addRecord(doc))
     const told = watcher.socket.received
-      .filter((message): message is string => typeof message === 'string' && message.startsWith(AUTHORS))
-      .flatMap((message) => JSON.parse(message.slice(AUTHORS.length)) as { client: number; writer: string }[])
+      .filter((message): message is string => typeof message === 'string' && message.startsWith(WRITERS_MESSAGE))
+      .flatMap((message) => JSON.parse(message.slice(WRITERS_MESSAGE.length)) as { client: number; writer: string }[])
       .filter((each) => each.client === victim)
       .map((each) => each.writer)
     expect(told).toEqual(['ana', 'ben', 'ana'])

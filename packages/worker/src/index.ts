@@ -43,7 +43,7 @@ import {
 } from './members'
 import { agentServer, ToolError } from './mcp'
 import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
-import { collectionOfIndexRoom, indexRoomOf, isValidRoom } from './routing'
+import { collectionOfListRoom, listRoomOf, isValidRoom } from './routing'
 
 export { DocRoom } from './room'
 
@@ -310,8 +310,8 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
   }
 
   if (suffix === WRITERS) {
-    // A collection's index records who saved each of its saved blocks, which its members name.
-    const open = collectionOfIndexRoom(name) === null ? await locateDocument(env.DB, user.id, name) : await resolveRoomAccess(env.DB, user.id, name, null)
+    // A collection's list records who saved each of its saved blocks, which its members name.
+    const open = collectionOfListRoom(name) === null ? await locateDocument(env.DB, user.id, name) : await resolveRoomAccess(env.DB, user.id, name, null)
     if (!open) return json({ error: 'unknown room' }, 404)
     // Only the accounts the document records writing it, so a reader learns no name the document does not already point at.
     const writers = (await askRoom(env, name, { call: 'writers' }, user.id)) as string[]
@@ -359,7 +359,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
  * this misses still catches up on its alarm.
  */
 async function recheckRooms(env: Env, collectionId: string): Promise<void> {
-  await recheck(env, [...(await roomsOf(env.DB, collectionId)), indexRoomOf(collectionId)])
+  await recheck(env, [...(await roomsOf(env.DB, collectionId)), listRoomOf(collectionId)])
 }
 
 /** Have these rooms re-check their open sockets and their collection's storage. Best effort. */
@@ -379,7 +379,7 @@ function roomAt(env: Env, room: string): DurableObjectStub {
  * so none is woken.
  */
 async function discardHistory(request: Request, env: Env, ctx: ExecutionContext, userId: string, name: string): Promise<Response> {
-  const access = collectionOfIndexRoom(name) === null ? await resolveRoomAccess(env.DB, userId, name, null) : null
+  const access = collectionOfListRoom(name) === null ? await resolveRoomAccess(env.DB, userId, name, null) : null
   if (!access) return json({ error: 'unknown room' }, 404)
   if (!canWrite(access.role)) return json({ error: 'Readers cannot discard a document’s history.' }, 403)
   const { before } = ((await request.json().catch(() => null)) ?? {}) as { before?: unknown }
@@ -541,7 +541,7 @@ async function deleteWholeCollection(env: Env, userId: string, id: string, ctx: 
   const rooms = await roomsToDelete(env.DB, userId, id)
   // Read before the delete takes the memberships with it.
   const members = await personalRoomsOfMembers(env.DB, id)
-  await Promise.all([...rooms, indexRoomOf(id)].map((room) => wipeRoom(env, room)))
+  await Promise.all([...rooms, listRoomOf(id)].map((room) => wipeRoom(env, room)))
   await deleteCollection(env.DB, userId, id)
   ctx.waitUntil(tellCollectionsChanged(env, members))
 }

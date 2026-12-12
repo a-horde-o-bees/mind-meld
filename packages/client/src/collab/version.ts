@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type * as Y from 'yjs'
 import type { Outcome } from '@mind-meld/document/lib/schedule'
-import type { Author } from './highlights'
+import type { NamedWriter } from './highlights'
 import { placeKey } from '@mind-meld/document/collab/reading'
 import type { Field, RecordItem } from '@mind-meld/document/collab/records'
 
@@ -11,11 +11,11 @@ import type { Field, RecordItem } from '@mind-meld/document/collab/records'
  */
 export interface Version {
   before: Y.Doc
-  author: Author | null
-  /** The colour the author's changes show in. */
+  writer: NamedWriter | null
+  /** The colour the writer's changes show in. */
   hue: number
   at: number
-  /** What the changeset changed, each as `record|field` with either left empty: a field alone is a change to the shape, as is a key of `shape-diff.ts`. */
+  /** What the changeset changed, each as `record|field` with either left empty: a field alone is a change to the structure, as is a key of `structure-diff.ts`. */
   changed: ReadonlySet<string>
   /** Open the restoring of one of the changeset's changes: a field of a record, with no field a record it deleted, or with no record a field it removed. Left out where nothing can be restored. */
   pick?: (record: string | null, field: string | null) => void
