@@ -628,6 +628,72 @@ button:focus-visible {
   background: var(--danger);
 }
 
+.status--not-saving .status__dot {
+  background: var(--danger);
+}
+
+.saving {
+  position: relative;
+}
+
+.saving__trigger {
+  padding: 2px 8px;
+  border: 1px solid var(--danger);
+  border-radius: 999px;
+  background: none;
+  color: var(--danger);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.saving__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  width: min(360px, calc(100vw - 32px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.saving__panel p {
+  margin: 0;
+}
+
+.saving__note {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.saving__act {
+  text-decoration: none;
+}
+
+.saving__act:not(.button--primary) {
+  color: var(--text);
+}
+
+/* On a phone it rises from the bottom of the screen, as the conflicts do. */
+@media (max-width: 640px) {
+  .saving__panel {
+    position: fixed;
+    top: auto;
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    width: auto;
+  }
+}
+
 .avatar {
   display: inline-grid;
   place-items: center;

@@ -11,6 +11,7 @@ import {
   deleteCollection,
   listCollections,
   orderCollections,
+  registerDocument,
   renameCollection,
   resolveRoomAccess,
   roomsToDelete,
@@ -21,7 +22,7 @@ import {
 } from './collections'
 import { listVar, type Env } from './env'
 import { readAccountRetention, readCollectionRetention, setAccountRetention, setCollectionRetention } from './retention'
-import { CAPS, storageOfCollections } from './limits'
+import { CAPS, collectionStoresTooMuch, storageOfCollections } from './limits'
 import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
 import { accountOf } from '@mind-meld/document/lib/writers'
@@ -281,7 +282,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  const methods = suffix === DISCARD ? ['POST'] : suffix === '' ? ['DELETE', 'GET', 'PATCH'] : ['GET']
+  const methods = suffix === DISCARD ? ['POST'] : suffix === '' ? ['DELETE', 'GET', 'PATCH', 'PUT'] : ['GET']
   if (!methods.includes(request.method)) {
     return json({ error: 'method not allowed' }, 405)
   }
@@ -336,8 +337,19 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
     return json({ ok: true })
   }
 
+  if (request.method === 'PUT') {
+    const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown }
+    if (typeof body.collectionId !== 'string') return json({ error: 'Say which collection the document is made in.' }, 400)
+    const { collectionId } = await registerDocument(env.DB, user.id, name, body.collectionId)
+    return json({ collectionId })
+  }
+
+  const collectionId = await locateDocument(env.DB, user.id, name)
+  const full = collectionId !== null && (await collectionStoresTooMuch(env.DB, collectionId))
   await unregisterDocument(env.DB, user.id, name)
   await wipeRoom(env, name)
+  // As after a discard: the rooms of a collection that was full are told to look again once it is not.
+  if (full && !(await collectionStoresTooMuch(env.DB, collectionId))) ctx.waitUntil(roomsOf(env.DB, collectionId).then((rooms) => recheck(env, rooms)))
   return json({ ok: true })
 }
 

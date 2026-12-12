@@ -6,6 +6,7 @@ import { writeUpdate } from 'y-protocols/sync'
 import * as Y from 'yjs'
 import { createTeller, type Seen } from '@mind-meld/document/lib/seen'
 import type { ItemType } from '@mind-meld/document/lib/types'
+import { createSavingState, lookAgain, onReturn, type SavingState } from '../lib/saving'
 import { nameWriter, readLearned, type Learned } from '../lib/writer-names'
 import { createColours } from './colours'
 import { createHighlights, type Highlights } from './highlights'
@@ -51,6 +52,8 @@ export interface DocHandle {
    * would treat an existing document as new.
    */
   whenSynced: Promise<void>
+  /** Whether the room takes the changes made here, as it last said. */
+  saving: SavingState
   /** Say what of the document is on screen here, or with null that none of it is. The room is told before the next change made here, and keeps it with that change. */
   showing(seen: Seen | null): void
 }
@@ -95,12 +98,18 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
   provider.on('custom-message', highlights.hearAuthors)
 
   const sending = paceSending(provider, doc)
+  const saving = createSavingState()
+  provider.on('custom-message', saving.hear)
+  provider.on('status', ({ status }: { status: string }) => {
+    if (status !== 'connected') saving.forget()
+  })
   const handle: DocHandle = {
     room,
     doc,
     provider,
     persistence,
     highlights,
+    saving,
     showing: sending.show,
     whenLocalReady: new Promise<void>((resolve) => {
       persistence.once('synced', () => resolve())
@@ -182,6 +191,14 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') sendWaitingChanges()
   })
+  // Something elsewhere may have freed a full collection while the tab was away.
+  onReturn(document, () =>
+    lookAgain(
+      [...entries.values()]
+        .filter((entry) => entry.handle.provider.ws?.readyState === WebSocket.OPEN)
+        .map((entry) => ({ saving: entry.handle.saving.current(), send: (message: string) => entry.handle.provider.sendMessage(message) })),
+    ),
+  )
 }
 
 export function releaseDoc(room: string): void {

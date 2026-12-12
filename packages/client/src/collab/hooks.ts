@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
 import type { Glow } from './highlights'
+import { SAVING, type Saving } from '../lib/saving'
 import { acquireDoc, releaseDoc, statusOf, type ConnectionStatus, type DocHandle } from './docs'
 
 export function useDoc(room: string | null, collectionId: string | null): DocHandle | null {
@@ -112,6 +113,13 @@ export function useConnectionStatus(handle: DocHandle | null): ConnectionStatus 
   }, [handle])
 
   return status
+}
+
+/** Whether the document's room takes the changes made here, as it last said; re-renders when it says otherwise. */
+export function useSaving(handle: DocHandle | null): Saving {
+  const subscribe = useCallback((onChange: () => void) => handle?.saving.subscribe(onChange) ?? (() => {}), [handle])
+  const read = useCallback(() => handle?.saving.current() ?? SAVING, [handle])
+  return useSyncExternalStore(subscribe, read, read)
 }
 
 export function useDebounced<T>(value: T, delay = 150): T {

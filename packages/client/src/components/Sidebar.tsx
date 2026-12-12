@@ -356,8 +356,8 @@ function CollectionSection({
       <NewDocumentItems
         indexDoc={indexDoc}
         onPick={(starter) => {
-          onOpen(collection, createDocument(indexDoc, collection.id, starter, self.id, folder))
           close()
+          void reporting(async () => onOpen(collection, await createDocument(indexDoc, collection.id, starter, self.id, folder)))
         }}
       />
     )

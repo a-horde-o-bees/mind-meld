@@ -69,6 +69,8 @@ import { ViewMenu } from './ViewMenu'
 
 interface Props {
   collectionId: string
+  /** What the collection is called, for the way to free its storage when it is full. */
+  collectionName: string
   item: CollectionItem
   handle: DocHandle
   indexDoc: Y.Doc
@@ -270,7 +272,7 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
 }
 
-export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO_SHELVES }: Props) {
+export function RecordsView({ collectionId, collectionName, item, handle, indexDoc, shelves = NO_SHELVES }: Props) {
   // An empty document offers its starting shapes, and the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
@@ -322,7 +324,7 @@ export function RecordsView({ collectionId, item, handle, indexDoc, shelves = NO
     <Reads handle={handle} data={data} shown={shown} asked={members}>
       <div className="doc">
         <div className="doc__body doc__body--table">
-          <DocMeta editedAt={editedAt} handle={handle}>
+          <DocMeta editedAt={editedAt} handle={handle} collection={{ id: collectionId, name: collectionName }}>
             <ConflictsBadge data={data} shown={shown} readOnly={readOnly} open={conflicts} onOpen={setConflicts} />
             {canShape && (
               <button

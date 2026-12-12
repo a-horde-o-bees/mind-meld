@@ -1,5 +1,6 @@
 import type * as Y from 'yjs'
 import { UNKNOWN_NAME, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
+import { createSavingState } from '../lib/saving'
 import type { DocHandle } from './docs'
 import type { Colours } from './colours'
 import type { Glow } from './highlights'
@@ -35,6 +36,7 @@ export function standingHandle(room: string, doc: Y.Doc, colours: Colours): { ha
     whenLocalReady: settled,
     whenSynced: settled,
     showing() {},
+    saving: createSavingState(),
     // A document's screens read neither its connection nor its cache: only the
     // status line and the last-edit time do, and a version shows neither.
   } as Omit<DocHandle, 'provider' | 'persistence'> as DocHandle

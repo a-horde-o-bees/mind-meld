@@ -74,11 +74,12 @@ export function createItem(
   folder: string | null = null,
   icon: string = DEFAULT_ICONS[type],
   base?: Base,
+  id: string = makeId(),
 ): CollectionItem {
   const last = listChildren(doc, folder).at(-1)?.order ?? null
   const now = Date.now()
   const item: CollectionItem = {
-    id: makeId(),
+    id,
     type,
     title,
     icon,

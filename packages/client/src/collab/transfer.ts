@@ -3,7 +3,8 @@ import type { CollectionItem } from '@mind-meld/document/lib/types'
 import type { Base } from '@mind-meld/document/lib/types'
 import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, saveTemplate, updateItem, type SavedTemplate } from '@mind-meld/document/collab/collection-index'
 import { applyShape, applyTemplate, inferBase, readShape, type Shape, type Template } from '@mind-meld/document/collab/templates'
-import { acquireDoc, indexRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
+import { Refused } from '../lib/saving'
+import { acquireDoc, indexRoomFor, makeId, releaseDoc, roomFor, type DocHandle } from './docs'
 
 const SYNC_WAIT_MS = 10_000
 
@@ -36,6 +37,29 @@ async function repoint(item: CollectionItem, targetCollectionId: string): Promis
     const payload = (await response.json().catch(() => ({}))) as { error?: string }
     throw new Error(payload.error ?? 'The server refused that.')
   }
+}
+
+/**
+ * Register a new document in its collection before anything lists it, so a
+ * collection that has no room for it refuses it, saying why, and nothing is
+ * left looking made. Offline, it is made all the same, and its room registers
+ * it on first connecting.
+ */
+async function register(room: string, collectionId: string): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`/api/rooms/${encodeURIComponent(room)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ collectionId }),
+    })
+  } catch {
+    return
+  }
+  if (response.ok) return
+  const payload = (await response.json().catch(() => ({}))) as { error?: string }
+  if (response.status === 409 && payload.error) throw new Refused(payload.error, collectionId)
+  throw new Error(payload.error ?? 'The server refused that.')
 }
 
 /**
@@ -86,7 +110,13 @@ export async function transferFolder(
         deleteItem(fromIndex, item.id)
         arrived.push({ ...item, ...place })
       } else {
-        arrived.push(await copyInto(target.doc, item, fromCollectionId, targetCollectionId, authorId, item.title, place))
+        try {
+          arrived.push(await copyInto(target.doc, item, fromCollectionId, targetCollectionId, authorId, item.title, place))
+        } catch (err) {
+          // A copy refused before any of its documents arrived leaves no empty folders looking copied.
+          if (err instanceof Refused && arrived.length === 0) for (const planted of [...ids.values()].reverse()) deleteFolder(target.doc, planted)
+          throw err
+        }
       }
     }
     // Deepest first, so no folder is lifted out of one that is about to go.
@@ -111,7 +141,9 @@ async function copyInto(
   const source = acquireDoc(sourceRoom, fromCollectionId)
   try {
     await synced(source)
-    const created = createItem(index, item.type, title, authorId, place?.folder ?? null, item.icon, item.base)
+    const id = makeId()
+    await register(roomFor(item.type, id), targetCollectionId)
+    const created = createItem(index, item.type, title, authorId, place?.folder ?? null, item.icon, item.base, id)
     if (place) updateItem(index, created.id, { order: place.order })
     const copyRoom = roomFor(created.type, created.id)
     const copy = acquireDoc(copyRoom, targetCollectionId)
@@ -156,14 +188,16 @@ export function starterOfSaved(template: SavedTemplate): Starter {
  * listed without one. The shape is written locally before the document is
  * first opened; its fixed ids make that safe to do without the server.
  */
-export function createDocument(
+export async function createDocument(
   index: Y.Doc,
   collectionId: string,
   starter: Starter,
   authorId: string,
   folder: string | null = null,
-): CollectionItem {
-  const created = createItem(index, 'doc', starter.title, authorId, folder, starter.icon, starter.base)
+): Promise<CollectionItem> {
+  const id = makeId()
+  await register(roomFor('doc', id), collectionId)
+  const created = createItem(index, 'doc', starter.title, authorId, folder, starter.icon, starter.base, id)
   const room = roomFor(created.type, created.id)
   const doc = acquireDoc(room, collectionId).doc
   if ('template' in starter.from) applyTemplate(doc, starter.from.template)

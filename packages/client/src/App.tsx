@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
 import { FreeStorage } from './components/FreeStorage'
+import { RefusalNotice } from './components/RefusalNotice'
 import { Settings } from './components/Settings'
 import { Sidebar } from './components/Sidebar'
 import { Workbench } from './components/Workbench'
@@ -155,6 +156,7 @@ function Workspace({ self }: { self: Person }) {
             </section>
           ))}
       </main>
+      <RefusalNotice collections={collections} />
     </div>
   )
 }
