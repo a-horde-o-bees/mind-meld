@@ -381,6 +381,34 @@ export class History {
     return this.inTurn(() => this.write())
   }
 
+  /**
+   * Store as one step of its own, made at `at` by an unknown author, what
+   * `doc` holds or has deleted that the history does not, as when storing a
+   * change failed. Answers whether the history then makes `doc`, compared by
+   * what each holds and has deleted, not by its encoding, which can differ for
+   * the same document. Throws when the step cannot be stored.
+   */
+  mend(doc: Y.Doc, at: number): Promise<boolean> {
+    return this.inTurn(async () => {
+      await this.write()
+      const built = await this.build(this.meta.next - 1, true)
+      const makes = () => Y.equalSnapshots(Y.snapshot(built), Y.snapshot(doc))
+      if (makes()) return true
+      // Against the state vector: the update carries the whole delete set, so a difference that only deletes is in it too.
+      const missing = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(built))
+      let examined = { shape: true, place: null as string | null }
+      built.once('afterTransaction', (tr: Y.Transaction) => {
+        examined = { shape: changesShape(tr), place: placeOf(tr) }
+      })
+      Y.applyUpdate(built, missing)
+      if (!makes()) return false
+      // A step of its own: no change before it grows to take it in.
+      this.seal(this.meta.next - 1)
+      await this.store([{ at, by: UNKNOWN_AUTHOR, shape: examined.shape, seen: null, place: examined.place, update: missing, found: [] }])
+      return true
+    })
+  }
+
   /** Every change stored after `version`, oldest first. */
   changesSince(version: number): Promise<Pending> {
     return this.inTurn(async () => {
@@ -402,8 +430,25 @@ export class History {
   private async write(): Promise<number> {
     const pending = this.pending
     this.pending = []
-    if (pending.length === 0) return 0
+    return this.store(pending)
+  }
 
+  /** Store `pending` as entries, oldest first. Answers with the bytes of changes stored. */
+  private async store(pending: Recorded[]): Promise<number> {
+    if (pending.length === 0) return 0
+    const before = { meta: { ...this.meta }, authorsChanged: this.authorsChanged }
+    try {
+      return await this.writeAll(pending)
+    } catch (err) {
+      // The totals and the entries a later change may grow are left as storage has them, so nothing unstored is counted or built on.
+      this.meta = before.meta
+      this.recent = null
+      this.authorsChanged ||= before.authorsChanged
+      throw err
+    }
+  }
+
+  private async writeAll(pending: Recorded[]): Promise<number> {
     const puts: Record<string, unknown> = {}
     const stale: string[] = []
     const written = (this.meta.revision = (this.meta.revision ?? 0) + 1)

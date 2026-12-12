@@ -13,7 +13,7 @@ import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
 import type { Env } from './env'
-import { collectionOverStorage, documentFull, recordDocumentBytes } from './limits'
+import { collectionOverStorage, recordDocumentBytes } from './limits'
 import { SavedDocument } from './saved-document'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
 import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
@@ -206,7 +206,7 @@ export class DocRoom extends YServer<Env> {
     // A save follows every change that arrives; the database hears of a size
     // at most once a minute unless it moved a lot, and the next person to
     // open the document settles the rest.
-    const moved = Math.abs(this.saved.storedBytes - (this.ledger.reportedBytes ?? 0))
+    const moved = Math.abs(this.saved.bytes - (this.ledger.reportedBytes ?? 0))
     if (
       this.ledger.reportedBytes === null ||
       moved >= REPORT_BYTES ||
@@ -238,9 +238,9 @@ export class DocRoom extends YServer<Env> {
    */
   private async accountForStorage(): Promise<void> {
     try {
-      if (this.ledger.reportedBytes !== this.saved.storedBytes) {
-        await recordDocumentBytes(this.env.DB, this.name, this.saved.storedBytes)
-        this.ledger.reportedBytes = this.saved.storedBytes
+      if (this.ledger.reportedBytes !== this.saved.bytes) {
+        await recordDocumentBytes(this.env.DB, this.name, this.saved.bytes)
+        this.ledger.reportedBytes = this.saved.bytes
         this.ledger.reportedAt = Date.now()
       }
       this.ledger.overStorage = await collectionOverStorage(this.env.DB, this.name)
@@ -345,11 +345,11 @@ export class DocRoom extends YServer<Env> {
   private async discardHistory(before: number): Promise<DiscardAnswer> {
     await this.accountForStorage()
     const full = this.ledger.overStorage
-    const storedBefore = this.saved.storedBytes
+    const storedBefore = this.saved.bytes
     await this.saved.discardHistory(this.document, before)
     await this.accountForStorage()
     this.askAgainIfTaking()
-    return { storedBefore, storedAfter: this.saved.storedBytes, reopened: full && !this.ledger.overStorage }
+    return { storedBefore, storedAfter: this.saved.bytes, reopened: full && !this.ledger.overStorage }
   }
 
   private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {
@@ -468,7 +468,7 @@ export class DocRoom extends YServer<Env> {
   }
 
   private takesChanges(): boolean {
-    return !this.ledger.overStorage && !documentFull(this.saved.bytes, this.receivedSinceSave)
+    return !this.ledger.overStorage && !this.saved.full(this.document, this.receivedSinceSave)
   }
 
   /**

@@ -9,17 +9,25 @@ const DAY = 24 * 60 * 60 * 1000
 const dayStart = (time: number) => Math.floor(time / DAY) * DAY
 
 /**
- * Set once a snapshot holds a change the history failed to store: the
- * history then no longer makes the whole document, so that snapshot is never
- * let go.
+ * Set while a snapshot holds what the history does not, as one saved when
+ * storing a change failed does, until a room stores that as a step of the
+ * history. Until then the snapshot is never let go.
  */
 const SNAPSHOT_NEEDED_KEY = 'snapshot:needed'
 
+/**
+ * Set once the history is shown to make the document the snapshot holds, so
+ * the snapshot is kept only for load speed and is not counted. Kept between
+ * wakes because showing it rebuilds the whole history, which is the slow load
+ * a busy document's snapshot is there to spare.
+ */
+const SNAPSHOT_MADE_KEY = 'snapshot:made'
+
 /** What a document stores, as `SavedDocument.historySizes` answers it. */
 export interface HistorySizes {
-  /** Everything it stores: its snapshot and its history. */
+  /** What it counts as now: `SavedDocument.bytes`. */
   stored: number
-  /** What it would store with all its history discarded, which no discard can free. */
+  /** What it would count as with all its history discarded, which no discard can free. */
   contents: number
   /**
    * Each day, oldest first: what a discard before its `start` frees, exactly,
@@ -43,17 +51,18 @@ export interface HistorySizes {
  * in tests.
  */
 export class SavedDocument {
+  /** The snapshot stored apart from the history, 0 when there is none. */
   private snapshotBytes = 0
-  /** The bytes of changes stored since the snapshot. */
-  private pendingBytes = 0
   /** The last history entry the snapshot holds. */
   private through = 0
   private chunkCount = 0
-  /**
-   * Whether the history's oldest state is what the snapshot would hold, so
-   * none is stored apart from it: a discard leaves the two the same.
-   */
-  private snapshotInBase = false
+  /** Mirror `SNAPSHOT_NEEDED_KEY` and `SNAPSHOT_MADE_KEY`; at most one is set. */
+  private needed = false
+  private madeByHistory = false
+  /** Set once storing what the history lacks has failed, so it is tried again only at the next load or after the next failed save. */
+  private mendFailed = false
+  /** What the document's contents took when last encoded, and the bytes of the changes it has taken since. */
+  private measured: { bytes: number; since: number } | null = null
   /** The clock the room loaded with, which says when a day has ended. */
   private clock: () => number = Date.now
 
@@ -98,16 +107,30 @@ export class SavedDocument {
   }
 
   /**
-   * The most the document can be: its snapshot and every change since. Exact
-   * just after a snapshot, and over by what later changes replaced until the next.
+   * What the document counts as against its collection's storage, and in
+   * every figure a user is shown: its history, the oldest state and every
+   * change after it, which makes the whole document. A snapshot the history
+   * makes is kept only so a load is fast, which is the system's choice, so it
+   * is not counted. One the history is not shown to make holds what the
+   * history does not, until a room stores that as a step, and counts in full
+   * until then: the document is at most the two together, so it cannot pass
+   * a limit uncounted. Also, in practice, the most the contents can take.
    */
   get bytes(): number {
-    return this.snapshotBytes + this.pendingBytes
+    return this.history.bytes + (this.holdsSnapshot && !this.madeByHistory ? this.snapshotBytes : 0)
   }
 
-  /** Everything the document takes in storage: its snapshot and its history, which holds the changes since. */
-  get storedBytes(): number {
-    return (this.snapshotInBase ? 0 : this.snapshotBytes) + this.history.bytes
+  /**
+   * Whether `doc`'s contents have outgrown what one room will hold, with
+   * `received` bytes of changes arriving that it may not have taken yet. The
+   * contents are encoded only once a bound on them would pass the cap, and a
+   * document is never called full on a bound.
+   */
+  full(doc: Y.Doc, received: number): boolean {
+    const measured = this.measured ? this.measured.bytes + this.measured.since : Number.POSITIVE_INFINITY
+    if (Math.min(this.bytes, measured) + received <= CAPS.documentBytes) return false
+    if (!this.measured || this.measured.since > 0) this.measured = { bytes: Y.encodeStateAsUpdate(doc).byteLength, since: 0 }
+    return documentFull(this.measured.bytes)
   }
 
   /**
@@ -117,6 +140,9 @@ export class SavedDocument {
    */
   async load(doc: Y.Doc, clock: () => number = Date.now): Promise<void> {
     this.clock = clock
+    doc.on('update', (update: Uint8Array) => {
+      if (this.measured) this.measured.since += update.byteLength
+    })
     const snapshot = await this.readSnapshot()
     if (snapshot) Y.applyUpdate(doc, snapshot)
     this.snapshotBytes = snapshot?.byteLength ?? 0
@@ -127,23 +153,25 @@ export class SavedDocument {
     this.through = through ?? this.history.head
     if (through === undefined) await this.storage.put({ [SNAPSHOT_THROUGH_KEY]: this.through })
 
-    this.snapshotInBase = !snapshot && this.through === this.history.oldest
-    if (this.snapshotInBase) {
-      if (this.history.oldestBytes > 0) Y.applyUpdate(doc, await this.history.oldestState())
-      this.snapshotBytes = this.history.oldestBytes
-    }
+    if (!snapshot && this.through === this.history.oldest && this.history.oldestBytes > 0) Y.applyUpdate(doc, await this.history.oldestState())
 
     const pending = await this.history.changesSince(this.through)
     for (const update of pending.updates) Y.applyUpdate(doc, update)
-    this.pendingBytes = pending.bytes
     this.history.seal(this.through)
 
+    this.needed = Boolean(await this.storage.get<boolean>(SNAPSHOT_NEEDED_KEY))
+    this.madeByHistory = !this.needed && Boolean(await this.storage.get<boolean>(SNAPSHOT_MADE_KEY))
     if (!this.holdsSnapshot) {
+      // Left by a room stopped before the snapshot it marked was written: no snapshot holds anything the history lacks.
+      if (this.needed) await this.storage.delete([SNAPSHOT_NEEDED_KEY])
+      this.needed = false
       // The history alone makes the document: a snapshot is taken only once replaying it would make a load slow.
       const replay = this.replayFromOldest()
       if (!replayFits(replay)) await this.saveSnapshot(doc, replay.rows > PENDING_ROWS ? 'pending rows' : 'pending bytes', replay)
       return
     }
+    // Whether the snapshot counts depends on this, so it is shown once even where replaying the history is slow.
+    if (!this.madeByHistory) await this.mend(doc)
     if (await this.mayLetSnapshotGo(doc)) {
       await this.letSnapshotGo()
       return
@@ -154,7 +182,7 @@ export class SavedDocument {
 
   /** Whether a snapshot is stored apart from the history. */
   private get holdsSnapshot(): boolean {
-    return !this.snapshotInBase && this.snapshotBytes > 0
+    return this.snapshotBytes > 0
   }
 
   /** What a load replays without a snapshot: the oldest state, then every change after it, counted at most. */
@@ -163,26 +191,56 @@ export class SavedDocument {
   }
 
   private async mayLetSnapshotGo(doc: Y.Doc): Promise<boolean> {
-    return replayFits(this.replayFromOldest()) && !(await this.storage.get<boolean>(SNAPSHOT_NEEDED_KEY)) && (await this.historyMakes(doc))
+    return replayFits(this.replayFromOldest()) && (await this.mend(doc))
   }
 
-  /** Set once this room has shown its history makes the whole document; a change the history then fails to store unsets it. */
+  /**
+   * Set once this room has shown its history makes the whole document; a
+   * change the history then fails to store unsets it. Kept apart from
+   * `madeByHistory`, which an earlier room may have set: a snapshot is let go
+   * only on what this room has shown.
+   */
   private proven = false
 
   /**
    * Whether the history alone, its oldest state and every change after it,
-   * makes `doc`, shown by rebuilding it: a snapshot can hold changes the
-   * history never stored, as one saved when storing them failed does, or one
-   * older than the history. Compared by what each holds and has deleted, not
-   * by its encoding, which can differ for the same document. Where it does
-   * not, the snapshot is marked as needed and never let go.
+   * makes `doc`, once what `doc` holds that the history lacks is stored as a
+   * step of its own: a snapshot can hold changes the history never stored, as
+   * one saved when storing them failed does, or one older than the history.
+   * Where it then does, the snapshot is marked as made by the history; where
+   * it does not, or the step cannot be stored, as needed, and it is kept.
    */
-  private async historyMakes(doc: Y.Doc): Promise<boolean> {
+  private async mend(doc: Y.Doc): Promise<boolean> {
     if (this.proven) return true
-    const built = await this.history.at(this.history.head)
-    this.proven = Y.equalSnapshots(Y.snapshot(built), Y.snapshot(doc))
-    if (!this.proven) await this.storage.put({ [SNAPSHOT_NEEDED_KEY]: true })
+    if (this.mendFailed) return false
+    try {
+      this.proven = await this.history.mend(doc, this.clock())
+    } catch (err) {
+      console.error(`[room ${this.nameOf()}] history not repaired:`, err)
+    }
+    if (this.proven) await this.markMade()
+    else {
+      this.mendFailed = true
+      if (!this.needed) await this.markNeeded()
+    }
     return this.proven
+  }
+
+  /** Mark the snapshot as holding what the history does not, before anything relies on it. */
+  private async markNeeded(): Promise<void> {
+    this.proven = false
+    this.madeByHistory = false
+    this.needed = true
+    await this.storage.put({ [SNAPSHOT_NEEDED_KEY]: true })
+    await this.storage.delete([SNAPSHOT_MADE_KEY])
+  }
+
+  /** Mark the snapshot as one the history makes. Made first: a room stopped between the two finds it still needed, and shows it again. */
+  private async markMade(): Promise<void> {
+    if (!this.madeByHistory) await this.storage.put({ [SNAPSHOT_MADE_KEY]: true })
+    this.madeByHistory = true
+    if (this.needed) await this.storage.delete([SNAPSHOT_NEEDED_KEY])
+    this.needed = false
   }
 
   /**
@@ -195,26 +253,24 @@ export class SavedDocument {
     await this.storage.put({ [SNAPSHOT_THROUGH_KEY]: this.history.oldest })
     this.through = this.history.oldest
     this.history.seal(this.through)
-    this.snapshotInBase = true
-    this.snapshotBytes = this.history.oldestBytes
-    this.pendingBytes = this.history.bytes - this.history.oldestBytes
+    this.snapshotBytes = 0
+    await this.storage.delete([SNAPSHOT_MADE_KEY])
+    this.madeByHistory = false
   }
 
   /** Save the changes `doc` has taken since the last save. */
   async save(doc: Y.Doc): Promise<void> {
     try {
-      this.pendingBytes += await this.history.flush()
+      await this.history.flush()
     } catch (err) {
-      // The change is in memory and nowhere else, so the whole document is saved instead.
+      // The change is in memory and nowhere else, so the whole document is saved instead, until the history takes it.
       console.error(`[room ${this.nameOf()}] change not stored as history:`, err)
       await this.saveSnapshot(doc, 'history failed', { rows: 0, bytes: 0 })
+      if (this.history.daysUnrecorded) void this.startFill()
+      return
     }
-    // The size between snapshots is an upper bound, and a document is not
-    // called full on a bound: it is measured first. One whose snapshot alone
-    // is too large needs no measuring.
-    if (this.pendingBytes > 0 && this.snapshotBytes <= CAPS.documentBytes && documentFull(this.bytes, 0)) {
-      await this.saveSnapshot(doc, 'size check', { rows: 0, bytes: this.pendingBytes })
-    }
+    // Storing works again, so what the snapshot holds beyond the history is stored there now, not at the next load.
+    if (this.needed && (await this.mend(doc)) && replayFits(this.replayFromOldest())) await this.letSnapshotGo()
     if (this.history.daysUnrecorded) void this.startFill()
   }
 
@@ -250,7 +306,7 @@ export class SavedDocument {
   }
 
   /**
-   * What the document stores, and how much of it a discard before the start
+   * What the document counts as, and how much of that a discard before the start
    * of each day would free, from the day its oldest kept change began to the
    * day of `now`, in UTC as the history merges a day's changes. Each figure is
    * what a discard would free now, as it measures the base that discard would
@@ -258,25 +314,21 @@ export class SavedDocument {
    */
   async historySizes(doc: Y.Doc, now: number): Promise<HistorySizes> {
     await this.save(doc)
-    const stored = this.storedBytes
+    const stored = this.bytes
     const oldest = await this.history.oldestChange()
     if (oldest === null) return { stored, contents: stored, days: [], complete: true }
     const starts: number[] = []
     for (let start = dayStart(oldest); start <= now; start += DAY) starts.push(start)
     const { answers, missing, entries } = await this.history.cutsBefore(starts, now)
     if (missing) void this.startFill()
-    // Held apart from a history that does not make the whole document, a snapshot is never let go.
-    const snapshotNow = this.holdsSnapshot ? this.snapshotBytes : 0
-    const needed = snapshotNow > 0 && (Boolean(await this.storage.get<boolean>(SNAPSHOT_NEEDED_KEY)) || !(await this.historyMakes(doc)))
+    // A counted snapshot holds what the history does not, and no discard lets it go, so every discard frees only history.
+    const counted = stored > this.history.bytes
     // Dropping everything folds every change into one oldest state: the document as the history makes it.
-    const whole = Y.encodeStateAsUpdate(needed ? await this.history.at(this.history.head) : doc).byteLength
+    const whole = Y.encodeStateAsUpdate(counted ? await this.history.at(this.history.head) : doc).byteLength
     const history = this.history.sizes
     // As `fold` counts it: what the history takes, less the oldest state and every entry it folds, plus the state built from them.
-    const dropAll = whole > history.base + entries ? { reach: this.history.oldest, bytes: history.bytes, base: history.base } : { reach: this.history.head, bytes: history.bytes - history.base - entries + whole, base: whole }
-    const fits = (kept: { reach: number; bytes: number; base: number }) => kept.reach > this.history.oldest && replayFits({ rows: this.history.head - kept.reach, bytes: kept.bytes - kept.base })
-    // What the snapshot takes after each discard, which lets it go as `discardHistory` does.
-    const snapshotAfter = (kept: { reach: number; bytes: number; base: number }) => (snapshotNow > 0 && (needed || !fits(kept)) ? snapshotNow : 0)
-    const freed = [...answers, dropAll].map((kept) => (kept === null ? null : stored - snapshotAfter(kept) - kept.bytes))
+    const dropAll = whole > history.base + entries ? history.bytes : history.bytes - history.base - entries + whole
+    const freed = [...answers.map((kept) => kept && kept.bytes), dropAll].map((kept) => (kept === null ? null : history.bytes - kept))
     const days = starts.map((start, index) => {
       const [frees, next] = [freed[index]!, freed[index + 1]!]
       return { day: new Date(start).toISOString().slice(0, 10), start, frees, bytes: frees === null || next === null ? null : next - frees }
@@ -291,19 +343,23 @@ export class SavedDocument {
   private async saveSnapshot(doc: Y.Doc, rule: CompactionRule, pending: { rows: number; bytes: number }): Promise<void> {
     const update = Y.encodeStateAsUpdate(doc)
     const through = this.history.head
-    await this.writeSnapshot(update)
+    // Marked first: a room stopped before the snapshot is written keeps the one before, which is kept until the history is shown to make the document.
     if (rule === 'history failed') {
-      this.proven = false
-      await this.storage.put({ [SNAPSHOT_NEEDED_KEY]: true })
+      this.mendFailed = false
+      await this.markNeeded()
     }
-    this.snapshotInBase = false
+    const fromHistory = !this.holdsSnapshot && !this.needed
+    await this.writeSnapshot(update)
+    if (fromHistory) {
+      await this.storage.put({ [SNAPSHOT_MADE_KEY]: true })
+      this.madeByHistory = true
+    }
     // After the snapshot it describes: a room stopped between the two replays
     // changes the snapshot already holds, which changes nothing.
     await this.storage.put({ [SNAPSHOT_THROUGH_KEY]: through })
     this.through = through
     this.history.seal(through)
     this.snapshotBytes = update.byteLength
-    this.pendingBytes = 0
     this.log(compactionLog(this.nameOf(), rule, pending, update.byteLength))
   }
 

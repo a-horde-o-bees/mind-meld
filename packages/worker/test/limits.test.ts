@@ -454,14 +454,9 @@ describe('per-collection storage', () => {
 })
 
 describe('what one room holds', () => {
-  it('closes a document once its saved size passes the ceiling', () => {
-    expect(documentFull(CAPS.documentBytes, 0)).toBe(false)
-    expect(documentFull(CAPS.documentBytes + 1, 0)).toBe(true)
-  })
-
-  it('closes a document mid-burst at twice the ceiling, before the next save measures it', () => {
-    expect(documentFull(100, CAPS.documentBytes)).toBe(false)
-    expect(documentFull(100, 2 * CAPS.documentBytes)).toBe(true)
+  it('closes a document once its contents pass the ceiling', () => {
+    expect(documentFull(CAPS.documentBytes)).toBe(false)
+    expect(documentFull(CAPS.documentBytes + 1)).toBe(true)
   })
 
   it.todo('tells the people who have a closed document open that their edits are no longer saved')
