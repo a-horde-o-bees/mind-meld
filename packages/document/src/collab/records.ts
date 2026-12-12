@@ -9,10 +9,10 @@ import { makeId } from '../lib/id'
 import { nest } from '../lib/nest'
 import type { Loss } from '../lib/delete-prompt'
 import { UNSETTLED, isUnsettled, type Placing, type Unsettled, type Verdict } from '../lib/unsettled'
-import { clearCollision, flagEntry, unsettledSettings, writerOf, type FieldSetting, type TableSetting } from './collision-flags'
+import { clearCollision, flagEntry, unsettledConfiguration, writerOf, type FieldConfigPart, type TableConfigPart } from './collision-flags'
 import { UNKNOWN_WRITER } from '../lib/writers'
 
-export type { FieldSetting, TableSetting }
+export type { FieldConfigPart, TableConfigPart }
 
 /**
  * Schema-based document: a schema of fields and the records that fill them,
@@ -60,11 +60,12 @@ export interface Field {
   defaultValue: Value
   limits: Limits | null
   /**
-   * The settings in conflict, which take no effect until one is settled: each
-   * reads above as if it were not set, so the field is hidden by none of
-   * them, held to none of their rules and its calculation is unsettled.
+   * The configuration in conflict, which takes no effect until it is settled:
+   * each part reads above as if it were not set, so the field is hidden by
+   * none of them, held to none of their rules and its calculation is
+   * unsettled.
    */
-  unsettled?: FieldSetting[]
+  unsettled?: FieldConfigPart[]
 }
 
 /** One of the things a document keeps records of, beside its own: a flat set of records with fields. */
@@ -72,8 +73,8 @@ export interface Table {
   id: string
   name: string
   order: string
-  /** The settings in conflict, which take no effect until one is settled. */
-  unsettled?: TableSetting[]
+  /** The configuration in conflict, which takes no effect until it is settled. */
+  unsettled?: TableConfigPart[]
 }
 
 /** What a calculated field reads: the reference field whose records point at its record, and the number field of those records to add up, or null to count them. */
@@ -220,7 +221,7 @@ function isKind(value: unknown): value is FieldKind {
   return FIELD_KINDS.includes(value as FieldKind)
 }
 
-// A setting in conflict is read here as unset, so whatever reads the field is held to none of its candidates.
+// Configuration in conflict is read here as unset, so whatever reads the field is held to none of its candidates.
 function readField(id: string, entry: Entry, inConflict: readonly string[] = []): Field | null {
   const kind = entry.get('kind')
   const order = entry.get('order')
@@ -233,8 +234,8 @@ function readField(id: string, entry: Entry, inConflict: readonly string[] = [])
   const description = entry.get('description')
   const preset = entry.get('default')
   // Only a reference is listed or owned, and only a calculation reads its sources.
-  const unsettled = inConflict.filter((setting): setting is FieldSetting => (setting === 'listed' || setting === 'owned' ? kind === 'reference' : setting === 'calc' ? kind === 'calculated' : true))
-  const off = (setting: FieldSetting) => unsettled.includes(setting)
+  const unsettled = inConflict.filter((part): part is FieldConfigPart => (part === 'listed' || part === 'owned' ? kind === 'reference' : part === 'calc' ? kind === 'calculated' : true))
+  const off = (part: FieldConfigPart) => unsettled.includes(part)
   return {
     id,
     kind,
@@ -258,7 +259,7 @@ function readField(id: string, entry: Entry, inConflict: readonly string[] = [])
 
 function allFields(doc: Y.Doc): Map<string, Field> {
   const fields = new Map<string, Field>()
-  const unsettled = unsettledSettings(doc)
+  const unsettled = unsettledConfiguration(doc)
   for (const [id, entry] of fieldsMap(doc)) {
     const field = readField(id, entry, unsettled.get(`fields|${id}`))
     if (field) fields.set(id, field)
@@ -268,10 +269,10 @@ function allFields(doc: Y.Doc): Map<string, Field> {
 
 export function getField(doc: Y.Doc, id: string): Field | null {
   const entry = fieldsMap(doc).get(id)
-  return entry ? readField(id, entry, unsettledSettings(doc).get(`fields|${id}`)) : null
+  return entry ? readField(id, entry, unsettledConfiguration(doc).get(`fields|${id}`)) : null
 }
 
-// Writing a setting settles it, as writing a value does: whoever writes has seen every candidate this copy holds.
+// Writing a part of the configuration settles it, as writing a value does: whoever writes has seen every candidate this copy holds.
 function settles(doc: Y.Doc, map: 'fields' | 'tables', id: string, ...keys: string[]): void {
   for (const key of keys) clearCollision(doc, { map, id, key })
 }
@@ -323,12 +324,12 @@ export function addField(
 
 export function listTables(doc: Y.Doc): Table[] {
   const tables: Table[] = []
-  const unsettled = unsettledSettings(doc)
+  const unsettled = unsettledConfiguration(doc)
   for (const [id, entry] of tablesMap(doc)) {
     const order = entry.get('order')
     if (typeof order !== 'string') continue
     const name = entry.get('name')
-    const inConflict = unsettled.get(`tables|${id}`) as TableSetting[] | undefined
+    const inConflict = unsettled.get(`tables|${id}`) as TableConfigPart[] | undefined
     tables.push({ id, order, name: typeof name === 'string' ? name : '', ...(inConflict ? { unsettled: inConflict } : {}) })
   }
   return tables.sort(byOrder)
@@ -1434,7 +1435,7 @@ function holderOf(doc: Y.Doc, level: string | null): Y.Map<unknown> | undefined 
  * document's own records.
  */
 export function nameField(doc: Y.Doc, level: string | null): Field | undefined | Unsettled {
-  if (level !== null && unsettledSettings(doc).get(`tables|${level}`)?.includes('nameBy')) return UNSETTLED
+  if (level !== null && unsettledConfiguration(doc).get(`tables|${level}`)?.includes('nameBy')) return UNSETTLED
   const chosen = holderOf(doc, level)?.get('nameBy')
   return titleField(typeof chosen === 'string' ? chosen : null, listFields(doc, level, { includeHidden: true }))
 }

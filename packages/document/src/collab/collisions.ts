@@ -1,12 +1,12 @@
 import * as Y from 'yjs'
 import { makeId } from '../lib/id'
-import { clearCollision, collisionsMap, entryAt, flagEntry, openCollisions, plain, prefixOf, same, settingAt, type Held, type Place } from './collision-flags'
+import { clearCollision, collisionsMap, entryAt, flagEntry, openCollisions, plain, prefixOf, same, configPartAt, type Held, type Place } from './collision-flags'
 import { CHANGEABLE_KINDS, FIELD_KINDS, getField, setFieldKind, type FieldKind } from './records'
 
 /**
- * Names, settings and places that two people set without seeing each other's.
+ * Names, configuration and places that two people set without seeing each other's.
  * The room copies both here as it merges them, and they stay until someone
- * says which holds. A setting in conflict takes no effect meanwhile, as
+ * says which holds. Configuration in conflict takes no effect meanwhile, as
  * `collision-flags.ts` names them. A name, a kind or a place has to hold
  * something for the document to be drawn, so what Yjs kept stands there.
  */
@@ -45,7 +45,7 @@ export function flagCollision(doc: Y.Doc, place: Place, candidates: Held[]): boo
 
 /** Every place still in question. One whose entry is gone, or whose values no longer differ, is not listed. */
 export function listCollisions(doc: Y.Doc): Collision[] {
-  return openCollisions(doc).map(({ stored, ...open }) => (settingAt(open) === undefined ? { ...open, standing: stored } : open))
+  return openCollisions(doc).map(({ stored, ...open }) => (configPartAt(open) === undefined ? { ...open, standing: stored } : open))
 }
 
 /** Say which value holds at a place, and stop flagging it. */

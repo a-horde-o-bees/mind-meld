@@ -58,7 +58,7 @@ describe("a field's rules through changes", () => {
   })
 })
 
-describe('conflicts over names, settings and places', () => {
+describe('conflicts over names, configuration and places', () => {
   it('lists them with the shape and settles one by keeping a candidate', () => {
     const doc = tasks()
     flagCollision(doc, { map: 'fields', id: 't-title', key: 'name' }, [{ value: 'Chore', by: 'Ana' }, { value: 'Job', by: 'Ben' }])
@@ -69,7 +69,7 @@ describe('conflicts over names, settings and places', () => {
     expect(readSchema(doc)).not.toHaveProperty('conflicts')
   })
 
-  it('reads a setting in conflict as unset, lists it as unsettled on its field or table, and gives it no standing value', () => {
+  it('reads configuration in conflict as unset, lists it as unsettled on its field or table, and gives it no standing value', () => {
     const doc = tasks()
     applyChanges(doc, [
       { op: 'add_field', table: T, name: 'Code', kind: 'text', as: 'code' },
@@ -96,7 +96,7 @@ describe('conflicts over names, settings and places', () => {
     expect(conflicts.find((each) => each.key === 'description')!.candidates).toEqual([{ value: 'A', by: 'Ana' }, { value: 'B', by: 'Ben' }])
   })
 
-  it('settles a setting in conflict when the setting is written, as writing a value settles one', () => {
+  it('settles configuration in conflict when that part of the configuration is written, as writing a value settles one', () => {
     const doc = tasks()
     flagCollision(doc, { map: 'fields', id: 't-title', key: 'description' }, [{ value: 'A', by: 'Ana' }, { value: 'B', by: 'Ben' }])
     flagCollision(doc, { map: 'fields', id: 't-title', key: 'name' }, [{ value: 'Chore', by: 'Ana' }, { value: 'Job', by: 'Ben' }])

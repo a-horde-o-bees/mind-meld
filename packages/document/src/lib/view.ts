@@ -1,5 +1,5 @@
 /**
- * A view is saved settings over a document's records: which to show, in what
+ * A view is saved configuration over a document's records: which to show, in what
  * order, gathered how. It never changes what is stored.
  *
  * A block may nest its records, so a filter keeps the records above one that

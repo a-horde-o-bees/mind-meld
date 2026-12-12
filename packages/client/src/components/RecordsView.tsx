@@ -627,17 +627,17 @@ function ConflictCell({ from, field, record, rivals, readOnly }: { from: Reading
 }
 
 const CONFLICT_NOTE = 'These were entered at the same time, each without seeing the other. Neither counts until one is kept.'
-const SETTING_NOTE = 'This was set at the same time by different people, each without seeing the other. It takes no effect until one is kept.'
+const CONFIGURATION_NOTE = 'This was set at the same time by different people, each without seeing the other. It takes no effect until one is kept.'
 
 /**
  * What stands for something unsettled because it, or something it is worked
  * out from, is in conflict: the word, marked as a value in conflict is,
- * opening the list of conflicts at those of `records`, or at the settings
- * `places` names as `map|id|key`, where the list is on screen.
+ * opening the list of conflicts at those of `records`, or at the
+ * configuration `places` names as `map|id|key`, where the list is on screen.
  */
 export function UnsettledMark({ records, places }: { records?: string[]; places?: string[] }) {
   const openConflicts = useContext(OpenConflicts)
-  const note = places ? SETTING_NOTE : CONFLICT_NOTE
+  const note = places ? CONFIGURATION_NOTE : CONFLICT_NOTE
   const words = (
     <>
       <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}

@@ -31,7 +31,7 @@ export interface Reading extends Outline {
   lacking(block: string): string[]
   /** Every field of a record in conflict, in every table. */
   conflicts(): CellConflict[]
-  /** The names, settings and places in conflict. */
+  /** The names, configuration and places in conflict. */
   collisions(): Collision[]
   /** What a record is called in words, its name or what stands for one where it has none or it is unsettled. */
   title(record: RecordItem): string

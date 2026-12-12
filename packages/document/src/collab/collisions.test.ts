@@ -8,7 +8,7 @@ import { addField, addRecord, listFields, listRecords, things, THINGS } from './
 import { broken } from '../lib/rules'
 import { UNSETTLED } from '../lib/unsettled'
 
-describe('names, settings and places set without sight of each other', () => {
+describe('names, configuration and places set without sight of each other', () => {
   it('lists every value set with what stands among them, until one is said to hold', () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Label', kind: 'text' })
@@ -65,7 +65,7 @@ function argued<T>(make: (doc: Y.Doc) => T & { place: Place }, values: [unknown,
   return { doc, ...made }
 }
 
-describe('a setting in conflict, which takes no effect until it is settled', () => {
+describe('configuration in conflict, which takes no effect until it is settled', () => {
   it('hides nothing: a field whose hiding is in conflict shows', () => {
     const make = (doc: Y.Doc) => {
       const field = addField(doc, { name: 'Notes', kind: 'text' })
@@ -258,7 +258,7 @@ describe('a setting in conflict, which takes no effect until it is settled', () 
     }
   })
 
-  it('is settled by writing the setting, as a value is by writing it: whoever writes has seen every candidate this copy holds', () => {
+  it('is settled by writing that part of the configuration, as a value is by writing it: whoever writes has seen every candidate this copy holds', () => {
     const doc = new Y.Doc()
     const field = addField(doc, { name: 'Notes', kind: 'text' })
     const other = addField(doc, { name: 'Other', kind: 'text' })
