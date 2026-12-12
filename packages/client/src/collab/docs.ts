@@ -29,10 +29,10 @@ import { createOutbox, readCopies, type Outbox } from './outbox'
  */
 
 /** The Durable Object class name, which is also the URL segment. */
-const PARTY = 'doc-room'
+const PARTY = 'room'
 
 export function listRoomFor(collectionId: string): string {
-  return `index_${collectionId}`
+  return `collection_${collectionId}`
 }
 
 export function roomFor(type: ListedType, id: string): string {

@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/document/collab/fullness'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { CAPS, NOT_TAKING, recordDocumentBytes } from '../src/limits'
-import { ACCESS_HEADERS, AGENT_PATH, DocRoom, USER_HEADERS } from '../src/room'
+import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, LOOK_AGAIN_MESSAGE, NEW_LEDGER } from '../src/room-ledger'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
@@ -22,14 +22,14 @@ async function scene() {
   const db = migratedDatabase()
   const ana = await addUser(db, 'ana')
   const collection = await createCollection(db, ana, 'Household')
-  await resolveRoomAccess(db, ana, 'doc_first', collection.id)
-  await resolveRoomAccess(db, ana, 'doc_second', collection.id)
+  await resolveRoomAccess(db, ana, 'document_first', collection.id)
+  await resolveRoomAccess(db, ana, 'document_second', collection.id)
   const storage = memoryStorage()
   // Checked just now, so no change sets off a session check of its own.
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
   const sockets: FakeSocket[] = []
-  const ctx = { id: { name: 'doc_second' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
-  const room = new DocRoom(ctx as never, { DB: db } as never)
+  const ctx = { id: { name: 'document_second' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
+  const room = new Room(ctx as never, { DB: db } as never)
   await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
 
   let opened = 0
@@ -39,7 +39,7 @@ async function scene() {
     socket.attachment = { __pk: { id, tags: [id] }, __user: null }
     sockets.push(socket)
     const connection = [...room.getConnections()].find((each) => each.id === id)!
-    const request = new Request('https://room.internal/parties/doc-room/doc_second', {
+    const request = new Request('https://room.internal/parties/room/document_second', {
       headers: { [USER_HEADERS.id]: ana, [USER_HEADERS.email]: 'ana@example.test', [ACCESS_HEADERS.role]: 'editor' },
     })
     await room.onConnect(connection as never, { request } as never)
@@ -84,7 +84,7 @@ async function scene() {
     agent,
     text: () => room.document.getText('t').toString(),
     bytes: () => Y.encodeStateAsUpdate(room.document).byteLength,
-    refuse: () => recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection + 1),
+    refuse: () => recordDocumentBytes(db, 'document_first', CAPS.storageBytesPerCollection + 1),
   }
 }
 
@@ -220,7 +220,7 @@ describe("an agent's change to a full document or collection", () => {
 
   it('reads how full the document is with its structure', async () => {
     const { room, agent } = await withRecord()
-    const read = (await agent({ call: 'schema' })).body.result as { size: unknown }
+    const read = (await agent({ call: 'structure' })).body.result as { size: unknown }
     expect(read.size).toEqual({ bytes: Y.encodeStateAsUpdate(room.document).byteLength, limit: DOCUMENT_LIMIT, full: false })
   })
 })

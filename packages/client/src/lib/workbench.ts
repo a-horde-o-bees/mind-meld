@@ -42,8 +42,8 @@ export interface DockLike {
 export const panelId = (tab: Tab) => `${tab.collectionId}:${tab.id}`
 
 export function tabOf(params: Record<string, unknown> | undefined): Tab | null {
-  return typeof params?.collectionId === 'string' && typeof params.id === 'string' && params.type === 'doc'
-    ? { collectionId: params.collectionId, type: 'doc', id: params.id }
+  return typeof params?.collectionId === 'string' && typeof params.id === 'string' && params.type === 'document'
+    ? { collectionId: params.collectionId, type: 'document', id: params.id }
     : null
 }
 

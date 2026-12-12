@@ -80,13 +80,13 @@ interface ConnState {
 }
 
 /**
- * One Durable Object per document.
+ * One Durable Object per room: a document, or a collection's list of its documents.
  *
  * `YServer` owns the Yjs sync and awareness protocol and
  * the debounced save trigger; this subclass supplies storage, the authorisation
  * gate, and session revocation for sockets that are already open.
  */
-export class DocRoom extends YServer<Env> {
+export class Room extends YServer<Env> {
   // An open document is otherwise billed for as long as a tab shows it. The
   // room sleeps between messages and wakes with its sockets and their state
   // but none of its memory, so the document and the ledger are reloaded from

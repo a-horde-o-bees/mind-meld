@@ -10,7 +10,7 @@ const REMOTE = 'remote'
 const ADA = { id: 'u-ada', name: 'Ada' }
 const PEOPLE = { 'u-ada': 'Ada', 'u-ben': 'Ben' }
 const named = (people: Record<string, string>) => (writer: string) => writerName(writer, people)
-const told = (...writers: { client: number; writer: string }[]) => `authors:${JSON.stringify(writers)}`
+const told = (...writers: { client: number; writer: string }[]) => `writers:${JSON.stringify(writers)}`
 
 /** Two copies of a document, with `mine` watching for what `theirs` changes. */
 function copies() {
@@ -158,7 +158,7 @@ describe('who a change is shown as made by', () => {
   })
 
   it('shows the conflict entries the server writes itself as its own, in no person’s colour', () => {
-    const { tell, write } = watching({ room: 'merge' })
+    const { tell, write } = watching({ room: 'system' })
     tell()
     const glow = write('room')
     expect([glow.writer?.name, glow.hue]).toEqual(['Mind Meld', 0])
@@ -226,9 +226,9 @@ describe('fading', () => {
 
 describe('reading who is behind each editor', () => {
   it('reads the server’s message and ignores any other', () => {
-    expect(readWriters('authors:[{"client":7,"writer":"agent:u1"}]')).toEqual(new Map([[7, 'agent:u1']]))
+    expect(readWriters('writers:[{"client":7,"writer":"agent:u1"}]')).toEqual(new Map([[7, 'agent:u1']]))
     expect(readWriters('copies:2')).toBeNull()
-    expect(readWriters('authors:nonsense')).toEqual(new Map())
+    expect(readWriters('writers:nonsense')).toEqual(new Map())
   })
 
 })

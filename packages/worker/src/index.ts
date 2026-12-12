@@ -45,7 +45,7 @@ import { agentServer, ToolError } from './mcp'
 import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
 import { collectionOfListRoom, listRoomOf, isValidRoom } from './routing'
 
-export { DocRoom } from './room'
+export { Room } from './room'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -175,7 +175,7 @@ function serveAgents(request: Request, env: Env): Promise<Response> {
 }
 
 async function askRoom(env: Env, room: string, call: RoomCall, userId: string): Promise<unknown> {
-  const response = await env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+  const response = await env.Room.get(env.Room.idFromName(room)).fetch(
     new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: userId } }),
   )
   if (response.status === 400) {
@@ -196,7 +196,7 @@ async function answering(handle: () => Promise<Response>): Promise<Response> {
 }
 
 async function wipeRoom(env: Env, name: string): Promise<void> {
-  const stub = env.DocRoom.get(env.DocRoom.idFromName(name))
+  const stub = env.Room.get(env.Room.idFromName(name))
   await stub.fetch(new Request('https://room.internal/', { method: 'DELETE' }))
 }
 
@@ -298,14 +298,14 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
 
   if (suffix === HISTORY) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
-    const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; flags: { kept?: { by: string } | null; dropped: { by: string } }[] }
-    const ids = [...whole.steps.flatMap((step) => step.by), ...whole.flags.flatMap((flag) => [flag.dropped.by, ...(flag.kept ? [flag.kept.by] : [])])]
+    const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; lost: { kept?: { by: string } | null; dropped: { by: string } }[] }
+    const ids = [...whole.steps.flatMap((step) => step.by), ...whole.lost.flatMap((lost) => [lost.dropped.by, ...(lost.kept ? [lost.kept.by] : [])])]
     // History is still worth reading with nobody named; the client words them as unknown, not gone.
     try {
-      return json({ ...whole, people: await namesOf(env.DB, ids) })
+      return json({ ...whole, names: await namesOf(env.DB, ids) })
     } catch (err) {
       console.error(`[history ${name}] could not name who made it:`, err)
-      return json({ ...whole, people: {}, unnamed: true })
+      return json({ ...whole, names: {}, unnamed: true })
     }
   }
 
@@ -317,10 +317,10 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
     const writers = (await askRoom(env, name, { call: 'writers' }, user.id)) as string[]
     const accounts = [...new Set(writers.map(accountOf).filter((account) => account !== null))]
     try {
-      return json({ accounts, people: await namesOf(env.DB, accounts) })
+      return json({ accounts, names: await namesOf(env.DB, accounts) })
     } catch (err) {
       console.error(`[writers ${name}] could not name them:`, err)
-      return json({ accounts, people: {}, unnamed: true })
+      return json({ accounts, names: {}, unnamed: true })
     }
   }
 
@@ -368,7 +368,7 @@ async function recheck(env: Env, rooms: string[]): Promise<void> {
 }
 
 function roomAt(env: Env, room: string): DurableObjectStub {
-  return env.DocRoom.get(env.DocRoom.idFromName(room))
+  return env.Room.get(env.Room.idFromName(room))
 }
 
 /**
@@ -402,7 +402,7 @@ async function tellCollectionsChanged(env: Env, rooms: Promise<string[]> | strin
   try {
     await Promise.allSettled(
       (await rooms).map((room) =>
-        env.DocRoom.get(env.DocRoom.idFromName(room)).fetch(
+        env.Room.get(env.Room.idFromName(room)).fetch(
           new Request(`https://room.internal${COLLECTIONS_PATH}`, { method: 'POST' }),
         ),
       ),
@@ -438,7 +438,7 @@ async function handleCollectionRequest(
         listCollections(env.DB, user.id),
         listReceivedInvites(env.DB, user.id),
       ])
-      return json({ collections, invitations: invites })
+      return json({ collections, invites })
     }
     if (request.method === 'POST') {
       return json({ collection: await createCollection(env.DB, user.id, (await body()).name) }, 201)

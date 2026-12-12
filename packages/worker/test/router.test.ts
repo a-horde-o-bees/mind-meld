@@ -8,12 +8,12 @@ describe('a room addressed over plain HTTP', () => {
   it.each(['DELETE', 'POST', 'GET'])('is refused for %s without reaching the room', async (method) => {
     const reached = vi.fn(async () => new Response(null, { status: 204 }))
     const env = {
-      DocRoom: { idFromName: () => ({}), get: () => ({ fetch: reached }) },
+      Room: { idFromName: () => ({}), get: () => ({ fetch: reached }) },
       ASSETS: { fetch: async () => new Response('app') },
     } as unknown as Env
 
     const response = await worker.fetch(
-      new Request('https://planner.example.com/parties/doc-room/doc_abc123', { method }),
+      new Request('https://planner.example.com/parties/room/document_abc123', { method }),
       env,
       {} as ExecutionContext,
     )

@@ -112,8 +112,8 @@ export function Workbench({
     }
     api.addPanel({
       id: panelId(active),
-      component: 'doc',
-      tabComponent: 'doc',
+      component: 'document',
+      tabComponent: 'document',
       params: active,
       ...(api.activeGroup ? { position: { referenceGroup: api.activeGroup } } : {}),
     })
@@ -190,8 +190,8 @@ export function Workbench({
       <DockviewReact
         className={phone ? `workbench workbench--phone workbench--${phone}` : 'workbench'}
         theme={themeLight}
-        components={{ doc: DocPane }}
-        tabComponents={{ doc: DocTab }}
+        components={{ document: DocPane }}
+        tabComponents={{ document: DocTab }}
         watermarkComponent={Overview}
         getTabGroupChipContextMenuItems={() => []}
         onReady={(event) => {

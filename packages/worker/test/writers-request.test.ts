@@ -30,18 +30,18 @@ beforeEach(async () => {
   await addUser(db, 'ana')
   const collection = await createCollection(db, 'ana', 'Household')
   household = collection.id
-  await resolveRoomAccess(db, 'ana', 'doc_first', collection.id)
+  await resolveRoomAccess(db, 'ana', 'document_first', collection.id)
   lookup.fails = false
   asked.length = 0
   env = {
     DB: db,
     APP_URL: 'https://planner.example.com',
-    DocRoom: {
+    Room: {
       idFromName: (name: string) => name,
       get: () => ({
         fetch: async (request: Request) => {
           asked.push(await request.json())
-          return Response.json({ result: ['ana', 'agent:ana', 'agent:gone', 'agent', 'merge', 'unknown'] })
+          return Response.json({ result: ['ana', 'agent:ana', 'agent:gone', 'agent', 'system', 'unknown'] })
         },
       }),
     },
@@ -49,37 +49,37 @@ beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
-const writers = (room = 'doc_first') => worker.fetch(new Request(`https://planner.example.com/api/rooms/${room}/writers`), env, { waitUntil: () => {} } as unknown as ExecutionContext)
+const writers = (room = 'document_first') => worker.fetch(new Request(`https://planner.example.com/api/rooms/${room}/writers`), env, { waitUntil: () => {} } as unknown as ExecutionContext)
 
 describe('the writers a person asks a document to name', () => {
   it('names each account its conflict entries name, and leaves out one that is gone', async () => {
     const response = await writers()
     expect(response.status).toBe(200)
     expect(asked).toEqual([{ call: 'writers' }])
-    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: { ana: 'ana' } })
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: { ana: 'ana' } })
   })
 
   it('still answers when names cannot be looked up, saying so, so nobody reads as deleted', async () => {
     lookup.fails = true
     const response = await writers()
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: {}, unnamed: true })
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: {}, unnamed: true })
   })
 
   it('names who a collection’s list records, for a member of the collection, as it names who saved a saved block', async () => {
-    const response = await writers(`index_${household}`)
+    const response = await writers(`collection_${household}`)
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], people: { ana: 'ana' } })
+    expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: { ana: 'ana' } })
   })
 
   it('answers nothing of a collection’s list the person is not a member of', async () => {
-    const response = await writers('index_other')
+    const response = await writers('collection_other')
     expect(response.status).toBe(404)
     expect(asked).toEqual([])
   })
 
   it('answers nothing of a document the person cannot open', async () => {
-    const response = await writers('doc_other')
+    const response = await writers('document_other')
     expect(response.status).toBe(404)
     expect(asked).toEqual([])
   })

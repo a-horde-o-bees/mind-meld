@@ -2,7 +2,7 @@
  * Who made a change, as the system records it, and what to call them.
  *
  * A recorded writer is an account id, `agent:` and the account an agent acted
- * for, `agent` for an agent acting for nobody, `merge` for the system's own
+ * for, `agent` for an agent acting for nobody, `system` for the system's own
  * writes, or `unknown` when nobody can be told. Names are looked up from the
  * id each time one is shown, so a writer reads as they are called today.
  */
@@ -11,7 +11,7 @@ export const AGENT_PREFIX = 'agent:'
 /** An agent acting for no person. */
 export const AGENT_WRITER = 'agent'
 /** The system itself, adding as conflicts values that people set without seeing each other's. */
-export const SYSTEM_WRITER = 'merge'
+export const SYSTEM_WRITER = 'system'
 /** Nobody the system can tell. */
 export const UNKNOWN_WRITER = 'unknown'
 

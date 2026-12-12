@@ -18,7 +18,7 @@ let wiped: string[]
 let env: Env
 
 const personalRoom = async (userId: string) =>
-  `index_${(await listCollections(db, userId)).find((collection) => collection.personal)!.id}`
+  `collection_${(await listCollections(db, userId)).find((collection) => collection.personal)!.id}`
 
 /** Make a request as ana and wait for everything it left running. */
 async function asAna(path: string, method: string, body?: unknown): Promise<Response> {
@@ -43,7 +43,7 @@ beforeEach(async () => {
   env = {
     DB: db,
     APP_URL: 'https://planner.example.com',
-    DocRoom: {
+    Room: {
       idFromName: (name: string) => name,
       get: (name: string) => ({
         fetch: async (request: Request) => {
@@ -98,14 +98,14 @@ describe('an open app hearing that its collections changed', () => {
   it('hears its waiting invites with its collections, and joins one there', async () => {
     await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
     signedIn.id = 'ben'
-    const listed = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string }[]; invitations: unknown[] }
+    const listed = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string }[]; invites: unknown[] }
     expect(listed.collections.map((collection) => collection.name)).toEqual(['Private'])
-    expect(listed.invitations).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }])
+    expect(listed.invites).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }])
 
     await asAna(`/api/collections/${household}/join`, 'POST')
-    const after = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string; role: string }[]; invitations: unknown[] }
+    const after = (await (await asAna('/api/collections', 'GET')).json()) as { collections: { name: string; role: string }[]; invites: unknown[] }
     expect(after.collections.map((collection) => [collection.name, collection.role])).toEqual([['Private', 'editor'], ['Household', 'editor']])
-    expect(after.invitations).toEqual([])
+    expect(after.invites).toEqual([])
   })
 
   it('answers a refusal at the limit in words', async () => {
@@ -145,7 +145,7 @@ describe('an open app hearing that its collections changed', () => {
 describe('the last editor leaving', () => {
   beforeEach(async () => {
     await addMember(db, household, 'ben', 'reader')
-    await resolveRoomAccess(db, 'ana', 'doc_a', household)
+    await resolveRoomAccess(db, 'ana', 'document_a', household)
   })
 
   it('is refused unless deleting the collection was asked for, and changes nothing', async () => {
@@ -161,7 +161,7 @@ describe('the last editor leaving', () => {
     const response = await asAna(`/api/collections/${household}/members/ana`, 'DELETE', { deleteIfLast: true })
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ ok: true, deleted: true })
-    expect(wiped.sort()).toEqual(['doc_a', `index_${household}`].sort())
+    expect(wiped.sort()).toEqual(['document_a', `collection_${household}`].sort())
     expect(told).toContain(bens)
     expect((await listCollections(db, 'ben')).map((each) => each.id)).not.toContain(household)
   })

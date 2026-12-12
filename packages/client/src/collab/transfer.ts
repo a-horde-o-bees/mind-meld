@@ -182,7 +182,7 @@ export function starterOf(template: Template): Starter {
 }
 
 export function starterOfSaved(template: SavedTemplate): Starter {
-  return { title: template.title, icon: template.icon, base: template.base, from: { structure: template.shape } }
+  return { title: template.title, icon: template.icon, base: template.base, from: { structure: template.structure } }
 }
 
 /**
@@ -198,8 +198,8 @@ export async function createDocument(
   folder: string | null = null,
 ): Promise<ListedDocument> {
   const id = makeId()
-  await register(roomFor('doc', id), collectionId)
-  const created = listDocument(list, 'doc', starter.title, writerId, folder, starter.icon, starter.base, id)
+  await register(roomFor('document', id), collectionId)
+  const created = listDocument(list, 'document', starter.title, writerId, folder, starter.icon, starter.base, id)
   const room = roomFor(created.type, created.id)
   const doc = acquireDoc(room, collectionId).doc
   if ('template' in starter.from) applyTemplate(doc, starter.from.template)
@@ -214,7 +214,7 @@ export async function saveAsTemplate(listed: ListedDocument, collectionId: strin
   const source = acquireDoc(room, collectionId)
   try {
     await synced(source)
-    return saveTemplate(list, { title: listed.title || 'Untitled', icon: listed.icon, base: listed.base ?? inferBase(source.doc), shape: JSON.stringify(readTemplateStructure(source.doc)) })
+    return saveTemplate(list, { title: listed.title || 'Untitled', icon: listed.icon, base: listed.base ?? inferBase(source.doc), structure: JSON.stringify(readTemplateStructure(source.doc)) })
   } finally {
     releaseDoc(room)
   }

@@ -4,7 +4,7 @@ import * as Y from 'yjs'
 import { getAuth, googleConfigured, serverConfig, sessionCookies } from '../src/auth'
 import { sendMail } from '../src/mailer'
 import { listVar, type Env } from '../src/env'
-import { isValidRoom } from '../src/routing'
+import { collectionOfListRoom, isValidRoom, listRoomOf } from '../src/routing'
 import { joinSnapshot, snapshotKey, splitSnapshot, staleKeys } from '../src/snapshot'
 
 const env = (overrides: Partial<Env> = {}): Env =>
@@ -18,22 +18,30 @@ const env = (overrides: Partial<Env> = {}): Env =>
 
 describe('room names', () => {
   it('accepts the shapes this app creates', () => {
-    expect(isValidRoom('index_0b9f6c1e-7a52-4c1d-9a55-2f6f1f7f0c11')).toBe(true)
-    expect(isValidRoom('doc_ABC-123_x')).toBe(true)
-    expect(isValidRoom('doc_a1b2c3')).toBe(true)
+    expect(isValidRoom('collection_0b9f6c1e-7a52-4c1d-9a55-2f6f1f7f0c11')).toBe(true)
+    expect(isValidRoom('document_ABC-123_x')).toBe(true)
+    expect(isValidRoom('document_a1b2c3')).toBe(true)
+  })
+
+  it('names a collection’s list `collection_` and a document `document_`, and refuses the earlier names', () => {
+    expect(listRoomOf('c1')).toBe('collection_c1')
+    expect(collectionOfListRoom('collection_c1')).toBe('c1')
+    expect(collectionOfListRoom('document_a1')).toBeNull()
+    expect(isValidRoom('index_c1')).toBe(false)
+    expect(isValidRoom('doc_a1b2c3')).toBe(false)
   })
 
   it('rejects anything else', () => {
     // Room names become storage names and appear in URLs, so traversal,
     // separators and unknown prefixes all have to be refused.
     expect(isValidRoom('../etc/passwd')).toBe(false)
-    expect(isValidRoom('doc_a/b')).toBe(false)
+    expect(isValidRoom('document_a/b')).toBe(false)
     expect(isValidRoom('other_abc')).toBe(false)
     expect(isValidRoom('note_a1b2c3')).toBe(false)
     expect(isValidRoom('workspace')).toBe(false)
-    expect(isValidRoom('doc_')).toBe(false)
+    expect(isValidRoom('document_')).toBe(false)
     expect(isValidRoom('')).toBe(false)
-    expect(isValidRoom(`doc_${'x'.repeat(49)}`)).toBe(false)
+    expect(isValidRoom(`document_${'x'.repeat(49)}`)).toBe(false)
   })
 })
 
