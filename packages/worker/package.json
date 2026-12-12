@@ -24,7 +24,7 @@
     "better-auth": "^1.7.29",
     "kysely": "^0.29.5",
     "y-partyserver": "^2.2.0",
-    "yjs": "^13.6.32",
+    "yjs": "13.6.32",
     "zod": "^4.2.0"
   },
   "devDependencies": {

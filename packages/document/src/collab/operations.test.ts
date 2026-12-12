@@ -318,7 +318,7 @@ describe('changing a document through named operations', () => {
       { op: 'set_values', record: '@a', values: { 't-title': 'B' } },
     ])
     const after = [...Y.decodeStateVector(Y.encodeStateVector(doc)).keys()].filter((client) => !before.has(client) && client !== doc.clientID)
-    // No copy made to rehearse the list leaves its number behind, and the list is one change of the document's own.
+    // Nothing writes under another number, and the list is one change of the document's own.
     expect(after).toEqual([])
     expect(heard).toEqual([true])
     expect(readRecords(doc, { table: T }).map((record) => record.values['t-title'])).toEqual(['B'])

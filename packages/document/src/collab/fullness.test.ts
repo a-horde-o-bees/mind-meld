@@ -8,7 +8,7 @@ vi.mock('yjs', async (original) => {
 import * as Y from 'yjs'
 import { channelOf, type Change } from './channel'
 import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, removesOnly, sizeOf } from './fullness'
-import { isRemoval, NoRoom, OperationError } from './operations'
+import { isRemoval, makeAll, NoRoom, OperationError } from './operations'
 import { setValue } from './records'
 
 const encodes = vi.mocked(Y.encodeStateAsUpdate)
@@ -75,8 +75,9 @@ function updateOf(doc: Y.Doc, change: Change): Uint8Array {
 }
 
 /** A document holding a table with a text field and one record, whose value takes `bytes`, written as a document past its limit could have come to be. */
-function filled(bytes: number) {
+function filled(bytes: number, writer?: number) {
   const doc = new Y.Doc()
+  if (writer !== undefined) doc.clientID = writer
   const data = channelOf(doc)
   const [table, field] = data.change([{ op: 'add_table', name: 'Notes', as: 't' }, { op: 'add_field', table: '@t', name: 'Text', kind: 'text' }]).map((each) => each.id) as [string, string]
   const [record] = data.change([{ op: 'add_record', table }]).map((each) => each.id) as [string]
@@ -240,6 +241,44 @@ describe('the channel onto a full document', () => {
     expect(refused).toBe(CHANGE_TOO_LARGE)
     expect(Y.encodeStateAsUpdate(doc).byteLength).toBeLessThanOrEqual(DOCUMENT_LIMIT)
     expect(Y.encodeStateAsUpdate(doc).byteLength).toBeGreaterThan(DOCUMENT_LIMIT - 2000)
+  })
+})
+
+describe('what a list adds, measured without a copy of the document', () => {
+  const WRITER = 77
+
+  /** A document whose contents and the update `list` sends together take the limit and `past` bytes more, and that list. */
+  function atTheLimit(past: number) {
+    const listFor = (world: ReturnType<typeof filled>): Change[] => [{ op: 'add_record', table: world.table, values: { [world.field]: 'e'.repeat(500) } }]
+    const sends = (world: ReturnType<typeof filled>) => {
+      const copy = new Y.Doc()
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(world.doc))
+      copy.clientID = WRITER
+      const sent: Uint8Array[] = []
+      copy.on('update', (update: Uint8Array) => sent.push(update))
+      // Made past the channel, which would refuse it on the copy as on the document.
+      copy.transact(() => makeAll(copy, listFor(world), {}))
+      return Y.encodeStateAsUpdate(world.doc).byteLength + sent[0]!.byteLength
+    }
+    const probe = filled(DOCUMENT_LIMIT - 5000, WRITER)
+    const world = filled(DOCUMENT_LIMIT - 5000 + DOCUMENT_LIMIT + past - sends(probe), WRITER)
+    expect(sends(world)).toBe(DOCUMENT_LIMIT + past)
+    return { ...world, list: listFor(world) }
+  }
+
+  it.each([
+    ['as it was last measured', true],
+    ['changed since it was last measured', false],
+  ])('makes a list that takes a document %s exactly to its limit, and refuses one that takes it a byte past', (_, measured) => {
+    for (const past of [0, 1]) {
+      const { doc, data, table, list } = atTheLimit(past)
+      if (measured) sizeOf(doc).exact()
+      else expect(sizeOf(doc).known()).toBeNull()
+      expect(data.whatIf(list)).toMatchObject({ would: past > 0 ? 'refuse' : 'go_through' })
+      expect(refusal(() => data.change(list))).toBe(past > 0 ? CHANGE_TOO_LARGE : null)
+      expect(data.read({ table })).toHaveLength(past > 0 ? 1 : 2)
+      expect(Y.encodeStateAsUpdate(doc).byteLength).toBeLessThanOrEqual(DOCUMENT_LIMIT)
+    }
   })
 })
 
