@@ -40,7 +40,7 @@ describe('personal collection', () => {
     const [first, second] = await Promise.all([listCollections(db, ana), listCollections(db, ana)])
     expect(first).toEqual(second)
     expect(first).toHaveLength(1)
-    expect(first[0]).toMatchObject({ personal: true, role: 'owner' })
+    expect(first[0]).toMatchObject({ personal: true, role: 'editor' })
   })
 
   it('is listed first', async () => {
@@ -53,7 +53,7 @@ describe('personal collection', () => {
     expect((await listCollections(db, ana)).map((collection) => collection.name)).toEqual(['Private'])
   })
 
-  it('cannot be renamed or deleted, even by its owner', async () => {
+  it('cannot be renamed or deleted, even by its editor', async () => {
     const [personal] = await listCollections(db, ana)
     expect(await status(renameCollection(db, ana, personal!.id, 'Mine'))).toBe(403)
     expect(await status(roomsToDelete(db, ana, personal!.id))).toBe(403)
@@ -67,9 +67,10 @@ describe('personal collection', () => {
 })
 
 describe('collections', () => {
-  it('makes the creator the first owner', async () => {
+  it('makes the creator the first editor', async () => {
     const created = await createCollection(db, ana, '  Household ')
-    expect(created).toMatchObject({ name: 'Household', role: 'owner', personal: false })
+    expect(created).toMatchObject({ name: 'Household', role: 'editor', personal: false })
+    expect(await listCollections(db, ana)).toContainEqual(expect.objectContaining({ id: created.id, role: 'editor' }))
     expect(await listCollections(db, ben)).not.toContainEqual(expect.objectContaining({ id: created.id }))
   })
 
@@ -88,15 +89,19 @@ describe('collections', () => {
     expect(await status(createCollection(db, ana, undefined))).toBe(400)
   })
 
-  it('lets only an owner rename or delete', async () => {
+  it('lets any editor rename or delete, and no reader', async () => {
     const { id } = await createCollection(db, ana, 'Household')
+    const cy = await addUser(db, 'cy')
     await addMember(db, id, ben, 'editor')
-    expect(await status(renameCollection(db, ben, id, 'Ours'))).toBe(403)
-    expect(await status(roomsToDelete(db, ben, id))).toBe(403)
-    expect(await status(deleteCollection(db, ben, id))).toBe(403)
+    await addMember(db, id, cy, 'reader')
+    expect(await status(renameCollection(db, cy, id, 'Ours'))).toBe(403)
+    expect(await status(roomsToDelete(db, cy, id))).toBe(403)
+    expect(await status(deleteCollection(db, cy, id))).toBe(403)
 
-    await renameCollection(db, ana, id, 'Ours')
-    expect(await listCollections(db, ben)).toContainEqual(expect.objectContaining({ id, name: 'Ours' }))
+    await renameCollection(db, ben, id, 'Ours')
+    expect(await listCollections(db, ana)).toContainEqual(expect.objectContaining({ id, name: 'Ours' }))
+    await deleteCollection(db, ben, id)
+    expect(await listCollections(db, ana)).not.toContainEqual(expect.objectContaining({ id }))
   })
 
   it('answers a non-member as if the collection did not exist', async () => {
@@ -128,7 +133,7 @@ describe('room access', () => {
     await addMember(db, household, ben, 'reader')
     expect(await resolveRoomAccess(db, ana, indexRoomOf(household), null)).toEqual({
       collectionId: household,
-      role: 'owner',
+      role: 'editor',
     })
     expect(await resolveRoomAccess(db, ben, indexRoomOf(household), null)).toMatchObject({ role: 'reader' })
   })
@@ -146,7 +151,7 @@ describe('room access', () => {
       collectionId: household,
       role: 'editor',
     })
-    expect(await resolveRoomAccess(db, ana, 'doc_tt', null)).toMatchObject({ role: 'owner' })
+    expect(await resolveRoomAccess(db, ana, 'doc_tt', null)).toMatchObject({ role: 'editor' })
   })
 
   it('refuses an unregistered document when no collection is named', async () => {

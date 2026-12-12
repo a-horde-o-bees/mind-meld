@@ -83,7 +83,7 @@ async function scene() {
   await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
 
   let opened = 0
-  async function open(role: 'owner' | 'reader') {
+  async function open(role: 'editor' | 'reader') {
     const id = `copy-${++opened}`
     const socket = new FakeSocket()
     socket.attachment = { __pk: { id, tags: [id] }, __user: null }
@@ -133,23 +133,23 @@ describe('a room that takes changes again', () => {
   it('asks each open copy for what it lacks', async () => {
     const { open, refuse, allow } = await scene()
     await refuse()
-    const first = await open('owner')
+    const first = await open('editor')
     await first.type('M1')
     const asked = first.asks()
     await allow()
-    await open('owner')
+    await open('editor')
     expect(first.asks()).toBe(asked + 1)
   })
 
   it('takes what a copy held back while it refused, without that copy reconnecting, and its changes after', async () => {
     const { open, text, refuse, allow } = await scene()
     await refuse()
-    const first = await open('owner')
+    const first = await open('editor')
     await first.type('M1')
     expect(text()).toBe('')
 
     await allow()
-    const second = await open('owner')
+    const second = await open('editor')
     await first.answer()
     await second.answer()
     expect(text()).toBe('M1')
@@ -164,13 +164,13 @@ describe('a room that takes changes again', () => {
   it('still drops what a reader holds when it answers', async () => {
     const { open, text, refuse, allow } = await scene()
     await refuse()
-    const writer = await open('owner')
+    const writer = await open('editor')
     const reader = await open('reader')
     await writer.type('W')
     await reader.type('R')
 
     await allow()
-    await open('owner')
+    await open('editor')
     expect(reader.asks()).toBeGreaterThan(1)
     await reader.answer()
     await writer.answer()
@@ -184,7 +184,7 @@ describe('a room that takes changes again', () => {
     await reader.type('R')
     const asked = reader.asks()
     await allow()
-    await open('owner')
+    await open('editor')
     expect(reader.asks()).toBe(asked)
   })
 })

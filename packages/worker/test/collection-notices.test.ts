@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCollection, listCollections } from '../src/collections'
+import { createCollection, listCollections, resolveRoomAccess } from '../src/collections'
 import type { Env } from '../src/env'
 import worker from '../src/index'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -14,6 +14,7 @@ vi.mock('../src/auth', async (original) => ({
 let db: D1Database
 let household: string
 let told: string[]
+let wiped: string[]
 let env: Env
 
 const personalRoom = async (userId: string) =>
@@ -38,6 +39,7 @@ beforeEach(async () => {
   await addUser(db, 'cy')
   household = (await createCollection(db, 'ana', 'Household')).id
   told = []
+  wiped = []
   env = {
     DB: db,
     APP_URL: 'https://planner.example.com',
@@ -46,6 +48,7 @@ beforeEach(async () => {
       get: (name: string) => ({
         fetch: async (request: Request) => {
           if (request.method === 'POST' && new URL(request.url).pathname === '/collections') told.push(name)
+          if (request.method === 'DELETE') wiped.push(name)
           return new Response(null, { status: 204 })
         },
       }),
@@ -90,5 +93,38 @@ describe('an open app hearing that its collections changed', () => {
     told = []
     await asAna(`/api/collections/${household}`, 'DELETE')
     expect(told.sort()).toEqual(members)
+  })
+})
+
+describe('the last editor leaving', () => {
+  beforeEach(async () => {
+    await addMember(db, household, 'ben', 'reader')
+    await resolveRoomAccess(db, 'ana', 'doc_a', household)
+  })
+
+  it('is refused unless deleting the collection was asked for, and changes nothing', async () => {
+    const response = await asAna(`/api/collections/${household}/members/ana`, 'DELETE')
+    expect(response.status).toBe(409)
+    expect(((await response.json()) as { error: string }).error).toMatch(/last editor/)
+    expect(wiped).toEqual([])
+    expect((await listCollections(db, 'ben')).map((each) => each.id)).toContain(household)
+  })
+
+  it('deletes the collection and its documents for everyone, and tells the readers left', async () => {
+    const bens = await personalRoom('ben')
+    const response = await asAna(`/api/collections/${household}/members/ana`, 'DELETE', { deleteIfLast: true })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true, deleted: true })
+    expect(wiped.sort()).toEqual(['doc_a', `index_${household}`].sort())
+    expect(told).toContain(bens)
+    expect((await listCollections(db, 'ben')).map((each) => each.id)).not.toContain(household)
+  })
+
+  it('only leaves when another editor stays, even when deleting was asked for', async () => {
+    await addMember(db, household, 'cy', 'editor')
+    const response = await asAna(`/api/collections/${household}/members/ana`, 'DELETE', { deleteIfLast: true })
+    expect(await response.json()).toEqual({ ok: true })
+    expect(wiped).toEqual([])
+    expect((await listCollections(db, 'cy')).map((each) => each.id)).toContain(household)
   })
 })

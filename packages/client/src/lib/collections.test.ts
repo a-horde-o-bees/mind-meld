@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canWrite, ordersForMove, readCachedCollections, type Collection } from './collections'
+import { canWrite, deletionQuestion, ordersForMove, readCachedCollections, removalQuestion, ROLE_LABELS, type Collection } from './collections'
 
 const household: Collection = { id: 'c1', name: 'Household', role: 'editor', personal: false, order: null }
 const storage = (value: string | null) => ({ getItem: () => value })
@@ -25,7 +25,6 @@ describe('cached collections', () => {
 
 describe('canWrite', () => {
   it('is false only for readers', () => {
-    expect(canWrite({ ...household, role: 'owner' })).toBe(true)
     expect(canWrite({ ...household, role: 'editor' })).toBe(true)
     expect(canWrite({ ...household, role: 'reader' })).toBe(false)
   })
@@ -33,7 +32,7 @@ describe('canWrite', () => {
 
 describe('moving a collection in the sidebar', () => {
   const list = (...orders: (string | null)[]): Collection[] =>
-    orders.map((order, index) => ({ id: `c${index}`, name: `C${index}`, role: 'owner', personal: false, order }))
+    orders.map((order, index) => ({ id: `c${index}`, name: `C${index}`, role: 'editor', personal: false, order }))
   const after = (listed: Collection[], from: number, to: number) => {
     const orders = ordersForMove(listed, from, to)
     const merged = listed.map((collection) => ({ ...collection, order: orders[collection.id] ?? collection.order }))
@@ -60,5 +59,38 @@ describe('moving a collection in the sidebar', () => {
 
   it('writes nothing when the collection is dropped where it was', () => {
     expect(ordersForMove(list('A', 'B'), 1, 1)).toEqual({})
+  })
+})
+
+describe('roles', () => {
+  it('are editor and reader, and nothing else', () => {
+    expect(Object.keys(ROLE_LABELS)).toEqual(['editor', 'reader'])
+  })
+})
+
+describe('asking before someone leaves or is removed', () => {
+  const ana = { userId: 'ana', name: 'Ana', role: 'editor' as const }
+  const ben = { userId: 'ben', name: 'Ben', role: 'reader' as const }
+  const cy = { userId: 'cy', name: 'Cy', role: 'reader' as const }
+
+  it('names the person removed', () => {
+    expect(removalQuestion(household, [ana, ben], ben, 'ana', 3)).toEqual({ question: 'Remove Ben from “Household”?', deletes: false })
+  })
+
+  it('asks a plain question when another editor stays, or a reader leaves', () => {
+    expect(removalQuestion(household, [ana, { ...ben, role: 'editor' }], ana, 'ana', 3)).toEqual({ question: 'Leave “Household”?', deletes: false })
+    expect(removalQuestion(household, [ana, ben], ben, 'ben', 3).deletes).toBe(false)
+  })
+
+  it('says how many documents deleting a collection takes', () => {
+    expect(deletionQuestion(household, 2)).toBe('Delete “Household” and its 2 documents for everyone in it? This cannot be undone.')
+  })
+
+  it('tells the last editor that leaving deletes the collection and how much, for how many readers', () => {
+    const { question, deletes } = removalQuestion(household, [ana, ben, cy], ana, 'ana', 4)
+    expect(deletes).toBe(true)
+    expect(question).toContain('deletes the collection and its 4 documents for everyone, including 2 readers')
+    expect(removalQuestion(household, [ana, ben], ana, 'ana', 1).question).toContain('its 1 document for everyone, including 1 reader.')
+    expect(removalQuestion(household, [ana], ana, 'ana', 0).question).toContain('its 0 documents for everyone, including 0 readers.')
   })
 })

@@ -43,7 +43,7 @@ describe('how long a document keeps its history', () => {
     expect(await retentionOf(db, 'doc_b')).toEqual(WEEK)
   })
 
-  it('follows what its collection’s owner set over any account’s default', async () => {
+  it('follows what its collection’s editors set over any account’s default', async () => {
     await resolveRoomAccess(db, ben, 'doc_b', shared)
     await setAccountRetention(db, ben, WEEK)
     await setCollectionRetention(db, ana, shared, YEAR)
@@ -71,16 +71,22 @@ describe('an account’s default', () => {
 })
 
 describe('a collection’s limits', () => {
-  it('can be read by any member and set only by an owner', async () => {
-    expect(await readCollectionRetention(db, ben, shared)).toBeNull()
-    expect(await status(setCollectionRetention(db, ben, shared, WEEK))).toBe(403)
-    expect(await status(setCollectionRetention(db, ben, shared, null))).toBe(403)
-    await setCollectionRetention(db, ana, shared, WEEK)
-    expect(await readCollectionRetention(db, ben, shared)).toEqual(WEEK)
-
+  it('can be read by any member, and set and cleared by any editor and no reader', async () => {
     const cy = await addUser(db, 'cy')
-    expect(await status(readCollectionRetention(db, cy, shared))).toBe(404)
-    expect(await status(setCollectionRetention(db, cy, shared, WEEK))).toBe(404)
+    await addMember(db, shared, cy, 'reader')
+    expect(await readCollectionRetention(db, cy, shared)).toBeNull()
+    expect(await status(setCollectionRetention(db, cy, shared, WEEK))).toBe(403)
+    expect(await status(setCollectionRetention(db, cy, shared, null))).toBe(403)
+
+    await setCollectionRetention(db, ben, shared, WEEK)
+    expect(await readCollectionRetention(db, cy, shared)).toEqual(WEEK)
+    expect(await status(setCollectionRetention(db, cy, shared, null))).toBe(403)
+    await setCollectionRetention(db, ben, shared, null)
+    expect(await readCollectionRetention(db, cy, shared)).toBeNull()
+
+    const dee = await addUser(db, 'dee')
+    expect(await status(readCollectionRetention(db, dee, shared))).toBe(404)
+    expect(await status(setCollectionRetention(db, dee, shared, WEEK))).toBe(404)
   })
 
   it('are a whole number of days within the most allowed, for a collection and an account alike', async () => {

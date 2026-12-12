@@ -9,7 +9,7 @@ import { collectionOfIndexRoom } from './routing'
  * decide who can reach a document run against a real SQLite database in tests.
  */
 
-export type Role = 'owner' | 'editor' | 'reader'
+export type Role = 'editor' | 'reader'
 
 export interface CollectionSummary {
   id: string
@@ -22,7 +22,7 @@ export interface CollectionSummary {
 
 export class CollectionError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 429,
+    readonly status: 400 | 403 | 404 | 409 | 429,
     message: string,
   ) {
     super(message)
@@ -88,7 +88,7 @@ export async function listCollections(db: D1Database, userId: string): Promise<C
     db
       .prepare(
         `insert or ignore into "collection_member" ("collectionId", "userId", "role")
-         select "id", ?, 'owner' from "collection" where "personalOf" = ?`,
+         select "id", ?, 'editor' from "collection" where "personalOf" = ?`,
       )
       .bind(userId, userId),
   ])
@@ -103,8 +103,8 @@ export async function createCollection(
   const cleaned = cleanName(name)
   const id = crypto.randomUUID()
   // The cap is part of the insert, so two requests at once cannot both pass
-  // it. It counts what the account created, not what it owns: anyone can make
-  // someone else an owner.
+  // it. It counts what the account created, not what it can edit: any editor
+  // can make someone else an editor.
   await db.batch([
     db
       .prepare(
@@ -115,7 +115,7 @@ export async function createCollection(
     db
       .prepare(
         `insert into "collection_member" ("collectionId", "userId", "role")
-         select "id", ?, 'owner' from "collection" where "id" = ?`,
+         select "id", ?, 'editor' from "collection" where "id" = ?`,
       )
       .bind(userId, id),
   ])
@@ -125,7 +125,7 @@ export async function createCollection(
       `An account can create ${CAPS.collectionsPerAccount} collections. Delete one to make another.`,
     )
   }
-  return { id, name: cleaned, role: 'owner', personal: false, order: null }
+  return { id, name: cleaned, role: 'editor', personal: false, order: null }
 }
 
 const ORDER_KEY = /^[0-9A-Za-z]{1,64}$/
@@ -174,10 +174,10 @@ export async function membership(
  * The caller's standing in a collection they mean to manage. A collection the
  * caller is not in answers exactly like one that does not exist.
  */
-async function ownedShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
+async function editedShared(db: D1Database, userId: string, collectionId: string): Promise<void> {
   const member = await membership(db, userId, collectionId)
   if (!member) throw new CollectionError(404, 'No such collection.')
-  if (member.role !== 'owner') throw new CollectionError(403, 'Only an owner can do that.')
+  if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can do that.')
   if (member.personal) throw new CollectionError(403, 'The Private collection cannot be renamed or deleted.')
 }
 
@@ -188,13 +188,13 @@ export async function renameCollection(
   name: unknown,
 ): Promise<void> {
   const cleaned = cleanName(name)
-  await ownedShared(db, userId, collectionId)
+  await editedShared(db, userId, collectionId)
   await db.prepare(`update "collection" set "name" = ? where "id" = ?`).bind(cleaned, collectionId).run()
 }
 
-/** The document rooms a collection holds, for an owner about to delete it. */
+/** The document rooms a collection holds, for an editor about to delete it. */
 export async function roomsToDelete(db: D1Database, userId: string, collectionId: string): Promise<string[]> {
-  await ownedShared(db, userId, collectionId)
+  await editedShared(db, userId, collectionId)
   const { results } = await db
     .prepare(`select "room" from "document" where "collectionId" = ?`)
     .bind(collectionId)
@@ -203,7 +203,7 @@ export async function roomsToDelete(db: D1Database, userId: string, collectionId
 }
 
 export async function deleteCollection(db: D1Database, userId: string, collectionId: string): Promise<void> {
-  await ownedShared(db, userId, collectionId)
+  await editedShared(db, userId, collectionId)
   await db.prepare(`delete from "collection" where "id" = ?`).bind(collectionId).run()
 }
 

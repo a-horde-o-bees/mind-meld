@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   addPerson,
   cancelInvite,
+  canWrite,
   listPeople,
+  removalQuestion,
   removeMember,
   ROLE_LABELS,
   setRole,
@@ -21,13 +23,17 @@ const ROLES = Object.keys(ROLE_LABELS) as Role[]
 export function PeopleDialog({
   collection,
   self,
+  documents,
   onClose,
   onLeft,
 }: {
   collection: Collection
   self: Person
+  /** How many documents the collection holds, for the question asked before leaving deletes it. */
+  documents: number
   onClose: () => void
-  onLeft: () => void
+  /** The person left; `deleted` when they were its last editor and the collection went with them. */
+  onLeft: (deleted: boolean) => void
 }) {
   const [people, setPeople] = useState<{ members: Member[]; invites: Invite[] } | null>(null)
   const [retention, setRetention] = useState<Retention | null>(null)
@@ -35,7 +41,7 @@ export function PeopleDialog({
   const [notice, setNotice] = useState<string | null>(null)
   const [email, setEmail] = useState('')
   const [role, setNewRole] = useState<Role>('editor')
-  const owner = collection.role === 'owner'
+  const editor = canWrite(collection)
 
   const load = useCallback(async () => {
     const [listed, limits] = await Promise.all([listPeople(collection.id), readCollectionRetention(collection.id)])
@@ -84,11 +90,11 @@ export function PeopleDialog({
 
   const remove = (member: Member) => {
     const leaving = member.userId === self.id
-    const question = leaving ? `Leave “${collection.name}”?` : `Remove ${member.name} from “${collection.name}”?`
+    const { question, deletes } = removalQuestion(collection, people?.members ?? [], member, self.id, documents)
     if (!window.confirm(question)) return
     void attempt(async () => {
-      await removeMember(collection.id, member.userId)
-      if (leaving) onLeft()
+      await removeMember(collection.id, member.userId, deletes)
+      if (leaving) onLeft(deletes)
     })
   }
 
@@ -108,7 +114,7 @@ export function PeopleDialog({
                   <span>{member.name}</span>
                   <span className="people__email">{member.email}</span>
                 </span>
-                {owner ? (
+                {editor ? (
                   <select
                     value={member.role}
                     aria-label={`Role of ${member.name}`}
@@ -125,7 +131,7 @@ export function PeopleDialog({
                 ) : (
                   <span className="people__role">{ROLE_LABELS[member.role]}</span>
                 )}
-                {(owner || member.userId === self.id) && (
+                {(editor || member.userId === self.id) && (
                   <button type="button" className="button button--ghost" onClick={() => remove(member)}>
                     {member.userId === self.id ? 'Leave' : 'Remove'}
                   </button>
@@ -140,7 +146,7 @@ export function PeopleDialog({
                   <span className="people__email">Invited, no account yet</span>
                 </span>
                 <span className="people__role">{ROLE_LABELS[invite.role]}</span>
-                {owner && (
+                {editor && (
                   <button
                     type="button"
                     className="button button--ghost"
@@ -154,7 +160,7 @@ export function PeopleDialog({
           </ul>
         )}
 
-        {owner && (
+        {editor && (
           <form className="people__add" onSubmit={add}>
             <input
               type="email"
@@ -184,12 +190,12 @@ export function PeopleDialog({
               {retention
                 ? 'How long every document in this collection keeps its history.'
                 : 'No limits are set here, so each document follows the default of whoever created it.'}
-              {owner && ' Shortening it discards what is older for good.'}
+              {editor && ' Shortening it discards what is older for good.'}
             </p>
-            {(owner || retention) && (
+            {(editor || retention) && (
               <RetentionForm
                 value={retention}
-                editable={owner}
+                editable={editor}
                 resetLabel="Use each creator’s default"
                 canReset={retention !== null}
                 onSave={(limits) => void attempt(() => saveCollectionRetention(collection.id, limits))}

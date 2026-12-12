@@ -62,7 +62,7 @@ export async function addMember(
   db: D1Database,
   collectionId: string,
   userId: string,
-  role: 'owner' | 'editor' | 'reader',
+  role: 'editor' | 'reader',
 ): Promise<void> {
   await db
     .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, ?)`)

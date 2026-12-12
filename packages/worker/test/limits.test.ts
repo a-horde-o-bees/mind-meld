@@ -201,13 +201,13 @@ describe('per-account caps', () => {
     await createCollection(db, ana, 'one more')
   })
 
-  it('counts what an account created, not what others made it an owner of', async () => {
+  it('counts what an account created, not what others made it an editor of', async () => {
     const ana = await addUser(db, 'ana')
     const ben = await addUser(db, 'ben')
     for (let index = 0; index < CAPS.collectionsPerAccount; index += 1) {
       const collection = await createCollection(db, ben, `c${index}`)
       await db
-        .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'owner')`)
+        .prepare(`insert into "collection_member" ("collectionId", "userId", "role") values (?, ?, 'editor')`)
         .bind(collection.id, ana)
         .run()
     }
