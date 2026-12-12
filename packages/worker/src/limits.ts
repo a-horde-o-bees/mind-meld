@@ -18,9 +18,11 @@ export const CAPS = {
   /** Documents one collection may hold. Named only in the message that refuses one more. */
   documentsPerCollection: 1000,
   /**
-   * What one room will hold. A room loads its whole document into memory and
-   * encodes all of it on every save, so this is a ceiling on that work and not
-   * an allowance: the collection's storage is the limit people are meant to meet.
+   * What one document's contents may take, encoded. A room holds its whole
+   * document in memory and encodes all of it to load a copy or take a
+   * snapshot, so this is a ceiling on that work and not an allowance: history
+   * counts only toward the collection's storage, the limit people are meant
+   * to meet.
    */
   documentBytes: 10 * MB,
 } as const
@@ -63,14 +65,9 @@ export async function withinRate(db: D1Database, key: string, rate: Rate, now = 
   return (row?.count ?? 1) <= rate.max
 }
 
-/**
- * Whether a document has outgrown what one room will hold, from the size last
- * saved and the sync bytes received since. Saves are debounced, so the second
- * test bounds what a burst can add before the next one measures the document
- * exactly.
- */
-export function documentFull(savedBytes: number, receivedSinceSave: number): boolean {
-  return savedBytes > CAPS.documentBytes || savedBytes + receivedSinceSave > 2 * CAPS.documentBytes
+/** Whether a document whose contents take `contentsBytes`, encoded, has outgrown what one room will hold. */
+export function documentFull(contentsBytes: number): boolean {
+  return contentsBytes > CAPS.documentBytes
 }
 
 /** Bytes stored in each collection an account is in, by collection id; one storing nothing is left out. */

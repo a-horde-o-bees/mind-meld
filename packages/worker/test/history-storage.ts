@@ -6,8 +6,9 @@ export function memoryStorage(): HistoryStorage & { data: Map<string, unknown> }
   return {
     data,
     async get(keys: string | string[]) {
-      if (typeof keys === 'string') return data.get(keys) as never
-      return new Map(keys.filter((key) => data.has(key)).map((key) => [key, data.get(key)])) as never
+      // A copy, as a Durable Object's storage gives: what a room changes in memory is not stored until it is put.
+      if (typeof keys === 'string') return structuredClone(data.get(keys)) as never
+      return new Map(keys.filter((key) => data.has(key)).map((key) => [key, structuredClone(data.get(key))])) as never
     },
     async put(entries) {
       for (const [key, value] of Object.entries(entries)) data.set(key, structuredClone(value))
@@ -19,7 +20,7 @@ export function memoryStorage(): HistoryStorage & { data: Map<string, unknown> }
       let keys = [...data.keys()].filter((key) => key.startsWith(options.prefix) && (!options.start || key >= options.start) && (!options.end || key < options.end)).sort()
       if (options.reverse) keys.reverse()
       if (options.limit) keys = keys.slice(0, options.limit)
-      return new Map(keys.map((key) => [key, data.get(key)])) as never
+      return new Map(keys.map((key) => [key, structuredClone(data.get(key))])) as never
     },
   }
 }

@@ -145,9 +145,9 @@ describe('discarding a document’s history before an instant', () => {
     await woken.saved.discardHistory(woken.doc, room.now(), room.now())
 
     expect([...room.store.data.keys()].filter((key) => key.startsWith('snapshot:') && key !== 'snapshot:through' && key !== 'snapshot:chunks')).toEqual([])
-    expect(woken.saved.storedBytes).toBe(woken.history.oldestBytes)
+    expect(woken.saved.bytes).toBe(woken.history.oldestBytes)
     const cold = await room.wake()
-    expect(cold.saved.storedBytes).toBe(woken.saved.storedBytes)
+    expect(cold.saved.bytes).toBe(woken.saved.bytes)
     expect(values(cold.doc)).toEqual([{ [name.id]: 'day 3' }])
 
     setValue(cold.doc, record.id, name.id, 'later')
@@ -156,7 +156,7 @@ describe('discarding a document’s history before an instant', () => {
     const quiet = await room.wake()
     // Its history replays quickly, so no snapshot keeps it a second time.
     expect(room.logs.map((log) => log.rule)).not.toContain('quiet hour')
-    expect(quiet.saved.storedBytes).toBe(quiet.history.bytes)
+    expect(quiet.saved.bytes).toBe(quiet.history.bytes)
     expect(values(quiet.doc)).toEqual([{ [name.id]: 'later' }])
     expect(values((await room.wake()).doc)).toEqual([{ [name.id]: 'later' }])
   })
@@ -181,18 +181,18 @@ describe('discarding a document’s history before an instant', () => {
       }
       return bytes
     }
-    const before = { stored: awake.saved.storedBytes, ...kinds() }
+    const before = { stored: awake.saved.bytes, ...kinds() }
     expect(before.snapshot).toBe(0)
 
     await awake.saved.discardHistory(awake.doc, room.start + 3 * DAY, room.now())
 
-    const after = { stored: awake.saved.storedBytes, ...kinds() }
+    const after = { stored: awake.saved.bytes, ...kinds() }
     expect(after.stored).toBeLessThanOrEqual(before.stored)
     // The history alone still makes the whole document: no snapshot was written beside it.
     expect(after.snapshot).toBe(0)
     expect(after.base + after.entries).toBe(after.stored)
     const cold = await room.wake()
-    expect(cold.saved.storedBytes).toBe(after.stored)
+    expect(cold.saved.bytes).toBe(after.stored)
     expect(cold.doc.getText('notes').toString()).toBe(text.toString())
   })
 
@@ -242,7 +242,7 @@ async function holdsExactly(room: ReturnType<typeof world>) {
   const woken = await room.wake()
   await woken.saved.startFill()
   const sizes = await woken.saved.historySizes(woken.doc, room.now())
-  expect(sizes.stored).toBe(woken.saved.storedBytes)
+  expect(sizes.stored).toBe(woken.saved.bytes)
   const kept = new Map([...room.store.data].map(([key, value]) => [key, structuredClone(value)]))
   const restore = () => {
     room.store.data.clear()
@@ -258,12 +258,12 @@ async function holdsExactly(room: ReturnType<typeof world>) {
     added += day.bytes!
     const copy = await room.wake()
     await copy.saved.discardHistory(copy.doc, day.start, room.now())
-    expect(sizes.stored - (await room.wake()).saved.storedBytes).toBe(day.frees)
+    expect(sizes.stored - (await room.wake()).saved.bytes).toBe(day.frees)
     restore()
   }
   const copy = await room.wake()
   await copy.saved.discardHistory(copy.doc, room.now(), room.now())
-  expect((await room.wake()).saved.storedBytes).toBe(sizes.contents)
+  expect((await room.wake()).saved.bytes).toBe(sizes.contents)
   expect(sizes.contents + added).toBe(sizes.stored)
   restore()
   return sizes
@@ -405,7 +405,54 @@ describe('what a document’s history adds each day', () => {
     const { room } = await worked()
     const woken = await room.wake()
     await woken.saved.discardHistory(woken.doc, room.now() + 1)
-    expect(await woken.saved.historySizes(woken.doc, room.now())).toEqual({ stored: woken.saved.storedBytes, contents: woken.saved.storedBytes, days: [], complete: true })
+    expect(await woken.saved.historySizes(woken.doc, room.now())).toEqual({ stored: woken.saved.bytes, contents: woken.saved.bytes, days: [], complete: true })
+  })
+})
+
+/** Make storage refuse every new history step until the answer is called. */
+function refuseHistory(room: ReturnType<typeof world>): () => void {
+  const put = room.store.put
+  room.store.put = async (entries) => {
+    if (Object.keys(entries).some((key) => key.startsWith('history:entry:'))) throw new Error('storage refused')
+    return put(entries)
+  }
+  return () => {
+    room.store.put = put
+  }
+}
+
+/** What the snapshot stored apart from the history takes. */
+function snapshotBytes(room: ReturnType<typeof world>): number {
+  const count = (room.store.data.get('snapshot:chunks') as number | undefined) ?? 0
+  return Array.from({ length: count }, (_, index) => (room.store.data.get(`snapshot:${index}`) as ArrayBuffer).byteLength).reduce((sum, each) => sum + each, 0)
+}
+
+describe('the figures of a document kept with a snapshot for load speed', () => {
+  it('are those of the same document kept without one: what it counts as, and what a discard before each day frees', async () => {
+    const room = world()
+    room.pass(9 * HOUR)
+    const awake = await room.wake()
+    const name = addField(awake.doc, { name: 'Name', kind: 'text' })
+    const record = addRecord(awake.doc, {})
+    await awake.save()
+    for (let day = 0; day < 4; day++) {
+      for (let count = 0; count < 60; count++) {
+        room.pass(2 * SESSION_GAP_MS)
+        setValue(awake.doc, record.id, name.id, `day ${day} ${count}`)
+        await awake.save()
+      }
+      room.pass(DAY - (room.now() % DAY) + 9 * HOUR)
+    }
+    await awake.saved.startFill()
+    const without = await awake.saved.historySizes(awake.doc, room.now())
+    expect(without.complete).toBe(true)
+    expect(snapshotBytes(room)).toBe(0)
+
+    const woken = await room.wake()
+    expect(room.logs.map((log) => log.rule)).toEqual(['pending rows'])
+    expect(snapshotBytes(room)).toBeGreaterThan(0)
+    expect(await woken.saved.historySizes(woken.doc, room.now())).toEqual(without)
+    expect(await holdsExactly(room)).toEqual(without)
   })
 })
 
@@ -735,8 +782,14 @@ describe('the record each day that had changes leaves', () => {
   })
 })
 
-describe('a snapshot holding a change its history never stored, from before such snapshots were marked', () => {
-  async function lostChange() {
+describe('a snapshot holding a change its history never stored', () => {
+  /**
+   * A document worked on over six days, `busy` with more changes than a load
+   * replays, then a change the history failed to store, and the room stopped
+   * there. `marked` leaves the mark a room sets on such a snapshot; without
+   * it, the snapshot is as one saved before snapshots were marked.
+   */
+  async function lostChange({ busy = false, marked = true } = {}) {
     const room = world()
     room.pass(9 * HOUR)
     const first = await room.wake()
@@ -744,35 +797,36 @@ describe('a snapshot holding a change its history never stored, from before such
     const lost = addField(first.doc, { name: 'Lost', kind: 'text' })
     const record = addRecord(first.doc, {})
     await first.save()
-    for (let day = 1; day <= 3; day++) {
+    for (let day = 1; day <= 6; day++) {
       room.pass(DAY)
       setValue(first.doc, record.id, name.id, `day ${day}`)
       await first.save()
     }
-    const put = room.store.put
-    room.store.put = async (entries) => {
-      if (Object.keys(entries).some((key) => key.startsWith('history:entry:'))) throw new Error('storage refused')
-      return put(entries)
-    }
-    setValue(first.doc, record.id, lost.id, 'only in the snapshot')
-    await first.save()
-    room.store.put = put
-    room.store.data.delete('snapshot:needed')
-    for (let day = 4; day <= 6; day++) {
-      room.pass(DAY)
-      setValue(first.doc, record.id, name.id, `day ${day}`)
+    for (let count = 0; busy && count <= PENDING_ROWS; count++) {
+      room.pass(2 * SESSION_GAP_MS)
+      setValue(first.doc, record.id, name.id, `v${count}`)
       await first.save()
     }
     await first.saved.whenFilled()
+    const restore = refuseHistory(room)
+    setValue(first.doc, record.id, lost.id, 'only in the snapshot')
+    await first.save()
+    restore()
+    if (!marked) room.store.data.delete('snapshot:needed')
     const holds = async () => values((await room.wake()).doc)[0]![lost.id]
     return { room, holds }
   }
 
-  it('keeps it as a room loads, and marks it as needed', async () => {
-    const { room, holds } = await lostChange()
-    expect(await holds()).toBe('only in the snapshot')
-    expect(room.store.data.get('snapshot:chunks')).toBeGreaterThan(0)
-    expect(room.store.data.get('snapshot:needed')).toBe(true)
+  it('is repaired as a room loads, marked or not: the history then makes the document, and the snapshot is let go', async () => {
+    for (const marked of [true, false]) {
+      const { room, holds } = await lostChange({ marked })
+      expect(await holds()).toBe('only in the snapshot')
+      expect(room.store.data.get('snapshot:chunks')).toBe(0)
+      expect(room.store.data.has('snapshot:needed')).toBe(false)
+      const woken = await room.wake()
+      const built = await woken.history.at(woken.history.head)
+      expect(Y.equalSnapshots(Y.snapshot(built), Y.snapshot(woken.doc))).toBe(true)
+    }
   })
 
   it('keeps it through a discard of part of the history, and of all of it, and through thinning', async () => {
@@ -786,9 +840,26 @@ describe('a snapshot holding a change its history never stored, from before such
     }
   })
 
-  it('answers exact figures, the snapshot counted as kept', async () => {
-    const { room } = await lostChange()
-    await holdsExactly(room)
+  it('counts, once repaired, as its history alone, and answers exact figures, also where replaying the history is slow and the snapshot is kept for it', async () => {
+    for (const busy of [false, true]) {
+      const { room } = await lostChange({ busy })
+      const woken = await room.wake()
+      expect(snapshotBytes(room) > 0).toBe(busy)
+      expect(woken.saved.bytes).toBe(woken.history.bytes)
+      await holdsExactly(room)
+    }
+  })
+
+  it('counts the snapshot in full beside the history while the repair cannot be stored, and answers exact figures, also where replaying the history is slow', async () => {
+    for (const busy of [false, true]) {
+      const { room } = await lostChange({ busy })
+      const restore = refuseHistory(room)
+      const woken = await room.wake()
+      expect(room.store.data.get('snapshot:needed')).toBe(true)
+      expect(woken.saved.bytes).toBe(woken.history.bytes + snapshotBytes(room))
+      await holdsExactly(room)
+      restore()
+    }
   })
 
   it('is let go by a discard where the history is shown to make the whole document', async () => {
