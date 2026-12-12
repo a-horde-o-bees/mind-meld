@@ -2,11 +2,12 @@ import * as Y from 'yjs'
 import { UNKNOWN_WRITER } from '../lib/writers'
 
 /**
- * Where the room keeps the values two people set at one name, part of a
- * configuration or place without sight of each other's: one key per value,
- * under the place it was set at, until someone says which holds. Read both by
- * the typed layer, which gives configuration in conflict no effect, and by
- * `place-conflicts.ts`, which lists and settles them.
+ * Where the room keeps the values two people set at one place without sight
+ * of each other's: one key per value, under the place it was set at, until
+ * someone says which holds. A place is a record's own value, or a name, part
+ * of a configuration or a place. `records.ts` reads and settles a record's
+ * values, the typed layer gives configuration in conflict no effect, and
+ * `place-conflicts.ts` lists and settles the rest.
  */
 
 /** One part of one entry of a top-level map, such as the name of a field. */
@@ -35,24 +36,23 @@ export function writerOf(held: unknown): string {
 /** What a conflict entry stores for one value and its writer. */
 export const conflictEntry = (value: unknown, by: string): { value: unknown; writer: string } => ({ value, writer: by })
 
-/** The maps that hold values in conflict: a record's own value under `conflicts`, and a name, part of a configuration or a place under `collisions`. */
-export const CONFLICT_MAPS = ['conflicts', 'collisions'] as const
-export type ConflictMap = (typeof CONFLICT_MAPS)[number]
+/** The map that holds every value in conflict, each keyed by its place and then a key of its own: `map|id|key|n`. */
+export const conflictsMap = (doc: Y.Doc) => doc.getMap<unknown>('conflicts')
 
-/** The place a conflict entry in `map` is kept for, read from its key. */
-export function placeOfEntry(map: ConflictMap, key: string): Place | null {
+/** The place a conflict entry is kept for, read from its key. */
+export function placeOfEntry(key: string): Place | null {
   const parts = key.split('|')
-  if (map === 'conflicts') {
-    const [field, record] = parts
-    return field && record && parts.length === 3 ? { map: 'records', id: record, key: field } : null
-  }
   const [of, id, at] = parts
   return of && id && at && parts.length === 4 ? { map: of, id, key: at } : null
 }
 
-/** Where the conflict entries of a place are kept, and the start of each of their keys. */
-export function entriesOf(place: Place): { map: ConflictMap; prefix: string } {
-  return place.map === 'records' && !place.key.startsWith('$') ? { map: 'conflicts', prefix: `${place.key}|${place.id}|` } : { map: 'collisions', prefix: prefixOf(place) }
+/** Whether a place is one of a record's own values. A record's own bookkeeping, such as where it sits, is kept under a key that starts with `$`, which no field id does. */
+export const isRecordValue = ({ map, key }: Place) => map === 'records' && !key.startsWith('$')
+
+/** The record and field a conflict entry holds a value of, or null for an entry held for a name, configuration or place. */
+export function valueOfEntry(key: string): { record: string; field: string } | null {
+  const place = placeOfEntry(key)
+  return place && isRecordValue(place) ? { record: place.id, field: place.key } : null
 }
 
 /**
@@ -76,7 +76,6 @@ const configurationOf: Record<string, Record<string, string> | undefined> = CONF
 /** The part of a configuration a place holds, or undefined where what combining kept stands. */
 export const configPartAt = ({ map, key }: Place): string | undefined => configurationOf[map]?.[key]
 
-export const placeConflictsMap = (doc: Y.Doc) => doc.getMap<unknown>('collisions')
 export const prefixOf = ({ map, id, key }: Place) => `${map}|${id}|${key}|`
 export const plain = (value: unknown): unknown => (value instanceof Y.AbstractType ? value.toJSON() : value === undefined ? null : value)
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -89,10 +88,10 @@ export function entryAt(doc: Y.Doc, place: Place): Y.Map<unknown> | null {
 /** Every place still in question, with what is stored there and every value set. One whose entry is gone, or whose values no longer differ, is not listed. */
 export function openPlaceConflicts(doc: Y.Doc): (Place & { stored: unknown; candidates: Held[] })[] {
   const found = new Map<string, Place & { stored: unknown; candidates: Held[] }>()
-  for (const [entryKey, held] of placeConflictsMap(doc)) {
-    const [map, id, key] = entryKey.split('|')
-    if (!map || !id || !key || typeof held !== 'object' || held === null) continue
-    const place = { map, id, key }
+  for (const [entryKey, held] of conflictsMap(doc)) {
+    const place = placeOfEntry(entryKey)
+    if (!place || isRecordValue(place) || typeof held !== 'object' || held === null) continue
+    const { key } = place
     const entry = entryAt(doc, place)
     if (!entry) continue
     const open = found.get(prefixOf(place)) ?? { ...place, stored: plain(entry.get(key)), candidates: [] }
@@ -113,7 +112,7 @@ export function openPlaceConflicts(doc: Y.Doc): (Place & { stored: unknown; cand
 /** By `map|id`, the parts of each entry's configuration that are in conflict. */
 export function unsettledConfiguration(doc: Y.Doc): Map<string, string[]> {
   const found = new Map<string, string[]>()
-  if (placeConflictsMap(doc).size === 0) return found
+  if (conflictsMap(doc).size === 0) return found
   for (const open of openPlaceConflicts(doc)) {
     const part = configPartAt(open)
     if (part === undefined) continue
@@ -127,9 +126,9 @@ export function unsettledConfiguration(doc: Y.Doc): Map<string, string[]> {
   return found
 }
 
-/** End the conflict at a place. */
+/** End the conflict at a place. A record's own value is not one: `records.ts` settles those. */
 export function clearPlaceConflict(doc: Y.Doc, place: Place): void {
-  const map = placeConflictsMap(doc)
-  if (map.size === 0) return
+  const map = conflictsMap(doc)
+  if (map.size === 0 || isRecordValue(place)) return
   for (const key of [...map.keys()]) if (key.startsWith(prefixOf(place))) map.delete(key)
 }

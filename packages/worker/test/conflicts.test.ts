@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
+import { valueOfEntry } from '@mind-meld/document/collab/conflict-entries'
 import { listPlaceConflicts } from '@mind-meld/document/collab/place-conflicts'
 import { getField, moveRecord, renameField, setFieldRules, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listFields, listRecords } from '@mind-meld/document/collab/things'
@@ -111,7 +112,7 @@ describe('two people setting one value without seeing each other’s', () => {
     moveRecord(ben, record.id, 2)
     send(ana, 'ana')
     send(ben, 'ben')
-    expect(server.getMap('conflicts').size).toBe(0)
+    expect([...server.getMap('conflicts').keys()].filter((key) => valueOfEntry(key) !== null)).toEqual([])
     const inConflict = listPlaceConflicts(server)
     const renamed = inConflict.find((each) => each.map === 'fields')!
     expect(renamed).toMatchObject({ id: name.id, key: 'name', standing: listFields(server)[0]!.name })

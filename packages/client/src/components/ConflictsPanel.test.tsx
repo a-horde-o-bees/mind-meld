@@ -36,7 +36,7 @@ describe('the list of conflicts', () => {
       { value: 'Polish', by: 'agent' },
     ])
     addPlaceConflict(doc, { map: 'fields', id: name.id, key: 'description' }, [{ value: 'What to do', by: 'u-ben' }])
-    doc.getMap('collisions').set(`fields|${name.id}|description|old`, { value: 'Chores', by: 'Ana' })
+    doc.getMap('conflicts').set(`fields|${name.id}|description|old`, { value: 'Chores', by: 'Ana' })
     const shown = panel(doc)
     for (const line of ['Mop Ana', 'Dust Agent of Ben', 'Wipe Cleo', 'Scrub Deleted account', 'Polish An agent', 'Sweep Unknown', 'What to do Ben', 'Chores Unknown']) expect(shown).toContain(`${line} Keep`)
     expect(shown).toContain('Takes no effect until one is kept')

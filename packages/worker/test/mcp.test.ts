@@ -1,5 +1,5 @@
 import { createFolder, moveListed } from '@mind-meld/document/collab/collection-list'
-import { CONFLICT_MAPS, writerOf } from '@mind-meld/document/collab/conflict-entries'
+import { conflictsMap, writerOf } from '@mind-meld/document/collab/conflict-entries'
 import { addPlaceConflict } from '@mind-meld/document/collab/place-conflicts'
 import { addConflict } from '@mind-meld/document/collab/records'
 import { originOf, recordSavers } from '@mind-meld/document/collab/saved-blocks'
@@ -32,7 +32,7 @@ function rooms() {
       histories.get(room)!.watch(docs.get(room)!, () => said.writer)
     }
     // A room answers who its conflict entries name from its own record, which an entry written only by the room matches.
-    if (call.call === 'writers') return [...new Set(CONFLICT_MAPS.flatMap((map) => [...docs.get(room)!.getMap(map).values()].map(writerOf)))]
+    if (call.call === 'writers') return [...new Set([...conflictsMap(docs.get(room)!).values()].map(writerOf))]
     try {
       const answer = await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
       // A collection's room records who saved each saved block after every change, from its history.

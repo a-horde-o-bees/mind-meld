@@ -3,8 +3,9 @@ import * as Y from 'yjs'
 import { fragmentText } from './rich-text'
 import { addBlock, blockText } from './blocks'
 import { readMarkdown, writeMarkdown } from './markdown'
-import { addChoice, addLink, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldSeveral, setFieldTarget, listChoices, listLinks, renameField, richText, setValue } from './records'
+import { addChoice, addConflict, addLink, addTable, deleteChoice, deleteField, deleteRecord, deleteTable, getRecord, inTable, setFieldOwned, setFieldSeveral, setFieldTarget, listChoices, listLinks, renameField, richText, setValue } from './records'
 import { addField, addRecord, listFields, listRecords, THINGS } from './things'
+import { addPlaceConflict } from './place-conflicts'
 import { fieldBlocked, recordBlocked, removedFieldBlocked, RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
 
 const copy = (doc: Y.Doc) => {
@@ -246,5 +247,43 @@ describe('restoring a removed field', () => {
     deleteTable(doc, items)
     expect(removedFieldBlocked(doc, version, name)).toBe('The table it belonged to has since been removed.')
     expect(restoreRemovedField(doc, version, name)).toBe(false)
+  })
+})
+
+describe('restoring what a version held in conflict', () => {
+  /** A version where the first record's title and its place are in conflict, and the second's title too. */
+  function inConflict() {
+    const { doc, title, first, second } = document()
+    addConflict(doc, first, title, [{ value: 'uno', by: 'u-ana' }])
+    addConflict(doc, second, title, [{ value: 'dos', by: 'u-ana' }])
+    addPlaceConflict(doc, { map: 'records', id: first, key: '$order' }, [{ value: 'zz', by: 'u-ben' }])
+    return { doc, title, first, second, version: copy(doc) }
+  }
+  const keys = (doc: Y.Doc) => [...doc.getMap('conflicts').keys()].map((key) => key.split('|').slice(0, 3).join('|')).sort()
+
+  it('puts back one field’s values in conflict with the field, and no other entry', () => {
+    const { doc, title, first, second, version } = inConflict()
+    setValue(doc, first, title, 'settled')
+    setValue(doc, second, title, 'settled')
+    restoreField(doc, version, first, title)
+    expect(keys(doc)).toEqual([`records|${first}|$order`, `records|${first}|${title}`].sort())
+    expect(getRecord(doc, first)!.conflicts?.[title]?.map((each) => each.value)).toEqual(['uno', 'one'])
+  })
+
+  it('brings a deleted record back with its values in conflict', () => {
+    const { doc, title, first, second, version } = inConflict()
+    deleteRecord(doc, second)
+    expect(keys(doc)).not.toContain(`records|${second}|${title}`)
+    restoreRecord(doc, version, second)
+    expect(keys(doc)).toEqual(keys(version))
+  })
+
+  it('brings a removed field back with its values in conflict', () => {
+    const { doc, title, first, second, version } = inConflict()
+    deleteField(doc, title)
+    expect(keys(doc)).toEqual([`records|${first}|$order`])
+    restoreRemovedField(doc, version, title)
+    expect(keys(doc)).toEqual(keys(version))
+    expect(getRecord(doc, second)!.conflicts?.[title]?.map((each) => each.value)).toEqual(['dos', 'two'])
   })
 })
