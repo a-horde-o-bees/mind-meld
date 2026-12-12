@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
+import { normalize } from '@mind-meld/document/collab/normalize'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { ENTRIES_PER_PAGE, History, newFillRun } from '../src/history'
 import { memoryStorage } from './history-storage'
@@ -87,11 +88,18 @@ describe('reading a long history', () => {
     expect(listed.mock.calls.length).toBeGreaterThan(1)
     expect(values(past.doc).map((each) => each[name.id])).toHaveLength(2 * pages)
 
+    // Measured as each day closed; dropped here so the fill measures them again.
+    await store.delete([...(await store.list({ prefix: 'history:day:' })).keys()])
     const run = newFillRun()
-    while (await history.recordNextDay(now(), run));
+    while (await history.recordNextDay(run));
     const records = [...(await store.list<{ reach: number; base: number }>({ prefix: 'history:day:' })).values()]
-    expect(records.map((record) => record.reach)).toEqual(ends)
-    for (const record of records) expect(record.base).toBe(Y.encodeStateAsUpdate((await history.past(record.reach)).doc).byteLength)
+    // The last day has not closed: no step began after it.
+    expect(records.map((record) => record.reach)).toEqual(ends.slice(0, -1))
+    for (const record of records) {
+      const past = (await history.past(record.reach)).doc
+      normalize(past)
+      expect(record.base).toBe(Y.encodeStateAsUpdate(past).byteLength)
+    }
 
     await history.lost()
     // Days past the detailed period merge into one entry each, apart from the change of structure that made the field.

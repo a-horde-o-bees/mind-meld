@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { normalize } from '@mind-meld/document/collab/normalize'
 import { compactionLog, compactionRule, PENDING_ROWS, replayFits, type CompactionRule } from './compaction'
 import { newFillRun, thinningFor, type History, type HistoryStorage } from './history'
 import { CHUNK_BYTES, snapshotKey, SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, splitSnapshot, staleKeys } from './snapshot'
@@ -6,6 +7,17 @@ import { CHUNK_BYTES, snapshotKey, SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, spl
 const DAY = 24 * 60 * 60 * 1000
 
 const dayStart = (time: number) => Math.floor(time / DAY) * DAY
+
+/**
+ * The most a document may count as for a fill to measure the days left
+ * without a record. A fill replays the history into a second copy of the
+ * document beside the room's own, and an isolate holds 128 MB: measured in
+ * workerd, two copies of a document of many short records fit up to about
+ * 6 MB of it, and this keeps a third below that. A larger document's days
+ * without a record stay without one, and a cut at them is not offered with
+ * a figure.
+ */
+export const FILL_MOST_BYTES = 4 * 1024 * 1024
 
 /** Storage takes and gives a bounded number of keys in one call. */
 const KEYS_PER_CALL = 100
@@ -37,7 +49,11 @@ export interface HistorySizes {
    * day frees beyond that.
    */
   days: { day: string; start: number; frees: number | null; bytes: number | null }[]
-  /** False while some days are not yet measured: they read null, and asking again measures more of them. */
+  /**
+   * False while the room is measuring days that read null, so asking again
+   * finds more of them. A day that reads null in a complete answer has no
+   * record and none will be measured: the document is too large for a fill.
+   */
   complete: boolean
 }
 
@@ -99,10 +115,11 @@ export class SavedDocument {
    * and the next change or request for the figures starts again from there.
    */
   startFill(): Promise<void> {
+    if (!this.fills) return this.whenFilled()
     this.filling ??= (async () => {
       const run = newFillRun()
       try {
-        while (await this.history.recordNextDay(this.clock(), run)) await this.pause()
+        while (await this.history.recordNextDay(run)) await this.pause()
       } catch (err) {
         console.error(`[room ${this.nameOf()}] day records not filled:`, err)
       } finally {
@@ -110,6 +127,11 @@ export class SavedDocument {
       }
     })()
     return this.filling
+  }
+
+  /** Whether a fill may build its second copy of the document. */
+  private get fills(): boolean {
+    return this.bytes <= FILL_MOST_BYTES
   }
 
   /**
@@ -134,6 +156,14 @@ export class SavedDocument {
    */
   async load(doc: Y.Doc, clock: () => number = Date.now): Promise<Loaded> {
     this.clock = clock
+    const loaded = await this.loadFrom(doc, clock)
+    // A day that ended while the room slept closes on the document as loaded, building nothing.
+    this.history.makesDocument(!this.needed)
+    await this.history.closeEnded(doc, clock())
+    return loaded
+  }
+
+  private async loadFrom(doc: Y.Doc, clock: () => number): Promise<Loaded> {
     const loaded: Loaded = { bytes: 0, exact: false }
     const take = (update: Uint8Array) => {
       Y.applyUpdate(doc, update)
@@ -230,6 +260,7 @@ export class SavedDocument {
     this.proven = false
     this.madeByHistory = false
     this.needed = true
+    this.history.makesDocument(false)
     await this.storage.put({ [SNAPSHOT_NEEDED_KEY]: true })
     await this.storage.delete([SNAPSHOT_MADE_KEY])
   }
@@ -240,6 +271,7 @@ export class SavedDocument {
     this.madeByHistory = true
     if (this.needed) await this.storage.delete([SNAPSHOT_NEEDED_KEY])
     this.needed = false
+    this.history.makesDocument(true)
   }
 
   /**
@@ -306,24 +338,27 @@ export class SavedDocument {
 
   /**
    * What the document counts as, and how much of that a discard before the start
-   * of each day would free, from the day its oldest kept change began to the
-   * day of `now`, in UTC as the history merges a day's changes. Each figure is
+   * of each day would free, from the day its oldest kept change belongs to,
+   * to the day of `now`, in UTC as the history closes its days. Each figure is
    * what a discard would free now, as it measures the base that discard would
    * build; a discard frees the sum of the days before its own.
    */
   async historySizes(doc: Y.Doc, now: number): Promise<HistorySizes> {
     await this.save(doc)
     const stored = this.bytes
-    const oldest = await this.history.oldestChange()
+    const oldest = await this.history.oldestDay()
     if (oldest === null) return { stored, contents: stored, days: [], complete: true }
     const starts: number[] = []
     for (let start = dayStart(oldest); start <= now; start += DAY) starts.push(start)
-    const { answers, missing, entries } = await this.history.cutsBefore(starts, now)
-    if (missing) void this.startFill()
     // A counted snapshot holds what the history does not, and no discard lets it go, so every discard frees only history.
     const counted = stored > this.history.bytes
     // Dropping everything folds every change into one oldest state: the document as the history makes it.
-    const whole = Y.encodeStateAsUpdate(counted ? await this.history.at(this.history.head) : doc).byteLength
+    const made = counted ? await this.history.at(this.history.head) : doc
+    normalize(made)
+    const whole = Y.encodeStateAsUpdate(made).byteLength
+    const { answers, missing, entries } = await this.history.cutsBefore(starts, now, whole)
+    const measuring = missing && this.fills
+    if (measuring) void this.startFill()
     const history = this.history.sizes
     // As `fold` counts it: what the history takes, less the oldest state and every entry it folds, plus the state built from them.
     const dropAll = whole > history.base + entries ? history.bytes : history.bytes - history.base - entries + whole
@@ -332,7 +367,7 @@ export class SavedDocument {
       const [frees, next] = [freed[index]!, freed[index + 1]!]
       return { day: new Date(start).toISOString().slice(0, 10), start, frees, bytes: frees === null || next === null ? null : next - frees }
     })
-    return { stored, contents: stored - freed[freed.length - 1]!, days, complete: freed.every((each) => each !== null) }
+    return { stored, contents: stored - freed[freed.length - 1]!, days, complete: !measuring || freed.every((each) => each !== null) }
   }
 
   /**
@@ -341,6 +376,7 @@ export class SavedDocument {
    * Answers what the document takes.
    */
   private async saveSnapshot(doc: Y.Doc, rule: CompactionRule, pending: { rows: number; bytes: number }): Promise<number> {
+    normalize(doc)
     const update = Y.encodeStateAsUpdate(doc)
     const through = this.history.head
     // Marked first: a room stopped before the snapshot is written keeps the one before, which is kept until the history is shown to make the document.

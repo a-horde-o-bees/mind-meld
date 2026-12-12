@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ACROSS_MIDNIGHT,
   axisOf,
   beforeOf,
   beginsFrom,
@@ -7,12 +8,14 @@ import {
   chartPaths,
   chartScale,
   cutAt,
+  cutFor,
   cutForTyped,
   cutLabel,
   cutOf,
   DAY,
   DROP_ALL,
   fullness,
+  hasUnmeasured,
   KEEP_ALL,
   measure,
   NO_CHOICES,
@@ -86,6 +89,51 @@ describe('what a cut frees of a document', () => {
 
   it('is nothing for a document with no history', () => {
     expect(rowFigure(row('a', { stored: 50, contents: 50, days: [], complete: true }), withAll(NO_CHOICES, DROP_ALL))).toMatchObject({ frees: 0, pending: false })
+  })
+})
+
+describe('a document with days that will never be measured', () => {
+  /** The room finished measuring, and 2 December's figure is not measured: the document is too large to measure it. */
+  const unmeasured = sizes({ days: [sizes().days[0]!, { ...sizes().days[1]!, frees: null, bytes: null }, { ...sizes().days[2]!, bytes: null }] })
+  const D4 = D3 + DAY
+  const longer = sizes({
+    stored: 1200,
+    contents: 400,
+    days: [...sizes().days.slice(0, 2), { ...sizes().days[2]!, frees: null, bytes: null }, { day: '2026-12-04', start: D4, frees: 500, bytes: 300 }],
+  })
+
+  it('is not cut before such a day: it is cut at the nearest earlier day measured, or not at all', () => {
+    expect(cutFor(measure(unmeasured), D2)).toBe(KEEP_ALL)
+    expect(cutFor(measure(longer), D3)).toBe(D2)
+    expect(cutFor(measure(longer), D4)).toBe(D4)
+    expect(cutFor(measure(longer), DROP_ALL)).toBe(DROP_ALL)
+    expect(rowFigure(row('a', unmeasured), withAll(NO_CHOICES, D2))).toEqual({ of: 1000, frees: 0, pending: false, deleted: false })
+    expect(rowFigure(row('a', longer), withAll(NO_CHOICES, D3))).toMatchObject({ frees: 100, pending: true })
+  })
+
+  it('still offers the days measured and dropping everything, whose figure is what the room says is left', () => {
+    expect(rowFigure(row('a', unmeasured), withAll(NO_CHOICES, D3)).frees).toBe(400)
+    expect(rowFigure(row('a', unmeasured), withAll(NO_CHOICES, DROP_ALL)).frees).toBe(600)
+  })
+
+  it('leaves nothing unknown, so the total can be freed', () => {
+    const figures = totals([row('a', unmeasured), row('b', longer)], withAll(NO_CHOICES, D3))
+    expect(figures).toMatchObject({ frees: 400 + 100, unknown: 0 })
+    expect(canFree(figures)).toBe(true)
+  })
+
+  it('is told apart from one still being measured', () => {
+    expect(hasUnmeasured(measure(unmeasured))).toBe(true)
+    expect(hasUnmeasured(measure({ ...unmeasured, complete: false }))).toBe(false)
+    expect(hasUnmeasured(measure(sizes()))).toBe(false)
+    expect(cutFor(measure({ ...unmeasured, complete: false }), D2)).toBe(D2)
+  })
+})
+
+describe('what freeing says of a change across midnight', () => {
+  it('says changes still being made at midnight go with the day they began in, so a cut can take what was changed just after it', () => {
+    expect(ACROSS_MIDNIGHT).toContain('Changes still being made at that moment are kept with the day they began in')
+    expect(ACROSS_MIDNIGHT).toContain('can also discard what was changed shortly after its midnight')
   })
 })
 
@@ -238,6 +286,15 @@ describe('a document’s chart', () => {
     expect(scale).toBe(0)
     for (const measured of empty) expect(chartPaths(measured, axis, scale).line).not.toContain('NaN')
     expect(heightsOf(chartPaths(empty[0]!, axis, scale).line)).toEqual([0, 0, 0])
+  })
+
+  it('leaves out a day that will never be measured, drawing no size for it', () => {
+    const measured = measure(sizes({ stored: 100, contents: 40, days: [{ day: '2026-12-01', start: D1, frees: 0, bytes: null }, { day: '2026-12-02', start: D2, frees: null, bytes: 10 }, { day: '2026-12-03', start: D3, frees: 50, bytes: 5 }] }))
+    const { line, area } = chartPaths(measured, axis, 10)
+    expect(line).toBe('M1.5,4.00 L2.5,52.00')
+    expect(area).toBe('M1,100 L1,4.00 L1.5,4.00 L2.5,52.00 L3,52.00 L3,100 Z')
+    const broken = measure(sizes({ days: [{ day: '', start: D1, frees: 0, bytes: 10 }, { day: '', start: D2, frees: null, bytes: null }, { day: '', start: D3, frees: null, bytes: 10 }] }))
+    expect(chartPaths(broken, axis, 10).line).toBe('M0.5,4.00 M2.5,4.00')
   })
 
   it('draws a day not yet measured on the baseline', () => {
