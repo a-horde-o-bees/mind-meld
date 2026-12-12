@@ -1,12 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { createCollection, resolveRoomAccess } from '../src/collections'
+import { createCollection, moveDocument, resolveRoomAccess } from '../src/collections'
 import { CAPS, recordDocumentBytes } from '../src/limits'
 import { ACCESS_HEADERS, DocRoom, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
 import { FakeSocket, readSync, STEP_1, STEP_2, syncMessage, UPDATE } from './room-harness'
+
+// The room re-checks each open copy's session when the Worker tells it of a move; every copy here is ana's, signed in.
+vi.mock('../src/auth', async (original) => ({
+  ...(await original<typeof import('../src/auth')>()),
+  getAuth: () => ({ api: { getSession: async () => ({ user: { id: 'ana' } }) } }),
+}))
 
 /** A room for a second document of ana's, with copies of it open as a browser's provider would hold them. */
 async function scene() {
@@ -72,8 +78,13 @@ async function scene() {
     room,
     open,
     text: () => room.document.getText('t').toString(),
-    refuse: () => recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerAccount + 1),
+    refuse: () => recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection + 1),
     allow: () => recordDocumentBytes(db, 'doc_first', 0),
+    /** Move the document to a collection of its own, and tell its room as the Worker does after a move. */
+    async moveOut() {
+      await moveDocument(db, ana, 'doc_second', (await createCollection(db, ana, 'Work')).id)
+      expect((await room.fetch(new Request('https://room.internal/', { method: 'POST' }))).status).toBe(204)
+    },
   }
 }
 
@@ -107,6 +118,18 @@ describe('a room that takes changes again', () => {
     await second.answer()
     expect(text()).toBe('M1M2')
     expect(second.doc.getText('t').toString()).toBe('M1M2')
+  })
+
+  it('takes what a copy held back once its document is moved out of the full collection, with no copy reconnecting', async () => {
+    const { open, text, refuse, moveOut } = await scene()
+    await refuse()
+    const first = await open('editor')
+    await first.type('M1')
+    expect(text()).toBe('')
+
+    await moveOut()
+    await first.answer()
+    expect(text()).toBe('M1')
   })
 
   it('still drops what a reader holds when it answers', async () => {

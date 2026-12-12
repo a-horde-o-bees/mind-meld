@@ -1693,6 +1693,15 @@ button:focus-visible {
   margin: 0;
 }
 
+.settings__usage {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .settings__form {
   display: grid;
   gap: 10px;

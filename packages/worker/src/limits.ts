@@ -1,7 +1,7 @@
 /**
- * The numbers that bound what one account, address or network can cost, and
- * the counter behind the rate limits. Free of Worker-runtime imports beyond
- * the D1 types, so it runs against a real SQLite database in tests.
+ * The numbers that bound what one account, collection, address or network can
+ * cost, and the counter behind the rate limits. Free of Worker-runtime imports
+ * beyond the D1 types, so it runs against a real SQLite database in tests.
  */
 
 const MINUTE = 60 * 1000
@@ -13,14 +13,14 @@ const MB = 1024 * 1024
 export const CAPS = {
   /** Collections one account may edit, its Private one not counted. It may read any number. */
   editedCollectionsPerAccount: 10,
-  /** Stored size of every document one account created, added together. */
-  storageBytesPerAccount: 100 * MB,
-  /** Documents one account may have created, in every collection together. */
-  documentsPerAccount: 1000,
+  /** Stored size of every document in one collection, the Private one included, added together. */
+  storageBytesPerCollection: 100 * MB,
+  /** Documents one collection may hold. Named only in the message that refuses one more. */
+  documentsPerCollection: 1000,
   /**
    * What one room will hold. A room loads its whole document into memory and
    * encodes all of it on every save, so this is a ceiling on that work and not
-   * an allowance: the account's storage is the limit people are meant to meet.
+   * an allowance: the collection's storage is the limit people are meant to meet.
    */
   documentBytes: 10 * MB,
 } as const
@@ -73,39 +73,37 @@ export function documentFull(savedBytes: number, receivedSinceSave: number): boo
   return savedBytes > CAPS.documentBytes || savedBytes + receivedSinceSave > 2 * CAPS.documentBytes
 }
 
-/** What an account has used of its caps: the documents it created and the bytes they store. */
-export interface AccountUsage {
-  bytes: number
-  documents: number
-}
-
-export async function accountUsage(db: D1Database, userId: string): Promise<AccountUsage> {
-  const row = await db
-    .prepare(`select coalesce(sum("bytes"), 0) as "bytes", count(*) as "documents" from "document" where "createdBy" = ?`)
+/** Bytes stored in each collection an account is in, by collection id; one storing nothing is left out. */
+export async function storageOfCollections(db: D1Database, userId: string): Promise<Map<string, number>> {
+  const { results } = await db
+    .prepare(
+      `select d."collectionId", sum(d."bytes") as "bytes" from "document" d
+       join "collection_member" m on m."collectionId" = d."collectionId" and m."userId" = ?
+       group by d."collectionId"`,
+    )
     .bind(userId)
-    .first<AccountUsage>()
-  return { bytes: row?.bytes ?? 0, documents: row?.documents ?? 0 }
+    .all<{ collectionId: string; bytes: number }>()
+  return new Map(results.map((row) => [row.collectionId, row.bytes]))
 }
 
-/** Bytes stored by the documents an account created. */
-export async function storageUsed(db: D1Database, userId: string): Promise<number> {
-  return (await accountUsage(db, userId)).bytes
-}
-
-/** Record a document's saved size against whoever created it. */
+/** Record a document's saved size, which counts against the collection it is in. */
 export async function recordDocumentBytes(db: D1Database, room: string, bytes: number): Promise<void> {
   await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(bytes, room).run()
 }
 
 /**
- * Whether the account that created a document has stored more than it may.
- * A document nobody is recorded as creating counts against no one.
+ * Whether the collection a document is in stores more than it may. A room no
+ * collection lists as a document, such as a collection's index, is never
+ * closed by this: deleting documents from a full collection goes through it.
  */
-export async function creatorOverStorage(db: D1Database, room: string): Promise<boolean> {
+export async function collectionOverStorage(db: D1Database, room: string): Promise<boolean> {
   const row = await db
-    .prepare(`select "createdBy" from "document" where "room" = ?`)
-    .bind(room)
-    .first<{ createdBy: string | null }>()
-  if (!row?.createdBy) return false
-  return (await storageUsed(db, row.createdBy)) > CAPS.storageBytesPerAccount
+    .prepare(
+      `select coalesce(sum(o."bytes"), 0) > ? as "over" from "document" d
+       join "document" o on o."collectionId" = d."collectionId"
+       where d."room" = ?`,
+    )
+    .bind(CAPS.storageBytesPerCollection, room)
+    .first<{ over: number }>()
+  return Boolean(row?.over)
 }

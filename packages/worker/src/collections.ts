@@ -43,6 +43,9 @@ export const MAY_EDIT_ONE_MORE = `(select count(*) from "collection_member" e jo
 export const EDIT_LIMIT_JOINING = `You can edit ${CAPS.editedCollectionsPerAccount} collections. Leave one, or ask to be invited as a reader.`
 export const EDIT_LIMIT_CREATING = `You can edit ${CAPS.editedCollectionsPerAccount} collections, and you would edit a new one too. Leave one to make another.`
 
+export const MOVE_REFUSED_STORAGE = `That collection has no room for this document: it would store more than ${CAPS.storageBytesPerCollection / (1024 * 1024)} MB. Free some of its storage, or move the document somewhere else.`
+export const MOVE_REFUSED_DOCUMENTS = `That collection holds ${CAPS.documentsPerCollection.toLocaleString('en')} documents, the most a collection can. Delete one there, or move the document somewhere else.`
+
 export function canWrite(role: Role): boolean {
   return role !== 'reader'
 }
@@ -256,22 +259,22 @@ export async function resolveRoomAccess(
       .prepare(
         `insert or ignore into "document" ("room", "collectionId", "createdBy")
          select ?, ?, ? where (
-           select count(*) < ? and coalesce(sum("bytes"), 0) < ? from "document" where "createdBy" = ?
+           select count(*) < ? and coalesce(sum("bytes"), 0) < ? from "document" where "collectionId" = ?
          )`,
       )
       .bind(
         room,
         claimedCollectionId,
         userId,
-        CAPS.documentsPerAccount,
-        CAPS.storageBytesPerAccount,
-        userId,
+        CAPS.documentsPerCollection,
+        CAPS.storageBytesPerCollection,
+        claimedCollectionId,
       )
       .run()
     // Read back rather than trust the insert: another collection's member may
-    // have registered the same room a moment earlier, or the account may have
-    // created all the documents it may or have no storage left, which leaves
-    // the room unregistered and closed.
+    // have registered the same room a moment earlier, or the collection may
+    // hold all the documents it may or have no storage left, which leaves the
+    // room unregistered and closed.
     document = await documentAccess(db, userId, room)
   }
   return document?.role ? { collectionId: document.collectionId, role: document.role } : null
@@ -311,5 +314,32 @@ export async function moveDocument(db: D1Database, userId: string, room: string,
   const target = await membership(db, userId, targetCollectionId)
   if (!target) throw new CollectionError(404, 'No such collection.')
   if (!canWrite(target.role)) throw new CollectionError(403, 'You can only read that collection.')
-  await db.prepare(`update "document" set "collectionId" = ? where "room" = ?`).bind(targetCollectionId, room).run()
+  // The guard is inside the update, so two documents moved in at once cannot
+  // both take the target's last room.
+  const moved = await db
+    .prepare(
+      `update "document" set "collectionId" = ? where "room" = ? and (
+         "collectionId" = ? or (
+           select count(*) < ? and coalesce(sum("bytes"), 0) + (select "bytes" from "document" where "room" = ?) <= ?
+           from "document" where "collectionId" = ?
+         )
+       )`,
+    )
+    .bind(
+      targetCollectionId,
+      room,
+      targetCollectionId,
+      CAPS.documentsPerCollection,
+      room,
+      CAPS.storageBytesPerCollection,
+      targetCollectionId,
+    )
+    .run()
+  if (moved.meta.changes > 0) return
+  const held = await db
+    .prepare(`select count(*) as "documents" from "document" where "collectionId" = ?`)
+    .bind(targetCollectionId)
+    .first<{ documents: number }>()
+  if ((held?.documents ?? 0) >= CAPS.documentsPerCollection) throw new CollectionError(409, MOVE_REFUSED_DOCUMENTS)
+  throw new CollectionError(409, MOVE_REFUSED_STORAGE)
 }

@@ -5,8 +5,8 @@ import { collectionOfIndexRoom } from './routing'
 /**
  * How many days of history are kept, and who says. A collection's editors set it for
  * every document in the collection. Where none has, a document follows
- * the default of the account that created it, whose storage its history
- * counts against, and an account that has set none follows the app's.
+ * the default of the account that created it, and an account that has set
+ * none follows the app's.
  *
  * Kept free of Worker-runtime imports beyond the D1 types, so it runs against
  * a real SQLite database in tests.

@@ -221,10 +221,10 @@ export const TOOLS = [
       const id = makeId()
       const room = documentRoom(id)
       // Opening the room as its creator is what registers it in the collection
-      // and counts it against that account's storage, so it comes before the
+      // and counts it against that collection's storage, so it comes before the
       // document is listed: a refusal then leaves nothing behind.
       if (!(await resolveRoomAccess(access.db, access.userId, room, args.collection))) {
-        throw new ToolError(`This account cannot create another document: it has created ${CAPS.documentsPerAccount} or has no storage left. Delete one to make another.`)
+        throw new ToolError(`This collection cannot take another document: its storage is full, or it holds ${CAPS.documentsPerCollection.toLocaleString('en')} documents, the most a collection can. Delete one to make another.`)
       }
       const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template), base: templateBase(args.template) } : {}) })
       if (args.template) await access.rooms(room, { call: 'template', key: args.template })
