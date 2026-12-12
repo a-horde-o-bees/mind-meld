@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSavingState, indicatorOf, lookAgain, LOOK_AGAIN_MESSAGE, onReturn, readSavingMessage, SAVING, savingAnnouncement, type Saving } from './saving'
 
-const household = { id: 'c1', name: 'Household' }
 const collectionFull: Saving = { taking: false, reason: 'collection', message: 'This document is not taking changes: its collection stores more than 100 MB.' }
 const documentFull: Saving = { taking: false, reason: 'document', message: 'This document is not taking changes: it holds more than 10 MB.' }
 const overshot: Saving = { taking: false, reason: 'change', message: 'A change made here would take this document far past 10 MB.' }
@@ -24,34 +23,31 @@ describe('what a room says of saving', () => {
 
 describe('where a document says how it stands', () => {
   it('stands Live while the room takes changes', () => {
-    expect(indicatorOf('connected', SAVING, false, household)).toMatchObject({ tone: 'connected', label: 'Live', notSaving: null })
+    expect(indicatorOf('connected', SAVING, false)).toMatchObject({ tone: 'connected', label: 'Live', notSaving: null })
   })
 
-  it('stands Not saving for a full collection, naming the collection and linking to its storage screen', () => {
-    expect(indicatorOf('connected', collectionFull, false, household)).toMatchObject({
-      tone: 'not-saving',
-      label: 'Not saving',
-      notSaving: { message: collectionFull.message, storage: { href: '#/storage/c1', label: 'Free storage in Household' } },
-    })
+  it('stands Live for a full collection, whose room still keeps removals: the collection is said to be full beside it', () => {
+    expect(indicatorOf('connected', collectionFull, false)).toMatchObject({ tone: 'connected', label: 'Live', notSaving: null })
   })
 
-  it('stands Not saving for a document over what one may hold, offering no storage to free, which would not shrink it', () => {
-    expect(indicatorOf('connected', documentFull, false, household)).toMatchObject({ tone: 'not-saving', notSaving: { message: documentFull.message, storage: null } })
+  it('stands Not saving, in the room\'s words, for what the room still refuses outright', () => {
+    expect(indicatorOf('connected', documentFull, false)).toMatchObject({ tone: 'not-saving', label: 'Not saving', notSaving: { message: documentFull.message } })
+    expect(indicatorOf('connected', overshot, false)).toMatchObject({ tone: 'not-saving', notSaving: { message: overshot.message } })
   })
 
   it('never tells a reader it is not saving', () => {
-    expect(indicatorOf('connected', collectionFull, true, household)).toMatchObject({ label: 'Live', notSaving: null })
+    expect(indicatorOf('connected', documentFull, true)).toMatchObject({ label: 'Live', notSaving: null })
   })
 
   it('says Connecting or Offline while there is no room to hear from', () => {
-    expect(indicatorOf('connecting', collectionFull, false, household)).toMatchObject({ label: 'Connecting', notSaving: null })
-    expect(indicatorOf('offline', collectionFull, false, household)).toMatchObject({ label: 'Offline', notSaving: null })
+    expect(indicatorOf('connecting', collectionFull, false)).toMatchObject({ label: 'Connecting', notSaving: null })
+    expect(indicatorOf('offline', collectionFull, false)).toMatchObject({ label: 'Offline', notSaving: null })
   })
 
   it('announces that it stopped saving and why, that it saves again, and nothing while it always has', () => {
-    const notSaving = indicatorOf('connected', collectionFull, false, household)
-    const live = indicatorOf('connected', SAVING, false, household)
-    expect(savingAnnouncement(notSaving, false)).toContain(collectionFull.message)
+    const notSaving = indicatorOf('connected', documentFull, false)
+    const live = indicatorOf('connected', SAVING, false)
+    expect(savingAnnouncement(notSaving, false)).toContain(documentFull.message)
     expect(savingAnnouncement(live, true)).toBe('Live. Changes are saving again.')
     expect(savingAnnouncement(live, false)).toBe('')
   })

@@ -10,6 +10,8 @@ import { UNSETTLED_WORDS, isUnsettled } from '@mind-meld/document/lib/unsettled'
 import { levelKey, tableKey } from '@mind-meld/document/collab/structure-diff'
 import { BlocksEditor } from './BlocksEditor'
 import { contextFor, type DocHandle } from '../collab/docs'
+import { useRefusing } from '../collab/fullness'
+import { addable } from '../lib/fullness'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
@@ -91,6 +93,7 @@ export function StructurePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle
   const shown = useReading(data)
   const tables = shown.tables()
   const was = useWas()
+  const full = useRefusing()
   if (was) {
     // A version shows every part at once, so each change to the structure is on the one page.
     const removed = was.tables().filter((table) => !tables.some((each) => each.id === table.id))
@@ -117,7 +120,7 @@ export function StructurePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle
       {tables.map((table) => (
         <StructureLevel key={table.id} shown={shown} data={data} table={table} />
       ))}
-      <button type="button" className="records__new" onClick={() => data.change([{ op: 'add_table', name: 'New table' }])}>
+      <button type="button" className="records__new" {...addable(full)} onClick={() => data.change([{ op: 'add_table', name: 'New table' }])}>
         + Table
       </button>
     </div>
@@ -130,6 +133,7 @@ function StructureLevel({ shown, data, table }: { shown: Reading; data: Channel;
   const was = useWas()
   const removed = was ? was.fields(list, { includeHidden: true }).filter((field) => shown.field(field.id) === null) : []
   const [renaming, setRenaming] = useState(false)
+  const full = useRefusing()
   return (
     <section className="structure__level">
         <h3 className="structure__field is-lit">
@@ -228,7 +232,7 @@ function StructureLevel({ shown, data, table }: { shown: Reading; data: Channel;
               </div>
             </DragDropProvider>
           )}
-          <Menu label="+ Field" title="Add a field" align="left" className="records__add">
+          <Menu label="+ Field" title={full ?? 'Add a field'} disabled={full !== null} align="left" className="records__add">
             {(close) => (
               <>
                 {FIELD_KINDS.map((kind) => (
@@ -573,6 +577,7 @@ function StructureField({ shown, data, field, index }: { shown: Reading; data: C
 
 function ChoiceEditor({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
   const [draft, setDraft] = useState('')
+  const full = useRefusing()
   const choices = shown.choices(field.id)
   const add = () => {
     const name = draft.trim()
@@ -597,6 +602,7 @@ function ChoiceEditor({ shown, data, field }: { shown: Reading; data: Channel; f
       <input
         className="table__input"
         value={draft}
+        {...addable(full)}
         placeholder="Add a choice"
         aria-label="Add a choice"
         onChange={(event) => setDraft(event.target.value)}

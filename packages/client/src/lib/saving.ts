@@ -38,27 +38,27 @@ export interface Indicator {
   tone: 'connected' | 'connecting' | 'offline' | 'not-saving'
   label: string
   title: string
-  /** Why the changes made here are not saved, and where to act on it, while they are not. */
-  notSaving: { message: string; storage: { href: string; label: string } | null } | null
+  /** Why the changes made here are not saved, while they are not. */
+  notSaving: { message: string } | null
 }
 
 const KEPT_HERE = 'What you change here stays on this device and is sent once the document takes changes again.'
 
 /**
  * What stands where a document says how it stands. A reader's changes are
- * never kept, so a reader is never told it is not saving; a document over
- * what one may hold is not helped by freeing its collection, so it is offered
- * no way to.
+ * never kept, so a reader is never told it is not saving. A full collection's
+ * room still keeps removals, so that is said as the collection being full,
+ * beside this.
  */
-export function indicatorOf(status: 'connecting' | 'connected' | 'offline', saving: Saving, readOnly: boolean, collection: { id: string; name: string }): Indicator {
+export function indicatorOf(status: 'connecting' | 'connected' | 'offline', saving: Saving, readOnly: boolean): Indicator {
   if (status === 'connecting') return { tone: 'connecting', label: 'Connecting', title: 'Reconnecting…', notSaving: null }
   if (status === 'offline') return { tone: 'offline', label: 'Offline', title: 'Working offline — changes are saved on this device and will sync when you reconnect', notSaving: null }
-  if (saving.taking || readOnly) return { tone: 'connected', label: 'Live', title: 'Changes are syncing with every member of the collection', notSaving: null }
+  if (saving.taking || readOnly || saving.reason === 'collection') return { tone: 'connected', label: 'Live', title: 'Changes are syncing with every member of the collection', notSaving: null }
   return {
     tone: 'not-saving',
     label: 'Not saving',
     title: KEPT_HERE,
-    notSaving: { message: saving.message, storage: saving.reason === 'collection' ? storageLink(collection) : null },
+    notSaving: { message: saving.message },
   }
 }
 
@@ -128,11 +128,11 @@ export function lookAgain(copies: Iterable<{ saving: Saving; send: (message: str
   for (const copy of copies) if (!copy.saving.taking) copy.send(LOOK_AGAIN_MESSAGE)
 }
 
-/** A new document, or a copy of one, that its collection refused, in the words the server gave. */
+/** A new document, a copy of one or a change that was refused, in the words the server or the channel gave; with the collection whose storage is why, when it is. */
 export class Refused extends Error {
   constructor(
     message: string,
-    readonly collectionId: string,
+    readonly collectionId: string | null,
   ) {
     super(message)
   }

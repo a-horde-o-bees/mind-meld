@@ -8,11 +8,12 @@ import { sizeOf } from '@mind-meld/document/collab/fullness'
 import type { ChangeContext } from '@mind-meld/document/collab/operations'
 import { createTeller, type Seen } from '@mind-meld/document/lib/seen'
 import type { ListedType } from '@mind-meld/document/lib/types'
-import { createSavingState, lookAgain, onReturn, type SavingState } from '../lib/saving'
+import { createSavingState, lookAgain, onReturn, Refused, type SavingState } from '../lib/saving'
 import { nameWriter, readLearned, type Learned } from '../lib/writer-names'
 import { createColours } from './colours'
 import { createHighlights, type Highlights } from './highlights'
 import { hearRoomMessage } from './notices'
+import { watchRoom, type RoomWatch } from './fullness'
 import { createOutbox, readCopies, type Outbox } from './outbox'
 
 /**
@@ -56,12 +57,15 @@ export interface DocHandle {
   whenSynced: Promise<void>
   /** Whether the room takes the changes made here, as it last said. */
   saving: SavingState
+  /** How much room the document has, as this device knows. */
+  fullness: RoomWatch
   /** Say what of the document is on screen here, or with null that none of it is. The room is told before the next change made here, and keeps it with that change. */
   showing(seen: Seen | null): void
 }
 
 interface Entry {
   handle: DocHandle
+  collectionId: string
   outbox: Outbox
   refs: number
   /** Set when refs hit zero, so a quick remount reuses the live socket. */
@@ -77,6 +81,12 @@ const savings = new WeakMap<Y.Doc, SavingState>()
 export function contextFor(doc: Y.Doc): ChangeContext {
   const collectionFull = savings.get(doc)?.collectionFull()
   return collectionFull === undefined ? {} : { collectionFull }
+}
+
+/** A change refused in `reason`'s words, with the way to free the collection when an open document's room last gave that reason for its collection. */
+export function refusalFor(reason: string): Refused {
+  const said = [...entries.values()].find((entry) => entry.handle.saving.collectionFull() === reason)
+  return new Refused(reason, said?.collectionId ?? null)
 }
 
 const REAP_DELAY_MS = 30_000
@@ -124,6 +134,7 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
     persistence,
     highlights,
     saving,
+    fullness: watchRoom(doc, saving, collectionId),
     showing: sending.show,
     whenLocalReady: new Promise<void>((resolve) => {
       persistence.once('synced', () => resolve())
@@ -138,7 +149,7 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
   }
 
   provider.on('custom-message', hearRoomMessage)
-  entries.set(room, { handle, outbox: sending.outbox, refs: 1, reaper: null })
+  entries.set(room, { handle, collectionId, outbox: sending.outbox, refs: 1, reaper: null })
   return handle
 }
 

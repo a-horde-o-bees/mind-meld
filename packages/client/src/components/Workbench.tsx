@@ -10,6 +10,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { getListed, listedMap, updateListed } from '@mind-meld/document/collab/collection-list'
 import { listRoomFor, roomFor } from '../collab/docs'
 import { useDoc, useYValue } from '../collab/hooks'
+import { RoomProvider } from '../collab/fullness'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { canWrite, type Collection } from '../lib/collections'
 import { useHistoryOpen } from '../lib/history-open'
@@ -467,14 +468,16 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
   const id = panelId(params)
   return (
     <ReadOnlyProvider value={readOnly}>
-      <span
-        hidden
-        ref={(marker) => {
-          if (marker) paneMarkers.set(id, marker)
-          else paneMarkers.delete(id)
-        }}
-      />
-      {history ? <HistoryView collectionId={collection.id} listed={listed} live={handle} listDoc={listDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} listed={listed} handle={handle} listDoc={listDoc} savedSets={savedSets} />}
+      <RoomProvider value={readOnly ? null : handle.fullness}>
+        <span
+          hidden
+          ref={(marker) => {
+            if (marker) paneMarkers.set(id, marker)
+            else paneMarkers.delete(id)
+          }}
+        />
+        {history ? <HistoryView collectionId={collection.id} listed={listed} live={handle} listDoc={listDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} listed={listed} handle={handle} listDoc={listDoc} savedSets={savedSets} />}
+      </RoomProvider>
     </ReadOnlyProvider>
   )
 }

@@ -62,6 +62,8 @@ describe('the views and panels that read a document only through the channel', (
       blocks: ['blockText'],
       outline: ['KIND_NAMES', 'blocksIn', 'called', 'fitsIn', 'handedIn', 'holdersFor', 'many', 'offers', 'openingBlocks', 'openingName', 'outlineBlocks', 'opensTargets', 'recordBlockOf', 'rewiring', 'throughFields'].sort(),
       channel: ['changeAsking'],
+      // How much room the document has, kept as it changes, which the channel answers only by refusing.
+      fullness: ['useRefusing'],
       operations: ['NoRoom', 'OperationError'],
       // nests takes a field, not a document.
       records: ['RefusedChange', 'nests'],
@@ -72,6 +74,8 @@ describe('the views and panels that read a document only through the channel', (
   it('take nothing from the collab modules that reads or writes a document: saved blocks, but for the list and where a block was placed from', () => {
     expect(collabTaken('./SavedBlocks.tsx')).toEqual({
       channel: ['changeAsking'],
+      // How much room the document has, kept as it changes, which the channel answers only by refusing.
+      fullness: ['useRefusing'],
       // Saved blocks are saved in a collection's list, which is not a document and has no channel.
       hooks: ['useYValue'],
       operations: ['NoRoom', 'OperationError'],
@@ -110,6 +114,8 @@ describe('the views and panels that read a document only through the channel', (
       colours: ['nobody', 'paint'],
       // Whether the collection is full, which a document cannot say of itself.
       docs: ['contextFor'],
+      // How much room the document has, kept as it changes, which the channel answers only by refusing.
+      fullness: ['useRefusing'],
       // Who just changed what, and when the document was last edited, come with each change as it arrives, not from a read.
       highlights: ['GLOW_MS', 'showIn'],
       hooks: ['useGlows'],
@@ -130,6 +136,8 @@ describe('the views and panels that read a document only through the channel', (
     expect(collabTaken('./StructurePanel.tsx')).toEqual({
       channel: ['changeAsking', 'channelOf'],
       docs: ['contextFor'],
+      // How much room the document has, kept as it changes, which the channel answers only by refusing.
+      fullness: ['useRefusing'],
       operations: ['NoRoom', 'OperationError'],
       outline: ['calculationSources'],
       // None takes a document.
@@ -145,9 +153,11 @@ describe('the views and panels that read a document only through the channel', (
       'collection-list': ['touchListed'],
       colours: ['createColours', 'paint'],
       docs: ['contextFor', 'roomFor'],
+      // How much room the document has, kept as it changes, which the channel answers only by refusing.
+      fullness: ['useRefusing'],
       // The walk makes each version a copy of the document from the history the server sends, which is handed on to be shown and read through its own channel.
       'history-walk': ['barHeight', 'glowsOf', 'madeOn', 'namedWriters', 'openWalk'],
-      operations: ['OperationError'],
+      operations: ['NoRoom', 'OperationError'],
       // The version copies are held read-only and carried to the views that show them.
       'read-only': ['ReadOnlyProvider', 'useReadOnlyGuard'],
       reading: ['readingOf'],

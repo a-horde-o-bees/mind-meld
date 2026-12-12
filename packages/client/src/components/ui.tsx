@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { initials } from '../lib/format'
+import { useTypingRefused } from './RefusalNotice'
 import type { Person } from '@mind-meld/document/lib/types'
 
 function colorFor(id: string): string {
@@ -54,10 +55,12 @@ export function Menu({
   align = 'left',
   opens = 'down',
   floating = false,
+  disabled = false,
 }: {
   label: ReactNode
   children: (close: () => void) => ReactNode
   title?: string
+  disabled?: boolean
   className?: string
   align?: 'left' | 'right'
   opens?: 'down' | 'up'
@@ -113,6 +116,7 @@ export function Menu({
         aria-expanded={open}
         aria-haspopup="menu"
         title={title}
+        disabled={disabled}
       >
         {label}
       </button>
@@ -207,6 +211,7 @@ export function InlineText({
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
+  const typing = useTypingRefused()
 
   useEffect(() => {
     if (!editing) setDraft(value)
@@ -237,7 +242,9 @@ export function InlineText({
     placeholder,
     'aria-label': ariaLabel,
     onBlur: commit,
-    onChange: (event: { target: { value: string } }) => setDraft(event.target.value),
+    onChange: (event: { target: { value: string } }) => {
+      if (typing.takes(draft, event.target.value)) setDraft(event.target.value)
+    },
   }
 
   return multiline ? (

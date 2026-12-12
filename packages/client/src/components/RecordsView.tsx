@@ -17,8 +17,10 @@ import { contextFor, type DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
 import { useLastEdit } from '../collab/last-edit'
+import { useRefusing } from '../collab/fullness'
 import { ReadOnlyProvider, useReadOnly } from '../collab/read-only'
 import { movedAmong, sameValue, useVersion, withGone, type Side, type Version } from '../collab/version'
+import { addable } from '../lib/fullness'
 import { diffWords } from '../lib/text-diff'
 import {
   holds,
@@ -57,6 +59,7 @@ import { CodedBlock } from './CodedBlock'
 import { ConflictsBadge, OpenConflicts, type ConflictsOpen } from './ConflictsPanel'
 import { DocMeta } from './DocMeta'
 import { DocumentLinkCell } from './DocumentLinkCell'
+import { useTypingRefused } from './RefusalNotice'
 import { RichTextEditor } from './RichTextEditor'
 import { ScheduleCell, whenLabel } from './ScheduleCell'
 import { Menu, Sized } from './ui'
@@ -377,6 +380,7 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
 
 /** What a document that holds nothing yet shows: the templates to choose from, once this device knows it has the whole document. */
 function StartChooser({ data, synced, onTemplate }: { data: Channel; synced: boolean; onTemplate: (template: Template) => void }) {
+  const full = useRefusing()
   if (!synced) return <div className="records__start">Checking for the latest version…</div>
   return (
     <div className="records__start">
@@ -386,6 +390,7 @@ function StartChooser({ data, synced, onTemplate }: { data: Channel; synced: boo
           <button
             key={template.key}
             type="button"
+            {...addable(full)}
             onClick={() => {
               data.change([{ op: 'apply_template', template: template.key }])
               onTemplate(template)
@@ -839,6 +844,7 @@ function RecordsTable({
   const readOnly = useReadOnly()
   const name = useContext(PersonNames)
   const openBlock = useContext(OpenBlock)
+  const full = useRefusing()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [typed, setTyped] = useState('')
   const [stepped, setStepped] = useState<string | null>(() => (levelKey ? (lastLevel.get(levelKey) ?? null) : null))
@@ -1180,7 +1186,7 @@ function RecordsTable({
                     <button
                       type="button"
                       className="records__new"
-                      title={`Add to ${section.label}`}
+                      {...addable(full, `Add to ${section.label}`)}
                       onClick={() => data.change([adding(shown, parent, { ...placed, ...startsWith(section.values) })])}
                     >
                       + Add
@@ -1211,7 +1217,7 @@ function RecordsTable({
         {!readOnly && canAdd && (
           <tr>
             <td colSpan={span}>
-              <button type="button" className="records__new" onClick={() => data.change([adding(shown, parent, placed)])}>
+              <button type="button" className="records__new" {...addable(full)} onClick={() => data.change([adding(shown, parent, placed)])}>
                 + New
               </button>
             </td>
@@ -1385,6 +1391,7 @@ function RecordList(props: ListProps) {
  */
 function GroupedList({ handle, list, parent, through }: ListProps) {
   const shown = useShown()
+  const full = useRefusing()
   const before = useWas()
   const readOnly = useReadOnly()
   const name = useContext(PersonNames)
@@ -1482,6 +1489,7 @@ function GroupedList({ handle, list, parent, through }: ListProps) {
           value={draft}
           placeholder={`Add ${(groupField.name || 'a group').toLowerCase()}`}
           aria-label={`Add ${groupField.name || 'a group'}`}
+          {...addable(full)}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
@@ -1903,6 +1911,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
   const nestField = fields.find((field) => field.id === list.nestBy && nests(field) && !fixed(through, field.id))
   const version = useVersion()
   const glows = useGlows(handle)
+  const full = useRefusing()
   const live = pointing(shown.records(parent.field), through)
   const listed = before ? withGone(live, pointing(before.records(parent.field), through), (id) => shown.record(id) !== null) : { records: live, gone: NO_RECORDS }
   const [sought, setSought] = useState('')
@@ -1977,7 +1986,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
             <Menu label="⋯" title="Line actions" align="right">
               {(close) => (
                 <>
-                  <button type="button" onClick={() => { data.change([adding(shown, parent, { ...pointed(through), [nestField.id]: record.id })]); close() }}>
+                  <button type="button" {...addable(full)} onClick={() => { data.change([adding(shown, parent, { ...pointed(through), [nestField.id]: record.id })]); close() }}>
                     Add under
                   </button>
                   <button type="button" disabled={setApart || index === 0} onClick={() => { data.change([setting(record.id, nestField, siblings[index - 1]!.id)]); close() }}>
@@ -2035,6 +2044,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
               value={draft}
               placeholder={`Add ${(title.name || 'one').toLowerCase()}`}
               aria-label={`Add ${title.name || 'one'}`}
+              {...addable(full)}
               onChange={(event) => setDraft(event.target.value)}
               onBlur={add}
               onKeyDown={(event) => {
@@ -2049,7 +2059,7 @@ function RecordLines({ handle, list, parent, through }: ListProps) {
           // What a line is called cannot be typed here, so a new one is made empty and opened where its list opens one.
           !readOnly &&
           target && (
-            <button type="button" className="records__new" onClick={() => open(target, { record: data.change([adding(shown, parent, pointed(through))])[0]!.id })}>
+            <button type="button" className="records__new" {...addable(full)} onClick={() => open(target, { record: data.change([adding(shown, parent, pointed(through))])[0]!.id })}>
               + New
             </button>
           )
@@ -2458,6 +2468,7 @@ function DraftInput({
 }) {
   const [draft, setDraft] = useState(value)
   const [focused, setFocused] = useState(false)
+  const typing = useTypingRefused()
 
   useEffect(() => {
     if (!focused) setDraft(value)
@@ -2481,7 +2492,9 @@ function DraftInput({
     'aria-label': label,
     onFocus: () => setFocused(true),
     onBlur: commit,
-    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value),
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (typing.takes(draft, event.target.value)) setDraft(event.target.value)
+    },
     onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       if (event.key === 'Enter' && !(lines && event.shiftKey)) {
         event.preventDefault()

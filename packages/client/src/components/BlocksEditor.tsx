@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { blockText, type Block, type BlockKind, type BlockConfig } from '@mind-meld/document/collab/blocks'
 import { changeAsking } from '@mind-meld/document/collab/channel'
 import type { DocHandle } from '../collab/docs'
+import { useRefusing } from '../collab/fullness'
 import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { KIND_NAMES, blocksIn, called, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, outlineBlocks, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type Outline } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
@@ -73,6 +74,7 @@ export function AddBlock({ reach, holder }: { reach: Reach; holder: string | nul
   const [asking, setAsking] = useState<Parameters<typeof PlaceAsked>[0]['asking']>(null)
   const { data, shown } = reach
   const offered = offers(shown, holder)
+  const full = useRefusing()
   const kinds = [...new Set(offered.map((offer) => offer.kind))]
   const add = (offer: Offer, close: () => void) => {
     attempt(() => data.change([{ op: 'add_block', block: offer.block, in: holder }]))
@@ -81,7 +83,7 @@ export function AddBlock({ reach, holder }: { reach: Reach; holder: string | nul
   }
   return (
     <>
-      <Menu label="+ Block" title={holder === null ? 'Add a block at the top of the document' : 'Add a block inside this one'} align="left" className="records__add">
+      <Menu label="+ Block" title={full ?? (holder === null ? 'Add a block at the top of the document' : 'Add a block inside this one')} disabled={full !== null} align="left" className="records__add">
         {(close) => (
           <>
             {kinds.map((kind) => {

@@ -1,19 +1,17 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { NoRoom } from '@mind-meld/document/collab/operations'
 import { registerSW } from 'virtual:pwa-register'
 import { App } from './App'
 import { Authorize } from './components/Authorize'
+import { sayRefusedChanges } from './components/RefusalNotice'
+import { refusalFor } from './collab/docs'
 import './styles.css'
 
 // Keep the installed app up to date without asking: the document itself is
 // always synced from the server, so reloading loses nothing.
 registerSW({ immediate: true })
 
-// A change refused for want of room in its document or collection is said, in the channel's words, to whoever made it.
-window.addEventListener('error', (event) => {
-  if (event.error instanceof NoRoom) window.alert(event.error.reason)
-})
+sayRefusedChanges(window, refusalFor)
 
 const container = document.getElementById('root')
 if (!container) throw new Error('missing #root')
