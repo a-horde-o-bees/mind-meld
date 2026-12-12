@@ -1,7 +1,7 @@
 import type { Connection, ConnectionContext, WSMessage } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
-import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall } from './agent'
+import { answerRoomCall, NeedsAccepting, OperationError, readPast, versionsRead, writes, type PastRead, type RoomCall } from './agent'
 import { History, HistoryError } from './history'
 import { RoomWriters } from './room-writers'
 import type { Loss } from './history-lost'
@@ -147,11 +147,37 @@ export class Room extends YServer<Env> {
   private reloading: Promise<void> | null = null
   /** Stages of a fold left to it the next load carries out: one as the room wakes, more as it loads again for a request. */
   private stages = FOLD_WAKE_STAGES
+  /** Set once the room has loaded its document since it woke. */
+  private loaded = false
+  /** An agent's call that wakes the room, seen before the room loads its document. */
+  private waking: { request: Request; call: RoomCall } | null = null
+  /** What the call that woke the room read of the past, read before the document was loaded, until the call is answered. */
+  private woken: { request: Request; read: PastRead } | { request: Request; failed: unknown } | null = null
+
+  /**
+   * An agent's call that wakes the room to read the document at past
+   * versions is seen before the document is loaded, so a document too large
+   * to hold twice is not loaded only to be let go: the past is read first
+   * (`onLoad`).
+   */
+  override async fetch(request: Request): Promise<Response> {
+    if (!this.loaded && this.waking === null && request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
+      try {
+        this.waking = { request, call: (await request.clone().json()) as RoomCall }
+      } catch {
+        // Answered as any call that cannot be read.
+      }
+    }
+    return super.fetch(request)
+  }
 
   /** Rebuild the document after a cold start. */
   override async onLoad(): Promise<void> {
     this.ledger = { ...NEW_LEDGER, ...(await this.ctx.storage.get<Ledger>(LEDGER_KEY)) }
-    const loaded = await this.saved.load(this.document, Date.now, this.stages)
+    const waking = this.waking
+    this.waking = null
+    const loaded = await this.saved.load(this.document, Date.now, this.stages, waking && versionsRead(waking.call).length > 0 ? (fitsTwice) => this.readBeforeLoading(waking, fitsTwice) : undefined)
+    this.loaded = true
     this.size = sizeOf(this.document)
     if (loaded.exact) this.size.learn(loaded.bytes)
     else this.size.loadedFrom(loaded.bytes)
@@ -385,7 +411,7 @@ export class Room extends YServer<Env> {
       return this.historyBytes(new URL(request.url).searchParams)
     }
     if (request.method === 'POST' && new URL(request.url).pathname === AGENT_PATH) {
-      return this.answerAgent((await request.json()) as RoomCall, request.headers.get(USER_HEADERS.id))
+      return this.answerAgent((await request.json()) as RoomCall, request.headers.get(USER_HEADERS.id), request)
     }
     if (request.method === 'POST' && new URL(request.url).pathname === COLLECTIONS_PATH) {
       this.broadcastCustomMessage(COLLECTIONS_MESSAGE)
@@ -492,24 +518,65 @@ export class Room extends YServer<Env> {
    * left to the load (`History.foldInStages`). Everything
    * the room holds unsaved is saved first, and the load ends as a wake does,
    * asking every open copy for what the room lacks; the copies stay
-   * connected. Run alone. A load that fails resets the room, whose next wake
-   * loads it from what is stored.
+   * connected. `meanwhile` runs between the two, with no document held, and
+   * the document is loaded again whether or not it succeeds. Run alone. A
+   * load that fails resets the room, whose next wake loads it from what is
+   * stored.
    */
-  private async reload(stages: number): Promise<void> {
+  private async reload(stages: number, meanwhile?: () => Promise<void>): Promise<void> {
     await this.saved.save(this.document)
     this.unsaved = false
     await this.conflictGuard.flush()
     this.letDocumentGo()
     this.stages = stages
     try {
-      await this.onStart()
-    } catch (err) {
-      console.error(`[room ${this.name}] document not loaded again:`, err)
-      this.ctx.abort('document not loaded again')
-      throw err
+      await meanwhile?.()
     } finally {
-      this.stages = FOLD_WAKE_STAGES
+      try {
+        await this.onStart()
+      } catch (err) {
+        console.error(`[room ${this.name}] document not loaded again:`, err)
+        this.ctx.abort('document not loaded again')
+        throw err
+      } finally {
+        this.stages = FOLD_WAKE_STAGES
+      }
     }
+  }
+
+  /** Read what the call that woke the room reads of the past, where the document does not fit twice, before the document is loaded. */
+  private async readBeforeLoading({ request, call }: { request: Request; call: RoomCall }, fitsTwice: boolean): Promise<void> {
+    if (fitsTwice) return
+    try {
+      this.woken = { request, read: await readPast(call, this.history) }
+    } catch (failed) {
+      this.woken = { request, failed }
+    }
+  }
+
+  /**
+   * What a call reads of the document's past, read with the room's document
+   * let go where the two would not fit an isolate together: the room loads
+   * its document again once the past is read, as `reload` does, and every
+   * version built is let go before the document is loaded, so the room never
+   * holds a version beside its document. Undefined where the call reads no
+   * past, or both fit; the call then reads the past as it is answered.
+   */
+  private async readApart(call: RoomCall, request: Request): Promise<PastRead | undefined> {
+    const woken = this.woken
+    if (woken?.request === request) {
+      this.woken = null
+      if ('failed' in woken) throw woken.failed
+      return woken.read
+    }
+    if (versionsRead(call).length === 0 || this.saved.fitsTwice) return undefined
+    let read!: PastRead
+    await this.alone(() =>
+      this.reload(FOLD_WAKE_STAGES, async () => {
+        read = await readPast(call, this.history)
+      }),
+    )
+    return read
   }
 
   /** Put a fresh, empty document in place of the room's, with everything watching it made anew; nothing keeps the old one. */
@@ -523,7 +590,7 @@ export class Room extends YServer<Env> {
     this.savers = null
   }
 
-  private async answerAgent(call: RoomCall, userId: string | null): Promise<Response> {
+  private async answerAgent(call: RoomCall, userId: string | null, request: Request): Promise<Response> {
     if (writes(call) || call.call === 'what_if') {
       // A room woken by this call has not yet asked whether its collection is
       // full; an agent's write is held to that like anyone's,
@@ -534,8 +601,9 @@ export class Room extends YServer<Env> {
     const writer = userId ? `agent:${userId}` : 'agent'
     try {
       if (call.call === 'writers') return Response.json({ result: [...new Set([...this.history.writers(), ...this.conflictGuard.writers(this.document)])] })
+      const read = await this.readApart(call, request)
       const collectionFull = this.ledger.overStorage ? NOT_TAKING.collection : undefined
-      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write), collectionFull)
+      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write), collectionFull, read)
       if (writes(call)) await this.checkConflicts()
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.

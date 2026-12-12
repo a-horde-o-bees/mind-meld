@@ -9,15 +9,15 @@ const DAY = 24 * 60 * 60 * 1000
 const dayStart = (time: number) => Math.floor(time / DAY) * DAY
 
 /**
- * The most a document may count as for a fill to measure the days left
- * without a record. A fill replays the history into a second copy of the
- * document beside the room's own, and an isolate holds 128 MB: measured in
- * workerd, two copies of a document of many short records fit up to about
- * 6 MB of it, and this keeps a third below that. A larger document's days
- * without a record stay without one, and a cut at them is not offered with
- * a figure.
+ * The most a document may count as (`SavedDocument.bytes`: its whole
+ * history, which every past version of it is built from) for a room to build
+ * a second copy of it beside its own: an isolate holds 128 MB, and measured in workerd two copies of a
+ * document of many short records fit up to about 6 MB of it; this keeps a
+ * third below that. A larger document's days without a record stay without
+ * one, and a cut at them is not offered with a figure; it is let go while a
+ * past version is built from it (`Room.readApart`).
  */
-export const FILL_MOST_BYTES = 4 * 1024 * 1024
+export const TWICE_MOST_BYTES = 4 * 1024 * 1024
 
 /**
  * How long a fold the history's thinning left to the next load waits for a
@@ -132,7 +132,7 @@ export class SavedDocument {
    * and the next change or request for the figures starts again from there.
    */
   startFill(): Promise<void> {
-    if (!this.fills) return this.whenFilled()
+    if (!this.fitsTwice) return this.whenFilled()
     this.filling ??= (async () => {
       const run = newFillRun()
       try {
@@ -146,9 +146,9 @@ export class SavedDocument {
     return this.filling
   }
 
-  /** Whether a fill may build its second copy of the document. */
-  private get fills(): boolean {
-    return this.bytes <= FILL_MOST_BYTES
+  /** Whether a second copy of the document may be built beside the room's own. */
+  get fitsTwice(): boolean {
+    return this.bytes <= TWICE_MOST_BYTES
   }
 
   /**
@@ -184,19 +184,20 @@ export class SavedDocument {
    * Fill `doc` with the document as it was last saved. Throws when the
    * history cannot be read: it is where changes are saved, so a room without
    * it would lose them. Answers what the document took as loaded, which its
-   * contents do not pass.
+   * contents do not pass. `beforeFilling` is told, before anything is put
+   * in `doc`, whether the document as stored fits twice.
    */
-  async load(doc: Y.Doc, clock: () => number = Date.now, stages = FOLD_WAKE_STAGES): Promise<Loaded> {
+  async load(doc: Y.Doc, clock: () => number = Date.now, stages = FOLD_WAKE_STAGES, beforeFilling?: (fitsTwice: boolean) => Promise<void>): Promise<Loaded> {
     this.clock = clock
     this.mendFailed = false
-    const loaded = await this.loadFrom(doc, clock, stages)
+    const loaded = await this.loadFrom(doc, clock, stages, beforeFilling)
     // A day that ended while the room slept closes on the document as loaded, building nothing.
     this.history.makesDocument(!this.needed)
     await this.history.closeEnded(doc, clock())
     return loaded
   }
 
-  private async loadFrom(doc: Y.Doc, clock: () => number, stages: number): Promise<Loaded> {
+  private async loadFrom(doc: Y.Doc, clock: () => number, stages: number, beforeFilling?: (fitsTwice: boolean) => Promise<void>): Promise<Loaded> {
     const loaded: Loaded = { bytes: 0, exact: false }
     const take = (update: Uint8Array) => {
       Y.applyUpdate(doc, update)
@@ -209,6 +210,8 @@ export class SavedDocument {
     await this.readThrough()
     this.needed = Boolean(await this.storage.get<boolean>(SNAPSHOT_NEEDED_KEY))
     this.madeByHistory = !this.needed && Boolean(await this.storage.get<boolean>(SNAPSHOT_MADE_KEY))
+    // Counted as `bytes` will count it once the snapshot is read.
+    if (beforeFilling) await beforeFilling(this.history.bytes + this.history.strayBytes + (this.madeByHistory ? 0 : await this.storedSnapshotBytes()) <= TWICE_MOST_BYTES)
     // A snapshot older than the oldest state, which the history makes, holds nothing the oldest state does not, and
     // applying both would hold the document's state twice as the second is read.
     if (this.through < this.history.oldest && this.madeByHistory) this.snapshotBytes = await this.storedSnapshotBytes()
@@ -425,7 +428,7 @@ export class SavedDocument {
     normalize(made)
     const whole = Y.encodeStateAsUpdate(made).byteLength
     const { answers, missing, entries } = await this.history.cutsBefore(starts, now, whole)
-    const measuring = missing && this.fills
+    const measuring = missing && this.fitsTwice
     if (measuring) void this.startFill()
     const history = this.history.sizes
     // As `fold` counts it: what the history takes, less the oldest state and every entry it folds, plus the state built from them.

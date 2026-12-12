@@ -421,9 +421,14 @@ export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecor
 
 /** The document as it stood at a version of its history: after the step of that number, or the oldest state history keeps. */
 export interface Past {
+  /** The version, or only what the restores of one list read of it (`takenFrom`). */
   doc: Y.Doc
   /** When the step was made. Null for the oldest state history keeps, which no step made. */
   at: number | null
+  /** Where only part of the version is held: what each record brought back takes with it. */
+  belongings?: Map<string, Set<string>>
+  /** Where only part of the version is held and it is restored whole: the whole of it, taken apart. */
+  whole?: restoring.InParts
 }
 
 export interface ChangeContext {
@@ -762,14 +767,14 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'restore_version': {
       const past = pastOf(args, context)
       if (past.at === null) throw new OperationError(`version ${String(args.version)} is the oldest state history keeps, which no change made: only the version a change made can be restored whole`)
-      restoring.restoreInto(doc, past.doc, { id: makeId(), of: past.at })
+      restoring.restoreInto(doc, past.whole ?? past.doc, { id: makeId(), of: past.at })
       return null
     }
     case 'restore_record': {
       const past = pastOf(args, context)
       const record = text(args, 'record')
       unblocked(restoring.recordBlocked(doc, past.doc, record))
-      restoring.restoreRecord(doc, past.doc, record)
+      restoring.restoreRecord(doc, past.doc, record, past.belongings?.get(record))
       return null
     }
     case 'restore_field': {
@@ -859,6 +864,28 @@ function restoredFrom(changes: unknown[]): number[] {
 export function versionsNamed(changes: unknown): number[] {
   if (!Array.isArray(changes) || changes.length > MOST_CHANGES) return []
   return restoredFrom(changes)
+}
+
+/**
+ * What the restores of a list of changes read of `past`, the version
+ * `version`, taken from it so the version can be let go before the list is
+ * made: given in its place, the list does exactly what it would with the
+ * version itself.
+ */
+export function takenFrom(past: Past, version: number, changes: unknown, partBytes?: number): Past {
+  const wanted: restoring.Wanted[] = []
+  const named = (args: Args, key: string) => (typeof args[key] === 'string' ? (args[key] as string) : null)
+  for (const raw of Array.isArray(changes) ? changes : []) {
+    const args = typeof raw === 'object' && raw !== null ? (raw as Args) : {}
+    if (args.version !== version) continue
+    const [record, field] = [named(args, 'record'), named(args, 'field')]
+    if (args.op === 'restore_version') wanted.push({ kind: 'whole' })
+    else if (args.op === 'restore_record' && record !== null) wanted.push({ kind: 'record', record })
+    else if (args.op === 'restore_field' && record !== null && field !== null) wanted.push({ kind: 'field', record, field })
+    else if (args.op === 'restore_removed_field' && field !== null) wanted.push({ kind: 'removed', field })
+  }
+  const taken = restoring.take(past.doc, wanted, partBytes)
+  return { doc: taken.doc, at: past.at, belongings: taken.belongings, ...(taken.whole ? { whole: taken.whole } : {}) }
 }
 
 /** A change refused because the document or its collection has no room for it. Nothing of its list is made. */

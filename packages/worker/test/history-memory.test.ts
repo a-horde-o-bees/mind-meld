@@ -65,9 +65,11 @@ describe('what the history holds between its turns', () => {
 })
 
 describe('reading a long history', () => {
-  // A document of many small records takes more memory per encoded byte than plain text, and a version read
-  // is built beside the room's own copy; near 10 MB the two pass the 128 MB an isolate may hold.
-  it.todo('reads a past version of a record-heavy document near 10 MB within the 128 MB an isolate may hold')
+  // A document of many small records takes more memory per encoded byte than plain text, and each of these builds
+  // the document from its history beside the room's own copy; near 10 MB the two pass the 128 MB an isolate may hold.
+  it.todo('repairs a history that failed to store a change, for a record-heavy document near 10 MB, within the 128 MB an isolate may hold')
+  it.todo('answers the figures of a record-heavy document near 10 MB whose snapshot holds what its history lacks within the 128 MB an isolate may hold')
+  it.todo('finds where a change that arrived for something deleted was written, in a record-heavy document near 10 MB, within the 128 MB an isolate may hold')
 
   const pages = Math.ceil((3 * ENTRIES_PER_PAGE + 10) / 3)
 
