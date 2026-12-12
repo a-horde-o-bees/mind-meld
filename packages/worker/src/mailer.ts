@@ -65,21 +65,22 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Tells someone they were added to a collection. The inviter's name and the
- * collection's name are whatever their authors typed, so they are escaped
- * before they reach the HTML body.
+ * Tells someone they were invited to a collection, which they join or decline
+ * in the app. The inviter's name and the collection's name are whatever their
+ * authors typed, so they are escaped before they reach the HTML body.
  */
 export function inviteEmail(
   inviter: string,
   collection: string,
+  role: 'editor' | 'reader',
   appUrl: string,
-  joined: boolean,
+  hasAccount: boolean,
 ): Pick<Mail, 'subject' | 'html' | 'text'> {
-  const heading = `${inviter} added you to “${collection}”`
-  const body = joined
-    ? 'It is in your sidebar the next time you open Mind Meld.'
-    : 'Create a Mind Meld account with this email address to open it.'
-  const cta = joined ? 'Open Mind Meld' : 'Create an account'
+  const heading = `${inviter} invited you to ${role === 'editor' ? 'edit' : 'read'} “${collection}”`
+  const body = hasAccount
+    ? 'The invitation waits in your list of collections in Mind Meld. Open it there to join or decline.'
+    : 'Create a Mind Meld account with this email address. The invitation then waits in your list of collections, to join or decline.'
+  const cta = hasAccount ? 'Open Mind Meld' : 'Create an account'
   return {
     subject: `${heading} on Mind Meld`,
     html: actionEmail(escapeHtml(heading), body, appUrl, cta).html,

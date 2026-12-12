@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { onCollectionsChanged } from '../collab/notices'
 import {
   addPerson,
   cancelInvite,
   canWrite,
+  invitedNotice,
   listPeople,
   removalQuestion,
   removeMember,
   ROLE_LABELS,
   setRole,
+  waitingInvite,
   type Collection,
   type Invite,
   type Member,
@@ -67,6 +70,9 @@ export function PeopleDialog({
     void attempt(async () => {})
   }, [attempt])
 
+  // Someone joining, declining or being invited by another editor shows while the table is open.
+  useEffect(() => onCollectionsChanged(() => void load().catch(() => {})), [load])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -80,11 +86,7 @@ export function PeopleDialog({
     void attempt(async () => {
       const added = await addPerson(collection.id, email, role)
       setEmail('')
-      setNotice(
-        added.joined
-          ? `${added.email} now has access.`
-          : `${added.email} has no account yet. They get access once they sign up with that address.`,
-      )
+      setNotice(invitedNotice(added))
     })
   }
 
@@ -165,7 +167,7 @@ export function PeopleDialog({
                         <span className="people__no-avatar" aria-hidden="true" />
                         <span className="people__who">
                           <span>{invite.email}</span>
-                          <span className="people__email">Invited, no account yet</span>
+                          <span className="people__email">{waitingInvite(invite)}</span>
                         </span>
                       </span>
                     </td>
@@ -197,7 +199,7 @@ export function PeopleDialog({
               required
               value={email}
               placeholder="Email address"
-              aria-label="Email address to add"
+              aria-label="Email address to invite"
               onChange={(event) => setEmail(event.target.value)}
             />
             <select value={role} aria-label="Role" onChange={(event) => setNewRole(event.target.value as Role)}>
@@ -208,7 +210,7 @@ export function PeopleDialog({
               ))}
             </select>
             <button type="submit" className="button button--primary">
-              Add
+              Invite
             </button>
           </form>
         )}

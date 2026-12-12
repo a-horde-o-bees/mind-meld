@@ -11,6 +11,7 @@ import { createCollection } from '../src/collections'
 import { History, HistoryError } from '../src/history'
 import { memoryStorage } from './history-storage'
 import { CAPS } from '../src/limits'
+import { addPerson } from '../src/members'
 import { indexRoomOf } from '../src/routing'
 import { agentServer, CHANGE_GROUPS, ToolError, TOOLS } from '../src/mcp'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -334,6 +335,18 @@ describe('what an agent may reach', () => {
     expect((await call('ben', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })).result).toHaveLength(1)
     await db.prepare(`delete from "collection_member" where "userId" = 'ben'`).run()
     expect((await call('ben', 'read_records', { document: id, table: 't-tasks' })).error).toBe('No such document.')
+  })
+
+  it('treats someone invited as outside the collection until they join, and lists no invitation as a member', async () => {
+    const id = await newTasks()
+    await addPerson(db, 'ana', shared, 'cy@example.com', 'editor')
+    expect((await call('cy', 'list_collections')).result).toMatchObject([{ name: 'Private' }])
+    expect((await call('cy', 'list_documents', { collection: shared })).error).toBe('No such collection.')
+    expect((await call('cy', 'read_schema', { document: id })).error).toBe('No such document.')
+    expect((await call('ana', 'list_members', { collection: shared })).result).toEqual([
+      { id: 'ana', name: 'ana', role: 'editor' },
+      { id: 'ben', name: 'ben', role: 'reader' },
+    ])
   })
 
   it('lists the members a person field can name, without their addresses', async () => {

@@ -17,6 +17,50 @@ export function canWrite(collection: Collection): boolean {
   return collection.role !== 'reader'
 }
 
+/**
+ * The collections as the sidebar groups them: the Private one, those this
+ * account can edit, then those it can only read, each group in the account's
+ * own order.
+ */
+export function groupCollections<C extends Collection>(collections: readonly C[]): { personal: C[]; editing: C[]; reading: C[] } {
+  const shared = collections.filter((collection) => !collection.personal)
+  return {
+    personal: collections.filter((collection) => collection.personal),
+    editing: shared.filter(canWrite),
+    reading: shared.filter((collection) => !canWrite(collection)),
+  }
+}
+
+/** A collection this account is invited to and has neither joined nor declined. */
+export interface Invitation {
+  collectionId: string
+  name: string
+  role: Role
+  /** Who invited the account, first inviter first; empty for an invitation older than the record of who made it. */
+  invitedBy: string[]
+}
+
+function listOfNames(names: readonly string[]): string {
+  if (names.length <= 1) return names.join('')
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** What opening an invitation says it is. */
+export function invitationText(invitation: Pick<Invitation, 'name' | 'role' | 'invitedBy'>): string {
+  const what = `${invitation.role === 'editor' ? 'edit' : 'read'} “${invitation.name}”`
+  return invitation.invitedBy.length > 0
+    ? `${listOfNames(invitation.invitedBy)} invited you to ${what}.`
+    : `You are invited to ${what}.`
+}
+
+export async function joinCollection(id: string): Promise<void> {
+  await request(`${pathOf(id)}/join`, 'POST')
+}
+
+export async function declineInvitation(id: string): Promise<void> {
+  await request(`${pathOf(id)}/decline`, 'POST')
+}
+
 const cacheKey = (userId: string) => `mind-meld:collections:${userId}`
 
 export function readCachedCollections(storage: Pick<Storage, 'getItem'>, userId: string): Collection[] | null {
@@ -89,6 +133,20 @@ export interface Member {
 export interface Invite {
   email: string
   role: Role
+  /** Whether a confirmed account has the address, so the person can join now. */
+  hasAccount: boolean
+}
+
+/** How an invitation waiting in the people table is described. */
+export function waitingInvite(invite: Pick<Invite, 'hasAccount'>): string {
+  return invite.hasAccount ? 'Invited, not joined yet' : 'Invited, no account yet'
+}
+
+/** What an editor is told once they have invited someone. */
+export function invitedNotice(added: { email: string; hasAccount: boolean }): string {
+  return added.hasAccount
+    ? `${added.email} is invited. They get access once they join.`
+    : `${added.email} has no account yet. They can join once they sign up with that address.`
 }
 
 export const ROLE_LABELS: Record<Role, string> = { editor: 'Editor', reader: 'Reader' }
@@ -99,8 +157,8 @@ export async function listPeople(id: string): Promise<{ members: Member[]; invit
   return (await request(`${pathOf(id)}/members`, 'GET')) as { members: Member[]; invites: Invite[] }
 }
 
-export async function addPerson(id: string, email: string, role: Role): Promise<{ email: string; joined: boolean }> {
-  return (await request(`${pathOf(id)}/members`, 'POST', { email, role })) as { email: string; joined: boolean }
+export async function addPerson(id: string, email: string, role: Role): Promise<{ email: string; hasAccount: boolean }> {
+  return (await request(`${pathOf(id)}/members`, 'POST', { email, role })) as { email: string; hasAccount: boolean }
 }
 
 export async function setRole(id: string, userId: string, role: Role): Promise<void> {
@@ -147,25 +205,29 @@ export async function cancelInvite(id: string, email: string): Promise<void> {
 }
 
 /**
- * The collections this account belongs to.
+ * The collections this account belongs to, and those it is invited to.
  *
- * The last answer is kept on the device, because the list decides which
- * documents the sidebar can show at all: without it an offline start would
- * open onto nothing. `null` means no answer has ever arrived here.
+ * The last list of collections is kept on the device, because it decides
+ * which documents the sidebar can show at all: without it an offline start
+ * would open onto nothing. `null` means no answer has ever arrived here.
+ * Invitations are not kept: one can only be answered online.
  */
 export function useCollections(userId: string): {
   collections: Collection[] | null
+  invitations: Invitation[]
   refresh: () => Promise<void>
 } {
   const [collections, setCollections] = useState<Collection[] | null>(() =>
     readCachedCollections(localStorage, userId),
   )
+  const [invitations, setInvitations] = useState<Invitation[]>([])
 
   const refresh = useCallback(async () => {
     try {
-      const payload = (await request('/api/collections', 'GET')) as { collections: Collection[] }
+      const payload = (await request('/api/collections', 'GET')) as { collections: Collection[]; invitations: Invitation[] }
       localStorage.setItem(cacheKey(userId), JSON.stringify(payload.collections))
       setCollections(payload.collections)
+      setInvitations(payload.invitations)
     } catch {
       setCollections((current) => current ?? readCachedCollections(localStorage, userId))
     }
@@ -173,8 +235,8 @@ export function useCollections(userId: string): {
 
   useEffect(() => {
     void refresh()
-    // Someone else can add this account to a collection, or change its role,
-    // at any time. The server says so on an open socket; coming back to the
+    // Someone else can invite this account to a collection, or change its
+    // role, at any time. The server says so on an open socket; coming back to the
     // app covers whatever was missed while there was none.
     const stopListening = onCollectionsChanged(() => void refresh())
     window.addEventListener('online', refresh)
@@ -186,5 +248,5 @@ export function useCollections(userId: string): {
     }
   }, [refresh])
 
-  return { collections, refresh }
+  return { collections, invitations, refresh }
 }

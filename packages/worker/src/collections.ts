@@ -1,5 +1,4 @@
 import { CAPS } from './limits'
-import { claimInvites } from './members'
 import { collectionOfIndexRoom } from './routing'
 
 /**
@@ -31,6 +30,18 @@ export class CollectionError extends Error {
 
 const NAME_MAX = 80
 const PERSONAL_NAME = 'Private'
+
+/**
+ * Whether the account bound in its place may edit one collection more: it
+ * edits fewer than its limit, the Private one not counted. A guard goes inside
+ * the statement that makes someone an editor, so two changes at once cannot
+ * both pass it.
+ */
+export const MAY_EDIT_ONE_MORE = `(select count(*) from "collection_member" e join "collection" ec on ec."id" = e."collectionId"
+  where e."userId" = ? and e."role" = 'editor' and ec."personalOf" is null) < ${CAPS.editedCollectionsPerAccount}`
+
+export const EDIT_LIMIT_JOINING = `You can edit ${CAPS.editedCollectionsPerAccount} collections. Leave one, or ask to be invited as a reader.`
+export const EDIT_LIMIT_CREATING = `You can edit ${CAPS.editedCollectionsPerAccount} collections, and you would edit a new one too. Leave one to make another.`
 
 export function canWrite(role: Role): boolean {
   return role !== 'reader'
@@ -64,15 +75,12 @@ async function readCollections(db: D1Database, userId: string): Promise<Collecti
 }
 
 /**
- * Every collection the user belongs to, personal one first. Invitations
- * waiting for the account's address become memberships here, so an invited
- * person finds the collection the first time the app loads.
+ * Every collection the user belongs to, personal one first.
  *
  * The personal collection is created here rather than at signup, so accounts
  * that predate collections get one too.
  */
 export async function listCollections(db: D1Database, userId: string): Promise<CollectionSummary[]> {
-  await claimInvites(db, userId)
   const existing = await readCollections(db, userId)
   if (existing.some((collection) => collection.personal)) return existing
 
@@ -102,16 +110,13 @@ export async function createCollection(
 ): Promise<CollectionSummary> {
   const cleaned = cleanName(name)
   const id = crypto.randomUUID()
-  // The cap is part of the insert, so two requests at once cannot both pass
-  // it. It counts what the account created, not what it can edit: any editor
-  // can make someone else an editor.
   await db.batch([
     db
       .prepare(
-        `insert into "collection" ("id", "name", "personalOf", "createdAt", "createdBy")
-         select ?, ?, null, ?, ? where (select count(*) from "collection" where "createdBy" = ?) < ?`,
+        `insert into "collection" ("id", "name", "personalOf", "createdAt")
+         select ?, ?, null, ? where ${MAY_EDIT_ONE_MORE}`,
       )
-      .bind(id, cleaned, Date.now(), userId, userId, CAPS.collectionsPerAccount),
+      .bind(id, cleaned, Date.now(), userId),
     db
       .prepare(
         `insert into "collection_member" ("collectionId", "userId", "role")
@@ -119,12 +124,7 @@ export async function createCollection(
       )
       .bind(userId, id),
   ])
-  if (!(await membership(db, userId, id))) {
-    throw new CollectionError(
-      403,
-      `An account can create ${CAPS.collectionsPerAccount} collections. Delete one to make another.`,
-    )
-  }
+  if (!(await membership(db, userId, id))) throw new CollectionError(403, EDIT_LIMIT_CREATING)
   return { id, name: cleaned, role: 'editor', personal: false, order: null }
 }
 

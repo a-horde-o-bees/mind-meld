@@ -371,6 +371,49 @@ button:focus-visible {
   font-size: 12px;
 }
 
+.sidebar__heading {
+  margin: 18px 2px 0;
+  color: var(--text-faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sidebar__invitation {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  margin-top: 10px;
+  padding: 4px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.sidebar__invitation:hover,
+.sidebar__invitation:focus-visible {
+  opacity: 1;
+}
+
+.sidebar__invitation-tag {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.invitation__text {
+  margin: 0;
+}
+
 .sidebar__footer {
   display: grid;
   gap: 8px;
