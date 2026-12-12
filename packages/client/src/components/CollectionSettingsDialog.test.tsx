@@ -2,16 +2,17 @@ import { isValidElement, type FormEvent, type ReactElement, type ReactNode } fro
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Collection, Role } from '../lib/collections'
-import { CollectionSettingsDialog, NameForm, nameToSave } from './CollectionSettingsDialog'
+import { CollectionSettingsDialog, HistorySection, NameForm, nameToSave } from './CollectionSettingsDialog'
 import { CollectionActions, CollectionHeading } from './Sidebar'
 
 const collection = (role: Role): Collection => ({ id: 'c1', name: 'Household', role, personal: false, order: null })
+const PRIVATE: Collection = { id: 'c0', name: 'Private', role: 'editor', personal: true, order: null }
 const self = { id: 'u-ana', name: 'Ana', email: 'ana@example.com', image: null }
 
-const dialog = (role: Role) =>
+const dialog = (role: Role | Collection) =>
   renderToStaticMarkup(
     <CollectionSettingsDialog
-      collection={collection(role)}
+      collection={typeof role === 'string' ? collection(role) : role}
       self={self}
       documents={0}
       onRename={async () => {}}
@@ -20,9 +21,9 @@ const dialog = (role: Role) =>
     />,
   )
 
-const actions = (writable: boolean, manageable: boolean) =>
+const actions = (writable: boolean, manageable: boolean, personal = false) =>
   renderToStaticMarkup(
-    <CollectionActions writable={writable} manageable={manageable} onSettings={() => {}} onFreeStorage={() => {}} onDelete={() => {}} />,
+    <CollectionActions personal={personal} writable={writable} manageable={manageable} onSettings={() => {}} onFreeStorage={() => {}} onDelete={() => {}} />,
   ).replace(/<\/button>/g, '\n').replace(/<[^>]+>/g, '').trim().split('\n')
 
 /** The first element of `type` in what a component without hooks returned. */
@@ -46,6 +47,12 @@ describe("a shared collection's menu", () => {
 
   it('offers its settings to a reader too', () => {
     expect(actions(false, false)).toEqual(['Settings'])
+  })
+})
+
+describe("the Private collection's menu", () => {
+  it('offers only its settings', () => {
+    expect(actions(true, false, true)).toEqual(['Settings'])
   })
 })
 
@@ -77,6 +84,37 @@ describe("a collection's settings", () => {
     expect(markup).toContain('<h3>Name</h3><p>Household</p>')
     expect(markup).not.toContain('aria-label="Collection name"')
     expect(markup).not.toContain('>Save<')
+  })
+})
+
+describe("the Private collection's settings", () => {
+  it('are titled with its name and hold only its change history: no name, no members and no Leave', () => {
+    const markup = dialog(PRIVATE)
+    expect(markup).toContain('<h2>Settings for “Private”</h2>')
+    expect([...markup.matchAll(/<h3>([^<]*)<\/h3>/g)].map((match) => match[1])).toEqual(['Change history'])
+    expect(markup).not.toContain('Leave')
+    expect(markup).not.toContain('aria-label="Collection name"')
+  })
+})
+
+describe("a collection's change history in its settings", () => {
+  const section = (editable: boolean) => renderToStaticMarkup(<HistorySection days={30} editable={editable} onSave={() => {}} />)
+
+  it('says every document keeps its history that many days, and warns an editor that shortening discards', () => {
+    expect(section(true)).toContain('Every document in this collection keeps its history for this many days. Shortening it discards what is older for good.')
+    expect(section(false)).toContain('Every document in this collection keeps its history for this many days.</p>')
+    expect(section(true)).toContain('value="30"')
+  })
+
+  it('offers an editor Save and no way back to anyone’s default', () => {
+    const buttons = [...section(true).matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1])
+    expect(buttons).toEqual(['Save'])
+    expect(section(true)).not.toMatch(/default/i)
+  })
+
+  it('shows a reader the number with nothing to change', () => {
+    expect(section(false)).not.toContain('<button')
+    expect(section(false)).toMatch(/<input[^>]*disabled=""[^>]*value="30"|<input[^>]*value="30"[^>]*disabled=""/)
   })
 })
 

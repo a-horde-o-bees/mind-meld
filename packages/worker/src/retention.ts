@@ -3,10 +3,11 @@ import { DEFAULT_HISTORY_DAYS, RETENTION_MOST_DAYS } from './history'
 import { collectionOfListRoom } from './routing'
 
 /**
- * How many days of history are kept, and who says. A collection's editors set it for
- * every document in the collection. Where none has, a document follows
- * the default of the account that created it, and an account that has set
- * none follows the app's.
+ * How many days of history are kept, and who says. Every collection holds a
+ * number, which its editors set for every document in it. An account's default
+ * is only what a collection it creates starts with (`createCollection`,
+ * `listCollections`); an account that has set none starts its collections at
+ * the app's.
  *
  * Kept free of Worker-runtime imports beyond the D1 types, so it runs against
  * a real SQLite database in tests.
@@ -25,19 +26,16 @@ function clean(input: { days?: unknown }): number {
   return days
 }
 
-/** How many days a room keeps its history. */
+/** How many days a room keeps its history: its collection's number, or the app's for a room in no collection. */
 export async function retentionOf(db: D1Database, room: string): Promise<number> {
   const indexOf = collectionOfListRoom(room)
-  if (indexOf) return (await db.prepare(OF_COLLECTION).bind(indexOf).first<Row>())?.days ?? DEFAULT_HISTORY_DAYS
-  const row = await db
-    .prepare(
-      `select c."historyDays" as "days", d."createdBy" from "document" d
-       join "collection" c on c."id" = d."collectionId" where d."room" = ?`,
-    )
-    .bind(room)
-    .first<Row & { createdBy: string | null }>()
-  if (!row) return DEFAULT_HISTORY_DAYS
-  return row.days ?? (row.createdBy ? (await db.prepare(OF_ACCOUNT).bind(row.createdBy).first<Row>())?.days : null) ?? DEFAULT_HISTORY_DAYS
+  const row = indexOf
+    ? await db.prepare(OF_COLLECTION).bind(indexOf).first<Row>()
+    : await db
+        .prepare(`select c."historyDays" as "days" from "document" d join "collection" c on c."id" = d."collectionId" where d."room" = ?`)
+        .bind(room)
+        .first<Row>()
+  return row?.days ?? DEFAULT_HISTORY_DAYS
 }
 
 export interface AccountRetention {
@@ -66,27 +64,22 @@ export async function setAccountRetention(db: D1Database, userId: string, input:
   return readAccountRetention(db, userId)
 }
 
-/** What a collection's editors set, for any member to see; null while its documents follow their creators' defaults. */
-export async function readCollectionRetention(db: D1Database, userId: string, collectionId: string): Promise<number | null> {
+/** How many days a collection keeps the history of its documents, for any member to see. */
+export async function readCollectionRetention(db: D1Database, userId: string, collectionId: string): Promise<number> {
   if (!(await membership(db, userId, collectionId))) throw new CollectionError(404, 'No such collection.')
-  return (await db.prepare(OF_COLLECTION).bind(collectionId).first<Row>())?.days ?? null
+  return (await db.prepare(OF_COLLECTION).bind(collectionId).first<{ days: number }>())!.days
 }
 
 /**
- * Set how many days a collection keeps the history of its documents, or with
- * null leave each to its creator's default again. Only an editor may:
- * shortening it discards history for everyone, and it cannot be brought back.
+ * Set how many days a collection keeps the history of its documents. Only an
+ * editor may: shortening it discards history for everyone, and it cannot be
+ * brought back.
  */
-export async function setCollectionRetention(
-  db: D1Database,
-  userId: string,
-  collectionId: string,
-  input: { days?: unknown } | null,
-): Promise<number | null> {
+export async function setCollectionRetention(db: D1Database, userId: string, collectionId: string, input: { days?: unknown }): Promise<number> {
   const member = await membership(db, userId, collectionId)
   if (!member) throw new CollectionError(404, 'No such collection.')
   if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can change how long history is kept.')
-  const days = input === null ? null : clean(input)
+  const days = clean(input)
   await db.prepare(`update "collection" set "historyDays" = ? where "id" = ?`).bind(days, collectionId).run()
   return days
 }

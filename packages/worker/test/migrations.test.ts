@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_HISTORY_DAYS } from '../src/history'
 
 const directory = new URL('../migrations/', import.meta.url)
 const files = readdirSync(directory).sort()
@@ -188,5 +189,56 @@ describe('the clean slate migration', () => {
 
     expect(rows('document')).toEqual([])
     for (const table of kept) expect(rows(table)).toEqual(before[table])
+  })
+})
+
+describe('the collection history days migration', () => {
+  it('gives every collection a number, keeps every row and cascade around it, and refuses a collection without one', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    for (const file of files.filter((each) => each < '0017')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values ('ana', 'ana', 'ana@example.com', 1, 0, 0), ('ben', 'ben', 'ben@example.com', 1, 0, 0), ('cy', 'cy', 'cy@example.com', 1, 0, 0);
+      insert into "history_default" ("userId", "days") values ('ana', 30), ('cy', 90);
+      insert into "collection" ("id", "name", "personalOf", "createdAt", "historyDays") values
+        ('ana-own', 'Private', 'ana', 1, null), ('ben-own', 'Private', 'ben', 2, null), ('cy-own', 'Private', 'cy', 3, 7),
+        ('unset', 'Household', null, 4, null), ('set', 'Work', null, 5, 12);
+      insert into "collection_member" ("collectionId", "userId", "role", "order") values ('ana-own', 'ana', 'editor', null), ('unset', 'ana', 'editor', 'a0'), ('unset', 'ben', 'reader', null), ('set', 'cy', 'editor', 'a1');
+      insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values ('unset', 'dee@example.com', 'editor', 5);
+      insert into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values ('unset', 'dee@example.com', 'ana', 6);
+      insert into "document" ("room", "collectionId", "createdBy", "bytes") values ('doc_a', 'ana-own', 'ana', 100), ('doc_b', 'unset', 'ben', 2048);
+    `)
+    const rows = (table: string) => sqlite.prepare(`select * from "${table}" order by 1, 2`).all()
+    const tables = ['user', 'history_default', 'collection_member', 'collection_invite', 'collection_inviter', 'document']
+    const before = Object.fromEntries(tables.map((table) => [table, rows(table)]))
+    const schema = () => sqlite.prepare(`select "type", "name", "sql" from sqlite_master where "tbl_name" != 'collection' order by "name"`).all()
+    const schemaBefore = schema()
+
+    apply(sqlite, files.find((each) => each.startsWith('0017'))!)
+
+    expect(sqlite.prepare(`select "id", "name", "personalOf", "createdAt", "historyDays" from "collection" order by "createdAt"`).all()).toEqual([
+      { id: 'ana-own', name: 'Private', personalOf: 'ana', createdAt: 1, historyDays: 30 },
+      { id: 'ben-own', name: 'Private', personalOf: 'ben', createdAt: 2, historyDays: DEFAULT_HISTORY_DAYS },
+      { id: 'cy-own', name: 'Private', personalOf: 'cy', createdAt: 3, historyDays: 7 },
+      { id: 'unset', name: 'Household', personalOf: null, createdAt: 4, historyDays: DEFAULT_HISTORY_DAYS },
+      { id: 'set', name: 'Work', personalOf: null, createdAt: 5, historyDays: 12 },
+    ])
+    for (const table of tables) expect(rows(table)).toEqual(before[table])
+    expect(schema()).toEqual(schemaBefore)
+    expect(sqlite.prepare(`select "table", "from", "to", "on_delete" from pragma_foreign_key_list('collection')`).all()).toEqual([
+      { table: 'user', from: 'personalOf', to: 'id', on_delete: 'CASCADE' },
+    ])
+    expect(sqlite.prepare(`pragma foreign_key_check`).all()).toEqual([])
+
+    expect(() => sqlite.exec(`insert into "collection" ("id", "name", "createdAt") values ('bare', 'Bare', 6)`)).toThrow(/NOT NULL/)
+    expect(() => sqlite.exec(`update "collection" set "historyDays" = null where "id" = 'set'`)).toThrow(/NOT NULL/)
+    expect(() => sqlite.exec(`insert into "collection" ("id", "name", "personalOf", "createdAt", "historyDays") values ('again', 'Private', 'ana', 6, 1)`)).toThrow(/UNIQUE/)
+
+    sqlite.exec(`delete from "collection" where "id" = 'unset'`)
+    for (const table of ['collection_member', 'collection_invite', 'collection_inviter', 'document']) {
+      expect(sqlite.prepare(`select count(*) as "n" from "${table}" where "collectionId" = 'unset'`).get()).toEqual({ n: 0 })
+    }
+    sqlite.exec(`delete from "user" where "id" = 'ana'`)
+    expect(sqlite.prepare(`select count(*) as "n" from "collection" where "id" = 'ana-own'`).get()).toEqual({ n: 0 })
+    expect(rows('document')).toEqual([])
   })
 })

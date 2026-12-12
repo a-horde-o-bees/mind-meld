@@ -223,7 +223,7 @@ describe('per-account caps', () => {
         .bind(collectionId, ana, value)
         .run()
     for (let index = 0; index < 20; index += 1) {
-      await db.prepare(`insert into "collection" ("id", "name", "createdAt") values (?, ?, 0)`).bind(`r${index}`, `r${index}`).run()
+      await db.prepare(`insert into "collection" ("id", "name", "createdAt", "historyDays") values (?, ?, 0, 365)`).bind(`r${index}`, `r${index}`).run()
       await role(`r${index}`, 'reader')
     }
     await createCollection(db, ana, 'mine')

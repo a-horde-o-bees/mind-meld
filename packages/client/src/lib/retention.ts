@@ -30,15 +30,11 @@ export async function resetAccountRetention(): Promise<AccountRetention> {
 
 const ofCollection = (id: string) => `/api/collections/${encodeURIComponent(id)}/history`
 
-/** The days of history a collection's editors set, or null while each document follows its creator's default. */
-export async function readCollectionRetention(id: string): Promise<number | null> {
-  return ((await request(ofCollection(id), 'GET')) as { days: number | null }).days
+/** How many days every document in a collection keeps its history. */
+export async function readCollectionRetention(id: string): Promise<number> {
+  return ((await request(ofCollection(id), 'GET')) as { days: number }).days
 }
 
 export async function saveCollectionRetention(id: string, days: number): Promise<void> {
   await request(ofCollection(id), 'PUT', { days })
-}
-
-export async function resetCollectionRetention(id: string): Promise<void> {
-  await request(ofCollection(id), 'DELETE')
 }

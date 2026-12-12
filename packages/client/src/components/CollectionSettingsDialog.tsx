@@ -16,7 +16,7 @@ import {
   type Member,
   type Role,
 } from '../lib/collections'
-import { readCollectionRetention, resetCollectionRetention, saveCollectionRetention } from '../lib/retention'
+import { readCollectionRetention, saveCollectionRetention } from '../lib/retention'
 import type { Person } from '@mind-meld/document/lib/types'
 import { RetentionForm } from './RetentionForm'
 import { Avatar } from './ui'
@@ -70,6 +70,25 @@ function NameSection({ name, editable, onSave }: { name: string; editable: boole
   )
 }
 
+/** How many days the collection's documents keep their history; `days` is null until it has loaded. */
+export function HistorySection({ days, editable, onSave }: { days: number | null; editable: boolean; onSave: (days: number) => void }) {
+  return (
+    <section className="members__section">
+      <h3>Change history</h3>
+      {days !== null && (
+        <>
+          <p className="detail__hint">
+            Every document in this collection keeps its history for this many days.
+            {editable && ' Shortening it discards what is older for good.'}
+          </p>
+          <RetentionForm value={days} editable={editable} onSave={onSave} />
+        </>
+      )}
+    </section>
+  )
+}
+
+/** A collection's settings. The personal one has only its change history: nobody else is in it, and its name is the app's. */
 export function CollectionSettingsDialog({
   collection,
   self,
@@ -95,12 +114,13 @@ export function CollectionSettingsDialog({
   const [email, setEmail] = useState('')
   const [role, setNewRole] = useState<Role>('editor')
   const editor = canWrite(collection)
+  const shared = !collection.personal
 
   const load = useCallback(async () => {
-    const [listed, days] = await Promise.all([listMembers(collection.id), readCollectionRetention(collection.id)])
+    const [listed, days] = await Promise.all([shared ? listMembers(collection.id) : null, readCollectionRetention(collection.id)])
     setMembership(listed)
     setRetention(days)
-  }, [collection.id])
+  }, [collection.id, shared])
 
   const attempt = useCallback(
     async (action: () => Promise<void>) => {
@@ -155,145 +175,129 @@ export function CollectionSettingsDialog({
       <div className="modal__panel">
         <h2>Settings for “{collection.name}”</h2>
 
-        <NameSection name={collection.name} editable={editor} onSave={(name) => void attempt(() => onRename(name))} />
+        {shared && <NameSection name={collection.name} editable={editor} onSave={(name) => void attempt(() => onRename(name))} />}
 
-        <section className="members__section">
-          <h3>Members</h3>
+        {shared && (
+          <section className="members__section">
+            <h3>Members</h3>
 
-          {!membership && !error && <p className="detail__hint">Loading…</p>}
+            {!membership && !error && <p className="detail__hint">Loading…</p>}
 
-          {membership && (
-            <div className="members__scroll">
-              <table className="members__table">
-                <thead>
-                  <tr>
-                    <th scope="col">Member</th>
-                    <th scope="col">Role</th>
-                    <th scope="col">
-                      <span className="visually-hidden">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {membership.members.map((member) => (
-                    <tr key={member.userId}>
-                      <td>
-                        <span className="members__person">
-                          <Avatar person={{ ...member, id: member.userId }} size={24} />
-                          <span className="members__who">
-                            <span>{member.name}</span>
-                            <span className="members__email">{member.email}</span>
-                          </span>
-                        </span>
-                      </td>
-                      <td>
-                        {editor ? (
-                          <select
-                            value={member.role}
-                            aria-label={`Role of ${member.name}`}
-                            onChange={(event) =>
-                              void attempt(() => setRole(collection.id, member.userId, event.target.value as Role))
-                            }
-                          >
-                            {ROLES.map((option) => (
-                              <option key={option} value={option}>
-                                {ROLE_LABELS[option]}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="members__role">{ROLE_LABELS[member.role]}</span>
-                        )}
-                      </td>
-                      <td>
-                        {(editor || member.userId === self.id) && (
-                          <button type="button" className="button button--ghost" onClick={() => remove(member)}>
-                            {member.userId === self.id ? 'Leave' : 'Remove'}
-                          </button>
-                        )}
-                      </td>
+            {membership && (
+              <div className="members__scroll">
+                <table className="members__table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Member</th>
+                      <th scope="col">Role</th>
+                      <th scope="col">
+                        <span className="visually-hidden">Actions</span>
+                      </th>
                     </tr>
-                  ))}
-
-                  {membership.invites.map((invite) => (
-                    <tr key={invite.email}>
-                      <td>
-                        <span className="members__person">
-                          <span className="members__no-avatar" aria-hidden="true" />
-                          <span className="members__who">
-                            <span>{invite.email}</span>
-                            <span className="members__email">{waitingInvite(invite)}</span>
+                  </thead>
+                  <tbody>
+                    {membership.members.map((member) => (
+                      <tr key={member.userId}>
+                        <td>
+                          <span className="members__person">
+                            <Avatar person={{ ...member, id: member.userId }} size={24} />
+                            <span className="members__who">
+                              <span>{member.name}</span>
+                              <span className="members__email">{member.email}</span>
+                            </span>
                           </span>
-                        </span>
-                      </td>
-                      <td>
-                        <span className="members__role">{ROLE_LABELS[invite.role]}</span>
-                      </td>
-                      <td>
-                        {editor && (
-                          <button
-                            type="button"
-                            className="button button--ghost"
-                            onClick={() => void attempt(() => cancelInvite(collection.id, invite.email))}
-                          >
-                            Withdraw
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                        </td>
+                        <td>
+                          {editor ? (
+                            <select
+                              value={member.role}
+                              aria-label={`Role of ${member.name}`}
+                              onChange={(event) =>
+                                void attempt(() => setRole(collection.id, member.userId, event.target.value as Role))
+                              }
+                            >
+                              {ROLES.map((option) => (
+                                <option key={option} value={option}>
+                                  {ROLE_LABELS[option]}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="members__role">{ROLE_LABELS[member.role]}</span>
+                          )}
+                        </td>
+                        <td>
+                          {(editor || member.userId === self.id) && (
+                            <button type="button" className="button button--ghost" onClick={() => remove(member)}>
+                              {member.userId === self.id ? 'Leave' : 'Remove'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
 
-          {editor && (
-            <form className="members__add" onSubmit={add}>
-              <input
-                type="email"
-                required
-                value={email}
-                placeholder="Email address"
-                aria-label="Email address to invite"
-                onChange={(event) => setEmail(event.target.value)}
-              />
-              <select value={role} aria-label="Role" onChange={(event) => setNewRole(event.target.value as Role)}>
-                {ROLES.map((option) => (
-                  <option key={option} value={option}>
-                    {ROLE_LABELS[option]}
-                  </option>
-                ))}
-              </select>
-              <button type="submit" className="button button--primary">
-                Invite
-              </button>
-            </form>
-          )}
-        </section>
+                    {membership.invites.map((invite) => (
+                      <tr key={invite.email}>
+                        <td>
+                          <span className="members__person">
+                            <span className="members__no-avatar" aria-hidden="true" />
+                            <span className="members__who">
+                              <span>{invite.email}</span>
+                              <span className="members__email">{waitingInvite(invite)}</span>
+                            </span>
+                          </span>
+                        </td>
+                        <td>
+                          <span className="members__role">{ROLE_LABELS[invite.role]}</span>
+                        </td>
+                        <td>
+                          {editor && (
+                            <button
+                              type="button"
+                              className="button button--ghost"
+                              onClick={() => void attempt(() => cancelInvite(collection.id, invite.email))}
+                            >
+                              Withdraw
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
-        <section className="members__section">
-          <h3>Change history</h3>
-          {membership && (
-            <>
-              <p className="detail__hint">
-                {retention !== null
-                  ? 'How many days every document in this collection keeps its history.'
-                  : 'No number is set here, so each document follows the default of whoever created it.'}
-                {editor && ' Shortening it discards what is older for good.'}
-              </p>
-              {(editor || retention !== null) && (
-                <RetentionForm
-                  value={retention}
-                  editable={editor}
-                  resetLabel="Use each creator’s default"
-                  canReset={retention !== null}
-                  onSave={(days) => void attempt(() => saveCollectionRetention(collection.id, days))}
-                  onReset={() => void attempt(() => resetCollectionRetention(collection.id))}
+            {editor && (
+              <form className="members__add" onSubmit={add}>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  placeholder="Email address"
+                  aria-label="Email address to invite"
+                  onChange={(event) => setEmail(event.target.value)}
                 />
-              )}
-            </>
-          )}
-        </section>
+                <select value={role} aria-label="Role" onChange={(event) => setNewRole(event.target.value as Role)}>
+                  {ROLES.map((option) => (
+                    <option key={option} value={option}>
+                      {ROLE_LABELS[option]}
+                    </option>
+                  ))}
+                </select>
+                <button type="submit" className="button button--primary">
+                  Invite
+                </button>
+              </form>
+            )}
+          </section>
+        )}
+
+        <HistorySection
+          days={retention}
+          editable={editor}
+          onSave={(days) => void attempt(() => saveCollectionRetention(collection.id, days))}
+        />
 
         {notice && <p className="detail__hint">{notice}</p>}
         {error && (

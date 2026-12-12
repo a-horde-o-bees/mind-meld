@@ -316,14 +316,16 @@ export function CollectionHeading({
   )
 }
 
-/** The items of a shared collection's `⋯` menu. */
+/** The items of a collection's `⋯` menu. */
 export function CollectionActions({
+  personal,
   writable,
   manageable,
   onSettings,
   onFreeStorage,
   onDelete,
 }: {
+  personal: boolean
   writable: boolean
   /** An editor of a collection that is not the personal one. */
   manageable: boolean
@@ -336,7 +338,7 @@ export function CollectionActions({
       <button type="button" onClick={onSettings}>
         Settings
       </button>
-      {writable && (
+      {writable && !personal && (
         <button type="button" onClick={onFreeStorage}>
           Free up storage
         </button>
@@ -500,19 +502,18 @@ function CollectionSection({
           </Menu>
         )}
 
-        {!collection.personal && (
-          <Menu label="⋯" title={`${collection.name} actions`} align="right">
-            {(close) => (
-              <CollectionActions
-                writable={writable}
-                manageable={manageable}
-                onSettings={() => { setShowingSettings(true); close() }}
-                onFreeStorage={() => { navigate({ page: 'storage', collectionId: collection.id }); close() }}
-                onDelete={() => { removeCollection(); close() }}
-              />
-            )}
-          </Menu>
-        )}
+        <Menu label="⋯" title={`${collection.name} actions`} align="right">
+          {(close) => (
+            <CollectionActions
+              personal={collection.personal}
+              writable={writable}
+              manageable={manageable}
+              onSettings={() => { setShowingSettings(true); close() }}
+              onFreeStorage={() => { navigate({ page: 'storage', collectionId: collection.id }); close() }}
+              onDelete={() => { removeCollection(); close() }}
+            />
+          )}
+        </Menu>
       </div>
 
       {showingSettings && (

@@ -1,9 +1,18 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { CollectionError, createCollection, resolveRoomAccess } from '../src/collections'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CollectionError, createCollection, listCollections, resolveRoomAccess } from '../src/collections'
+import type { Env } from '../src/env'
 import { DEFAULT_HISTORY_DAYS } from '../src/history'
+import worker from '../src/index'
 import { readAccountRetention, readCollectionRetention, retentionOf, setAccountRetention, setCollectionRetention } from '../src/retention'
 import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
+
+const signedIn = vi.hoisted(() => ({ id: '' }))
+
+vi.mock('../src/auth', async (original) => ({
+  ...(await original<typeof import('../src/auth')>()),
+  getSessionUser: async () => ({ id: signedIn.id, name: signedIn.id, email: `${signedIn.id}@example.com`, image: null }),
+}))
 
 let db: D1Database
 let ana: string
@@ -27,6 +36,8 @@ const status = (attempt: Promise<unknown>) =>
 const WEEK = { days: 7 }
 const YEAR = { days: 360 }
 
+const personalOf = async (userId: string) => (await listCollections(db, userId)).find((collection) => collection.personal)!.id
+
 describe('how long a document keeps its history', () => {
   it('is 365 days until someone says otherwise', async () => {
     expect(DEFAULT_HISTORY_DAYS).toBe(365)
@@ -36,23 +47,48 @@ describe('how long a document keeps its history', () => {
     expect(await retentionOf(db, listRoomOf(shared))).toEqual(DEFAULT_HISTORY_DAYS)
   })
 
-  it('follows the default of the account that created it, and nobody else’s', async () => {
+  it('follows its collection’s number, whoever created it and whatever their default', async () => {
+    await setAccountRetention(db, ben, WEEK)
     await resolveRoomAccess(db, ana, 'document_a', shared)
     await resolveRoomAccess(db, ben, 'document_b', shared)
-    await setAccountRetention(db, ben, WEEK)
     expect(await retentionOf(db, 'document_a')).toEqual(DEFAULT_HISTORY_DAYS)
-    expect(await retentionOf(db, 'document_b')).toEqual(7)
-  })
+    expect(await retentionOf(db, 'document_b')).toEqual(DEFAULT_HISTORY_DAYS)
 
-  it('follows what its collection’s editors set over any account’s default', async () => {
-    await resolveRoomAccess(db, ben, 'document_b', shared)
-    await setAccountRetention(db, ben, WEEK)
     await setCollectionRetention(db, ana, shared, YEAR)
+    expect(await retentionOf(db, 'document_a')).toEqual(360)
     expect(await retentionOf(db, 'document_b')).toEqual(360)
     expect(await retentionOf(db, listRoomOf(shared))).toEqual(360)
+  })
+})
 
-    expect(await setCollectionRetention(db, ana, shared, null)).toBeNull()
-    expect(await retentionOf(db, 'document_b')).toEqual(7)
+describe('a new collection', () => {
+  it('starts with its creator’s default, or the app’s where they set none', async () => {
+    await setAccountRetention(db, ben, WEEK)
+    const bens = await createCollection(db, ben, 'Garden')
+    const anas = await createCollection(db, ana, 'Work')
+    expect(await readCollectionRetention(db, ben, bens.id)).toEqual(7)
+    expect(await readCollectionRetention(db, ana, anas.id)).toEqual(DEFAULT_HISTORY_DAYS)
+    expect(await readCollectionRetention(db, ana, shared)).toEqual(DEFAULT_HISTORY_DAYS)
+  })
+
+  it('is a personal one that starts the same way, when its account first lists its collections', async () => {
+    await setAccountRetention(db, ben, WEEK)
+    expect(await readCollectionRetention(db, ben, await personalOf(ben))).toEqual(7)
+    expect(await readCollectionRetention(db, ana, await personalOf(ana))).toEqual(DEFAULT_HISTORY_DAYS)
+  })
+
+  it('keeps its number when its creator’s default changes afterwards, as do its documents', async () => {
+    await setAccountRetention(db, ben, WEEK)
+    const garden = (await createCollection(db, ben, 'Garden')).id
+    const mine = await personalOf(ben)
+    await resolveRoomAccess(db, ben, 'document_g', garden)
+    await resolveRoomAccess(db, ben, 'document_m', mine)
+
+    await setAccountRetention(db, ben, YEAR)
+    for (const room of ['document_g', 'document_m', listRoomOf(garden), listRoomOf(mine)]) expect(await retentionOf(db, room)).toEqual(7)
+    await setAccountRetention(db, ben, null)
+    for (const room of ['document_g', 'document_m', listRoomOf(garden), listRoomOf(mine)]) expect(await retentionOf(db, room)).toEqual(7)
+    expect(await retentionOf(db, 'document_a')).toEqual(DEFAULT_HISTORY_DAYS)
   })
 })
 
@@ -72,18 +108,14 @@ describe('an account’s default', () => {
 })
 
 describe('a collection’s limits', () => {
-  it('can be read by any member, and set and cleared by any editor and no reader', async () => {
+  it('can be read by any member, and set by any editor and no reader', async () => {
     const cy = await addUser(db, 'cy')
     await addMember(db, shared, cy, 'reader')
-    expect(await readCollectionRetention(db, cy, shared)).toBeNull()
+    expect(await readCollectionRetention(db, cy, shared)).toEqual(DEFAULT_HISTORY_DAYS)
     expect(await status(setCollectionRetention(db, cy, shared, WEEK))).toBe(403)
-    expect(await status(setCollectionRetention(db, cy, shared, null))).toBe(403)
 
     await setCollectionRetention(db, ben, shared, WEEK)
     expect(await readCollectionRetention(db, cy, shared)).toEqual(7)
-    expect(await status(setCollectionRetention(db, cy, shared, null))).toBe(403)
-    await setCollectionRetention(db, ben, shared, null)
-    expect(await readCollectionRetention(db, cy, shared)).toBeNull()
 
     const dee = await addUser(db, 'dee')
     expect(await status(readCollectionRetention(db, dee, shared))).toBe(404)
@@ -96,7 +128,7 @@ describe('a collection’s limits', () => {
         await expect(attempt).rejects.toMatchObject({ status: 400, message: 'History is kept for a whole number of days, from 0 to 3650.' })
       }
     }
-    expect(await readCollectionRetention(db, ana, shared)).toBeNull()
+    expect(await readCollectionRetention(db, ana, shared)).toEqual(DEFAULT_HISTORY_DAYS)
     expect((await readAccountRetention(db, ana)).custom).toBe(false)
   })
 
@@ -104,5 +136,22 @@ describe('a collection’s limits', () => {
     expect(await setCollectionRetention(db, ana, shared, { days: 0 })).toBe(0)
     expect(await setCollectionRetention(db, ana, shared, { days: 3650 })).toBe(3650)
     expect((await setAccountRetention(db, ana, { days: 0 })).days).toBe(0)
+  })
+})
+
+describe('a collection’s number over HTTP', () => {
+  const env = () => ({ DB: db, APP_URL: 'https://planner.example.com' }) as unknown as Env
+  const ask = (method: string, body?: unknown) =>
+    worker.fetch(
+      new Request(`https://planner.example.com/api/collections/${shared}/history`, { method, body: body ? JSON.stringify(body) : undefined }),
+      env(),
+      { waitUntil: () => {} } as unknown as ExecutionContext,
+    )
+
+  it('is read and set, and cannot be cleared', async () => {
+    signedIn.id = ana
+    expect(await (await ask('PUT', WEEK)).json()).toEqual({ days: 7 })
+    expect((await ask('DELETE')).status).toBe(405)
+    expect(await (await ask('GET')).json()).toEqual({ days: 7 })
   })
 })
