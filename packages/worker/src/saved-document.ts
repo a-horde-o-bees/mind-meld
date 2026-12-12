@@ -1,11 +1,14 @@
 import * as Y from 'yjs'
 import { compactionLog, compactionRule, PENDING_ROWS, replayFits, type CompactionRule } from './compaction'
 import { newFillRun, thinningFor, type History, type HistoryStorage } from './history'
-import { joinSnapshot, snapshotKey, SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, splitSnapshot, staleKeys } from './snapshot'
+import { CHUNK_BYTES, snapshotKey, SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, splitSnapshot, staleKeys } from './snapshot'
 
 const DAY = 24 * 60 * 60 * 1000
 
 const dayStart = (time: number) => Math.floor(time / DAY) * DAY
+
+/** Storage takes and gives a bounded number of keys in one call. */
+const KEYS_PER_CALL = 100
 
 /**
  * Set while a snapshot holds what the history does not, as one saved when
@@ -36,6 +39,12 @@ export interface HistorySizes {
   days: { day: string; start: number; frees: number | null; bytes: number | null }[]
   /** False while some days are not yet measured: they read null, and asking again measures more of them. */
   complete: boolean
+}
+
+/** What a document took as it was loaded: what it was loaded from, or exactly when it was encoded whole as it loaded. */
+export interface Loaded {
+  bytes: number
+  exact: boolean
 }
 
 /**
@@ -120,25 +129,34 @@ export class SavedDocument {
   /**
    * Fill `doc` with the document as it was last saved. Throws when the
    * history cannot be read: it is where changes are saved, so a room without
-   * it would lose them.
+   * it would lose them. Answers what the document took as loaded, which its
+   * contents do not pass.
    */
-  async load(doc: Y.Doc, clock: () => number = Date.now): Promise<void> {
+  async load(doc: Y.Doc, clock: () => number = Date.now): Promise<Loaded> {
     this.clock = clock
-    const snapshot = await this.readSnapshot()
-    if (snapshot) Y.applyUpdate(doc, snapshot)
+    const loaded: Loaded = { bytes: 0, exact: false }
+    const take = (update: Uint8Array) => {
+      Y.applyUpdate(doc, update)
+      loaded.bytes += update.byteLength
+    }
+    let snapshot = await this.readSnapshot()
+    if (snapshot) take(snapshot)
     this.snapshotBytes = snapshot?.byteLength ?? 0
     await this.history.open(snapshot, clock())
+    const hadSnapshot = snapshot !== null
+    snapshot = null
 
     const through = await this.storage.get<number>(SNAPSHOT_THROUGH_KEY)
     // A snapshot from before changes were saved a row at a time holds all of them.
     this.through = through ?? this.history.head
     if (through === undefined) await this.storage.put({ [SNAPSHOT_THROUGH_KEY]: this.through })
 
-    if (!snapshot && this.through === this.history.oldest && this.history.oldestBytes > 0) Y.applyUpdate(doc, await this.history.oldestState())
+    if (!hadSnapshot && this.through === this.history.oldest && this.history.oldestBytes > 0) take(await this.history.oldestState())
 
-    const pending = await this.history.changesSince(this.through)
-    for (const update of pending.updates) Y.applyUpdate(doc, update)
+    const pending = await this.history.changesSince(this.through, take)
     this.history.seal(this.through)
+    // A snapshot saved here encodes the document as loaded.
+    const exactly = (bytes: number): Loaded => ({ bytes, exact: true })
 
     this.needed = Boolean(await this.storage.get<boolean>(SNAPSHOT_NEEDED_KEY))
     this.madeByHistory = !this.needed && Boolean(await this.storage.get<boolean>(SNAPSHOT_MADE_KEY))
@@ -148,17 +166,17 @@ export class SavedDocument {
       this.needed = false
       // The history alone makes the document: a snapshot is taken only once replaying it would make a load slow.
       const replay = this.replayFromOldest()
-      if (!replayFits(replay)) await this.saveSnapshot(doc, replay.rows > PENDING_ROWS ? 'pending rows' : 'pending bytes', replay)
-      return
+      if (!replayFits(replay)) return exactly(await this.saveSnapshot(doc, replay.rows > PENDING_ROWS ? 'pending rows' : 'pending bytes', replay))
+      return loaded
     }
     // Whether the snapshot counts depends on this, so it is shown once even where replaying the history is slow.
     if (!this.madeByHistory) await this.mend(doc)
     if (await this.mayLetSnapshotGo(doc)) {
       await this.letSnapshotGo()
-      return
+      return loaded
     }
     const rule = compactionRule({ rows: pending.rows, bytes: pending.bytes, newestAt: pending.newestAt, now: clock() })
-    if (rule) await this.saveSnapshot(doc, rule, { rows: pending.rows, bytes: pending.bytes })
+    return rule ? exactly(await this.saveSnapshot(doc, rule, { rows: pending.rows, bytes: pending.bytes })) : loaded
   }
 
   /** Whether a snapshot is stored apart from the history. */
@@ -320,8 +338,9 @@ export class SavedDocument {
   /**
    * Save the whole document as the snapshot the next load starts from, and
    * say why in the log. The changes it now holds stay in the history.
+   * Answers what the document takes.
    */
-  private async saveSnapshot(doc: Y.Doc, rule: CompactionRule, pending: { rows: number; bytes: number }): Promise<void> {
+  private async saveSnapshot(doc: Y.Doc, rule: CompactionRule, pending: { rows: number; bytes: number }): Promise<number> {
     const update = Y.encodeStateAsUpdate(doc)
     const through = this.history.head
     // Marked first: a room stopped before the snapshot is written keeps the one before, which is kept until the history is shown to make the document.
@@ -342,6 +361,7 @@ export class SavedDocument {
     this.history.seal(through)
     this.snapshotBytes = update.byteLength
     this.log(compactionLog(this.nameOf(), rule, pending, update.byteLength))
+    return update.byteLength
   }
 
   private async readSnapshot(): Promise<Uint8Array | null> {
@@ -349,20 +369,31 @@ export class SavedDocument {
     this.chunkCount = count
     if (count === 0) return null
 
-    const keys = Array.from({ length: count }, (_, index) => snapshotKey(index))
-    const stored = await this.storage.get<ArrayBuffer>(keys)
-    const parts: Uint8Array[] = []
-    for (const key of keys) {
-      const chunk = stored.get(key)
-      if (!chunk) {
-        // A partially written snapshot is not safe to apply — treat the
-        // document as empty rather than as silently truncated history.
-        console.error(`[room ${this.nameOf()}] snapshot chunk ${key} missing; ignoring snapshot`)
-        return null
+    // Read a call's worth of chunks at a time into the one copy the document is loaded from, so only those
+    // chunks are held beside it.
+    let whole = new Uint8Array(count * CHUNK_BYTES)
+    let length = 0
+    for (let start = 0; start < count; start += KEYS_PER_CALL) {
+      const keys = Array.from({ length: Math.min(KEYS_PER_CALL, count - start) }, (_, index) => snapshotKey(start + index))
+      const stored = await this.storage.get<ArrayBuffer>(keys)
+      for (const key of keys) {
+        const chunk = stored.get(key)
+        if (!chunk) {
+          // A partially written snapshot is not safe to apply — treat the
+          // document as empty rather than as silently truncated history.
+          console.error(`[room ${this.nameOf()}] snapshot chunk ${key} missing; ignoring snapshot`)
+          return null
+        }
+        if (length + chunk.byteLength > whole.byteLength) {
+          const grown = new Uint8Array(Math.max(2 * whole.byteLength, length + chunk.byteLength))
+          grown.set(whole.subarray(0, length))
+          whole = grown
+        }
+        whole.set(new Uint8Array(chunk), length)
+        length += chunk.byteLength
       }
-      parts.push(new Uint8Array(chunk))
     }
-    return joinSnapshot(parts)
+    return whole.subarray(0, length)
   }
 
   private async writeSnapshot(update: Uint8Array): Promise<void> {

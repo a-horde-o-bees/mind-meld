@@ -168,6 +168,24 @@ describe('how full a document is', () => {
     expect(encodedHere(doc)).toBe(1)
   })
 
+  it('bounds a document loaded before it was asked for by what it was loaded from, encoding nothing until a bound cannot answer', () => {
+    const source = new Y.Doc()
+    source.getText('t').insert(0, 'x'.repeat(1000))
+    const update = Y.encodeStateAsUpdate(source)
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, update)
+    encodes.mockClear()
+    const size = sizeOf(doc)
+    size.loadedFrom(update.byteLength)
+    expect(size.bound()).toBe(update.byteLength)
+    doc.getText('t').insert(0, 'y')
+    expect(size.reaches(DOCUMENT_LIMIT)).toBe(false)
+    expect(size.wouldPass(1000, DOCUMENT_LIMIT)).toBe(false)
+    expect(encodedHere(doc)).toBe(0)
+    expect(size.reaches(update.byteLength)).toBe(true)
+    expect(encodedHere(doc)).toBe(1)
+  })
+
   it('never calls a document full on a bound: one rewritten many times is measured, and is not', () => {
     const doc = new Y.Doc()
     const size = sizeOf(doc)
