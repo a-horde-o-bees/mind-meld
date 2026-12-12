@@ -102,3 +102,65 @@ describe('the invitations migration', () => {
     expect(sqlite.prepare(`select count(*) as "n" from "collection_inviter"`).get()).toEqual({ n: 0 })
   })
 })
+
+describe('the collection creator migration', () => {
+  it('drops the creator column and keeps every row, index and cascade of the tables around it', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    expect(sqlite.prepare(`pragma foreign_keys`).get()).toEqual({ foreign_keys: 1 })
+    for (const file of files.filter((each) => each < '0015')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values ('ana', 'ana', 'ana@example.com', 1, 0, 0), ('ben', 'ben', 'ben@example.com', 1, 0, 0), ('cy', 'cy', 'cy@example.com', 1, 0, 0);
+      insert into "collection" ("id", "name", "personalOf", "createdAt", "createdBy", "historyDays") values ('mine', 'Private', 'ana', 1, 'ana', null), ('shared', 'Household', null, 2, 'ana', 30), ('other', 'Work', null, 3, null, null);
+      insert into "collection_member" ("collectionId", "userId", "role", "order") values ('mine', 'ana', 'editor', 'a0'), ('shared', 'ana', 'editor', 'a1'), ('shared', 'ben', 'reader', null), ('other', 'cy', 'editor', 'Zz');
+      insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values ('shared', 'dee@example.com', 'editor', 5), ('other', 'eve@example.com', 'reader', 6);
+      insert into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values ('shared', 'dee@example.com', 'ana', 7), ('shared', 'dee@example.com', 'ben', 8), ('other', 'eve@example.com', 'cy', 9);
+      insert into "document" ("room", "collectionId", "createdBy", "bytes") values ('doc_a', 'mine', 'ana', 100), ('doc_b', 'shared', 'ben', 2048), ('doc_c', 'shared', null, 0), ('doc_d', 'other', 'cy', 7);
+    `)
+    const rows = (table: string) => sqlite.prepare(`select * from "${table}" order by 1, 2, 3`).all()
+    const tables = ['user', 'collection_member', 'collection_invite', 'collection_inviter', 'document']
+    const before = Object.fromEntries(tables.map((table) => [table, rows(table)]))
+    const schema = () => sqlite.prepare(`select "type", "name", "sql" from sqlite_master where "tbl_name" != 'collection' order by "name"`).all()
+    const schemaBefore = schema()
+
+    apply(sqlite, files.find((each) => each.startsWith('0015'))!)
+
+    for (const table of tables) expect(rows(table)).toEqual(before[table])
+    expect(rows('collection')).toEqual([
+      { id: 'mine', name: 'Private', personalOf: 'ana', createdAt: 1, historyDays: null },
+      { id: 'other', name: 'Work', personalOf: null, createdAt: 3, historyDays: null },
+      { id: 'shared', name: 'Household', personalOf: null, createdAt: 2, historyDays: 30 },
+    ])
+    expect(schema()).toEqual(schemaBefore)
+    expect(sqlite.prepare(`select "unique", "origin" from pragma_index_list('collection') order by "origin"`).all()).toEqual([
+      { unique: 1, origin: 'pk' },
+      { unique: 1, origin: 'u' },
+    ])
+    expect(sqlite.prepare(`select "table", "from", "to", "on_delete" from pragma_foreign_key_list('collection')`).all()).toEqual([
+      { table: 'user', from: 'personalOf', to: 'id', on_delete: 'CASCADE' },
+    ])
+    expect(sqlite.prepare(`pragma foreign_key_check`).all()).toEqual([])
+
+    expect(() => sqlite.exec(`insert into "collection" ("id", "name", "personalOf", "createdAt") values ('again', 'Private', 'ana', 4)`)).toThrow(/UNIQUE/)
+    expect(() => sqlite.exec(`insert into "collection" ("id", "name", "createdAt") values ('shared', 'Twice', 4)`)).toThrow(/UNIQUE/)
+    expect(() => sqlite.exec(`insert into "collection_member" ("collectionId", "userId", "role") values ('gone', 'ana', 'editor')`)).toThrow(/FOREIGN KEY/)
+    expect(() => sqlite.exec(`insert into "document" ("room", "collectionId") values ('doc_x', 'gone')`)).toThrow(/FOREIGN KEY/)
+
+    const count = (table: string, where: string) => sqlite.prepare(`select count(*) as "n" from "${table}" where ${where}`).get()
+    sqlite.exec(`delete from "collection" where "id" = 'shared'`)
+    for (const table of ['collection_member', 'collection_invite', 'collection_inviter', 'document']) {
+      expect(count(table, `"collectionId" = 'shared'`)).toEqual({ n: 0 })
+    }
+    expect(count('collection_member', `"collectionId" = 'other'`)).toEqual({ n: 1 })
+
+    sqlite.exec(`delete from "user" where "id" = 'ana'`)
+    expect(count('collection', `"id" = 'mine'`)).toEqual({ n: 0 })
+    expect(count('collection_member', `"collectionId" = 'mine'`)).toEqual({ n: 0 })
+    expect(count('document', `"collectionId" = 'mine'`)).toEqual({ n: 0 })
+
+    sqlite.exec(`delete from "user" where "id" = 'cy'`)
+    expect(rows('collection_member')).toEqual([])
+    expect(rows('collection_inviter')).toEqual([])
+    expect(rows('collection_invite')).toEqual([{ collectionId: 'other', email: 'eve@example.com', role: 'reader', createdAt: 6 }])
+    expect(rows('document')).toEqual([{ room: 'doc_d', collectionId: 'other', createdBy: null, bytes: 7 }])
+  })
+})
