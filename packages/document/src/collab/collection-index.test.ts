@@ -251,3 +251,12 @@ describe('saved templates', () => {
   })
 })
 
+
+describe('listing a new document', () => {
+  it('lists it under an id chosen beforehand, as one registered with the server before it is listed is', () => {
+    const doc = new Y.Doc()
+    const created = createItem(doc, 'doc', 'Chores', 'u', null, undefined, undefined, 'chosen')
+    expect(created.id).toBe('chosen')
+    expect(getItem(doc, 'chosen')).toMatchObject({ title: 'Chores' })
+  })
+})

@@ -4,7 +4,7 @@ The design rules in `CLAUDE.md` state intent, and the app falls short of several
 
 ## How an entry is worked
 
-One entry at a time. The repo owner has picked what comes first: entries 37, 39 and 38, in that order. Entry 26 is worked beside them. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
+One entry at a time. The repo owner has picked what comes first: entries 37, 39 and 38, in that order. After those, the order below: what is foundational comes before what is built on it, and "Builds on" names the entries an entry needs first. The session agent describes what is planned for the entry and the repo owner signs it off before anything is built. An entry may take more than one piece of work; the plan for it says which. When it lands, the remaining entries are updated with whatever the work changed.
 
 ## The channel and the kinds of data
 
@@ -75,7 +75,6 @@ Decided together: a collection has editors and readers and no owner, and storage
 
 | # | Work | Rule | Builds on | Notes |
 |---|---|---|---|---|
-| 26 | Tell a user a document is not saving | 9 |  | Decided: where a document's changes are not being taken, "Not saving" stands where "Live" does, with why and a way to the screen that frees storage, for anyone who can edit it. The reasons: the collection is full, the document is over 10 MB, or a new document, or a copy of one, was refused because the collection has all it may hold, which a copy hears nothing of today. What is typed meanwhile stays on the device and is sent when the room takes changes again. An open copy asks the room to look again when its tab comes back into view, never on a timer. |
 | 49 | Give a way out to a document whose contents alone pass 10 MB | 9 |  | The screen that frees a collection's storage cuts history back or deletes a whole document; neither shrinks what a document holds now, so one over 10 MB cannot be brought back under it short of deleting it. |
 
 ## Stands alone

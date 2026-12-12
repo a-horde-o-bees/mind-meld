@@ -7,13 +7,16 @@ import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { useRoute } from '../lib/router'
 import type { CollectionItem } from '@mind-meld/document/lib/types'
+import { Refused } from '../lib/saving'
+import { showRefusal } from './RefusalNotice'
 import { Menu } from './ui'
 
 export async function reporting(action: () => Promise<void>): Promise<void> {
   try {
     await action()
   } catch (err) {
-    window.alert(err instanceof Error ? err.message : 'That did not work.')
+    if (err instanceof Refused) showRefusal(err)
+    else window.alert(err instanceof Error ? err.message : 'That did not work.')
   }
 }
 

@@ -45,6 +45,8 @@ export const EDIT_LIMIT_CREATING = `You can edit ${CAPS.editedCollectionsPerAcco
 
 export const MOVE_REFUSED_STORAGE = `That collection has no room for this document: it would store more than ${CAPS.storageBytesPerCollection / (1024 * 1024)} MB. Free some of its storage, or move the document somewhere else.`
 export const MOVE_REFUSED_DOCUMENTS = `That collection holds ${CAPS.documentsPerCollection.toLocaleString('en')} documents, the most a collection can. Delete one there, or move the document somewhere else.`
+export const CREATE_REFUSED_STORAGE = `This collection has no room for another document: it has used the ${CAPS.storageBytesPerCollection / (1024 * 1024)} MB a collection can store. Free some of its storage to make one.`
+export const CREATE_REFUSED_DOCUMENTS = `This collection has no room for another document: it holds ${CAPS.documentsPerCollection.toLocaleString('en')} documents, the most a collection can. Delete one to make another.`
 
 export function canWrite(role: Role): boolean {
   return role !== 'reader'
@@ -297,6 +299,26 @@ export async function resolveRoomAccess(
     document = await documentAccess(db, userId, room)
   }
   return document?.role ? { collectionId: document.collectionId, role: document.role } : null
+}
+
+/**
+ * Register a new document in a collection before anything lists it, so a
+ * refusal leaves nothing behind, and say why when the collection refuses it.
+ */
+export async function registerDocument(db: D1Database, userId: string, room: string, collectionId: string): Promise<RoomAccess> {
+  if (collectionOfIndexRoom(room) !== null) throw new CollectionError(404, 'No such document.')
+  const access = await resolveRoomAccess(db, userId, room, collectionId)
+  if (access) return access
+  const member = await membership(db, userId, collectionId)
+  if (!member) throw new CollectionError(404, 'No such collection.')
+  if (!canWrite(member.role)) throw new CollectionError(403, 'You can only read that collection.')
+  if (await documentAccess(db, userId, room)) throw new CollectionError(404, 'No such document.')
+  const held = await db
+    .prepare(`select count(*) as "documents" from "document" where "collectionId" = ?`)
+    .bind(collectionId)
+    .first<{ documents: number }>()
+  if ((held?.documents ?? 0) >= CAPS.documentsPerCollection) throw new CollectionError(409, CREATE_REFUSED_DOCUMENTS)
+  throw new CollectionError(409, CREATE_REFUSED_STORAGE)
 }
 
 /**

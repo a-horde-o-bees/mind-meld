@@ -27,6 +27,14 @@ export const CAPS = {
   documentBytes: 10 * MB,
 } as const
 
+/** Why a document takes no changes, in the words a person and an agent are both given. */
+export const NOT_TAKING = {
+  document: `This document is not taking changes: it holds more than ${CAPS.documentBytes / MB} MB, the most one document can.`,
+  collection: `This document is not taking changes: its collection stores more than ${CAPS.storageBytesPerCollection / MB} MB, the most a collection can. Free some of the collection’s storage to save changes again.`,
+} as const
+
+export type NotTaking = keyof typeof NOT_TAKING
+
 export interface Rate {
   max: number
   windowMs: number
@@ -101,6 +109,15 @@ export async function collectionOverStorage(db: D1Database, room: string): Promi
        where d."room" = ?`,
     )
     .bind(CAPS.storageBytesPerCollection, room)
+    .first<{ over: number }>()
+  return Boolean(row?.over)
+}
+
+/** Whether a collection stores more than it may. */
+export async function collectionStoresTooMuch(db: D1Database, collectionId: string): Promise<boolean> {
+  const row = await db
+    .prepare(`select coalesce(sum("bytes"), 0) > ? as "over" from "document" where "collectionId" = ?`)
+    .bind(CAPS.storageBytesPerCollection, collectionId)
     .first<{ over: number }>()
   return Boolean(row?.over)
 }

@@ -1,8 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { TEMPLATE_KEYS, templateBase, templateIcon, type RoomCall } from './agent'
-import { canWrite, CollectionError, listCollections, membership, resolveRoomAccess, type RoomAccess } from './collections'
-import { CAPS } from './limits'
+import { canWrite, CollectionError, listCollections, membership, registerDocument, resolveRoomAccess, type RoomAccess } from './collections'
 import { listPeople } from './members'
 import { indexRoomOf, isValidRoom } from './routing'
 import { makeId } from '@mind-meld/document/lib/id'
@@ -220,12 +219,9 @@ export const TOOLS = [
       await collectionRole(access, args.collection, true)
       const id = makeId()
       const room = documentRoom(id)
-      // Opening the room as its creator is what registers it in the collection
-      // and counts it against that collection's storage, so it comes before the
+      // Registering counts it against the collection, so it comes before the
       // document is listed: a refusal then leaves nothing behind.
-      if (!(await resolveRoomAccess(access.db, access.userId, room, args.collection))) {
-        throw new ToolError(`This collection cannot take another document: its storage is full, or it holds ${CAPS.documentsPerCollection.toLocaleString('en')} documents, the most a collection can. Delete one to make another.`)
-      }
+      await registerDocument(access.db, access.userId, room, args.collection)
       const item = await access.rooms(indexRoomOf(args.collection), { call: 'create_item', id, title, author: access.userId, ...(args.template ? { icon: templateIcon(args.template), base: templateBase(args.template) } : {}) })
       if (args.template) await access.rooms(room, { call: 'template', key: args.template })
       return access.origin ? { ...(item as object), link: `${access.origin}/#/${encodeURIComponent(args.collection)}/doc/${id}` } : item

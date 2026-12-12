@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { adoptItem, createItem, listItems } from '@mind-meld/document/collab/collection-index'
+import { adoptItem, createFolder, createItem, listFolders, listItems } from '@mind-meld/document/collab/collection-index'
 import { addBlock, listBlocks } from '@mind-meld/document/collab/blocks'
 import { addTable, richText, setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord, listFields, listRecords } from '@mind-meld/document/collab/things'
 import { fragmentText } from '@mind-meld/document/collab/rich-text'
 import { applyTemplate, readShape, TEMPLATES } from '@mind-meld/document/collab/templates'
-import { copyDocument, createDocument, seedCopy, starterOf, starterOfSaved } from './transfer'
+import { Refused } from '../lib/saving'
+import { copyDocument, createDocument, seedCopy, starterOf, starterOfSaved, transferFolder } from './transfer'
 import { roomFor } from './docs'
 
 // Each room is a document in memory that the server has already synced. `made` lists the rooms in the order they were first opened.
@@ -24,10 +25,22 @@ vi.mock('./docs', async (importActual) => ({
   releaseDoc: () => {},
 }))
 
+// What the server answers a new document's registration; `registering` lists the rooms it was asked to register, with their collection.
+let answer: () => Promise<Response>
+const registering: string[] = []
+vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+  registering.push(`${decodeURIComponent(url.slice('/api/rooms/'.length))} ${(JSON.parse(init.body as string) as { collectionId: string }).collectionId}`)
+  return answer()
+})
+
 beforeEach(() => {
   rooms.clear()
   made.length = 0
+  registering.length = 0
+  answer = async () => Response.json({ collectionId: 'c1' })
 })
+
+const FULL = 'This collection has no room for another document: it has used the 100 MB a collection can store. Free some of its storage to make one.'
 
 const TASKS = TEMPLATES.find((each) => each.key === 'tasks')!
 
@@ -38,18 +51,19 @@ function shaped(fill: (doc: Y.Doc) => void) {
 }
 
 describe('making a document with its starting contents', () => {
-  it('fills only the document the call makes, from one of the app\'s starting shapes', () => {
+  it('fills only the document the call makes, from one of the app\'s starting shapes, registered in its collection first', async () => {
     const index = new Y.Doc()
-    const created = createDocument(index, 'c1', starterOf(TASKS), 'u1')
+    const created = await createDocument(index, 'c1', starterOf(TASKS), 'u1')
     const room = roomFor('doc', created.id)
+    expect(registering).toEqual([`${room} c1`])
     expect(made).toEqual([room])
     expect(readShape(rooms.get(room)!)).toEqual(shaped((doc) => applyTemplate(doc, TASKS)))
     expect(listItems(index).map((item) => item.id)).toEqual([created.id])
   })
 
-  it('fills only the document the call makes, from a shape saved in the collection', () => {
+  it('fills only the document the call makes, from a shape saved in the collection', async () => {
     const shape = shaped((doc) => applyTemplate(doc, TASKS))
-    const created = createDocument(new Y.Doc(), 'c1', starterOfSaved({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, shape: JSON.stringify(shape), order: 'a0' }), 'u1')
+    const created = await createDocument(new Y.Doc(), 'c1', starterOfSaved({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, shape: JSON.stringify(shape), order: 'a0' }), 'u1')
     const room = roomFor('doc', created.id)
     expect(made).toEqual([room])
     expect(readShape(rooms.get(room)!)).toEqual(shape)
@@ -71,6 +85,45 @@ describe('making a document with its starting contents', () => {
     expect(made).not.toContain(sourceRoom)
     expect(listRecords(rooms.get(copyRoom)!)[0]!.values[name.id]).toBe('Milk')
     expect(Y.encodeStateVector(source)).toEqual(before)
+  })
+})
+
+describe('a collection that has no room for another document', () => {
+  beforeEach(() => {
+    answer = async () => Response.json({ error: FULL }, { status: 409 })
+  })
+
+  it('refuses a new one saying why, and lists and opens nothing', async () => {
+    const index = new Y.Doc()
+    await expect(createDocument(index, 'c1', starterOf(TASKS), 'u1')).rejects.toEqual(new Refused(FULL, 'c1'))
+    expect(await createDocument(index, 'c1', starterOf(TASKS), 'u1').catch((err: unknown) => err)).toMatchObject({ collectionId: 'c1' })
+    expect(listItems(index)).toEqual([])
+    expect(made).toEqual([])
+  })
+
+  it('refuses a copy saying why, and lists nothing in the collection it was to go to', async () => {
+    const item = createItem(new Y.Doc(), 'doc', 'Groceries', 'u1')
+    await expect(copyDocument(item, 'c1', 'c2', 'u1')).rejects.toEqual(new Refused(FULL, 'c2'))
+    expect(listItems(rooms.get('index_c2')!)).toEqual([])
+    expect(made.filter((room) => room.startsWith('doc_'))).toEqual([roomFor('doc', item.id)])
+  })
+
+  it('refuses a folder’s copy saying why, leaving no empty folder looking copied', async () => {
+    const from = new Y.Doc()
+    const folder = createFolder(from, 'Trips')
+    createItem(from, 'doc', 'Packing', 'u1', folder.id)
+    await expect(transferFolder('copy', folder.id, from, 'c1', 'c2', 'u1')).rejects.toBeInstanceOf(Refused)
+    expect(listFolders(rooms.get('index_c2')!)).toEqual([])
+    expect(listItems(rooms.get('index_c2')!)).toEqual([])
+  })
+
+  it.todo('tells the person when a document made offline is refused once its room connects')
+
+  it('makes a document offline all the same, for its room to register on first connecting', async () => {
+    answer = () => Promise.reject(new TypeError('Failed to fetch'))
+    const index = new Y.Doc()
+    const created = await createDocument(index, 'c1', starterOf(TASKS), 'u1')
+    expect(listItems(index).map((each) => each.id)).toEqual([created.id])
   })
 })
 

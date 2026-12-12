@@ -1,3 +1,5 @@
+import { NOT_TAKING, type NotTaking } from './limits'
+
 /**
  * What a room has to remember across sleeps, apart from the document itself.
  * Kept apart from the room so the arithmetic can be tested without a Durable
@@ -47,3 +49,14 @@ export interface Author {
 export function authorsMessage(authors: Author[]): string {
   return `authors:${JSON.stringify(authors)}`
 }
+
+/**
+ * The message that tells an editor's open copy whether the room takes its
+ * changes, and if not, why. Information only: the room decides what it takes.
+ */
+export function savingMessage(notTaking: NotTaking | null): string {
+  return `saving:${JSON.stringify(notTaking === null ? { taking: true } : { taking: false, reason: notTaking, message: NOT_TAKING[notTaking] })}`
+}
+
+/** What an open copy sends when its tab comes back into view, asking a room that takes no changes to look again. */
+export const LOOK_AGAIN_MESSAGE = 'look-again'

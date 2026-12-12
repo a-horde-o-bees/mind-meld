@@ -13,10 +13,10 @@ import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
 import { retentionOf } from './retention'
 import type { Env } from './env'
-import { collectionOverStorage, recordDocumentBytes } from './limits'
+import { collectionOverStorage, NOT_TAKING, recordDocumentBytes, type NotTaking } from './limits'
 import { SavedDocument } from './saved-document'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
-import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, recheckDue, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
+import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, LOOK_AGAIN_MESSAGE, recheckDue, savingMessage, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -32,8 +32,6 @@ export const ACCESS_HEADERS = {
 /** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
 export const AGENT_PATH = '/agent'
 
-const CANNOT_TAKE_CHANGES = 'This document cannot take changes: it is over what one document may hold, or its collection is full.'
-
 /** Where the Worker asks a room to discard its history before an instant, for one of the collection's editors. */
 export const DISCARD_PATH = '/history/discard'
 
@@ -42,6 +40,9 @@ export const SIZES_PATH = '/history/sizes'
 
 /** Where the Worker asks a room to tell its open copies that their account's collections changed. */
 export const COLLECTIONS_PATH = '/collections'
+
+/** What y-partyserver puts before a message of the app's own, as opposed to one of the sync protocol. */
+const CUSTOM_PREFIX = '__YPS:'
 
 /** The first byte of a message that carries document state, as opposed to presence. */
 const SYNC_MESSAGE = 0
@@ -72,6 +73,8 @@ interface ConnState {
   role: Role
   /** What this copy last said it has on screen. Nothing until it says, so what it wrote while away is not taken as made there. */
   seen?: Seen | null
+  /** Why this copy was last told the room takes none of its changes; absent while it takes them. */
+  notTaking?: NotTaking
 }
 
 /**
@@ -251,6 +254,7 @@ export class DocRoom extends YServer<Env> {
   }
 
   override async onMessage(connection: Connection<ConnState>, message: WSMessage): Promise<void> {
+    if (message === CUSTOM_PREFIX + LOOK_AGAIN_MESSAGE) return this.lookAgain(connection)
     if (typeof message !== 'string' && firstByte(message) === SYNC_MESSAGE) {
       this.receivedSinceSave += message.byteLength
       // Sessions are re-validated when the room is awake for a change anyway,
@@ -265,7 +269,21 @@ export class DocRoom extends YServer<Env> {
       if (update) this.history.arriving(this.document, update)
     }
     super.onMessage(connection, message)
+    // The change just turned away may be the one that filled the document.
+    this.tellSaving()
     await this.flagCollided()
+  }
+
+  /**
+   * An editor's copy came back into view while the room took none of its
+   * changes: something elsewhere may have freed the collection meanwhile. A
+   * room that takes changes has nothing to look at, so it answers nothing.
+   */
+  private async lookAgain(connection: Connection<ConnState>): Promise<void> {
+    const role = connection.state?.role
+    if (!role || !canWrite(role) || this.notTaking() === null) return
+    await this.accountForStorage()
+    this.askAgainIfTaking()
   }
 
   /**
@@ -359,9 +377,11 @@ export class DocRoom extends YServer<Env> {
       // and a what-if answers that the write would be refused.
       await this.accountForStorage()
       this.askAgainIfTaking()
-      if (!this.takesChanges()) {
-        if (call.call === 'what_if') return Response.json({ result: { would: 'refuse', message: CANNOT_TAKE_CHANGES, reason: CANNOT_TAKE_CHANGES } })
-        return Response.json({ error: CANNOT_TAKE_CHANGES }, { status: 400 })
+      const notTaking = this.notTaking()
+      if (notTaking !== null) {
+        const why = NOT_TAKING[notTaking]
+        if (call.call === 'what_if') return Response.json({ result: { would: 'refuse', message: why, reason: why } })
+        return Response.json({ error: why }, { status: 400 })
       }
     }
     const writer = userId ? `agent:${userId}` : 'agent'
@@ -399,7 +419,7 @@ export class DocRoom extends YServer<Env> {
     // Nothing is saved while a room is closed for storage, so a save cannot be
     // what reopens it after something elsewhere in its collection is deleted.
     await this.accountForStorage()
-    // The library asks the joining copy itself.
+    // The library asks the joining copy itself. An editor's copy is told here if the room takes none of its changes.
     this.askAgainIfTaking(connection)
     await super.onConnect(connection, ctx)
     this.announceCopies()
@@ -462,13 +482,34 @@ export class DocRoom extends YServer<Env> {
   override isReadOnly(connection: Connection<ConnState>): boolean {
     const role = connection.state?.role
     if (!role || !canWrite(role)) return true
-    if (this.takesChanges()) return false
+    if (this.notTaking() === null) return false
     this.heldBack = true
     return true
   }
 
-  private takesChanges(): boolean {
-    return !this.ledger.overStorage && !this.saved.full(this.document, this.receivedSinceSave)
+  /** Why the room takes no changes, or null while it takes them. A document over the cap stays so whatever its collection frees. */
+  private notTaking(): NotTaking | null {
+    if (this.saved.full(this.document, this.receivedSinceSave)) return 'document'
+    return this.ledger.overStorage ? 'collection' : null
+  }
+
+  /**
+   * Tell each editor's open copy when whether the room takes its changes, or
+   * why not, differs from what it was last told. A copy starts out taken to
+   * be saving, and a reader's changes are never kept, so a reader is told
+   * nothing. What each copy was told is kept with its socket, which outlasts
+   * the room's sleep.
+   */
+  private tellSaving(): void {
+    let now: NotTaking | null | undefined
+    for (const connection of this.getConnections<ConnState>()) {
+      const state = connection.state
+      if (!state) continue
+      const due = canWrite(state.role) ? (now === undefined ? (now = this.notTaking()) : now) : null
+      if ((state.notTaking ?? null) === due) continue
+      connection.setState({ ...state, notTaking: due ?? undefined })
+      this.sendCustomMessage(connection, savingMessage(due))
+    }
   }
 
   /**
@@ -477,7 +518,8 @@ export class DocRoom extends YServer<Env> {
    * wait for that copy to reconnect, and every later change from it with it.
    */
   private askAgainIfTaking(except?: Connection<ConnState>): void {
-    if (!this.heldBack || !this.takesChanges()) return
+    this.tellSaving()
+    if (!this.heldBack || this.notTaking() !== null) return
     this.heldBack = false
     const ask = syncStep1(this.document)
     for (const connection of this.getConnections()) {

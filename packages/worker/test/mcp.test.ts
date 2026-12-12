@@ -291,7 +291,7 @@ describe('the tools an agent has', () => {
     await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(CAPS.storageBytesPerCollection, `doc_${id}`).run()
     const refused = await call('ana', 'create_document', { collection: shared, title: 'One more' })
     expect(refused.error).toBe(
-      'This collection cannot take another document: its storage is full, or it holds 1,000 documents, the most a collection can. Delete one to make another.',
+      'This collection has no room for another document: it has used the 100 MB a collection can store. Free some of its storage to make one.',
     )
     expect((await call('ana', 'list_documents', { collection: shared })).result).toHaveLength(1)
 
@@ -299,13 +299,15 @@ describe('the tools an agent has', () => {
     expect((await call('ana', 'create_document', { collection: other, title: 'Elsewhere' })).result).toMatchObject({ title: 'Elsewhere' })
   })
 
-  it('refuses a new document in a collection that holds 1,000, in the same words', async () => {
+  it('refuses a new document in a collection that holds 1,000, saying that is why', async () => {
     await db.batch(
       Array.from({ length: CAPS.documentsPerCollection }, (_, index) =>
         db.prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, 'ben')`).bind(`doc_fill${index}`, shared),
       ),
     )
-    expect((await call('ana', 'create_document', { collection: shared, title: 'One more' })).error).toContain('it holds 1,000 documents')
+    expect((await call('ana', 'create_document', { collection: shared, title: 'One more' })).error).toBe(
+      'This collection has no room for another document: it holds 1,000 documents, the most a collection can. Delete one to make another.',
+    )
   })
 
   it('tells the agent in words why a change could not be made, and makes none of it', async () => {
