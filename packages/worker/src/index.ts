@@ -42,7 +42,8 @@ import {
   setRole,
 } from './members'
 import { agentServer, ToolError } from './mcp'
-import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
+import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, HISTORY_BYTES_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
+import { readMark, type StepsPage } from './history'
 import { collectionOfListRoom, listRoomOf, isValidRoom } from './routing'
 
 export { Room } from './room'
@@ -174,6 +175,15 @@ function serveAgents(request: Request, env: Env): Promise<Response> {
   return protect(request)
 }
 
+/** JSON a request carried, or null when it is not JSON. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
 async function askRoom(env: Env, room: string, call: RoomCall, userId: string): Promise<unknown> {
   const response = await env.Room.get(env.Room.idFromName(room)).fetch(
     new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: userId } }),
@@ -273,11 +283,13 @@ async function forgetGoogleGrant(token: string): Promise<void> {
 const HISTORY = '/history'
 const DISCARD = '/history/discard'
 const SIZES = '/history/sizes'
+const STEPS = '/history/steps'
+const BYTES = '/history/bytes'
 const WRITERS = '/writers'
 
 async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const path = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
-  const suffix = [DISCARD, SIZES, HISTORY, WRITERS].find((each) => path.endsWith(each)) ?? ''
+  const suffix = [DISCARD, SIZES, STEPS, BYTES, HISTORY, WRITERS].find((each) => path.endsWith(each)) ?? ''
   const name = path.slice(0, path.length - suffix.length)
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
@@ -297,16 +309,32 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
   }
 
   if (suffix === HISTORY) {
+    // Only a copy of the app that asks for the whole history in one answer comes here, and it shows the error as it is.
+    return json({ error: 'This copy of the app is out of date. Reload the page to open the history.' }, 410)
+  }
+
+  if (suffix === STEPS) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
-    const whole = (await askRoom(env, name, { call: 'history' }, user.id)) as { steps: { by: string[] }[]; lost: { kept?: { by: string } | null; dropped: { by: string } }[] }
-    const ids = [...whole.steps.flatMap((step) => step.by), ...whole.lost.flatMap((lost) => [lost.dropped.by, ...(lost.kept ? [lost.kept.by] : [])])]
+    const after = url.searchParams.get('after')
+    const marked = url.searchParams.get('mark')
+    const mark = marked === null ? null : readMark(parsed(marked))
+    if (marked !== null && (mark === null || after === null || !Number.isSafeInteger(Number(after)))) return json({ error: 'not a page of history' }, 400)
+    const call: RoomCall = mark === null ? { call: 'history_steps' } : { call: 'history_steps', mark, after: Number(after) }
+    const page = (await askRoom(env, name, call, user.id)) as Omit<StepsPage, 'steps'> & { steps: { by: string[] }[] } | { changed: true }
+    if ('changed' in page) return json({ error: 'The history changed while it was opened.', changed: true }, 409)
     // History is still worth reading with nobody named; the client words them as unknown, not gone.
     try {
-      return json({ ...whole, names: await namesOf(env.DB, ids) })
+      return json({ ...page, names: await namesOf(env.DB, page.steps.flatMap((step) => step.by)) })
     } catch (err) {
       console.error(`[history ${name}] could not name who made it:`, err)
-      return json({ ...whole, names: {}, unnamed: true })
+      return json({ ...page, names: {}, unnamed: true })
     }
+  }
+
+  if (suffix === BYTES) {
+    if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
+    // Passed on as the room sends it, so the Worker holds no more of it than is in flight.
+    return roomAt(env, name).fetch(new Request(`https://room.internal${HISTORY_BYTES_PATH}${url.search}`))
   }
 
   if (suffix === WRITERS) {

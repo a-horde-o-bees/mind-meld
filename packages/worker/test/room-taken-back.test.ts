@@ -52,7 +52,7 @@ async function scene() {
     const response = await room.fetch(new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify({ people: {}, ...body }), headers: { [USER_HEADERS.id]: ana } }))
     return { status: response.status, body: (await response.json()) as { result?: unknown; error?: string } }
   }
-  const steps = async () => ((await agent({ call: 'history' })).body.result as { steps: unknown[] }).steps.length
+  const steps = async () => ((await agent({ call: 'history_steps' })).body.result as { steps: unknown[] }).steps.length
   return { room, open, agent, steps }
 }
 

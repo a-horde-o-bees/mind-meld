@@ -5,7 +5,8 @@ import { touchListed } from '@mind-meld/document/collab/collection-list'
 import { contextFor, roomFor } from '../collab/docs'
 import { useRefusing } from '../collab/fullness'
 import type { DocHandle } from '../collab/docs'
-import { namedWriters, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Download, type Session, type Walk } from '@mind-meld/document/collab/history-walk'
+import { namedWriters, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Session, type Walk } from '@mind-meld/document/collab/history-walk'
+import { downloadHistory } from '@mind-meld/document/collab/history-download'
 import { createColours, paint, type Colours } from '../collab/colours'
 import type { NamedWriter } from '../collab/highlights'
 import { standingHandle } from '../collab/standing'
@@ -16,7 +17,6 @@ import { addable } from '../lib/fullness'
 import { diffWords } from '../lib/text-diff'
 import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
-import { request } from '../lib/collections'
 import { setHistoryOpen } from '../lib/history-open'
 import { buildHash, useRoute } from '../lib/router'
 import type { ListedDocument } from '@mind-meld/document/lib/types'
@@ -102,6 +102,8 @@ export function HistoryView({
   const room = roomFor(listed.type, listed.id)
   const [history, setHistory] = useState<History | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  // How much of the history has arrived, from 0 to 1, while it is being opened.
+  const [arrived, setArrived] = useState(0)
   const [shown, setShown] = useState<Shown | null>(null)
   const [picking, setPicking] = useState(false)
   const [restoring, setRestoring] = useState(false)
@@ -150,10 +152,10 @@ export function HistoryView({
     setHistory(null)
     setShown(null)
     setFailed(null)
-    request(`/api/rooms/${encodeURIComponent(room)}/history`, 'GET').then(
-      (payload) => {
+    setArrived(0)
+    downloadHistory(room, (path) => fetch(path), (fraction) => current && setArrived(fraction)).then(
+      (download) => {
         if (!current) return
-        const download = payload as Download
         const walk = openWalk(download)
         opened = walk
         const writers = new Map<string, NamedWriter>()
@@ -260,7 +262,7 @@ export function HistoryView({
     return (
       <div className="doc history">
         <div className="history__notice">
-          {failed !== null ? <p>{failed}</p> : empty ? <p>No history is kept for this document yet.</p> : <p>Opening history…</p>}
+          {failed !== null ? <p>{failed}</p> : empty ? <p>No history is kept for this document yet.</p> : <p>Opening history…{arrived > 0 && ` ${Math.floor(arrived * 100)}%`}</p>}
           <button type="button" className="button" onClick={close}>
             Close history
           </button>

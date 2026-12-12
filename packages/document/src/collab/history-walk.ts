@@ -24,10 +24,10 @@ const POINT_EVERY = 50
 export interface Download {
   /** The number of the version `base` is: the oldest still kept. */
   oldest: number
-  /** The state history starts from, base64; empty while it starts from an empty document. */
-  base: string
-  steps: { version: number; from: number; to: number; by: string[]; structure: boolean; seen?: Seen; update: string }[]
-  lost: { version: number }[]
+  /** The state history starts from; empty while it starts from an empty document. */
+  base: Uint8Array
+  /** `conflicts` is how many values combining lost in the step, where any were. */
+  steps: { version: number; from: number; to: number; by: string[]; structure: boolean; seen?: Seen; conflicts?: number; update: Uint8Array }[]
   /** Each writer's name by account id. An account that is gone is missing. */
   names: Record<string, string>
   /** Set when names could not be looked up, so a missing account is not taken for one that is gone. */
@@ -91,22 +91,13 @@ export function madeOn(version: Reading, seen: Seen | undefined): { open: string
   return bare && openingBlocks(version).some((block) => block.id === seen.block) ? { open: seen.block! } : { page: seen }
 }
 
-function bytesOf(base64: string): Uint8Array {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes
-}
-
 export function openWalk(download: Download): Walk {
-  const updates = download.steps.map((step) => bytesOf(step.update))
-  const conflicts = new Map<number, number>()
-  for (const lost of download.lost) conflicts.set(lost.version, (conflicts.get(lost.version) ?? 0) + 1)
+  const updates = download.steps.map((step) => step.update)
 
   const changesets: Changeset[] = []
   const sessions: Session[] = []
   download.steps.forEach((step, index) => {
-    const lost = conflicts.get(step.version) ?? 0
+    const lost = step.conflicts ?? 0
     const current = sessions[sessions.length - 1]
     if (current && step.from - current.to < SESSION_GAP_MS) {
       current.to = Math.max(current.to, step.to)
@@ -120,7 +111,7 @@ export function openWalk(download: Download): Walk {
   })
 
   // The state after changeset `key`; -1 is the state history starts from.
-  const points = new Map<number, Uint8Array>([[-1, bytesOf(download.base)]])
+  const points = new Map<number, Uint8Array>([[-1, download.base]])
 
   /** A copy of the document that stands after one changeset and moves to stand after another. */
   const copy = (onStep?: (index: number, transaction: Y.Transaction) => void) => {
