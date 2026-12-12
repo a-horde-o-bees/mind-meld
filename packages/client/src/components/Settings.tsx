@@ -14,13 +14,13 @@ import {
   type AgentApp,
 } from '../lib/account'
 import { signOutEverywhere } from '../lib/auth-client'
-import { readAccountRetention, resetAccountRetention, saveAccountRetention, type AccountRetention } from '../lib/retention'
+import { readAccountRetention, saveAccountRetention } from '../lib/retention'
 import { formatBytes, readUsage, type Usage } from '../lib/usage'
 import { canWrite, type Collection } from '../lib/collections'
 import { buildHash } from '../lib/router'
 import { DIFF_MARKS, readAppearance, saveAppearance, type Appearance } from '../lib/appearance'
 import { PALETTES, hueAt, shadeOf } from '../collab/colours'
-import { RetentionForm } from './RetentionForm'
+import { EditableField, HistoryDaysField } from './EditableField'
 import type { Person } from '@mind-meld/document/lib/types'
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -81,56 +81,44 @@ function Outcome({ error, notice }: { error: string | null; notice?: string | nu
   ) : null
 }
 
+/** The account's name, edited on its own, and its email, which cannot change. */
+export function ProfileFields({ name, email, onRename }: { name: string; email: string; onRename: (name: string) => Promise<void> }) {
+  return (
+    <>
+      <div className="settings__item">
+        <span className="settings__label">Name</span>
+        <EditableField
+          what="name"
+          label="Name"
+          value={name}
+          editable
+          parse={cleanName}
+          invalid={`A name is 1 to ${NAME_MAX} characters.`}
+          input={{ maxLength: NAME_MAX, autoComplete: 'name', className: 'field__text' }}
+          onSave={onRename}
+        />
+      </div>
+      <div className="settings__item">
+        <span className="settings__label">Email</span>
+        <span className="settings__email">{email}</span>
+      </div>
+      <p className="detail__hint">Your name is what the other members of your collections see. Your email cannot be changed.</p>
+    </>
+  )
+}
+
 function Profile({ self }: { self: Person }) {
   const [name, setName] = useState(self.name)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
-
-  const clean = cleanName(name)
-  const changed = clean !== null && clean !== self.name
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!changed || busy) return
-    setBusy(true)
-    setError(null)
-    setSaved(false)
-    try {
-      await renameAccount(clean)
-      setName(clean)
-      setSaved(true)
-    } catch (err) {
-      setError(messageOf(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return (
     <Section title="Profile">
-      <form className="settings__form" onSubmit={(event) => void save(event)}>
-        <label>
-          Name
-          <input
-            value={name}
-            maxLength={NAME_MAX}
-            autoComplete="name"
-            onChange={(event) => { setName(event.target.value); setSaved(false) }}
-          />
-        </label>
-        <label>
-          Email
-          <input value={self.email} readOnly disabled />
-        </label>
-        <p className="detail__hint">Your name is what the other members of your collections see. Your email cannot be changed.</p>
-        <Outcome error={error} notice={saved ? 'Name saved.' : null} />
-        <div>
-          <button type="submit" className="button button--primary" disabled={!changed || busy}>
-            {busy ? 'Saving…' : 'Save name'}
-          </button>
-        </div>
-      </form>
+      <ProfileFields
+        name={name}
+        email={self.email}
+        onRename={async (next) => {
+          await renameAccount(next)
+          setName(next)
+        }}
+      />
     </Section>
   )
 }
@@ -291,45 +279,41 @@ export function StorageFigures({ usage, failed, editable = new Set() }: { usage:
   )
 }
 
-function HistoryDefaults() {
-  const [limits, setLimits] = useState<AccountRetention | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-
-  const attempt = useCallback(async (action: () => Promise<AccountRetention>, done?: string) => {
-    setError(null)
-    setNotice(null)
-    try {
-      setLimits(await action())
-      setNotice(done ?? null)
-    } catch (err) {
-      setError(messageOf(err))
-    }
-  }, [])
-
-  useEffect(() => {
-    void attempt(readAccountRetention)
-  }, [attempt])
-
+/** How many days of history a collection this account creates starts with; `days` is null until it has loaded. */
+export function HistoryDefaultFields({ days, onSave }: { days: number | null; onSave: (days: number) => Promise<void> }) {
   return (
-    <Section title="Change history">
+    <>
       <p className="detail__hint">
         How many days of history a collection you create starts with. Each collection’s editors can change its own afterwards.
       </p>
-      {!limits && !error && <p className="detail__hint">Loading…</p>}
-      {limits && (
-        <RetentionForm
-          value={limits.days}
-          editable
-          reset={{
-            label: 'Reset to default',
-            enabled: limits.custom,
-            onReset: () => void attempt(resetAccountRetention, `Back to the recommended ${limits.recommended} days.`),
-          }}
-          onSave={(days) => void attempt(() => saveAccountRetention(days), 'Saved.')}
-        />
-      )}
-      <Outcome error={error} notice={notice} />
+      {days !== null && <HistoryDaysField value={days} editable onSave={onSave} />}
+    </>
+  )
+}
+
+function HistoryDefaults() {
+  const [days, setDays] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    readAccountRetention().then(
+      (answer) => { if (!cancelled) setDays(answer.days) },
+      (err: unknown) => { if (!cancelled) setError(messageOf(err)) },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  return (
+    <Section title="Change history">
+      <HistoryDefaultFields
+        days={days}
+        onSave={async (next) => setDays((await saveAccountRetention(next)).days)}
+      />
+      {days === null && !error && <p className="detail__hint">Loading…</p>}
+      <Outcome error={error} />
     </Section>
   )
 }

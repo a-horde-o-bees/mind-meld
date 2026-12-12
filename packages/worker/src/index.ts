@@ -231,7 +231,6 @@ async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: E
   if (url.pathname === '/api/account/history') {
     if (request.method === 'GET') return json(await readAccountRetention(env.DB, user.id))
     if (request.method === 'PUT') return json(await setAccountRetention(env.DB, user.id, await body()))
-    if (request.method === 'DELETE') return json(await setAccountRetention(env.DB, user.id, null))
     return json({ error: 'method not allowed' }, 405)
   }
 

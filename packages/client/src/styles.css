@@ -1681,26 +1681,56 @@ button:focus-visible {
   font-size: 13px;
 }
 
-.retention {
+.field {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
-.retention__row {
+.field__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+}
+
+.field__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.field__value--open {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }
 
-.retention__days {
+.field__text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.field__days {
   width: 72px;
 }
 
-.retention__actions {
+.field__actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex: none;
+  gap: 6px;
+}
+
+.field__icon {
+  justify-content: center;
+  min-width: 32px;
+  padding: 6px;
+}
+
+.members__leave {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .members__who {
@@ -1786,6 +1816,20 @@ button:focus-visible {
 .settings__form label {
   display: grid;
   gap: 4px;
+}
+
+.settings__item {
+  display: grid;
+  gap: 4px;
+}
+
+.settings__label {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.settings__email {
+  overflow-wrap: anywhere;
 }
 
 .settings__actions {

@@ -86,18 +86,16 @@ describe('a new collection', () => {
 
     await setAccountRetention(db, ben, YEAR)
     for (const room of ['document_g', 'document_m', listRoomOf(garden), listRoomOf(mine)]) expect(await retentionOf(db, room)).toEqual(7)
-    await setAccountRetention(db, ben, null)
-    for (const room of ['document_g', 'document_m', listRoomOf(garden), listRoomOf(mine)]) expect(await retentionOf(db, room)).toEqual(7)
     expect(await retentionOf(db, 'document_a')).toEqual(DEFAULT_HISTORY_DAYS)
   })
 })
 
 describe('an account’s default', () => {
-  it('is the app’s recommended one until set, and again once reset', async () => {
-    expect(await readAccountRetention(db, ana)).toEqual({ days: 365, custom: false, recommended: 365 })
-    expect(await setAccountRetention(db, ana, WEEK)).toEqual({ days: 7, custom: true, recommended: 365 })
-    expect(await setAccountRetention(db, ana, YEAR)).toMatchObject({ days: 360 })
-    expect(await setAccountRetention(db, ana, null)).toEqual({ days: 365, custom: false, recommended: 365 })
+  it('is the app’s until set, and then the number set, with nothing else said about it', async () => {
+    expect(await readAccountRetention(db, ana)).toEqual({ days: 365 })
+    expect(await setAccountRetention(db, ana, WEEK)).toEqual({ days: 7 })
+    expect(await setAccountRetention(db, ana, YEAR)).toEqual({ days: 360 })
+    expect(await readAccountRetention(db, ana)).toEqual({ days: 360 })
   })
 
   it('goes with the account', async () => {
@@ -129,7 +127,7 @@ describe('a collection’s limits', () => {
       }
     }
     expect(await readCollectionRetention(db, ana, shared)).toEqual(DEFAULT_HISTORY_DAYS)
-    expect((await readAccountRetention(db, ana)).custom).toBe(false)
+    expect(await db.prepare(`select count(*) as "rows" from "history_default"`).first()).toEqual({ rows: 0 })
   })
 
   it('reach from 0 to the most allowed', async () => {
@@ -150,6 +148,24 @@ describe('a collection’s number over HTTP', () => {
 
   it('is read and set, and cannot be cleared', async () => {
     signedIn.id = ana
+    expect(await (await ask('PUT', WEEK)).json()).toEqual({ days: 7 })
+    expect((await ask('DELETE')).status).toBe(405)
+    expect(await (await ask('GET')).json()).toEqual({ days: 7 })
+  })
+})
+
+describe('an account’s default over HTTP', () => {
+  const env = () => ({ DB: db, APP_URL: 'https://planner.example.com' }) as unknown as Env
+  const ask = (method: string, body?: unknown) =>
+    worker.fetch(
+      new Request('https://planner.example.com/api/account/history', { method, body: body ? JSON.stringify(body) : undefined }),
+      env(),
+      { waitUntil: () => {} } as unknown as ExecutionContext,
+    )
+
+  it('is read and set, and cannot be cleared back to the app’s', async () => {
+    signedIn.id = ana
+    expect(await (await ask('GET')).json()).toEqual({ days: 365 })
     expect(await (await ask('PUT', WEEK)).json()).toEqual({ days: 7 })
     expect((await ask('DELETE')).status).toBe(405)
     expect(await (await ask('GET')).json()).toEqual({ days: 7 })

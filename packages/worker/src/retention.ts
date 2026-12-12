@@ -38,30 +38,22 @@ export async function retentionOf(db: D1Database, room: string): Promise<number>
   return row?.days ?? DEFAULT_HISTORY_DAYS
 }
 
+/** An account's default: the app's until it sets its own. */
 export interface AccountRetention {
   days: number
-  /** Whether the account has set its own, as opposed to following the app's. */
-  custom: boolean
-  recommended: number
 }
 
 export async function readAccountRetention(db: D1Database, userId: string): Promise<AccountRetention> {
-  const own = (await db.prepare(OF_ACCOUNT).bind(userId).first<Row>())?.days ?? null
-  return { days: own ?? DEFAULT_HISTORY_DAYS, custom: own !== null, recommended: DEFAULT_HISTORY_DAYS }
+  return { days: (await db.prepare(OF_ACCOUNT).bind(userId).first<Row>())?.days ?? DEFAULT_HISTORY_DAYS }
 }
 
-/** Set an account's default, or with null go back to the app's. */
-export async function setAccountRetention(db: D1Database, userId: string, input: { days?: unknown } | null): Promise<AccountRetention> {
-  if (input === null) {
-    await db.prepare(`delete from "history_default" where "userId" = ?`).bind(userId).run()
-  } else {
-    const days = clean(input)
-    await db
-      .prepare(`insert into "history_default" ("userId", "days") values (?, ?) on conflict ("userId") do update set "days" = excluded."days"`)
-      .bind(userId, days)
-      .run()
-  }
-  return readAccountRetention(db, userId)
+export async function setAccountRetention(db: D1Database, userId: string, input: { days?: unknown }): Promise<AccountRetention> {
+  const days = clean(input)
+  await db
+    .prepare(`insert into "history_default" ("userId", "days") values (?, ?) on conflict ("userId") do update set "days" = excluded."days"`)
+    .bind(userId, days)
+    .run()
+  return { days }
 }
 
 /** How many days a collection keeps the history of its documents, for any member to see. */

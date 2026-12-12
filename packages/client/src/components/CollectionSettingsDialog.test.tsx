@@ -1,8 +1,9 @@
-import { isValidElement, type FormEvent, type ReactElement, type ReactNode } from 'react'
+import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
-import type { Collection, Role } from '../lib/collections'
-import { CollectionSettingsDialog, HistorySection, NameForm, nameToSave } from './CollectionSettingsDialog'
+import { describe, expect, it } from 'vitest'
+import type { Collection, Member, Role } from '../lib/collections'
+import { shorteningQuestion } from '../lib/retention'
+import { CollectionSettingsDialog, HistorySection, MembersTable, parseCollectionName } from './CollectionSettingsDialog'
 import { CollectionActions, CollectionHeading } from './Sidebar'
 
 const collection = (role: Role): Collection => ({ id: 'c1', name: 'Household', role, personal: false, order: null })
@@ -25,20 +26,6 @@ const actions = (writable: boolean, manageable: boolean, personal = false) =>
   renderToStaticMarkup(
     <CollectionActions personal={personal} writable={writable} manageable={manageable} onSettings={() => {}} onFreeStorage={() => {}} onDelete={() => {}} />,
   ).replace(/<\/button>/g, '\n').replace(/<[^>]+>/g, '').trim().split('\n')
-
-/** The first element of `type` in what a component without hooks returned. */
-function find(node: ReactNode, type: string): ReactElement<Record<string, unknown>> | null {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = find(child, type)
-      if (found) return found
-    }
-    return null
-  }
-  if (!isValidElement<{ children?: ReactNode }>(node)) return null
-  if (node.type === type) return node as ReactElement<Record<string, unknown>>
-  return find(node.props.children, type)
-}
 
 describe("a shared collection's menu", () => {
   it('offers its settings, and no longer Share or Rename, to an editor', () => {
@@ -73,17 +60,29 @@ describe("a collection's settings", () => {
     expect([...markup.matchAll(/<h3>([^<]*)<\/h3>/g)].map((match) => match[1])).toEqual(['Name', 'Members', 'Change history'])
   })
 
-  it('give an editor a field holding the name, with nothing to save until it changes', () => {
+  it('show an editor the name as text with Edit, and no field until Edit is pressed', () => {
     const markup = dialog('editor')
-    expect(markup).toMatch(/<input aria-label="Collection name" value="Household"\/>/)
-    expect(markup).toMatch(/<button type="submit" class="button button--primary" disabled="">Save<\/button>/)
+    expect(markup).toContain('<h3>Name</h3><div class="field"><div class="field__row"><span class="field__value">Household</span>')
+    expect(markup).toContain('>Edit</button>')
+    expect(markup).not.toContain('aria-label="Collection name"')
   })
 
-  it('show a reader the name as text, with no field and no Save', () => {
+  it('show a reader the name as text, with no Edit and nothing to save', () => {
     const markup = dialog('reader')
-    expect(markup).toContain('<h3>Name</h3><p>Household</p>')
-    expect(markup).not.toContain('aria-label="Collection name"')
-    expect(markup).not.toContain('>Save<')
+    expect(markup).toContain('<span class="field__value">Household</span></div>')
+    expect(markup).not.toContain('>Edit<')
+    expect(markup).not.toContain('Save')
+  })
+
+  it('end with Close', () => {
+    expect(dialog('editor')).toMatch(/<div class="modal__actions"><button type="button" class="button">Close<\/button><\/div>/)
+    expect(dialog('editor')).not.toContain('>Done<')
+  })
+
+  it('offer editors and readers alike a button of its own to leave', () => {
+    for (const role of ['editor', 'reader'] as const) {
+      expect(dialog(role)).toMatch(/<div class="members__leave"><button type="button" class="button button--danger"[^>]*>Leave collection<\/button><\/div>/)
+    }
   })
 })
 
@@ -93,55 +92,77 @@ describe("the Private collection's settings", () => {
     expect(markup).toContain('<h2>Settings for “Private”</h2>')
     expect([...markup.matchAll(/<h3>([^<]*)<\/h3>/g)].map((match) => match[1])).toEqual(['Change history'])
     expect(markup).not.toContain('Leave')
-    expect(markup).not.toContain('aria-label="Collection name"')
+    expect(markup).not.toContain('Household')
   })
 })
 
 describe("a collection's change history in its settings", () => {
-  const section = (editable: boolean) => renderToStaticMarkup(<HistorySection days={30} editable={editable} onSave={() => {}} />)
+  const section = (editable: boolean) =>
+    renderToStaticMarkup(<HistorySection name="Household" days={30} editable={editable} onSave={async () => {}} />)
 
   it('says every document keeps its history that many days, and warns an editor that shortening discards', () => {
     expect(section(true)).toContain('Every document in this collection keeps its history for this many days. Shortening it discards what is older for good.')
     expect(section(false)).toContain('Every document in this collection keeps its history for this many days.</p>')
-    expect(section(true)).toContain('value="30"')
   })
 
-  it('offers an editor Save and no way back to anyone’s default', () => {
-    const buttons = [...section(true).matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1])
-    expect(buttons).toEqual(['Save'])
+  it('shows the number as text with Edit for an editor, and no way back to anyone’s default', () => {
+    expect(section(true)).toContain('<span class="field__value">Keep history for 30 days.</span>')
+    expect([...section(true).matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1])).toEqual(['Edit'])
     expect(section(true)).not.toMatch(/default/i)
   })
 
   it('shows a reader the number with nothing to change', () => {
+    expect(section(false)).toContain('<span class="field__value">Keep history for 30 days.</span>')
     expect(section(false)).not.toContain('<button')
-    expect(section(false)).toMatch(/<input[^>]*disabled=""[^>]*value="30"|<input[^>]*value="30"[^>]*disabled=""/)
   })
 })
 
-describe('saving a new name for a collection', () => {
-  it('is offered only for a name that is not empty and not the current one, trimmed', () => {
-    expect(nameToSave('Household', 'Household')).toBeNull()
-    expect(nameToSave('  Household ', 'Household')).toBeNull()
-    expect(nameToSave('   ', 'Household')).toBeNull()
-    expect(nameToSave(' Home ', 'Household')).toBe('Home')
+describe('shortening how long a collection keeps its history', () => {
+  it('asks first, naming the collection and the days, and that what is older goes for good from every document', () => {
+    expect(shorteningQuestion('Household', 365, 30)).toBe(
+      'Keep history for 30 days instead of 365 days? History older than 30 days is discarded for good, for every document in “Household”. It cannot be brought back.',
+    )
+    expect(shorteningQuestion('Household', 2, 1)).toContain('History older than 1 day is discarded')
   })
 
-  it('enables Save once the name has changed', () => {
-    const markup = renderToStaticMarkup(<NameForm name="Household" draft="Home" onDraft={() => {}} onSave={() => {}} />)
-    expect(markup).not.toContain('disabled')
+  it('asks nothing when the new number keeps as much or more', () => {
+    expect(shorteningQuestion('Household', 30, 30)).toBeNull()
+    expect(shorteningQuestion('Household', 30, 365)).toBeNull()
+  })
+})
+
+describe('a new name for a collection', () => {
+  it('is what was typed, trimmed, from 1 to 80 characters', () => {
+    expect(parseCollectionName(' Home ')).toBe('Home')
+    expect(parseCollectionName('   ')).toBeNull()
+    expect(parseCollectionName('x'.repeat(80))).toBe('x'.repeat(80))
+    expect(parseCollectionName('x'.repeat(81))).toBeNull()
+  })
+})
+
+describe("a collection's members", () => {
+  const member = (userId: string, role: Role): Member => ({ userId, name: userId, email: `${userId}@example.com`, image: null, role })
+  const rows = (editor: boolean) =>
+    renderToStaticMarkup(
+      <MembersTable
+        members={[member('u-ana', 'editor'), member('u-ben', 'reader')]}
+        invites={[{ email: 'cy@example.com', role: 'reader', hasAccount: false }]}
+        selfId="u-ana"
+        editor={editor}
+        onRole={() => {}}
+        onRemove={() => {}}
+        onWithdraw={() => {}}
+      />,
+    )
+      .split('<tr>')
+      .slice(2)
+      .map((row) => [...row.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]))
+
+  it('give an editor Remove on every other member and Withdraw on each invite, and nothing on their own row', () => {
+    expect(rows(true)).toEqual([[], ['Remove'], ['Withdraw']])
   })
 
-  it('sends a changed name to the rename, and nothing for an unchanged one', () => {
-    const submit = (draft: string, onSave: (name: string) => void) => {
-      const form = find(NameForm({ name: 'Household', draft, onDraft: () => {}, onSave }), 'form')!
-      ;(form.props.onSubmit as (event: Pick<FormEvent, 'preventDefault'>) => void)({ preventDefault: () => {} })
-    }
-    const onSave = vi.fn()
-    submit(' Home ', onSave)
-    expect(onSave).toHaveBeenCalledExactlyOnceWith('Home')
-    onSave.mockClear()
-    submit('Household', onSave)
-    submit('', onSave)
-    expect(onSave).not.toHaveBeenCalled()
+  it('give a reader no button on any row', () => {
+    expect(rows(false)).toEqual([[], [], []])
   })
 })
