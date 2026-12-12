@@ -183,7 +183,6 @@ export interface DayRecord {
   base: number
 }
 
-<<<<<<< Updated upstream
 /** A fill of the days' records in progress: the replay it measures them with, kept between days. */
 export interface FillRun {
   entries: StoredEntry[] | null
@@ -195,7 +194,6 @@ export interface FillRun {
 
 export const newFillRun = (): FillRun => ({ entries: null, doc: null, applied: 0, revision: -1, generation: -1 })
 
-=======
 /**
  * Who sent what is written under one number: one writer for all of it, or
  * each writer with the clock their part begins at, oldest first. A number
@@ -210,7 +208,6 @@ export interface WrittenAt {
   clock: number
 }
 
->>>>>>> Stashed changes
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 
