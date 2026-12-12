@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createCollection, resolveRoomAccess } from '../src/collections'
+import type { Env } from '../src/env'
+import worker from '../src/index'
+import { indexRoomOf } from '../src/routing'
+import { addMember, addUser, migratedDatabase } from './d1'
+
+const signedIn = vi.hoisted(() => ({ id: 'ana' }))
+
+vi.mock('../src/auth', async (original) => ({
+  ...(await original<typeof import('../src/auth')>()),
+  getSessionUser: async () => ({ id: signedIn.id, name: signedIn.id, email: `${signedIn.id}@example.com`, image: null }),
+}))
+
+const sizes = { stored: 300, contents: 100, days: [{ day: '2026-12-11', start: Date.UTC(2026, 11, 11), bytes: 200 }] }
+
+let env: Env
+let household: string
+/** What each room was asked, in order: its name, the method and the path. */
+let asked: string[]
+let reopened: boolean
+let waited: Promise<unknown>[]
+
+beforeEach(async () => {
+  const db = migratedDatabase()
+  for (const id of ['ana', 'ben', 'cy']) await addUser(db, id)
+  household = (await createCollection(db, 'ana', 'Household')).id
+  await addMember(db, household, 'ben', 'reader')
+  for (const room of ['doc_first', 'doc_second', 'doc_third']) await resolveRoomAccess(db, 'ana', room, household)
+  asked = []
+  reopened = false
+  waited = []
+  signedIn.id = 'ana'
+  env = {
+    DB: db,
+    APP_URL: 'https://planner.example.com',
+    DocRoom: {
+      idFromName: (name: string) => name,
+      get: (name: string) => ({
+        fetch: async (request: Request) => {
+          const path = new URL(request.url).pathname
+          asked.push(`${name} ${request.method} ${path}`)
+          if (path === '/history/discard') return Response.json({ storedBefore: 300, storedAfter: 100, reopened })
+          if (path === '/history/sizes') return Response.json(sizes)
+          return new Response(null, { status: 204 })
+        },
+      }),
+    },
+  } as unknown as Env
+})
+
+const ask = async (path: string, init: RequestInit = {}) => {
+  const response = await worker.fetch(new Request(`https://planner.example.com/api/rooms/${path}`, init), env, { waitUntil: (work: Promise<unknown>) => waited.push(work) } as unknown as ExecutionContext)
+  await Promise.all(waited)
+  return { status: response.status, body: (await response.json()) as unknown }
+}
+const discard = (room: string, body: unknown = { before: Date.UTC(2026, 11, 1) }) => ask(`${room}/history/discard`, { method: 'POST', body: JSON.stringify(body) })
+
+describe('discarding a document’s history', () => {
+  it('asks the document’s room for an editor, and answers what it stored before and after', async () => {
+    expect(await discard('doc_first')).toEqual({ status: 200, body: { storedBefore: 300, storedAfter: 100 } })
+    expect(asked).toEqual(['doc_first POST /history/discard'])
+  })
+
+  it('refuses a reader in words', async () => {
+    signedIn.id = 'ben'
+    expect(await discard('doc_first')).toEqual({ status: 403, body: { error: 'Readers cannot discard a document’s history.' } })
+    expect(asked).toEqual([])
+  })
+
+  it('answers anyone else as for a room that does not exist, and a collection’s index as no document', async () => {
+    signedIn.id = 'cy'
+    const missing = await discard('doc_nobody')
+    expect(missing).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(await discard('doc_first')).toEqual(missing)
+    signedIn.id = 'ana'
+    expect(await discard(indexRoomOf(household))).toEqual(missing)
+    expect(asked).toEqual([])
+  })
+
+  it('asks for the instant in words', async () => {
+    for (const body of [{}, { before: 'yesterday' }, { before: null }]) {
+      expect(await discard('doc_first', body)).toEqual({ status: 400, body: { error: 'Say before when to discard history, as milliseconds since 1970 began in UTC.' } })
+    }
+    expect(asked).toEqual([])
+  })
+
+  it('takes nothing but a POST', async () => {
+    expect((await ask('doc_first/history/discard')).status).toBe(405)
+  })
+
+  it('has the collection’s other documents look again when it took the collection from full to not, waking no index', async () => {
+    reopened = true
+    await discard('doc_first')
+    expect(asked.slice(1).sort()).toEqual(['doc_second POST /', 'doc_third POST /'])
+  })
+
+  it('wakes no other room when the collection was not full', async () => {
+    await discard('doc_first')
+    expect(asked).toEqual(['doc_first POST /history/discard'])
+  })
+})
+
+describe('what a document’s history adds each day', () => {
+  it('answers any member, readers included, with what the room says', async () => {
+    expect(await ask('doc_first/history/sizes')).toEqual({ status: 200, body: sizes })
+    signedIn.id = 'ben'
+    expect(await ask('doc_first/history/sizes')).toEqual({ status: 200, body: sizes })
+  })
+
+  it('answers anyone else, and a collection’s index, as for a room that does not exist', async () => {
+    signedIn.id = 'cy'
+    expect(await ask('doc_first/history/sizes')).toEqual({ status: 404, body: { error: 'unknown room' } })
+    signedIn.id = 'ana'
+    expect(await ask(`${indexRoomOf(household)}/history/sizes`)).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(asked).toEqual([])
+  })
+})

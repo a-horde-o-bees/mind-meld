@@ -72,6 +72,8 @@ export interface Entry {
   place?: string
   /** What its author had on screen as they made it. Absent when their device did not say, as for work done offline, and for an agent. */
   seen?: Seen
+  /** The history's revision when the entry was last written. Absent for one not written since revisions were counted. */
+  written?: number
 }
 
 export interface Flag {
@@ -131,6 +133,8 @@ interface Meta {
   /** What the base and every entry take together. */
   bytes: number
   compactedAt: number
+  /** Counts every write that adds or rewrites an entry. Absent in a history kept before it was counted. */
+  revision?: number
 }
 
 interface Recorded {
@@ -149,12 +153,26 @@ const ENTRY = 'history:entry:'
 const UPDATE = 'history:update:'
 const FLAG = 'history:flag:'
 const BASE = 'history:base:'
+const FOLDING = 'history:folding:'
 
 const pad = (value: number) => String(value).padStart(12, '0')
 const entryKey = (version: number) => `${ENTRY}${pad(version)}`
 const updateKey = (version: number, part: number) => `${UPDATE}${pad(version)}:${pad(part)}`
 const flagKey = (version: number, index: number) => `${FLAG}${pad(version)}:${pad(index)}`
 const baseKey = (generation: number, part: number) => `${BASE}${pad(generation)}:${pad(part)}`
+const foldingKey = (reach: number) => `${FOLDING}${pad(reach)}`
+
+/** What a discard that folds every entry up to one would make of them, as `keptAfterDiscards` keeps it. */
+interface Folding {
+  /** The base it was built on. */
+  generation: number
+  /** The history's revision when it was built: an entry it folds written since makes it stale. */
+  built: number
+  /** What the entries it folds take. */
+  folded: number
+  /** What the base it builds takes. */
+  base: number
+}
 
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
@@ -218,6 +236,16 @@ export class History {
   /** The oldest state still kept. */
   get oldest(): number {
     return this.meta.base
+  }
+
+  /** The oldest state kept, which no entry made. */
+  oldestState(): Promise<Uint8Array> {
+    return this.inTurn(() => this.readBase())
+  }
+
+  /** What the oldest state kept takes in storage. */
+  get oldestBytes(): number {
+    return this.meta.baseBytes
   }
 
   /** Start a new entry with the next change, leaving every entry up to `version` as it is. */
@@ -310,6 +338,7 @@ export class History {
     if (pending.length === 0) return 0
 
     const puts: Record<string, unknown> = {}
+    const written = (this.meta.revision = (this.meta.revision ?? 0) + 1)
     let remembers: Y.Doc | null = null
     for (const each of pending) {
       const recent = await this.loadRecent()
@@ -317,7 +346,7 @@ export class History {
       const update = grows ? Y.mergeUpdates([grows.update!, each.update]) : each.update
       const parts = partsOf(update)
       const entry: Entry = grows
-        ? { ...grows.entry, to: each.at, bytes: update.byteLength, parts: parts.length }
+        ? { ...grows.entry, to: each.at, bytes: update.byteLength, parts: parts.length, written }
         : {
             version: this.meta.next++,
             from: each.at,
@@ -327,6 +356,7 @@ export class History {
             bytes: update.byteLength,
             parts: parts.length,
             flags: 0,
+            written,
             ...(each.place === null ? {} : { place: each.place }),
             ...(each.seen === null ? {} : { seen: each.seen }),
           }
@@ -575,6 +605,98 @@ export class History {
     })
   }
 
+  /**
+   * Fold every entry made before `before` into the base, once, whatever the
+   * history is kept for. Entries go oldest first and stop at the first one
+   * still being made at `before`, or after `through`: an entry is never split,
+   * so the oldest state kept can be a little before `before`.
+   */
+  discard(before: number, through: number): Promise<void> {
+    return this.inTurn(async () => {
+      await this.write()
+      const folded = foldedBefore(await this.stored(this.meta.base + 1, this.meta.next), before).filter((entry) => entry.version <= through)
+      if (folded.length > 0) await this.fold(folded)
+    })
+  }
+
+  /** The newest entry a discard before `before` would fold, or the base's version when it would fold none. */
+  reachBefore(before: number): Promise<number> {
+    return this.inTurn(async () => {
+      await this.write()
+      return foldedBefore(await this.stored(this.meta.base + 1, this.meta.next), before).pop()?.version ?? this.meta.base
+    })
+  }
+
+  /**
+   * What the history would take after `discard` before each of `befores`,
+   * given in ascending order, and the newest entry each would fold. Each base
+   * is built as `fold` builds it, so the bytes are what a discard would leave,
+   * not an estimate. What a discard folds is kept in storage by the newest
+   * entry it folds, and built again only once an entry it folds has been
+   * rewritten or the base has changed; the entries it keeps count at their
+   * size now, so a change made since needs nothing built again. Building
+   * encodes the whole document once for each, so a call builds no more than
+   * `budget` bytes of them, apart from the last; those it leaves answer null,
+   * for a later call to build.
+   */
+  keptAfterDiscards(befores: number[], budget = Number.POSITIVE_INFINITY): Promise<{ reach: number; bytes: number | null }[]> {
+    return this.inTurn(async () => {
+      await this.write()
+      const all = await this.stored(this.meta.base + 1, this.meta.next)
+      const cached = await this.storage.list<Folding>({ prefix: FOLDING })
+      const revision = this.meta.revision ?? 0
+      const used = new Map<number, Folding>()
+      let doc: Y.Doc | null = null
+      let applied = 0
+      let end = 0
+      let folded = 0
+      let written = 0
+      let spent = 0
+      const answers: { reach: number; bytes: number | null }[] = []
+      for (const [index, before] of befores.entries()) {
+        for (; end < all.length && all[end]!.to < before; end++) {
+          folded += all[end]!.bytes
+          written = Math.max(written, all[end]!.written ?? 0)
+        }
+        if (end === 0) {
+          answers.push({ reach: this.meta.base, bytes: this.meta.bytes })
+          continue
+        }
+        const reach = all[end - 1]!.version
+        let folding = used.get(reach) ?? cached.get(foldingKey(reach))
+        if (!folding || folding.generation !== this.meta.baseGeneration || folding.built < written || folding.folded !== folded) {
+          if (spent >= budget && index < befores.length - 1) {
+            answers.push({ reach, bytes: null })
+            continue
+          }
+          if (!doc) {
+            doc = new Y.Doc({ gc: true })
+            const base = await this.readBase()
+            if (base.byteLength > 0) Y.applyUpdate(doc, base)
+          }
+          for (; applied < end; applied++) Y.applyUpdate(doc, await this.readUpdate(all[applied]!))
+          folding = { generation: this.meta.baseGeneration, built: revision, folded, base: Y.encodeStateAsUpdate(doc).byteLength }
+          spent += folding.base
+        }
+        used.set(reach, folding)
+        answers.push({ reach, bytes: this.meta.bytes - this.meta.baseBytes - folded + folding.base })
+      }
+      const puts = Object.fromEntries([...used].filter(([reach, folding]) => cached.get(foldingKey(reach)) !== folding).map(([reach, folding]) => [foldingKey(reach), folding]))
+      await this.putAll(puts)
+      await this.deleteAll([...cached.keys()].filter((key) => !used.has(Number(key.slice(FOLDING.length)))))
+      return answers
+    })
+  }
+
+  /** When the oldest entry still kept began, or null when every change is folded into the base. */
+  oldestChange(): Promise<number | null> {
+    return this.inTurn(async () => {
+      await this.write()
+      const first = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(this.meta.next), limit: 1 })
+      return [...first.values()][0]?.from ?? null
+    })
+  }
+
   private async fold(entries: StoredEntry[]): Promise<void> {
     const last = entries[entries.length - 1]!
     const doc = await this.build(last.version, true)
@@ -610,6 +732,7 @@ export class History {
       by: [...new Set(entries.flatMap((entry) => entry.by))],
       bytes: update.byteLength,
       parts: parts.length,
+      written: (this.meta.revision = (this.meta.revision ?? 0) + 1),
     }
     this.meta.bytes += merged.bytes - entries.reduce((sum, entry) => sum + entry.bytes, 0)
     this.recent = null
@@ -622,6 +745,12 @@ export class History {
       ...entries.slice(0, -1).flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]),
     ])
   }
+}
+
+/** The entries, oldest first, up to the first one still being made at `before`. */
+function foldedBefore<T extends Entry>(entries: T[], before: number): T[] {
+  const end = entries.findIndex((entry) => entry.to >= before)
+  return end === -1 ? entries : entries.slice(0, end)
 }
 
 /** The rows of its own an entry's changes need: none when they fit beside the entry. */
