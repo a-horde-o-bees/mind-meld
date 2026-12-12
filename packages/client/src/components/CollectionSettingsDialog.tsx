@@ -16,62 +16,51 @@ import {
   type Member,
   type Role,
 } from '../lib/collections'
-import { readCollectionRetention, saveCollectionRetention } from '../lib/retention'
+import { readCollectionRetention, saveCollectionRetention, shorteningQuestion } from '../lib/retention'
 import type { Person } from '@mind-meld/document/lib/types'
-import { RetentionForm } from './RetentionForm'
+import { EditableField, HistoryDaysField } from './EditableField'
 import { Avatar } from './ui'
 
 const ROLES = Object.keys(ROLE_LABELS) as Role[]
 
-/** The name to rename a collection to from what was typed, or null where saving would change nothing. */
-export function nameToSave(draft: string, current: string): string | null {
-  const name = draft.trim()
-  return name === '' || name === current ? null : name
+export const COLLECTION_NAME_MAX = 80
+
+/** The name a collection is renamed to from what was typed, as the server stores it, or null when it would refuse it. */
+export function parseCollectionName(typed: string): string | null {
+  const name = typed.trim()
+  return name !== '' && name.length <= COLLECTION_NAME_MAX ? name : null
 }
 
-export function NameForm({
-  name,
-  draft,
-  onDraft,
-  onSave,
-}: {
-  name: string
-  draft: string
-  onDraft: (draft: string) => void
-  onSave: (name: string) => void
-}) {
-  const next = nameToSave(draft, name)
-  const save = (event: FormEvent) => {
-    event.preventDefault()
-    if (next !== null) onSave(next)
-  }
-  return (
-    <form className="members__add" onSubmit={save}>
-      <input value={draft} aria-label="Collection name" onChange={(event) => onDraft(event.target.value)} />
-      <button type="submit" className="button button--primary" disabled={next === null}>
-        Save
-      </button>
-    </form>
-  )
-}
-
-function NameSection({ name, editable, onSave }: { name: string; editable: boolean; onSave: (name: string) => void }) {
-  const [draft, setDraft] = useState(name)
-
-  useEffect(() => {
-    setDraft(name)
-  }, [name])
-
+export function NameSection({ name, editable, onSave }: { name: string; editable: boolean; onSave: (name: string) => Promise<void> }) {
   return (
     <section className="members__section">
       <h3>Name</h3>
-      {editable ? <NameForm name={name} draft={draft} onDraft={setDraft} onSave={onSave} /> : <p>{name}</p>}
+      <EditableField
+        what="name"
+        label="Collection name"
+        value={name}
+        editable={editable}
+        parse={parseCollectionName}
+        invalid={`A collection name is 1 to ${COLLECTION_NAME_MAX} characters.`}
+        input={{ maxLength: COLLECTION_NAME_MAX, className: 'field__text' }}
+        onSave={onSave}
+      />
     </section>
   )
 }
 
 /** How many days the collection's documents keep their history; `days` is null until it has loaded. */
-export function HistorySection({ days, editable, onSave }: { days: number | null; editable: boolean; onSave: (days: number) => void }) {
+export function HistorySection({
+  name,
+  days,
+  editable,
+  onSave,
+}: {
+  name: string
+  days: number | null
+  editable: boolean
+  onSave: (days: number) => Promise<void>
+}) {
   return (
     <section className="members__section">
       <h3>Change history</h3>
@@ -81,10 +70,127 @@ export function HistorySection({ days, editable, onSave }: { days: number | null
             Every document in this collection keeps its history for this many days.
             {editable && ' Shortening it discards what is older for good.'}
           </p>
-          <RetentionForm value={days} editable={editable} onSave={onSave} />
+          <HistoryDaysField
+            value={days}
+            editable={editable}
+            confirm={(next) => {
+              const question = shorteningQuestion(name, days, next)
+              return question === null || window.confirm(question)
+            }}
+            onSave={onSave}
+          />
         </>
       )}
     </section>
+  )
+}
+
+/** Who is in the collection and who is invited. An editor changes roles, removes others and withdraws invites; nobody's own row holds a button. */
+export function MembersTable({
+  members,
+  invites,
+  selfId,
+  editor,
+  onRole,
+  onRemove,
+  onWithdraw,
+}: {
+  members: Member[]
+  invites: Invite[]
+  selfId: string
+  editor: boolean
+  onRole: (member: Member, role: Role) => void
+  onRemove: (member: Member) => void
+  onWithdraw: (invite: Invite) => void
+}) {
+  return (
+    <div className="members__scroll">
+      <table className="members__table">
+        <thead>
+          <tr>
+            <th scope="col">Member</th>
+            <th scope="col">Role</th>
+            <th scope="col">
+              <span className="visually-hidden">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {members.map((member) => (
+            <tr key={member.userId}>
+              <td>
+                <span className="members__person">
+                  <Avatar person={{ ...member, id: member.userId }} size={24} />
+                  <span className="members__who">
+                    <span>{member.name}</span>
+                    <span className="members__email">{member.email}</span>
+                  </span>
+                </span>
+              </td>
+              <td>
+                {editor ? (
+                  <select
+                    value={member.role}
+                    aria-label={`Role of ${member.name}`}
+                    onChange={(event) => onRole(member, event.target.value as Role)}
+                  >
+                    {ROLES.map((option) => (
+                      <option key={option} value={option}>
+                        {ROLE_LABELS[option]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="members__role">{ROLE_LABELS[member.role]}</span>
+                )}
+              </td>
+              <td>
+                {editor && member.userId !== selfId && (
+                  <button type="button" className="button button--ghost" onClick={() => onRemove(member)}>
+                    Remove
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+
+          {invites.map((invite) => (
+            <tr key={invite.email}>
+              <td>
+                <span className="members__person">
+                  <span className="members__no-avatar" aria-hidden="true" />
+                  <span className="members__who">
+                    <span>{invite.email}</span>
+                    <span className="members__email">{waitingInvite(invite)}</span>
+                  </span>
+                </span>
+              </td>
+              <td>
+                <span className="members__role">{ROLE_LABELS[invite.role]}</span>
+              </td>
+              <td>
+                {editor && (
+                  <button type="button" className="button button--ghost" onClick={() => onWithdraw(invite)}>
+                    Withdraw
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** The button a member leaves with, apart from the table, for editors and readers alike. */
+export function LeaveButton({ disabled, onLeave }: { disabled: boolean; onLeave: () => void }) {
+  return (
+    <div className="members__leave">
+      <button type="button" className="button button--danger" disabled={disabled} onClick={onLeave}>
+        Leave collection
+      </button>
+    </div>
   )
 }
 
@@ -145,7 +251,7 @@ export function CollectionSettingsDialog({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -159,6 +265,8 @@ export function CollectionSettingsDialog({
       setNotice(invitedNotice(added))
     })
   }
+
+  const me = membership?.members.find((member) => member.userId === self.id)
 
   const remove = (member: Member) => {
     const leaving = member.userId === self.id
@@ -175,7 +283,7 @@ export function CollectionSettingsDialog({
       <div className="modal__panel">
         <h2>Settings for “{collection.name}”</h2>
 
-        {shared && <NameSection name={collection.name} editable={editor} onSave={(name) => void attempt(() => onRename(name))} />}
+        {shared && <NameSection name={collection.name} editable={editor} onSave={onRename} />}
 
         {shared && (
           <section className="members__section">
@@ -184,88 +292,15 @@ export function CollectionSettingsDialog({
             {!membership && !error && <p className="detail__hint">Loading…</p>}
 
             {membership && (
-              <div className="members__scroll">
-                <table className="members__table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Member</th>
-                      <th scope="col">Role</th>
-                      <th scope="col">
-                        <span className="visually-hidden">Actions</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {membership.members.map((member) => (
-                      <tr key={member.userId}>
-                        <td>
-                          <span className="members__person">
-                            <Avatar person={{ ...member, id: member.userId }} size={24} />
-                            <span className="members__who">
-                              <span>{member.name}</span>
-                              <span className="members__email">{member.email}</span>
-                            </span>
-                          </span>
-                        </td>
-                        <td>
-                          {editor ? (
-                            <select
-                              value={member.role}
-                              aria-label={`Role of ${member.name}`}
-                              onChange={(event) =>
-                                void attempt(() => setRole(collection.id, member.userId, event.target.value as Role))
-                              }
-                            >
-                              {ROLES.map((option) => (
-                                <option key={option} value={option}>
-                                  {ROLE_LABELS[option]}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <span className="members__role">{ROLE_LABELS[member.role]}</span>
-                          )}
-                        </td>
-                        <td>
-                          {(editor || member.userId === self.id) && (
-                            <button type="button" className="button button--ghost" onClick={() => remove(member)}>
-                              {member.userId === self.id ? 'Leave' : 'Remove'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-
-                    {membership.invites.map((invite) => (
-                      <tr key={invite.email}>
-                        <td>
-                          <span className="members__person">
-                            <span className="members__no-avatar" aria-hidden="true" />
-                            <span className="members__who">
-                              <span>{invite.email}</span>
-                              <span className="members__email">{waitingInvite(invite)}</span>
-                            </span>
-                          </span>
-                        </td>
-                        <td>
-                          <span className="members__role">{ROLE_LABELS[invite.role]}</span>
-                        </td>
-                        <td>
-                          {editor && (
-                            <button
-                              type="button"
-                              className="button button--ghost"
-                              onClick={() => void attempt(() => cancelInvite(collection.id, invite.email))}
-                            >
-                              Withdraw
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <MembersTable
+                members={membership.members}
+                invites={membership.invites}
+                selfId={self.id}
+                editor={editor}
+                onRole={(member, next) => void attempt(() => setRole(collection.id, member.userId, next))}
+                onRemove={remove}
+                onWithdraw={(invite) => void attempt(() => cancelInvite(collection.id, invite.email))}
+              />
             )}
 
             {editor && (
@@ -290,13 +325,19 @@ export function CollectionSettingsDialog({
                 </button>
               </form>
             )}
+
+            <LeaveButton disabled={!me} onLeave={() => me && remove(me)} />
           </section>
         )}
 
         <HistorySection
+          name={collection.name}
           days={retention}
           editable={editor}
-          onSave={(days) => void attempt(() => saveCollectionRetention(collection.id, days))}
+          onSave={async (days) => {
+            await saveCollectionRetention(collection.id, days)
+            setRetention(days)
+          }}
         />
 
         {notice && <p className="detail__hint">{notice}</p>}
@@ -308,7 +349,7 @@ export function CollectionSettingsDialog({
 
         <div className="modal__actions">
           <button type="button" className="button" onClick={onClose}>
-            Done
+            Close
           </button>
         </div>
       </div>
