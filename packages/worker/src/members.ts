@@ -318,7 +318,7 @@ export async function roomsOf(db: D1Database, collectionId: string): Promise<str
 // An account hears that its collections changed through the list room of its
 // personal collection: the one room every open copy of the app is connected
 // to, whichever collections it is in.
-const PERSONAL_ROOM = `select 'index_' || p."id" as "room" from "collection" p`
+const PERSONAL_ROOM = `select 'collection_' || p."id" as "room" from "collection" p`
 
 async function rooms(statement: D1PreparedStatement): Promise<string[]> {
   return (await statement.all<{ room: string }>()).results.map((row) => row.room)

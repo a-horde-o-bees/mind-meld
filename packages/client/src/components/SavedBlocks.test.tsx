@@ -24,7 +24,7 @@ function savedSetWith(writer: string | null, me = 'u-ana', saved = coded()): Sav
   list.clientID = 1
   saveBlock(list, saved)
   if (writer !== null) recordSavers(list, () => writer)
-  return { collection: 'c1', label: 'Household', list, room: 'index_c1', canSave: true, me, entries: listSaved(list), nameOf: (writer) => nameWriter(writer, learned) }
+  return { collection: 'c1', label: 'Household', list, room: 'collection_c1', canSave: true, me, entries: listSaved(list), nameOf: (writer) => nameWriter(writer, learned) }
 }
 
 /** A document holding a copy placed from the saved set's saved block, and the notice drawn on it. */

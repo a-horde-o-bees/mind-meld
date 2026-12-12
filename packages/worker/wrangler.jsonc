@@ -40,8 +40,13 @@
   "observability": { "enabled": true },
 
   // SQLite-backed Durable Objects are available on the Workers Free plan; the
-  // older key-value storage backend is paid-only.
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DocRoom"] }],
+  // older key-value storage backend is paid-only. v2 deletes `DocRoom` with
+  // every room it held and starts `Room` empty, so no deploy can be rolled
+  // back past it.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["DocRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["Room"], "deleted_classes": ["DocRoom"] }
+  ],
 
   "env": {
     // `main` and `assets` are set per environment, not at the top level, so a
@@ -49,10 +54,11 @@
     "dev": {
       "main": "src/index.ts",
 
-      // One Durable Object instance per document (room names like
-      // `note_a1b2c3`). partyserver routes /parties/doc-room/<room> to it.
+      // One Durable Object instance per room: `document_<id>` for a document,
+      // `collection_<id>` for a collection's list. partyserver routes
+      // /parties/room/<room> to it.
       "durable_objects": {
-        "bindings": [{ "name": "DocRoom", "class_name": "DocRoom" }]
+        "bindings": [{ "name": "Room", "class_name": "Room" }]
       },
 
       // Better Auth's user, session, account and verification tables.
@@ -102,7 +108,7 @@
     "prod": {
       "main": "src/index.ts",
       "durable_objects": {
-        "bindings": [{ "name": "DocRoom", "class_name": "DocRoom" }]
+        "bindings": [{ "name": "Room", "class_name": "Room" }]
       },
       "d1_databases": [
         {

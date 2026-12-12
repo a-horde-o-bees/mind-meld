@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { CAPS, recordDocumentBytes } from '../src/limits'
-import { ACCESS_HEADERS, DISCARD_PATH, DocRoom, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from '../src/room'
+import { ACCESS_HEADERS, DISCARD_PATH, Room, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import type { HistorySizes } from '../src/saved-document'
 import { addUser, migratedDatabase } from './d1'
@@ -19,13 +19,13 @@ async function scene() {
   const db = migratedDatabase()
   const ana = await addUser(db, 'ana')
   const collection = await createCollection(db, ana, 'Household')
-  await resolveRoomAccess(db, ana, 'doc_first', collection.id)
-  await resolveRoomAccess(db, ana, 'doc_second', collection.id)
+  await resolveRoomAccess(db, ana, 'document_first', collection.id)
+  await resolveRoomAccess(db, ana, 'document_second', collection.id)
   const storage = memoryStorage()
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
   const sockets: FakeSocket[] = []
-  const ctx = { id: { name: 'doc_second' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
-  const room = new DocRoom(ctx as never, { DB: db } as never)
+  const ctx = { id: { name: 'document_second' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
+  const room = new Room(ctx as never, { DB: db } as never)
   await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
 
   let opened = 0
@@ -35,7 +35,7 @@ async function scene() {
     socket.attachment = { __pk: { id, tags: [id] }, __user: null }
     sockets.push(socket)
     const connection = [...room.getConnections()].find((each) => each.id === id)!
-    const request = new Request('https://room.internal/parties/doc-room/doc_second', {
+    const request = new Request('https://room.internal/parties/room/document_second', {
       headers: { [USER_HEADERS.id]: ana, [USER_HEADERS.email]: 'ana@example.test', [ACCESS_HEADERS.role]: 'editor' },
     })
     await room.onConnect(connection as never, { request } as never)
@@ -74,8 +74,8 @@ async function scene() {
     /** Fill the collection so that, with what this document stores now recorded, it is over its storage by one byte. */
     async fill() {
       const bytes = (await stored()).stored
-      await recordDocumentBytes(db, 'doc_second', bytes)
-      await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection - bytes + 1)
+      await recordDocumentBytes(db, 'document_second', bytes)
+      await recordDocumentBytes(db, 'document_first', CAPS.storageBytesPerCollection - bytes + 1)
     },
     async discard(before: number): Promise<DiscardAnswer> {
       const response = await room.fetch(new Request(`https://room.internal${DISCARD_PATH}`, { method: 'POST', body: JSON.stringify({ before }) }))
@@ -101,7 +101,7 @@ describe('a room asked to discard its history', () => {
 
     expect(answer.reopened).toBe(true)
     expect(answer.storedAfter).toBeLessThan(answer.storedBefore)
-    expect(await recorded('doc_second')).toBe(answer.storedAfter)
+    expect(await recorded('document_second')).toBe(answer.storedAfter)
     await held.answer()
     expect(text()).toBe('one two three held')
   })
@@ -129,13 +129,13 @@ describe('a room asked to discard its history', () => {
     const { open, sizes, recorded } = await scene()
     const writer = await open()
     await writer.type('one ')
-    const first = await recorded('doc_second')
+    const first = await recorded('document_second')
     // A small change soon after the last is not reported to the database on its own.
     await writer.type('two ')
-    expect(await recorded('doc_second')).toBe(first)
+    expect(await recorded('document_second')).toBe(first)
     const answer = await sizes()
     expect(answer.stored).toBeGreaterThan(first)
-    expect(await recorded('doc_second')).toBe(answer.stored)
+    expect(await recorded('document_second')).toBe(answer.stored)
   })
 
   it('answers figures that add up to what it stores, and fall to what no discard frees', async () => {

@@ -5,9 +5,9 @@
  * A room name is a Durable Object name and a URL path segment, so it is
  * restricted to exactly the shapes this app creates.
  */
-const ROOM_PATTERN = /^(?:index|doc)_[A-Za-z0-9_-]{1,48}$/
+const ROOM_PATTERN = /^(?:collection|document)_[A-Za-z0-9_-]{1,48}$/
 
-const LIST_PREFIX = 'index_'
+const LIST_PREFIX = 'collection_'
 
 export function isValidRoom(name: string): boolean {
   return ROOM_PATTERN.test(name)

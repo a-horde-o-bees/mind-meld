@@ -5,7 +5,7 @@ import { setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord } from '@mind-meld/document/collab/things'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { History, JOIN_REACH, SESSION_GAP_MS } from '../src/history'
-import { AGENT_PATH, DocRoom, SIZES_PATH, USER_HEADERS } from '../src/room'
+import { AGENT_PATH, Room, SIZES_PATH, USER_HEADERS } from '../src/room'
 import { FILL_MOST_BYTES, SavedDocument, type HistorySizes } from '../src/saved-document'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
@@ -58,7 +58,7 @@ function world() {
   const wake = async () => {
     const doc = new Y.Doc()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', () => {})
+    const saved = new SavedDocument(store, history, () => 'document_a', () => {})
     await saved.load(doc, () => now)
     history.watch(doc, () => who, () => now)
     return { doc, history, saved, save: () => saved.save(doc) }
@@ -105,7 +105,6 @@ describe('closing a day', () => {
     await awake.save()
     expect(room.store.data.has(dayKey(START))).toBe(true)
     expect(timers).not.toHaveBeenCalled()
-    expect(awake.history.daysUnrecorded).toBe(false)
   })
 
   /** A room awake as one writer types into one value from a quarter hour before midnight to past it, each keystroke saved. */
@@ -164,7 +163,6 @@ describe('closing a day', () => {
     await awake.save()
     expect(closing()).toBe(1)
     expect(room.store.data.get(dayKey(START))).toEqual({ reach: turned, base: expected })
-    expect(awake.history.daysUnrecorded).toBe(false)
   })
 
   it('takes a transaction that makes nothing, or from which no update results, as no change: no step, no day closed, and its measurement still stands', async () => {
@@ -181,7 +179,6 @@ describe('closing a day', () => {
     expect(awake.history.head).toBe(head)
     expect(awake.history.writers()).toEqual(writers)
     expect(room.store.data.has(dayKey(START))).toBe(false)
-    expect(awake.history.daysUnrecorded).toBe(false)
     setValue(awake.doc, record, name, 'the next morning')
     await awake.save()
     // Measured once, before the first of them, and that stood for the change that closed the day.
@@ -197,7 +194,6 @@ describe('closing a day', () => {
     const woken = await room.wake()
     expect(room.store.data.get(dayKey(START))).toEqual(expected)
     expect(built(spies)).toBe(0)
-    expect(woken.history.daysUnrecorded).toBe(false)
   })
 
   it('waits, as a room wakes within an hour of the last change, for no change to be able to join the step in progress', async () => {
@@ -281,39 +277,17 @@ describe('closing a day', () => {
     const live = [...room.store.data].filter(([key]) => key.startsWith('history:day:'))
     expect(live).toHaveLength(3)
     for (const [key] of live) room.store.data.delete(key)
-    const meta = room.store.data.get('history:meta') as Record<string, unknown>
-    room.store.data.set('history:meta', { ...meta, unrecorded: true })
     const woken = await room.wake()
     await woken.saved.startFill()
     expect([...room.store.data].filter(([key]) => key.startsWith('history:day:'))).toEqual(live)
   })
 })
 
-describe('the days’ records measured before every encoding was normalised', () => {
-  /** Make the room's storage as it was before records were normalised: the records stay, the mark that they are measured the new way goes. */
-  function measuredTheOldWay(store: ReturnType<typeof memoryStorage>) {
-    const { recordRule: _recordRule, newestDay: _newestDay, unrecorded: _unrecorded, ...meta } = store.data.get('history:meta') as Record<string, unknown>
-    store.data.set('history:meta', { ...meta, recorded: START })
-    store.data.set('history:folding:000000000001', { bytes: 1 })
+describe('days whose records are lost', () => {
+  /** Lose the days' records, as for a fill to measure them again. */
+  function loseRecords(store: ReturnType<typeof memoryStorage>) {
+    for (const key of [...store.data.keys()]) if (key.startsWith('history:day:')) store.data.delete(key)
   }
-
-  it('are dropped as the room next wakes, once: a later wake deletes nothing', async () => {
-    const { room, awake, name, record } = await aDay()
-    for (let day = 1; day < 4; day++) {
-      room.pass(DAY)
-      setValue(awake.doc, record, name, `day ${day}`)
-      await awake.save()
-    }
-    expect([...room.store.data.keys()].filter((key) => key.startsWith('history:day:'))).toHaveLength(3)
-    measuredTheOldWay(room.store)
-    room.pass(HOUR)
-    const woken = await room.wake()
-    expect([...room.store.data.keys()].filter((key) => key.startsWith('history:day:') || key.startsWith('history:folding:'))).toEqual([])
-    expect(woken.history.daysUnrecorded).toBe(true)
-    const deleted = vi.spyOn(room.store, 'delete')
-    await room.wake()
-    expect(deleted).not.toHaveBeenCalled()
-  })
 
   it('are measured again by a fill while two copies of the document fit, so the figures are whole and exact', async () => {
     const { room, awake, name, record } = await aDay()
@@ -322,7 +296,7 @@ describe('the days’ records measured before every encoding was normalised', ()
       setValue(awake.doc, record, name, `day ${day}`)
       await awake.save()
     }
-    measuredTheOldWay(room.store)
+    loseRecords(room.store)
     const woken = await room.wake()
     const first = await woken.saved.historySizes(woken.doc, room.now())
     expect(first.complete).toBe(false)
@@ -345,7 +319,7 @@ describe('the days’ records measured before every encoding was normalised', ()
       setValue(awake.doc, record, name, `day ${day}`)
       await awake.save()
     }
-    measuredTheOldWay(room.store)
+    loseRecords(room.store)
     room.pass(DAY)
     const spies = builds()
     const woken = await room.wake()
@@ -378,19 +352,22 @@ describe('a room closing a day', () => {
     const db = migratedDatabase()
     const ana = await addUser(db, 'ana')
     const household = await createCollection(db, ana, 'Household')
-    await resolveRoomAccess(db, ana, 'doc_a', household.id)
+    await resolveRoomAccess(db, ana, 'document_a', household.id)
     const store = memoryStorage()
     const wake = async () => {
-      const ctx = { id: { name: 'doc_a' }, storage: store, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
-      const room = new DocRoom(ctx as never, { DB: db } as never)
-      await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
-      return room
+      const ctx = { id: { name: 'document_a' }, storage: store, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
+      const server = new Room(ctx as never, { DB: db } as never)
+      await server.fetch(new Request('https://room.internal/', { method: 'GET' }))
+      return server
     }
-    const agent = async (room: DocRoom, name: string) => {
-      const response = await room.fetch(new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify({ call: 'change', changes: [{ op: 'add_table', name }], people: {} }), headers: { [USER_HEADERS.id]: ana } }))
-      expect(response.status).toBe(200)
+    const call = async (room: Room, body: Record<string, unknown>) => {
+      const response = await room.fetch(new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify({ people: {}, ...body }), headers: { [USER_HEADERS.id]: ana } }))
+      return { status: response.status, body: (await response.json()) as { result?: unknown; error?: string } }
     }
-    return { store, wake, agent }
+    const agent = async (room: Room, name: string) => {
+      expect((await call(room, { call: 'change', changes: [{ op: 'add_table', name }] })).status).toBe(200)
+    }
+    return { store, wake, agent, call }
   }
 
   it('closes the day before on an agent’s change made the day after, on the document as it stood, building nothing', async () => {
@@ -405,6 +382,34 @@ describe('a room closing a day', () => {
     await agent(room, 'Garden')
     expect(store.data.get(dayKey(START))).toEqual(expected)
     expect(built(spies)).toBe(0)
+  })
+
+  it('records no step, closes no day and measures nothing more for a what-if, a list held for accepting or a refused one taken back while a day is due, and the next change closes the day exactly', async () => {
+    const { store, wake, agent, call } = await scene()
+    const room = await wake()
+    await agent(room, 'Chores')
+    const table = (store.data.get('history:meta') as { next: number }).next - 1
+    const head = table
+    vi.setSystemTime(START + DAY + 10 * HOUR)
+    const expected = measured(room.document)
+    const vector = Y.encodeStateVector(room.document)
+    const measures = measuring()
+    const asked = await call(room, { call: 'what_if', changes: [{ op: 'add_table', name: 'Only asked about' }] })
+    expect(asked.status).toBe(200)
+    const tables = (await call(room, { call: 'structure' })).body.result as { tables: { id: string; name: string }[] }
+    const chores = tables.tables.find((each) => each.name === 'Chores')!.id
+    const held = await call(room, { call: 'change', changes: [{ op: 'add_field', table: chores, name: 'Size', kind: 'number' }, { op: 'delete_table', table: chores }] })
+    const refused = await call(room, { call: 'change', changes: [{ op: 'add_field', table: chores, name: 'Size', kind: 'number' }, { op: 'add_field', table: 'no such table', name: 'Size', kind: 'number' }] })
+    expect([held.status, refused.status]).toEqual([400, 400])
+    expect(held.body).toHaveProperty('consequences')
+    expect(refused.body.error).toMatch(/no such table/)
+    expect(Y.encodeStateVector(room.document)).toEqual(vector)
+    expect((store.data.get('history:meta') as { next: number }).next - 1).toBe(head)
+    expect(store.data.has(dayKey(START))).toBe(false)
+    expect(measures()).toBe(1)
+    await agent(room, 'Garden')
+    expect(measures()).toBe(1)
+    expect(store.data.get(dayKey(START))).toEqual({ reach: head, base: expected })
   })
 
   it('closes the day as it wakes for its figures days later, building nothing', async () => {

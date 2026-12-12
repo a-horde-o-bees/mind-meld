@@ -50,7 +50,7 @@ That needs `MIND_MELD_EXTRA_ORIGINS=http://localhost:5173` in `.env`, so the sig
 
 ## Connecting an agent
 
-Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's schema and records, change fields, blocks, records and text, and test a list of changes without making it (`what_if`). The tool list says only what each tool is for: the reference for a kind of change is read through `describe_changes`, a part at a time. It cannot delete a document, create a collection or change who is in one.
+Add `<origin>/mcp` to an agent app as a remote MCP server (a "connector" in some apps). The app sends you to Mind Meld to sign in and approve it, and from then on acts as you: it can do what your role in each collection allows, and a change of role applies to its next call. Its tools list collections, their members and documents, create and rename documents, read a document's structure and records, change fields, blocks, records and text, and test a list of changes without making it (`what_if`). The tool list says only what each tool is for: the reference for a kind of change is read through `describe_changes`, a part at a time. It cannot delete a document, create a collection or change who is in one.
 
 Nothing is configured per environment: the address agents use and the sign-in endpoints all derive from `APP_URL`. An app introduces itself either with a Client ID Metadata Document or by registering itself, and neither grants anything until a signed-in person approves it.
 
@@ -124,6 +124,12 @@ Each Worker is connected to its branch with Cloudflare Workers Builds (dashboard
 A push to the branch builds and deploys. A red typecheck or test fails the build and nothing deploys, and migrations run before the code that expects them. Cloudflare mints its own token, so no API token is stored anywhere. Preview builds are off because the default preview command names no environment; feature branches get CI on GitHub and deploy nowhere.
 
 Connecting a Worker to the repository requires the Cloudflare Workers and Pages GitHub app to have access to it. The first build runs on the next push to the branch; there is no button to start one.
+
+### Durable Objects
+
+Each document is a room named `document_<id>`, and each collection's list of its documents a room named `collection_<id>`. Every room is a Durable Object of the class `Room`, bound as `Room` in each `env.<name>` block and reached at `/parties/room/<room>`. The class is declared in the `migrations` array of `wrangler.jsonc`, which only `wrangler deploy` applies.
+
+Migration `v2` deletes the class `DocRoom` that held every room before it, with all they stored, and starts `Room` empty; the D1 migration `0016_clean_slate.sql` drops the `document` rows that pointed at those rooms. The deploy that first carries them leaves an environment with its accounts, collections, members, invites and settings, and no documents. No deploy can be rolled back past `v2`. Running it has been observed on a local Worker only.
 
 ### Releases
 

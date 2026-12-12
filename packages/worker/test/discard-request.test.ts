@@ -26,7 +26,7 @@ beforeEach(async () => {
   for (const id of ['ana', 'ben', 'cy']) await addUser(db, id)
   household = (await createCollection(db, 'ana', 'Household')).id
   await addMember(db, household, 'ben', 'reader')
-  for (const room of ['doc_first', 'doc_second', 'doc_third']) await resolveRoomAccess(db, 'ana', room, household)
+  for (const room of ['document_first', 'document_second', 'document_third']) await resolveRoomAccess(db, 'ana', room, household)
   asked = []
   reopened = false
   waited = []
@@ -34,7 +34,7 @@ beforeEach(async () => {
   env = {
     DB: db,
     APP_URL: 'https://planner.example.com',
-    DocRoom: {
+    Room: {
       idFromName: (name: string) => name,
       get: (name: string) => ({
         fetch: async (request: Request) => {
@@ -58,21 +58,21 @@ const discard = (room: string, body: unknown = { before: Date.UTC(2026, 11, 1) }
 
 describe('discarding a document’s history', () => {
   it('asks the document’s room for an editor, and answers what it stored before and after', async () => {
-    expect(await discard('doc_first')).toEqual({ status: 200, body: { storedBefore: 300, storedAfter: 100 } })
-    expect(asked).toEqual(['doc_first POST /history/discard'])
+    expect(await discard('document_first')).toEqual({ status: 200, body: { storedBefore: 300, storedAfter: 100 } })
+    expect(asked).toEqual(['document_first POST /history/discard'])
   })
 
   it('refuses a reader in words', async () => {
     signedIn.id = 'ben'
-    expect(await discard('doc_first')).toEqual({ status: 403, body: { error: 'Readers cannot discard a document’s history.' } })
+    expect(await discard('document_first')).toEqual({ status: 403, body: { error: 'Readers cannot discard a document’s history.' } })
     expect(asked).toEqual([])
   })
 
   it('answers anyone else as for a room that does not exist, and a collection’s list as no document', async () => {
     signedIn.id = 'cy'
-    const missing = await discard('doc_nobody')
+    const missing = await discard('document_nobody')
     expect(missing).toEqual({ status: 404, body: { error: 'unknown room' } })
-    expect(await discard('doc_first')).toEqual(missing)
+    expect(await discard('document_first')).toEqual(missing)
     signedIn.id = 'ana'
     expect(await discard(listRoomOf(household))).toEqual(missing)
     expect(asked).toEqual([])
@@ -80,37 +80,37 @@ describe('discarding a document’s history', () => {
 
   it('asks for the instant in words', async () => {
     for (const body of [{}, { before: 'yesterday' }, { before: null }]) {
-      expect(await discard('doc_first', body)).toEqual({ status: 400, body: { error: 'Say before when to discard history, as milliseconds since 1970 began in UTC.' } })
+      expect(await discard('document_first', body)).toEqual({ status: 400, body: { error: 'Say before when to discard history, as milliseconds since 1970 began in UTC.' } })
     }
     expect(asked).toEqual([])
   })
 
   it('takes nothing but a POST', async () => {
-    expect((await ask('doc_first/history/discard')).status).toBe(405)
+    expect((await ask('document_first/history/discard')).status).toBe(405)
   })
 
   it('has the collection’s other documents look again when it took the collection from full to not, waking no list', async () => {
     reopened = true
-    await discard('doc_first')
-    expect(asked.slice(1).sort()).toEqual(['doc_second POST /', 'doc_third POST /'])
+    await discard('document_first')
+    expect(asked.slice(1).sort()).toEqual(['document_second POST /', 'document_third POST /'])
   })
 
   it('wakes no other room when the collection was not full', async () => {
-    await discard('doc_first')
-    expect(asked).toEqual(['doc_first POST /history/discard'])
+    await discard('document_first')
+    expect(asked).toEqual(['document_first POST /history/discard'])
   })
 })
 
 describe('what a document’s history adds each day', () => {
   it('answers any member, readers included, with what the room says', async () => {
-    expect(await ask('doc_first/history/sizes')).toEqual({ status: 200, body: sizes })
+    expect(await ask('document_first/history/sizes')).toEqual({ status: 200, body: sizes })
     signedIn.id = 'ben'
-    expect(await ask('doc_first/history/sizes')).toEqual({ status: 200, body: sizes })
+    expect(await ask('document_first/history/sizes')).toEqual({ status: 200, body: sizes })
   })
 
   it('answers anyone else, and a collection’s index, as for a room that does not exist', async () => {
     signedIn.id = 'cy'
-    expect(await ask('doc_first/history/sizes')).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(await ask('document_first/history/sizes')).toEqual({ status: 404, body: { error: 'unknown room' } })
     signedIn.id = 'ana'
     expect(await ask(`${listRoomOf(household)}/history/sizes`)).toEqual({ status: 404, body: { error: 'unknown room' } })
     expect(asked).toEqual([])

@@ -8,7 +8,7 @@ describe('phonePane', () => {
   })
 
   it('shows the file when the address names a document', () => {
-    expect(phonePane(parseHash('#/c1/doc/d1'))).toBe('file')
+    expect(phonePane(parseHash('#/c1/document/d1'))).toBe('file')
   })
 
   it('gives settings the whole screen too', () => {

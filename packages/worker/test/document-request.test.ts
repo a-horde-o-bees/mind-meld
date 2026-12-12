@@ -25,14 +25,14 @@ beforeEach(async () => {
   for (const id of ['ana', 'ben', 'cy']) await addUser(db, id)
   household = (await createCollection(db, 'ana', 'Household')).id
   await addMember(db, household, 'ben', 'reader')
-  for (const room of ['doc_first', 'doc_second', 'doc_third']) await resolveRoomAccess(db, 'ana', room, household)
+  for (const room of ['document_first', 'document_second', 'document_third']) await resolveRoomAccess(db, 'ana', room, household)
   asked = []
   waited = []
   signedIn.id = 'ana'
   env = {
     DB: db,
     APP_URL: 'https://planner.example.com',
-    DocRoom: {
+    Room: {
       idFromName: (name: string) => name,
       get: (name: string) => ({
         fetch: async (request: Request) => {
@@ -54,26 +54,26 @@ const registered = async (room: string) => (await db.prepare(`select count(*) as
 
 describe('registering a new document before it is listed', () => {
   it('registers it in the collection for an editor', async () => {
-    expect(await register('doc_new')).toEqual({ status: 200, body: { collectionId: household } })
-    expect(await registered('doc_new')).toBe(1)
+    expect(await register('document_new')).toEqual({ status: 200, body: { collectionId: household } })
+    expect(await registered('document_new')).toBe(1)
   })
 
   it('refuses one in a collection whose storage is used up, saying why, and registers nothing', async () => {
-    await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection)
-    expect(await register('doc_new')).toEqual({
+    await recordDocumentBytes(db, 'document_first', CAPS.storageBytesPerCollection)
+    expect(await register('document_new')).toEqual({
       status: 409,
       body: { error: 'This collection has no room for another document: it has used the 100 MB a collection can store. Free some of its storage to make one.' },
     })
-    expect(await registered('doc_new')).toBe(0)
+    expect(await registered('document_new')).toBe(0)
   })
 
   it('refuses one in a collection that holds all the documents it may, saying why', async () => {
     await db.batch(
       Array.from({ length: CAPS.documentsPerCollection - 3 }, (_, index) =>
-        db.prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, 'ana')`).bind(`doc_fill${index}`, household),
+        db.prepare(`insert into "document" ("room", "collectionId", "createdBy") values (?, ?, 'ana')`).bind(`document_fill${index}`, household),
       ),
     )
-    expect(await register('doc_new')).toEqual({
+    expect(await register('document_new')).toEqual({
       status: 409,
       body: { error: 'This collection has no room for another document: it holds 1,000 documents, the most a collection can. Delete one to make another.' },
     })
@@ -81,28 +81,28 @@ describe('registering a new document before it is listed', () => {
 
   it('refuses a reader, anyone outside the collection, a collection’s list and a missing collection', async () => {
     signedIn.id = 'ben'
-    expect((await register('doc_new')).status).toBe(403)
+    expect((await register('document_new')).status).toBe(403)
     signedIn.id = 'cy'
-    expect((await register('doc_new')).status).toBe(404)
+    expect((await register('document_new')).status).toBe(404)
     signedIn.id = 'ana'
     expect((await register(listRoomOf(household))).status).toBe(404)
-    expect((await register('doc_new', null)).status).toBe(400)
-    expect(await registered('doc_new')).toBe(0)
+    expect((await register('document_new', null)).status).toBe(400)
+    expect(await registered('document_new')).toBe(0)
   })
 })
 
 describe('deleting a document', () => {
   it('has the rest of a collection it took from full to not look again', async () => {
-    await recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection + 1)
-    expect((await ask('doc_first', { method: 'DELETE' })).status).toBe(200)
-    expect(asked.slice(1).sort()).toEqual(['doc_second POST /', 'doc_third POST /'])
+    await recordDocumentBytes(db, 'document_first', CAPS.storageBytesPerCollection + 1)
+    expect((await ask('document_first', { method: 'DELETE' })).status).toBe(200)
+    expect(asked.slice(1).sort()).toEqual(['document_second POST /', 'document_third POST /'])
   })
 
   it('wakes no other room when the collection was not full, or is full still', async () => {
-    expect((await ask('doc_first', { method: 'DELETE' })).status).toBe(200)
-    await recordDocumentBytes(db, 'doc_second', CAPS.storageBytesPerCollection + 1)
-    await recordDocumentBytes(db, 'doc_third', 1)
-    expect((await ask('doc_third', { method: 'DELETE' })).status).toBe(200)
-    expect(asked).toEqual(['doc_first DELETE /', 'doc_third DELETE /'])
+    expect((await ask('document_first', { method: 'DELETE' })).status).toBe(200)
+    await recordDocumentBytes(db, 'document_second', CAPS.storageBytesPerCollection + 1)
+    await recordDocumentBytes(db, 'document_third', 1)
+    expect((await ask('document_third', { method: 'DELETE' })).status).toBe(200)
+    expect(asked).toEqual(['document_first DELETE /', 'document_third DELETE /'])
   })
 })

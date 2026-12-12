@@ -38,7 +38,7 @@ function world(client: () => number) {
     const doc = new Y.Doc()
     doc.clientID = client()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', () => {})
+    const saved = new SavedDocument(store, history, () => 'document_a', () => {})
     await saved.load(doc, () => now)
     history.watch(doc, (origin) => (typeof origin === 'string' ? origin : 'room'), () => now)
     previous = saved
@@ -237,7 +237,6 @@ describe('closing a day', () => {
     for (const seed of [6, 7]) {
       const room = await busy(seed, 12, 8)
       const woken = await room.wake()
-      expect(woken.history.daysUnrecorded).toBe(false)
       const belong = [...new Set([...room.store.data].filter(([key]) => key.startsWith('history:entry:')).map(([, entry]) => (entry as { day: number }).day))].sort()
       const recorded = [...room.store.data.keys()].filter((key) => key.startsWith('history:day:')).map((key) => Number(key.slice('history:day:'.length)))
       expect(recorded.filter((day) => belong.includes(day)).sort()).toEqual(belong)

@@ -3,13 +3,13 @@ import * as Y from 'yjs'
 import { setValue } from '@mind-meld/document/collab/records'
 import { addField, addRecord } from '@mind-meld/document/collab/things'
 import { createCollection, resolveRoomAccess } from '../src/collections'
-import { ACCESS_HEADERS, AGENT_PATH, DocRoom, USER_HEADERS } from '../src/room'
+import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import { addMember, addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
 import { FakeSocket, readSync, STEP_1, STEP_2, syncMessage, UPDATE } from './room-harness'
 
-const WRITERS_MESSAGE = '__YPS:authors:'
+const WRITERS_MESSAGE = '__YPS:writers:'
 
 /** A room ana, ben and cy share, whose copies connect as the app's do and write to it over sockets. */
 async function scene() {
@@ -20,13 +20,13 @@ async function scene() {
   const collection = await createCollection(db, ana, 'Household')
   await addMember(db, collection.id, ben, 'editor')
   await addMember(db, collection.id, cy, 'editor')
-  await resolveRoomAccess(db, ana, 'doc_shared', collection.id)
+  await resolveRoomAccess(db, ana, 'document_shared', collection.id)
   const storage = memoryStorage()
   // Checked just now, so no change sets off a session check this harness has no auth for.
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
   const sockets: FakeSocket[] = []
-  const ctx = { id: { name: 'doc_shared' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
-  const room = new DocRoom(ctx as never, { DB: db } as never)
+  const ctx = { id: { name: 'document_shared' }, storage, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => sockets, waitUntil: () => {} }
+  const room = new Room(ctx as never, { DB: db } as never)
   await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
 
   /**
@@ -40,7 +40,7 @@ async function scene() {
     socket.attachment = { __pk: { id, tags: [id] }, __user: null }
     sockets.push(socket)
     const connection = [...room.getConnections()].find((each) => each.id === id)!
-    const request = new Request(`https://room.internal/parties/doc-room/doc_shared?collection=${collection.id}&client=${claim}`, {
+    const request = new Request(`https://room.internal/parties/room/document_shared?collection=${collection.id}&client=${claim}`, {
       headers: { [USER_HEADERS.id]: user, [USER_HEADERS.email]: `${user}@example.com`, [ACCESS_HEADERS.role]: 'editor' },
     })
     await room.onConnect(connection as never, { request } as never)
@@ -160,7 +160,7 @@ describe('who a room tells its copies writes under each number', () => {
     await first.write((doc) => setValue(doc, record, field, 'from ana'))
     await second.write((doc) => setValue(doc, record, field, 'from ben'))
     const { writers, unnamed } = heard(watcher)
-    expect([...writers.values()].sort()).toEqual(['ana', 'ben', 'merge'])
+    expect([...writers.values()].sort()).toEqual(['ana', 'ben', 'system'])
     expect([...unnamed]).toEqual([])
   })
 

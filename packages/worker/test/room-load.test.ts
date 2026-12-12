@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { sizeOf } from '@mind-meld/document/collab/fullness'
 import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
 import { History } from '../src/history'
-import { DocRoom } from '../src/room'
+import { Room } from '../src/room'
 import { NEW_LEDGER, LEDGER_KEY } from '../src/room-ledger'
 import { SavedDocument } from '../src/saved-document'
 import { snapshotKey, SNAPSHOT_COUNT_KEY, splitSnapshot } from '../src/snapshot'
@@ -28,8 +28,8 @@ describe('a room loading its document', () => {
   it('encodes none of it as a change while it loads, and is bounded by what it loaded from', async () => {
     const { doc, store, snapshot } = await stored(50)
     await store.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
-    const ctx = { id: { name: 'doc_a' }, storage: store, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
-    const room = new DocRoom(ctx as never, { DB: migratedDatabase() } as never)
+    const ctx = { id: { name: 'document_a' }, storage: store, blockConcurrencyWhile: (run: () => unknown) => run(), getWebSockets: () => [], waitUntil: () => {} }
+    const room = new Room(ctx as never, { DB: migratedDatabase() } as never)
     const saved = (room as unknown as { saved: SavedDocument }).saved
     const load = saved.load.bind(saved)
     const emitted: string[] = []
@@ -62,7 +62,7 @@ describe('what a load answers', () => {
     const { store, snapshot } = await stored(5)
     const first = new Y.Doc()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', () => {})
+    const saved = new SavedDocument(store, history, () => 'document_a', () => {})
     expect(await saved.load(first)).toEqual({ bytes: snapshot.byteLength, exact: false })
     history.watch(first, () => 'ana')
     const changes: number[] = []
@@ -72,7 +72,7 @@ describe('what a load answers', () => {
     await saved.save(first)
 
     const again = new Y.Doc()
-    const loaded = await new SavedDocument(store, new History(store), () => 'doc_a', () => {}).load(again)
+    const loaded = await new SavedDocument(store, new History(store), () => 'document_a', () => {}).load(again)
     expect(loaded.exact).toBe(false)
     expect(values(again)).toEqual(values(first))
     // The snapshot was let go once the history was shown to make it, so the history's oldest state and changes are what load.
@@ -84,7 +84,7 @@ describe('what a load answers', () => {
     const store = memoryStorage()
     const first = new Y.Doc()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', () => {})
+    const saved = new SavedDocument(store, history, () => 'document_a', () => {})
     await saved.load(first)
     history.watch(first, () => 'ana')
     for (let index = 0; index < 210; index++) {
@@ -92,7 +92,7 @@ describe('what a load answers', () => {
       await saved.save(first)
     }
     const again = new Y.Doc()
-    const loaded = await new SavedDocument(store, new History(store), () => 'doc_a', () => {}).load(again)
+    const loaded = await new SavedDocument(store, new History(store), () => 'document_a', () => {}).load(again)
     expect(loaded).toEqual({ bytes: Y.encodeStateAsUpdate(again).byteLength, exact: true })
   })
 
@@ -101,7 +101,7 @@ describe('what a load answers', () => {
     expect(parts.length).toBeGreaterThan(100)
     const got = vi.spyOn(store, 'get')
     const loaded = new Y.Doc()
-    await new SavedDocument(store, new History(store), () => 'doc_a', () => {}).load(loaded)
+    await new SavedDocument(store, new History(store), () => 'document_a', () => {}).load(loaded)
     expect(values(loaded)).toEqual(values(doc))
     const sizes = got.mock.calls.map(([keys]) => (Array.isArray(keys) ? keys.length : 1))
     expect(Math.max(...sizes)).toBeLessThanOrEqual(100)

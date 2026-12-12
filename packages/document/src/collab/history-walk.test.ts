@@ -14,13 +14,13 @@ const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 function recorded(options: { base?: (doc: Y.Doc) => void } = {}) {
   const doc = new Y.Doc()
   options.base?.(doc)
-  const download: Download = { oldest: 0, base: options.base ? base64(Y.encodeStateAsUpdate(doc)) : '', steps: [], flags: [], people: {} }
+  const download: Download = { oldest: 0, base: options.base ? base64(Y.encodeStateAsUpdate(doc)) : '', steps: [], lost: [], names: {} }
   let at = 1_000_000
   const edit = (change: () => void, step: { by?: string[]; after?: number } = {}) => {
     const before = Y.encodeStateVector(doc)
     doc.transact(change)
     at += step.after ?? 1000
-    download.steps.push({ version: download.steps.length + 1, from: at, to: at, by: step.by ?? ['u-ada'], shape: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
+    download.steps.push({ version: download.steps.length + 1, from: at, to: at, by: step.by ?? ['u-ada'], structure: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
   }
   return { doc, download, edit }
 }
@@ -105,7 +105,7 @@ describe('walking a history', () => {
     edit(() => addRecord(doc))
     edit(() => addRecord(doc), { after: SESSION_GAP_MS - 1 })
     edit(() => addRecord(doc), { after: SESSION_GAP_MS })
-    download.flags = [{ version: 2 }, { version: 2 }, { version: 3 }]
+    download.lost = [{ version: 2 }, { version: 2 }, { version: 3 }]
 
     const walk = openWalk(download)
     expect(walk.sessions.map(({ first, last, conflicts }) => ({ first, last, conflicts }))).toEqual([
@@ -128,7 +128,7 @@ describe('walking a history', () => {
     edit(() => addRecord(doc))
     const before = Y.encodeStateVector(doc)
     restoreInto(doc, version, { id: 'r1', of: 777 })
-    download.steps.push({ version: 3, from: 2_000_000, to: 2_000_000, by: ['u-ada'], shape: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
+    download.steps.push({ version: 3, from: 2_000_000, to: 2_000_000, by: ['u-ada'], structure: false, update: base64(Y.encodeStateAsUpdate(doc, before)) })
 
     const walk = openWalk(download)
     expect(walk.changesets.map((changeset) => changeset.restored)).toEqual([undefined, undefined, 777])
@@ -138,7 +138,7 @@ describe('walking a history', () => {
   it.todo('says a change to the words of a text block touched that block, so history can mark it')
 
   it('refuses a version the history does not hold', () => {
-    expect(() => openWalk({ oldest: 0, base: '', steps: [], flags: [], people: {} }).at(0)).toThrow(RangeError)
+    expect(() => openWalk({ oldest: 0, base: '', steps: [], lost: [], names: {} }).at(0)).toThrow(RangeError)
   })
 
   it('keeps what the writer of a changeset had on screen, where the room was told', () => {
@@ -202,7 +202,7 @@ describe('naming who made a change', () => {
 
   it('says "Unknown" where nobody can be named, never a deleted account', () => {
     expect(namedWriter(people, 'unknown')).toEqual({ id: 'unknown', name: 'Unknown' })
-    expect(namedWriter(people, 'merge')).toEqual({ id: 'merge', name: 'Mind Meld' })
+    expect(namedWriter(people, 'system')).toEqual({ id: 'system', name: 'Mind Meld' })
   })
 
   it('names nobody as deleted when names could not be looked up', () => {

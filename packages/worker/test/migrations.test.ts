@@ -164,3 +164,29 @@ describe('the collection creator migration', () => {
     expect(rows('document')).toEqual([{ room: 'doc_d', collectionId: 'other', createdBy: null, bytes: 7 }])
   })
 })
+
+describe('the clean slate migration', () => {
+  it('drops every document’s row and keeps accounts, collections, members, invitations and settings', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    for (const file of files.filter((each) => each < '0016')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values ('ana', 'ana', 'ana@example.com', 1, 0, 0), ('ben', 'ben', 'ben@example.com', 1, 0, 0);
+      insert into "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId") values ('s', 9, 't', 0, 0, 'ana');
+      insert into "collection" ("id", "name", "personalOf", "createdAt", "historyDays") values ('mine', 'Private', 'ana', 1, null), ('shared', 'Household', null, 2, 30);
+      insert into "collection_member" ("collectionId", "userId", "role", "order") values ('mine', 'ana', 'editor', 'a0'), ('shared', 'ana', 'editor', 'a1'), ('shared', 'ben', 'reader', null);
+      insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values ('shared', 'cy@example.com', 'editor', 5);
+      insert into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values ('shared', 'cy@example.com', 'ana', 6);
+      insert into "history_default" ("userId", "days") values ('ana', 30);
+      insert into "appearance" ("userId", "diffMark", "palette") values ('ana', 'plain', 'standard');
+      insert into "document" ("room", "collectionId", "createdBy", "bytes") values ('doc_a', 'mine', 'ana', 100), ('doc_b', 'shared', 'ben', 2048);
+    `)
+    const kept = ['user', 'session', 'collection', 'collection_member', 'collection_invite', 'collection_inviter', 'history_default', 'appearance']
+    const rows = (table: string) => sqlite.prepare(`select * from "${table}" order by 1, 2`).all()
+    const before = Object.fromEntries(kept.map((table) => [table, rows(table)]))
+
+    apply(sqlite, files.find((each) => each.startsWith('0016'))!)
+
+    expect(rows('document')).toEqual([])
+    for (const table of kept) expect(rows(table)).toEqual(before[table])
+  })
+})

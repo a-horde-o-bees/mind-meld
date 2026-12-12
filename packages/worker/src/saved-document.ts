@@ -297,12 +297,10 @@ export class SavedDocument {
       // The change is in memory and nowhere else, so the whole document is saved instead, until the history takes it.
       console.error(`[room ${this.nameOf()}] change not stored as history:`, err)
       await this.saveSnapshot(doc, 'history failed', { rows: 0, bytes: 0 })
-      if (this.history.daysUnrecorded) void this.startFill()
       return
     }
     // Storing works again, so what the snapshot holds beyond the history is stored there now, not at the next load.
     if (this.needed && (await this.mend(doc)) && replayFits(this.replayFromOldest())) await this.letSnapshotGo()
-    if (this.history.daysUnrecorded) void this.startFill()
   }
 
   /**

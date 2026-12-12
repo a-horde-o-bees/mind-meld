@@ -28,7 +28,7 @@ function world() {
     const paused = () => (mine !== current ? new Promise<void>(() => {}) : (pause ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0))))())
     const doc = new Y.Doc()
     const history = new History(store)
-    const saved = new SavedDocument(store, history, () => 'doc_a', (line) => logs.push(JSON.parse(line)), paused)
+    const saved = new SavedDocument(store, history, () => 'document_a', (line) => logs.push(JSON.parse(line)), paused)
     await saved.load(doc, () => now)
     history.watch(doc, () => 'ana', () => now)
     previous = saved
@@ -276,12 +276,10 @@ async function holdsExactly(room: ReturnType<typeof world>) {
   return sizes
 }
 
-/** Make the room's storage as a history kept before days were recorded left it. */
-async function predateRecords(room: ReturnType<typeof world>) {
+/** Lose the days' records, as for a fill to measure them again. */
+async function loseRecords(room: ReturnType<typeof world>) {
   await room.settle()
   for (const key of [...room.store.data.keys()]) if (key.startsWith('history:day:')) room.store.data.delete(key)
-  const { changedAt: _changedAt, closed: _closed, newestDay: _newestDay, unrecorded: _unrecorded, recordRule: _recordRule, ...meta } = room.store.data.get('history:meta') as Record<string, unknown>
-  room.store.data.set('history:meta', meta)
 }
 
 const records = (room: ReturnType<typeof world>) =>
@@ -408,9 +406,9 @@ describe('what a document’s history adds each day', () => {
     await holdsExactly(room)
   })
 
-  it('answers a history kept before days were recorded at once, with the days not yet recorded unknown, and fills them in the room meanwhile', async () => {
+  it('answers a history whose days’ records are lost at once, with those days unknown, and fills them in the room meanwhile', async () => {
     const { room } = await worked(8)
-    await predateRecords(room)
+    await loseRecords(room)
     const woken = await room.wake()
     const first = await woken.saved.historySizes(woken.doc, room.now())
     expect(first.complete).toBe(false)
@@ -666,7 +664,7 @@ describe('the record each day that had changes leaves', () => {
     let who = 'ana'
     const doc = new Y.Doc()
     const history = new History(room.store)
-    const saved = new SavedDocument(room.store, history, () => 'doc_a', () => {})
+    const saved = new SavedDocument(room.store, history, () => 'document_a', () => {})
     await saved.load(doc, () => room.now())
     history.watch(doc, () => who, () => room.now())
     const name = addField(doc, { name: 'Name', kind: 'text' })
@@ -715,7 +713,7 @@ describe('the record each day that had changes leaves', () => {
     await awake.saved.startFill()
     // The last day has not closed: no step has begun after it.
     expect(records(room)).toHaveLength(5)
-    await predateRecords(room)
+    await loseRecords(room)
     const woken = await room.wake()
     setValue(woken.doc, addRecord(woken.doc, {}).id, addField(woken.doc, { name: 'New', kind: 'text' }).id, 'one change')
     await woken.save()
@@ -725,7 +723,7 @@ describe('the record each day that had changes leaves', () => {
 
   it('runs one fill at a time, however many changes come while it runs, and measures each day once', async () => {
     const { room } = await daily(6, false)
-    await predateRecords(room)
+    await loseRecords(room)
     const keys = writes(room)
     const woken = await room.wake()
     const field = addField(woken.doc, { name: 'New', kind: 'text' }).id
@@ -745,7 +743,7 @@ describe('the record each day that had changes leaves', () => {
 
   it('takes a change sent while it runs before it ends', async () => {
     const { room } = await daily(12, false)
-    await predateRecords(room)
+    await loseRecords(room)
     const woken = await room.wake()
     const field = addField(woken.doc, { name: 'New', kind: 'text' }).id
     const record = addRecord(woken.doc, {}).id
@@ -762,7 +760,7 @@ describe('the record each day that had changes leaves', () => {
 
   it('leaves nothing pending once it ends, so it keeps no room awake that nobody changes', async () => {
     const { room } = await daily(6, false)
-    await predateRecords(room)
+    await loseRecords(room)
     const woken = await room.wake()
     const real = globalThis.setTimeout
     let pending = 0
@@ -795,15 +793,14 @@ describe('the record each day that had changes leaves', () => {
     const woken0 = await room.wake()
     await woken0.saved.startFill()
     const all = records(room)
-    await predateRecords(room)
+    await loseRecords(room)
     const keys = writes(room)
     // A room that stops for good after its second day's record.
     let days = 0
     const stopping = await room.wake(() => (++days >= 2 ? new Promise<void>(() => {}) : Promise.resolve()))
     void stopping.saved.startFill()
     await new Promise((resolve) => setTimeout(resolve, 20))
-    // The newest step's day closed as the room woke, on its own document.
-    expect(records(room)).toEqual([...all.slice(0, 2), all.at(-1)])
+    expect(records(room)).toEqual(all.slice(0, 2))
 
     const next = await room.wake()
     setValue(next.doc, addRecord(next.doc, {}).id, addField(next.doc, { name: 'New', kind: 'text' }).id, 'next change')

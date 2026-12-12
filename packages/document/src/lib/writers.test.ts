@@ -16,7 +16,7 @@ describe('naming who made a change from what was recorded', () => {
   })
 
   it("names the system's own writes after it", () => {
-    expect(writerName('merge', people)).toBe('Mind Meld')
+    expect(writerName('system', people)).toBe('Mind Meld')
   })
 
   it('says "Unknown" where nobody can be named, never nothing', () => {
@@ -44,6 +44,6 @@ describe('naming who made a change from what was recorded', () => {
   it('tells the account a writer is or acts for', () => {
     expect(accountOf('u-ana')).toBe('u-ana')
     expect(accountOf('agent:u-ana')).toBe('u-ana')
-    for (const nobody of ['agent', 'merge', 'unknown']) expect(accountOf(nobody)).toBeNull()
+    for (const nobody of ['agent', 'system', 'unknown']) expect(accountOf(nobody)).toBeNull()
   })
 })

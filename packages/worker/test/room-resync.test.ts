@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { createCollection, moveDocument, resolveRoomAccess } from '../src/collections'
 import { CAPS, recordDocumentBytes } from '../src/limits'
-import { ACCESS_HEADERS, DocRoom, USER_HEADERS } from '../src/room'
+import { ACCESS_HEADERS, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
@@ -19,20 +19,20 @@ async function scene() {
   const db = migratedDatabase()
   const ana = await addUser(db, 'ana')
   const collection = await createCollection(db, ana, 'Household')
-  await resolveRoomAccess(db, ana, 'doc_first', collection.id)
-  await resolveRoomAccess(db, ana, 'doc_second', collection.id)
+  await resolveRoomAccess(db, ana, 'document_first', collection.id)
+  await resolveRoomAccess(db, ana, 'document_second', collection.id)
   const storage = memoryStorage()
   // Checked just now, so no change sets off a session check this harness has no auth for.
   await storage.put({ [LEDGER_KEY]: { ...NEW_LEDGER, recheckedAt: Date.now() } })
   const sockets: FakeSocket[] = []
   const ctx = {
-    id: { name: 'doc_second' },
+    id: { name: 'document_second' },
     storage,
     blockConcurrencyWhile: (run: () => unknown) => run(),
     getWebSockets: () => sockets,
     waitUntil: () => {},
   }
-  const room = new DocRoom(ctx as never, { DB: db } as never)
+  const room = new Room(ctx as never, { DB: db } as never)
   // Any request starts the room.
   await room.fetch(new Request('https://room.internal/', { method: 'GET' }))
 
@@ -43,7 +43,7 @@ async function scene() {
     socket.attachment = { __pk: { id, tags: [id] }, __user: null }
     sockets.push(socket)
     const connection = [...room.getConnections()].find((each) => each.id === id)!
-    const request = new Request(`https://room.internal/parties/doc-room/doc_second`, {
+    const request = new Request(`https://room.internal/parties/room/document_second`, {
       headers: { [USER_HEADERS.id]: ana, [USER_HEADERS.email]: 'ana@example.test', [ACCESS_HEADERS.role]: role },
     })
     await room.onConnect(connection as never, { request } as never)
@@ -78,11 +78,11 @@ async function scene() {
     room,
     open,
     text: () => room.document.getText('t').toString(),
-    refuse: () => recordDocumentBytes(db, 'doc_first', CAPS.storageBytesPerCollection + 1),
-    allow: () => recordDocumentBytes(db, 'doc_first', 0),
+    refuse: () => recordDocumentBytes(db, 'document_first', CAPS.storageBytesPerCollection + 1),
+    allow: () => recordDocumentBytes(db, 'document_first', 0),
     /** Move the document to a collection of its own, and tell its room as the Worker does after a move. */
     async moveOut() {
-      await moveDocument(db, ana, 'doc_second', (await createCollection(db, ana, 'Work')).id)
+      await moveDocument(db, ana, 'document_second', (await createCollection(db, ana, 'Work')).id)
       expect((await room.fetch(new Request('https://room.internal/', { method: 'POST' }))).status).toBe(204)
     },
   }

@@ -1,4 +1,4 @@
-export type ListedType = 'doc'
+export type ListedType = 'document'
 
 /** The plain kinds of document a new one starts as. Every template is one of these or a customized version of one. */
 export const BASES = ['text', 'markdown', 'list', 'tree', 'table'] as const

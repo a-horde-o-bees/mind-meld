@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react'
  */
 const chosen = new Map<string, string>()
 const listeners = new Set<() => void>()
-const key = (documentId: string) => `mind-meld:view:${documentId}`
+const key = (documentId: string) => `mind-meld:block:${documentId}`
 
 function remembered(documentId: string): string | null {
   try {

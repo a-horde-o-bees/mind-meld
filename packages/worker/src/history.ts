@@ -66,10 +66,11 @@ export interface Entry {
   /** Who sent the changes: an account id, or `agent:` and the account an agent acted for. */
   by: string[]
   /** Whether fields, choices or tables changed, as opposed to records only. */
-  shape: boolean
+  structure: boolean
   bytes: number
   parts: number
-  flags: number
+  /** How many values combining lost in it, each kept under its own key. */
+  lost: number
   /** The one record and field every change in the entry was made to. Absent when they were made to more than one. */
   place?: string
   /** What its writer had on screen as they made it. Absent when their device did not say, as for work done offline, and for an agent. */
@@ -79,14 +80,10 @@ export interface Entry {
   /**
    * The start of the UTC day the step belongs to, which a discard before the
    * next midnight folds it with: the day the step that opened its day began
-   * in (see `begins`). Absent for a step stored before steps were given one,
-   * which belongs to the day it began in.
+   * in (see `begins`).
    */
-  day?: number
+  day: number
 }
-
-/** The day a step belongs to. */
-const dayOfStep = (entry: Entry): number => entry.day ?? dayStart(entry.from)
 
 export interface LostValue {
   kind: 'conflict' | 'late'
@@ -118,11 +115,11 @@ export interface Session {
   from: number
   to: number
   by: string[]
-  shape: boolean
+  structure: boolean
   steps: Step[]
 }
 
-export type Step = Omit<Entry, 'bytes' | 'parts' | 'flags' | 'place'>
+export type Step = Omit<Entry, 'bytes' | 'parts' | 'lost' | 'place' | 'day'>
 
 /** Everything the history holds, for a device to walk through without asking again. */
 export interface Whole {
@@ -132,7 +129,7 @@ export interface Whole {
   base: Uint8Array
   /** Every entry after the base, oldest first, each with the changes it holds. */
   steps: (Step & { update: Uint8Array })[]
-  flags: LostValue[]
+  lost: LostValue[]
 }
 
 interface Meta {
@@ -154,23 +151,12 @@ interface Meta {
    * it closed with no step made since, and in a history with no step yet.
    */
   openDay?: number
-  /** Set while a day that closed may have no record, until a fill finds none missing. */
-  unrecorded?: true
-  /**
-   * How the days' records were measured. Records made before every measured
-   * encoding was normalised, and before a day closed once every step in
-   * progress at midnight had ended, disagree with a discard: they are dropped
-   * as the history opens, once, which this marks.
-   */
-  recordRule?: typeof RECORD_RULE
 }
-
-const RECORD_RULE = 2
 
 interface Recorded {
   at: number
   by: string
-  shape: boolean
+  structure: boolean
   seen: Seen | null
   place: string | null
   update: Uint8Array
@@ -180,13 +166,11 @@ interface Recorded {
 }
 
 const META_KEY = 'history:meta'
-const WRITERS_KEY = 'history:authors'
+const WRITERS_KEY = 'history:writers'
 const ENTRY = 'history:entry:'
 const UPDATE = 'history:update:'
-const LOST = 'history:flag:'
+const LOST = 'history:lost:'
 const BASE = 'history:base:'
-/** Where the figures of discards were kept before days were recorded: cleared with the records measured before normalising. */
-const FOLDING = 'history:folding:'
 const DAY_RECORD = 'history:day:'
 
 const pad = (value: number) => String(value).padStart(12, '0')
@@ -277,7 +261,7 @@ export class History {
   private measured: { changes: number; base: number } | null = null
   /** Whether the history makes the document it watches once what is recorded is stored: false while a snapshot holds what it does not. */
   private makes = true
-  private readonly examined = new WeakMap<Y.Transaction, { shape: boolean; place: string | null; found: Loss[] }>()
+  private readonly examined = new WeakMap<Y.Transaction, { structure: boolean; place: string | null; found: Loss[] }>()
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly storage: HistoryStorage) {}
@@ -291,29 +275,13 @@ export class History {
     this.writersByClient = (await this.storage.get<Record<string, ClientWriters>>(WRITERS_KEY)) ?? {}
     if (stored) {
       this.meta = stored
-      if (stored.recordRule !== RECORD_RULE) await this.dropOldRecords()
       // While a day is due to close, which steps are in progress is asked before each change.
       if (this.dayDue(now)) await this.loadRecent()
       return
     }
     const parts = splitSnapshot(state ?? new Uint8Array())
-    this.meta = { next: 1, base: 0, baseGeneration: 0, baseParts: parts.length, baseBytes: state?.byteLength ?? 0, bytes: state?.byteLength ?? 0, compactedAt: now, recordRule: RECORD_RULE }
+    this.meta = { next: 1, base: 0, baseGeneration: 0, baseParts: parts.length, baseBytes: state?.byteLength ?? 0, bytes: state?.byteLength ?? 0, compactedAt: now }
     await this.putAll({ ...chunks(parts, (part) => baseKey(0, part)), [META_KEY]: this.meta })
-  }
-
-  /**
-   * Drop the days' records measured the old way, and the figures kept before
-   * them. The records go before the mark that says they went, so a room
-   * stopped between the two drops them again. The days before the newest
-   * step's are then without a record.
-   */
-  private async dropOldRecords(): Promise<void> {
-    const head = this.meta.next - 1
-    const newest = head > this.meta.base ? await this.storage.get<StoredEntry>(entryKey(head)) : undefined
-    await this.deleteAll([...(await this.storage.list({ prefix: DAY_RECORD })).keys(), ...(await this.storage.list({ prefix: FOLDING })).keys()])
-    const { closed: _closed, recorded: _recorded, unrecorded: _unrecorded, openDay: _openDay, ...meta } = this.meta as Meta & { recorded?: number; closed?: number }
-    this.meta = { ...meta, recordRule: RECORD_RULE, ...(newest === undefined ? {} : { openDay: dayOfStep(newest), unrecorded: true as const }) }
-    await this.storage.put({ [META_KEY]: this.meta })
   }
 
   /**
@@ -391,7 +359,7 @@ export class History {
       try {
         // In this order: looking for losses reads maps by name, which gives a
         // top-level type not yet read a new identity the other two cannot find.
-        const examined = { shape: changesStructure(tr), place: placeOf(tr), found: conflictLosses(tr) }
+        const examined = { structure: changesStructure(tr), place: placeOf(tr), found: conflictLosses(tr) }
         this.examined.set(tr, examined)
       } catch (err) {
         console.error('[history] change not examined:', err)
@@ -405,7 +373,7 @@ export class History {
       const before = this.measured?.changes === this.changes ? this.measured.base : undefined
       this.changes++
       const at = clock()
-      this.pending.push({ at, by: writerFor(origin), shape: examined?.shape ?? false, seen: seenOf(origin), place: examined?.place ?? null, update, found: [...this.late, ...(examined?.found ?? [])], ...(before === undefined ? {} : { before }) })
+      this.pending.push({ at, by: writerFor(origin), structure: examined?.structure ?? false, seen: seenOf(origin), place: examined?.place ?? null, update, found: [...this.late, ...(examined?.found ?? [])], ...(before === undefined ? {} : { before }) })
       this.late = []
     })
   }
@@ -478,15 +446,15 @@ export class History {
       if (makes()) return true
       // Against the state vector: the update carries the whole delete set, so a difference that only deletes is in it too.
       const missing = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(built))
-      let examined = { shape: true, place: null as string | null }
+      let examined = { structure: true, place: null as string | null }
       built.once('afterTransaction', (tr: Y.Transaction) => {
-        examined = { shape: changesStructure(tr), place: placeOf(tr) }
+        examined = { structure: changesStructure(tr), place: placeOf(tr) }
       })
       Y.applyUpdate(built, missing)
       if (!makes()) return false
       // A step of its own: no change before it grows to take it in.
       this.seal(this.meta.next - 1)
-      await this.store([{ at, by: UNKNOWN_WRITER, shape: examined.shape, seen: null, place: examined.place, update: missing, found: [] }])
+      await this.store([{ at, by: UNKNOWN_WRITER, structure: examined.structure, seen: null, place: examined.place, update: missing, found: [] }])
       return true
     })
   }
@@ -566,10 +534,10 @@ export class History {
             from: each.at,
             to: each.at,
             by: [each.by],
-            shape: each.shape,
+            structure: each.structure,
             bytes: update.byteLength,
             parts: parts.length,
-            flags: 0,
+            lost: 0,
             written,
             day: day!,
             ...(each.place === null ? {} : { place: each.place }),
@@ -585,11 +553,11 @@ export class History {
           where = traceWhere(remembers, found.trace)
         }
         const by = (written: WrittenAt & { value: unknown }) => ({ by: this.writerOf(written), value: written.value })
-        const lost: LostValue =
+        const value: LostValue =
           found.kind === 'conflict'
             ? { kind: 'conflict', version: entry.version, at: each.at, where, kept: found.kept && by(found.kept), dropped: by(found.dropped) }
             : { kind: 'late', version: entry.version, at: each.at, where, reason: found.reason, dropped: by(found.dropped) }
-        puts[lostKey(entry.version, entry.flags++)] = lost
+        puts[lostKey(entry.version, entry.lost++)] = value
       }
 
       Object.assign(puts, rowsOf(entry, update, parts))
@@ -644,7 +612,7 @@ export class History {
     const index = this.inProgress(each.by, each.seen, each.at, recent)
     if (index === null || blocked(recent, index, each.place)) return null
     const { entry } = recent[index]!
-    return entry.place === each.place && entry.shape === each.shape && entry.bytes + each.update.byteLength <= RUN_BYTES ? recent[index]! : null
+    return entry.place === each.place && entry.structure === each.structure && entry.bytes + each.update.byteLength <= RUN_BYTES ? recent[index]! : null
   }
 
   /**
@@ -825,7 +793,7 @@ export class History {
       const limit = pageSize(query.limit)
       const stored = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(query.before ?? this.meta.next), reverse: true, limit: limit + 1 })
       const found = [...stored.values()]
-      const page = found.slice(0, limit).map(({ version, from, to, by, shape, seen }) => ({ version, from, to, by, shape, ...(seen ? { seen } : {}) }))
+      const page = found.slice(0, limit).map(({ version, from, to, by, structure, seen }) => ({ version, from, to, by, structure, ...(seen ? { seen } : {}) }))
       return { sessions: sessionsOf(page), ...(found.length > limit ? { next: page[page.length - 1]!.version } : {}), oldest: this.meta.base }
     })
   }
@@ -838,17 +806,17 @@ export class History {
       const steps: Whole['steps'] = []
       for await (const page of this.pages(this.meta.base + 1, this.meta.next)) {
         for (const entry of page) {
-          const { version, from, to, by, shape, seen } = entry
-          steps.push({ version, from, to, by, shape, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
+          const { version, from, to, by, structure, seen } = entry
+          steps.push({ version, from, to, by, structure, ...(seen ? { seen } : {}), update: await this.readUpdate(entry) })
         }
       }
       const lost = await this.storage.list<LostValue>({ prefix: LOST, start: lostKey(this.meta.base + 1, 0) })
-      return { oldest: this.meta.base, base, steps, flags: [...lost.values()] }
+      return { oldest: this.meta.base, base, steps, lost: [...lost.values()] }
     })
   }
 
   /** Where combining changes lost something, newest first. Each names the version that still exists and holds its change. */
-  lost(query: { cursor?: string; limit?: number } = {}): Promise<{ flags: LostValue[]; next?: string }> {
+  lost(query: { cursor?: string; limit?: number } = {}): Promise<{ lost: LostValue[]; next?: string }> {
     return this.inTurn(async () => {
       await this.write()
       const limit = pageSize(query.limit)
@@ -857,7 +825,7 @@ export class History {
       const found = [...stored]
       const versions = await this.versionsHolding(found.slice(0, limit).map(([, lost]) => lost.version))
       const page = found.slice(0, limit).map(([, lost]) => ({ ...lost, version: versions.find((version) => version >= lost.version) ?? lost.version }))
-      return { flags: page, ...(found.length > limit ? { next: found[limit - 1]![0] } : {}) }
+      return { lost: page, ...(found.length > limit ? { next: found[limit - 1]![0] } : {}) }
     })
   }
 
@@ -904,8 +872,8 @@ export class History {
         // So does a step that runs across midnight: merged with others, it would show them as made across it
         // too. Steps merge only within the day they belong to, so no merge reaches past where a day closed,
         // and only with steps begun the same UTC day, so a merged step still lies within one day.
-        const together = (a: Entry, b: Entry) => dayOfStep(a) === dayOfStep(b) && dayOf(a.from) === dayOf(b.from)
-        if (first && !crosses(first) && !crosses(entry) && together(first, entry) && first.shape === entry.shape) group.push(entry)
+        const together = (a: Entry, b: Entry) => a.day === b.day && dayOf(a.from) === dayOf(b.from)
+        if (first && !crosses(first) && !crosses(entry) && together(first, entry) && first.structure === entry.structure) group.push(entry)
         else groups.push((group = [entry]))
       }
       for (const each of groups) if (each.length > 1) await this.mergeEntries(each)
@@ -928,11 +896,6 @@ export class History {
       const folded = foldedBefore(await this.stored(this.meta.base + 1, this.meta.next), before).filter((entry) => entry.version <= through)
       if (folded.length > 0) await this.fold(folded)
     })
-  }
-
-  /** Whether a day that closed may be without its record, for a fill to measure. */
-  get daysUnrecorded(): boolean {
-    return this.meta.unrecorded === true
   }
 
   /**
@@ -976,13 +939,7 @@ export class History {
       const all = run.entries!
       const { days, records } = await this.dayRecords(all)
       const day = days.find((each) => !holds(records.get(each), all, each))
-      if (day === undefined) {
-        if (this.meta.unrecorded) {
-          delete this.meta.unrecorded
-          await this.storage.put({ [META_KEY]: this.meta })
-        }
-        return false
-      }
+      if (day === undefined) return false
       const end = foldedBefore(all, day + DAY).length
       if (!run.doc) {
         run.doc = new Y.Doc({ gc: true })
@@ -1006,9 +963,9 @@ export class History {
    * days where the room closed them.
    */
   private async dayRecords(all: Entry[]): Promise<{ days: number[]; records: Map<number, DayRecord> }> {
-    const days = [...new Set(all.map(dayOfStep))].sort((a, b) => a - b).slice(0, -1)
+    const days = [...new Set(all.map((entry) => entry.day))].sort((a, b) => a - b).slice(0, -1)
     const records = new Map([...(await this.storage.list<DayRecord>({ prefix: DAY_RECORD }))].map(([key, record]) => [Number(key.slice(DAY_RECORD.length)), record]))
-    const gone = [...records.keys()].filter((day) => all.length === 0 || day < dayOfStep(all[0]!))
+    const gone = [...records.keys()].filter((day) => all.length === 0 || day < all[0]!.day)
     await this.deleteAll(gone.map(dayKey))
     for (const day of gone) records.delete(day)
     return { days, records }
@@ -1036,7 +993,7 @@ export class History {
         const folded = foldedBefore(all, before)
         if (folded.length === 0) return unchanged
         const last = folded[folded.length - 1]!
-        const record = folded.length === all.length ? (whole === null ? null : { reach: last.version, base: whole }) : records.get(dayOfStep(last))
+        const record = folded.length === all.length ? (whole === null ? null : { reach: last.version, base: whole }) : records.get(last.day)
         if (!record || record.reach !== last.version) return null
         const bytes = folded.reduce((sum, entry) => sum + entry.bytes, 0)
         return grows(record.base, this.meta.baseBytes, bytes) ? unchanged : { reach: record.reach, bytes: this.meta.bytes - this.meta.baseBytes - bytes + record.base, base: record.base }
@@ -1055,7 +1012,7 @@ export class History {
     return this.inTurn(async () => {
       await this.write()
       const first = [...(await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(this.meta.next), limit: 1 })).values()][0]
-      return first ? dayOfStep(first) : null
+      return first ? first.day : null
     })
   }
 
@@ -1134,7 +1091,7 @@ function grows(built: number, base: number, folded: number): boolean {
 
 /** The entries, oldest first, up to the first one whose day has not ended by `before`. */
 function foldedBefore<T extends Entry>(entries: T[], before: number): T[] {
-  const end = entries.findIndex((entry) => dayOfStep(entry) + DAY > before)
+  const end = entries.findIndex((entry) => entry.day + DAY > before)
   return end === -1 ? entries : entries.slice(0, end)
 }
 
@@ -1162,10 +1119,10 @@ export function sessionsOf(steps: Step[]): Session[] {
       current.from = Math.min(current.from, step.from)
       current.to = Math.max(current.to, step.to)
       current.by = [...new Set([...current.by, ...step.by])]
-      current.shape ||= step.shape
+      current.structure ||= step.structure
       current.steps.push(step)
     } else {
-      sessions.push({ from: step.from, to: step.to, by: [...step.by], shape: step.shape, steps: [step] })
+      sessions.push({ from: step.from, to: step.to, by: [...step.by], structure: step.structure, steps: [step] })
     }
   }
   return sessions

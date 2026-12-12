@@ -21,7 +21,7 @@ const unmeasured: HistorySizes = {
   ],
   complete: true,
 }
-const listed: Listed = { room: 'doc_a', bytes: 1000, measured: measure(unmeasured), title: 'Plans', path: 'Work', listedId: null }
+const listed: Listed = { room: 'document_a', bytes: 1000, measured: measure(unmeasured), title: 'Plans', path: 'Work', listedId: null }
 
 const rowAt = (cut: number) =>
   text(

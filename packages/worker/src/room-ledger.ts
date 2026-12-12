@@ -47,7 +47,7 @@ export interface CopyWriter {
 
 /** The message that tells each open copy whose changes are whose, so a change can show who made it. */
 export function writersMessage(writers: CopyWriter[]): string {
-  return `authors:${JSON.stringify(writers)}`
+  return `writers:${JSON.stringify(writers)}`
 }
 
 /**
