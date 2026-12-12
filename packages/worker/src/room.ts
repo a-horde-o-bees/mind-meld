@@ -15,6 +15,7 @@ import { retentionOf } from './retention'
 import type { Env } from './env'
 import { collectionOverStorage, NOT_TAKING, recordDocumentBytes, type NotTaking } from './limits'
 import { SavedDocument } from './saved-document'
+import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT, removesOnly, sizeOf } from '@mind-meld/document/collab/fullness'
 import { readSeenMessage, type Seen } from '@mind-meld/document/lib/seen'
 import { authorsMessage, COLLECTIONS_MESSAGE, copiesMessage, LOOK_AGAIN_MESSAGE, recheckDue, savingMessage, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
@@ -75,6 +76,8 @@ interface ConnState {
   seen?: Seen | null
   /** Why this copy was last told the room takes none of its changes; absent while it takes them. */
   notTaking?: NotTaking
+  /** Set once a change of this copy's is turned away for taking the document past its backstop, until the room takes the copy's answer to asking what it lacks. */
+  overshot?: true
 }
 
 /**
@@ -99,11 +102,12 @@ export class DocRoom extends YServer<Env> {
     debounceMaxWait: 1,
   }
 
-  private receivedSinceSave = 0
   private unsaved = false
   private ledger: Ledger = { ...NEW_LEDGER }
   private history = new History(this.ctx.storage)
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
+  /** Asked for while the document is still empty, so it is bounded from the first change it loads. */
+  private size = sizeOf(this.document)
   private writers = new RoomWriters(this.document, (client) => this.history.used(client))
   private flags = new FlagRecords(this.ctx.storage)
   /** On a collection's index alone, which keeps its saved blocks. */
@@ -121,6 +125,8 @@ export class DocRoom extends YServer<Env> {
    * for what it lacks. Forgotten in sleep: a room asks every copy as it wakes.
    */
   private heldBack = false
+  /** Whether the room takes the changes of the message being read. */
+  private takingThis = false
   /**
    * The writer each open copy was last told writes under each number, by
    * socket. Forgotten in sleep, after which a copy is told each again once.
@@ -203,7 +209,6 @@ export class DocRoom extends YServer<Env> {
     // triggers for the same change has nothing left to write.
     if (!this.unsaved) return
     this.unsaved = false
-    this.receivedSinceSave = 0
     await this.saved.save(this.document)
     await this.thinHistory()
     // A save follows every change that arrives; the database hears of a size
@@ -255,22 +260,27 @@ export class DocRoom extends YServer<Env> {
 
   override async onMessage(connection: Connection<ConnState>, message: WSMessage): Promise<void> {
     if (message === CUSTOM_PREFIX + LOOK_AGAIN_MESSAGE) return this.lookAgain(connection)
-    if (typeof message !== 'string' && firstByte(message) === SYNC_MESSAGE) {
-      this.receivedSinceSave += message.byteLength
+    let removal = false
+    if (typeof message !== 'string' && byteAt(message, 0) === SYNC_MESSAGE) {
       // Sessions are re-validated when the room is awake for a change anyway,
       // rather than on a timer that would wake it while nobody is editing.
       if (recheckDue(this.ledger, Date.now(), this.env)) {
         const closed = await this.recheckConnections()
         if (closed.has(connection.id)) return
       }
+      const update = syncUpdate(message)
+      this.takingThis = update !== null && this.takes(connection, update, byteAt(message, 1) === SYNC_STEP_2)
+      removal = this.takingThis && removesOnly(update!)
       // A removed record's contents are forgotten here, so a value written
       // into one is discarded as it is applied: the history reads it first.
-      const update = this.isReadOnly(connection) ? null : syncUpdate(message)
-      if (update) this.history.arriving(this.document, update)
+      if (this.takingThis) this.history.arriving(this.document, update!)
     }
     super.onMessage(connection, message)
-    // The change just turned away may be the one that filled the document.
-    this.tellSaving()
+    this.takingThis = false
+    // What it lacks of a copy that overshot may since have been removed there, and be small enough to take.
+    if (removal && connection.state?.overshot) connection.send(syncStep1(this.document))
+    // The change just read may be the one that filled the document, or a removal that brought it back under.
+    this.askAgainIfTaking()
     await this.flagCollided()
   }
 
@@ -281,7 +291,9 @@ export class DocRoom extends YServer<Env> {
    */
   private async lookAgain(connection: Connection<ConnState>): Promise<void> {
     const role = connection.state?.role
-    if (!role || !canWrite(role) || this.notTaking() === null) return
+    if (!role || !canWrite(role)) return
+    if (connection.state?.overshot) connection.send(syncStep1(this.document))
+    if (this.notTaking() === null) return
     await this.accountForStorage()
     this.askAgainIfTaking()
   }
@@ -374,20 +386,15 @@ export class DocRoom extends YServer<Env> {
     if (writes(call) || call.call === 'what_if') {
       // A room woken by this call has not yet asked whether its collection is
       // full; an agent's write is held to that like anyone's,
-      // and a what-if answers that the write would be refused.
+      // and a what-if answers as the write would.
       await this.accountForStorage()
       this.askAgainIfTaking()
-      const notTaking = this.notTaking()
-      if (notTaking !== null) {
-        const why = NOT_TAKING[notTaking]
-        if (call.call === 'what_if') return Response.json({ result: { would: 'refuse', message: why, reason: why } })
-        return Response.json({ error: why }, { status: 400 })
-      }
     }
     const writer = userId ? `agent:${userId}` : 'agent'
     try {
       if (call.call === 'writers') return Response.json({ result: [...new Set([...this.history.writers(), ...this.flags.writers(this.document)])] })
-      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write))
+      const collectionFull = this.ledger.overStorage ? NOT_TAKING.collection : undefined
+      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write), collectionFull)
       if (writes(call)) await this.checkFlags()
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.
@@ -473,24 +480,51 @@ export class DocRoom extends YServer<Env> {
     }
   }
 
-  /**
-   * A CRDT client can write anything to its own copy, so a reader's updates are
-   * dropped here; nothing stored inside the document could stop them.
-   * Everyone's are dropped while the document is larger than a room holds or
-   * its collection is over its storage.
-   */
+  /** Whether the room takes the changes of the message it is reading, as `takes` judged them. */
   override isReadOnly(connection: Connection<ConnState>): boolean {
     const role = connection.state?.role
-    if (!role || !canWrite(role)) return true
-    if (this.notTaking() === null) return false
-    this.heldBack = true
+    return !role || !canWrite(role) || !this.takingThis
+  }
+
+  /**
+   * Whether the room takes an update a copy sent. A CRDT client can write
+   * anything to its own copy, so a reader's are dropped here; nothing stored
+   * inside the document could stop them. Short of its backstop a document
+   * takes every editor's, past its limit too, so changes made apart are all
+   * kept; the channel on each device stops additions at the limit. Past the
+   * backstop, or while its collection is over its storage, it takes only
+   * removals. An update that would itself take the document past the
+   * backstop, or start a new one past its limit, is turned away from that
+   * copy alone.
+   */
+  private takes(connection: Connection<ConnState>, update: Uint8Array, whole: boolean): boolean {
+    const state = connection.state
+    if (!state || !canWrite(state.role)) return false
+    if (removesOnly(update)) return true
+    if (this.notTaking() !== null) {
+      this.heldBack = true
+      return false
+    }
+    const starting = this.document.store.clients.size === 0
+    if (starting ? update.byteLength > DOCUMENT_LIMIT : this.size.wouldPass(update.byteLength, DOCUMENT_BACKSTOP)) {
+      if (!state.overshot) connection.setState({ ...state, overshot: true })
+      return false
+    }
+    // A copy's answer to the room asking for what it lacks carries everything the copy holds that the room does not.
+    if (whole && state.overshot) connection.setState({ ...state, overshot: undefined })
     return true
   }
 
-  /** Why the room takes no changes, or null while it takes them. A document over the cap stays so whatever its collection frees. */
+  /** Why the room takes no changes but removals, or null while it takes them. A document past its backstop stays so whatever its collection frees. */
   private notTaking(): NotTaking | null {
-    if (this.saved.full(this.document, this.receivedSinceSave)) return 'document'
+    if (this.size.reaches(DOCUMENT_BACKSTOP)) return 'document'
     return this.ledger.overStorage ? 'collection' : null
+  }
+
+  /** Why the room takes none of a copy's changes but removals, or null while it takes them. */
+  private notTakingFrom(state: ConnState): NotTaking | null {
+    if (!canWrite(state.role)) return null
+    return this.notTaking() ?? (state.overshot ? 'change' : null)
   }
 
   /**
@@ -501,11 +535,10 @@ export class DocRoom extends YServer<Env> {
    * the room's sleep.
    */
   private tellSaving(): void {
-    let now: NotTaking | null | undefined
     for (const connection of this.getConnections<ConnState>()) {
       const state = connection.state
       if (!state) continue
-      const due = canWrite(state.role) ? (now === undefined ? (now = this.notTaking()) : now) : null
+      const due = this.notTakingFrom(state)
       if ((state.notTaking ?? null) === due) continue
       connection.setState({ ...state, notTaking: due ?? undefined })
       this.sendCustomMessage(connection, savingMessage(due))
@@ -574,10 +607,8 @@ export class DocRoom extends YServer<Env> {
   }
 }
 
-function firstByte(message: ArrayBuffer | ArrayBufferView): number | undefined {
-  return message instanceof ArrayBuffer
-    ? new Uint8Array(message, 0, Math.min(1, message.byteLength))[0]
-    : new Uint8Array(message.buffer, message.byteOffset, Math.min(1, message.byteLength))[0]
+function byteAt(message: ArrayBuffer | ArrayBufferView, index: number): number | undefined {
+  return message instanceof ArrayBuffer ? new Uint8Array(message)[index] : new Uint8Array(message.buffer, message.byteOffset, message.byteLength)[index]
 }
 
 /** A sync message asking a copy for what `doc` lacks: everything it holds past `doc`'s state vector. */

@@ -4,7 +4,7 @@ import { buildHash } from './router'
  * Whether a document's room takes the changes made here, as the room last
  * said. Information only: the room decides what it keeps, whatever this says.
  */
-export type Saving = { taking: true } | { taking: false; reason: 'collection' | 'document'; message: string }
+export type Saving = { taking: true } | { taking: false; reason: 'collection' | 'document' | 'change'; message: string }
 
 /** What a copy holds until its room says otherwise: a room tells an editor only when it takes none of its changes. */
 export const SAVING: Saving = { taking: true }
@@ -20,7 +20,7 @@ export function readSavingMessage(message: string): Saving | null {
   try {
     const read = JSON.parse(message.slice(SAVING_PREFIX.length)) as Partial<{ taking: boolean; reason: string; message: string }>
     if (read.taking === true) return SAVING
-    if (read.taking === false && (read.reason === 'collection' || read.reason === 'document') && typeof read.message === 'string') {
+    if (read.taking === false && (read.reason === 'collection' || read.reason === 'document' || read.reason === 'change') && typeof read.message === 'string') {
       return { taking: false, reason: read.reason, message: read.message }
     }
   } catch {
@@ -71,6 +71,12 @@ export function savingAnnouncement(indicator: Indicator, wasNotSaving: boolean):
 /** A copy's word from its room on saving, which a reconnecting copy forgets until its room says again. */
 export interface SavingState {
   current(): Saving
+  /**
+   * Why the document's collection takes only removals, as its room last said
+   * it, kept while the copy is offline: the collection is not freed by a
+   * device losing its connection.
+   */
+  collectionFull(): string | undefined
   hear(message: string): void
   /** The copy lost its connection: whatever the room said no longer stands. */
   forget(): void
@@ -79,6 +85,7 @@ export interface SavingState {
 
 export function createSavingState(): SavingState {
   let current = SAVING
+  let collectionFull: string | undefined
   const listeners = new Set<() => void>()
   const set = (next: Saving) => {
     if (next === current) return
@@ -87,9 +94,14 @@ export function createSavingState(): SavingState {
   }
   return {
     current: () => current,
+    collectionFull: () => collectionFull,
     hear: (message) => {
       const heard = readSavingMessage(message)
-      if (heard) set(heard)
+      if (!heard) return
+      // A room past its own limits says so first, and says nothing then of its collection.
+      if (heard.taking) collectionFull = undefined
+      else if (heard.reason === 'collection') collectionFull = heard.message
+      set(heard)
     },
     forget: () => set(SAVING),
     subscribe: (listener) => {

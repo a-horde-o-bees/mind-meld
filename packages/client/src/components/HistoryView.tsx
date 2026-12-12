@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type * as Y from 'yjs'
 import { channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
 import { touchItem } from '@mind-meld/document/collab/collection-index'
-import { roomFor } from '../collab/docs'
+import { contextFor, roomFor } from '../collab/docs'
 import type { DocHandle } from '../collab/docs'
 import { authorsOf, barHeight, glowsOf, madeOn, openWalk, type Changeset, type Download, type Session, type Walk } from '@mind-meld/document/collab/history-walk'
 import { createColours, paint, type Colours } from '../collab/colours'
@@ -189,7 +189,7 @@ export function HistoryView({
       held.set(versions.after, { doc: shown.doc, at: changesets[shown.index]!.to })
       held.set(versions.before, { doc: shown.version.before, at: changesets[shown.index - 1]?.to ?? null })
     }
-    return channelOf(live.doc, () => ({ past: (version) => held.get(version) }))
+    return channelOf(live.doc, () => ({ ...contextFor(live.doc), past: (version) => held.get(version) }))
   }, [live.doc, history, shown, versions])
   // The menu offers what the live document opens through, and a restore measures itself against it.
   const now = useReading(useMemo(() => channelOf(live.doc), [live.doc]))

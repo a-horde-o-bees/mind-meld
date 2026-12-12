@@ -4,6 +4,7 @@ import { TEMPLATE_KEYS, templateBase, templateIcon, type RoomCall } from './agen
 import { canWrite, CollectionError, listCollections, membership, registerDocument, resolveRoomAccess, type RoomAccess } from './collections'
 import { listMembers } from './members'
 import { indexRoomOf, isValidRoom } from './routing'
+import { DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
 import { makeId } from '@mind-meld/document/lib/id'
 import { writerName } from '@mind-meld/document/lib/writers'
 import { namesOf } from './history-names'
@@ -36,6 +37,8 @@ export class ToolError extends Error {
 }
 
 const TITLE_MAX = 200
+
+const MB = 1024 * 1024
 
 const READ_ONLY_DOCUMENT = 'This account can only read that document.'
 
@@ -95,7 +98,7 @@ const CHANGES =
   'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call describe_changes for the operations and their fields before the first change of a kind you have not made yet.'
 
 const HOW_CHANGES_WORK =
-  'All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A call whose changes do more than they name makes nothing and answers with every such consequence under "consequences", each with "change", its position in the list from 0, and counts of what it would do: deleting a table, field, choice or block, always; deleting a record that takes records belonging to it or empties references to it; changing a field so that values no longer fit its kind, references keep only their first record or point into a table it no longer points at, or its rules flag values they did not; stopping a calculated field or leaving a block lacking what it uses; replacing a placed copy, losing what was changed in it. Each is measured after the changes before it in the list. Repeat the same call with "confirm": true once all of it is meant. To test a list without making it, send it to what_if, which takes the same changes, makes nothing and answers whether change_document would refuse it and why, what it would do beyond what it names, that it would change nothing, or what it would create; send it to change_document to make it.'
+  `All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A call whose changes do more than they name makes nothing and answers with every such consequence under "consequences", each with "change", its position in the list from 0, and counts of what it would do: deleting a table, field, choice or block, always; deleting a record that takes records belonging to it or empties references to it; changing a field so that values no longer fit its kind, references keep only their first record or point into a table it no longer points at, or its rules flag values they did not; stopping a calculated field or leaving a block lacking what it uses; replacing a placed copy, losing what was changed in it. Each is measured after the changes before it in the list. Repeat the same call with "confirm": true once all of it is meant. A document holds at most ${DOCUMENT_LIMIT / MB} MB, and read_schema answers how full it is. While a document is full, or its collection stores all it may, only removals are made: deleting a record, field, table, block, choice or link, clearing a schedule's outcome, setting values to null, and clearing text or cutting words from it. Any other change is refused with the reason, and so is a list that would take a document past its limit, whole. To test a list without making it, send it to what_if, which takes the same changes, makes nothing and answers whether change_document would refuse it and why, what it would do beyond what it names, that it would change nothing, or what it would create; send it to change_document to make it.`
 
 /** What each kind of change takes, given to an agent when it asks and not before. */
 const CHANGE_REFERENCE = {
@@ -143,7 +146,7 @@ const CHANGE_REFERENCE = {
 - edit_text { record, field, find, replace } or { block, find, replace } replaces the one place the Markdown "find" occurs. Prefer this for small edits.
 - write_text { record, field, markdown, base? } or { block, markdown, base? } stores new Markdown. Pass as "base" the Markdown you read before editing, so only the parts you changed are touched and someone else's typing elsewhere is kept; the write is refused if they changed the same part, and you should read the text again.`,
   reading: `Reading a document, with read_schema and read_records. Nothing here is a change.
-- read_schema answers, under tables, each table with its fields by id, name and kind, and its naming field as nameBy. A reference field's target is the table it points into. A field or table lists under "unsettled" the parts of its configuration that are in conflict, which take no effect until settled and are absent from its structure: settle_conflict in the shape group says more. With full it also gives the ids of each choice, the other details of a field, the blocks the document shows under "blocks" and anything in conflict under "conflicts".
+- read_schema answers, under tables, each table with its fields by id, name and kind, and its naming field as nameBy. A reference field's target is the table it points into. A field or table lists under "unsettled" the parts of its configuration that are in conflict, which take no effect until settled and are absent from its structure: settle_conflict in the shape group says more. With full it also gives the ids of each choice, the other details of a field, the blocks the document shows under "blocks" and anything in conflict under "conflicts". Read as the document is now, it says under "size" how full it is: { bytes, limit, full }, bytes being what its contents take and full true once they reach the limit, after which it takes only removals.
 - read_records answers a page of records, each with all its values keyed by field id, with "total" and, when there are more, "next" to pass as cursor. With table, that table's records. With block, what that table or list block shows: the records passing its filters and those of the blocks around it, in its order, with only the fields it shows, and for a text block its words as { text } in Markdown. With record, that one record and, under "referring" for each reference field pointing at it, the id and name of the first records there.
 - In values, rich text is Markdown, a reference that holds several is the ids it points at, and a schedule is its pattern, with "due" giving its next open date. The records group says what form each kind of value takes.
 - A value in conflict has no value until it is settled, and nothing worked out from it has one either. A record lists under "unsettled" the ids of its fields with no value for that reason, each absent from values: a field in conflict, whose candidates are under "conflicts", each { value, by, name } as set_values in the records group says, and a calculated field that counts or adds up a value in conflict, or records whose reference in conflict could settle on this one. A record named by a field that is unsettled has "nameUnsettled": true, and its name is "Unsettled". A block or a list under "referring" reads apart, under "unplaced", the records it cannot place: those whose reference to the record handed, value a filter tests, value it sorts by or schedule is unsettled. A filter places a record whose candidates all pass, and leaves out one whose candidates all fail. unplaced is not paged and not counted in total.
@@ -243,7 +246,7 @@ export const TOOLS = [
     name: 'read_schema',
     title: 'Read structure',
     description:
-      "A document's structure: its tables, each with its fields by id, name and kind. Read this before reading or changing records, whose values are keyed by field id. With full, also choice ids, blocks and every other detail.",
+      "A document's structure: its tables, each with its fields by id, name and kind, and how full the document is. Read this before reading or changing records, whose values are keyed by field id. With full, also choice ids, blocks and every other detail.",
     input: z.object({ document, full: z.boolean().optional().describe('Give every detail. Needed for choice ids and blocks.'), version }),
     readOnly: true,
     run: async (access, args) =>

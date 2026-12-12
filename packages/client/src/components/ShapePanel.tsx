@@ -2,14 +2,14 @@ import type * as Y from 'yjs'
 import { FIELD_KINDS, canBeUnique, canChangeKind, CHANGEABLE_KINDS, type Value, type Field, type Table } from '@mind-meld/document/collab/records'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
-import { OperationError } from '@mind-meld/document/collab/operations'
+import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
 import { calculationSources } from '@mind-meld/document/collab/outline'
 import type { Reading } from '@mind-meld/document/collab/reading'
 import { KIND_LABELS, ShapeMark, UnsettledMark, shapeNote, useReading, useWas } from './RecordsView'
 import { UNSETTLED_WORDS, isUnsettled } from '@mind-meld/document/lib/unsettled'
 import { levelKey, tableKey } from '@mind-meld/document/collab/shape-diff'
 import { BlocksEditor } from './BlocksEditor'
-import type { DocHandle } from '../collab/docs'
+import { contextFor, type DocHandle } from '../collab/docs'
 import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
@@ -87,7 +87,7 @@ function NamedBy({ shown, data, list }: { shown: Reading; data: Channel; list: s
  * blocks, which say what is shown of that.
  */
 export function ShapePanel({ doc, handle }: { doc: Y.Doc; handle?: DocHandle }) {
-  const data = useMemo(() => channelOf(doc), [doc])
+  const data = useMemo(() => channelOf(doc, () => contextFor(doc)), [doc])
   const shown = useReading(data)
   const tables = shown.tables()
   const was = useWas()
@@ -275,7 +275,7 @@ function attempt(change: () => boolean): boolean {
   try {
     return change()
   } catch (error) {
-    if (!(error instanceof OperationError)) throw error
+    if (!(error instanceof OperationError) || error instanceof NoRoom) throw error
     return false
   }
 }

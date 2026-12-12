@@ -4,6 +4,8 @@ import { clearDocument, IndexeddbPersistence } from 'y-indexeddb'
 import YProvider from 'y-partyserver/provider'
 import { writeUpdate } from 'y-protocols/sync'
 import * as Y from 'yjs'
+import { sizeOf } from '@mind-meld/document/collab/fullness'
+import type { ChangeContext } from '@mind-meld/document/collab/operations'
 import { createTeller, type Seen } from '@mind-meld/document/lib/seen'
 import type { ItemType } from '@mind-meld/document/lib/types'
 import { createSavingState, lookAgain, onReturn, type SavingState } from '../lib/saving'
@@ -68,6 +70,15 @@ interface Entry {
 
 const entries = new Map<string, Entry>()
 
+/** What each open document's room has said of saving, by document. */
+const savings = new WeakMap<Y.Doc, SavingState>()
+
+/** What a change to a document needs to know that the document itself cannot say: whether its collection is full, as its room last said. */
+export function contextFor(doc: Y.Doc): ChangeContext {
+  const collectionFull = savings.get(doc)?.collectionFull()
+  return collectionFull === undefined ? {} : { collectionFull }
+}
+
 const REAP_DELAY_MS = 30_000
 
 export function acquireDoc(room: string, collectionId: string): DocHandle {
@@ -82,6 +93,8 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
   }
 
   const doc = new Y.Doc()
+  // Asked for while the document is empty, so how full it is stays bounded from its first change without encoding it.
+  sizeOf(doc)
   const persistence = new IndexeddbPersistence(`mind-meld:${room}`, doc)
   const provider = new YProvider(location.host, room, doc, {
     party: PARTY,
@@ -99,6 +112,7 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
 
   const sending = paceSending(provider, doc)
   const saving = createSavingState()
+  savings.set(doc, saving)
   provider.on('custom-message', saving.hear)
   provider.on('status', ({ status }: { status: string }) => {
     if (status !== 'connected') saving.forget()

@@ -1,3 +1,5 @@
+import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
+
 /**
  * The numbers that bound what one account, collection, address or network can
  * cost, and the counter behind the rate limits. Free of Worker-runtime imports
@@ -17,20 +19,21 @@ export const CAPS = {
   storageBytesPerCollection: 100 * MB,
   /** Documents one collection may hold. Named only in the message that refuses one more. */
   documentsPerCollection: 1000,
-  /**
-   * What one document's contents may take, encoded. A room holds its whole
-   * document in memory and encodes all of it to load a copy or take a
-   * snapshot, so this is a ceiling on that work and not an allowance: history
-   * counts only toward the collection's storage, the limit people are meant
-   * to meet.
-   */
-  documentBytes: 10 * MB,
+  /** What one document's contents may take, encoded: past it a document takes only removals. */
+  documentBytes: DOCUMENT_LIMIT,
+  /** How far past that a room lets a document grow while it takes changes from devices that were apart. */
+  documentBackstopBytes: DOCUMENT_BACKSTOP,
 } as const
 
-/** Why a document takes no changes, in the words a person and an agent are both given. */
+/**
+ * Why a room takes no changes but removals, or none of one copy's, in the
+ * words a person and an agent are both given. A collection's is also why the
+ * channel refuses everything else while it is full.
+ */
 export const NOT_TAKING = {
-  document: `This document is not taking changes: it holds more than ${CAPS.documentBytes / MB} MB, the most one document can.`,
-  collection: `This document is not taking changes: its collection stores more than ${CAPS.storageBytesPerCollection / MB} MB, the most a collection can. Free some of the collection’s storage to save changes again.`,
+  document: `This document holds far more than ${CAPS.documentBytes / MB} MB, the most one document can, so only removals from it are saved. Remove something from it to save changes again.`,
+  collection: `This document’s collection is full: it stores more than ${CAPS.storageBytesPerCollection / MB} MB, the most a collection can, so only removals are saved. Free some of the collection’s storage to add to it again.`,
+  change: `A change made here would take this document far past ${CAPS.documentBytes / MB} MB, the most one document can hold, so it is not saved. Remove what was added here to save changes again.`,
 } as const
 
 export type NotTaking = keyof typeof NOT_TAKING
@@ -71,11 +74,6 @@ export async function withinRate(db: D1Database, key: string, rate: Rate, now = 
   // Nothing else removes a counter whose window has passed.
   await db.prepare(`delete from "rate_limit" where "resetAt" <= ?`).bind(now).run()
   return (row?.count ?? 1) <= rate.max
-}
-
-/** Whether a document whose contents take `contentsBytes`, encoded, has outgrown what one room will hold. */
-export function documentFull(contentsBytes: number): boolean {
-  return contentsBytes > CAPS.documentBytes
 }
 
 /** Bytes stored in each collection an account is in, by collection id; one storing nothing is left out. */

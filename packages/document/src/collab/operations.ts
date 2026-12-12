@@ -9,6 +9,7 @@ import { handedOn, refined, type BlockProps, type Passed } from '../lib/block'
 import type { Limits } from '../lib/rules'
 import { consequenceSaid } from '../lib/delete-prompt'
 import { foresee, type Consequence } from './consequences'
+import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, removesOnly, sizeOf } from './fullness'
 import * as records from './records'
 import * as blocks from './blocks'
 import * as saving from './saved-blocks'
@@ -429,6 +430,8 @@ export interface ChangeContext {
   people?: Record<string, string>
   /** The versions a restore may read from, by number. A document cannot travel inside a change, so the caller holds them. */
   past?: (version: number) => Past | undefined
+  /** Why the document's collection takes only removals, while it stores all it may. Only whoever holds the collection's figures knows. */
+  collectionFull?: string
 }
 
 export interface Created {
@@ -857,6 +860,35 @@ export function versionsNamed(changes: unknown): number[] {
   return restoredFrom(changes)
 }
 
+/** A change refused because the document or its collection has no room for it. Nothing of its list is made. */
+export class NoRoom extends OperationError {}
+
+const REMOVALS = new Set(['delete_record', 'delete_field', 'delete_table', 'delete_block', 'delete_choice', 'remove_link', 'clear_outcome'])
+
+const cleared = (value: unknown) => value === null || value === '' || (Array.isArray(value) && value.length === 0)
+
+/**
+ * Whether a change only takes something away: deletes a record, field, table,
+ * block, choice, link or schedule outcome, clears values, or clears or cuts
+ * text. Only such changes are made while a document or its collection is
+ * full. Moving and renaming take nothing away.
+ */
+export function isRemoval(raw: unknown): boolean {
+  if (typeof raw !== 'object' || raw === null) return false
+  const change = raw as Args
+  if (REMOVALS.has(change.op as string)) return true
+  switch (change.op) {
+    case 'set_values':
+      return typeof change.values === 'object' && change.values !== null && Object.values(change.values).every(cleared)
+    case 'write_text':
+      return change.markdown === ''
+    case 'edit_text':
+      return change.replace === ''
+    default:
+      return false
+  }
+}
+
 /** Whether the call accepts every consequence its changes have. */
 export interface Accepting {
   confirm?: boolean
@@ -942,15 +974,32 @@ interface Rehearsal {
  * change that cannot be made.
  */
 function rehearse(doc: Y.Doc, changes: unknown[], context: ChangeContext, measured = false): Rehearsal {
+  const removing = changes.every(isRemoval)
+  if (!removing && context.collectionFull !== undefined) throw new NoRoom(context.collectionFull)
   // Yjs cannot roll a document back, so a list is rehearsed on a copy, and made in the document only once all of
   // it can be. It is made there afresh, not carried over from the copy: a change is known as its writer's by the
   // number of the copy it was written in, and each copy that ever wrote stays in what every device exchanges to sync.
   const draft = new Y.Doc()
   const consequences: Consequence[] = []
   try {
-    Y.applyUpdate(draft, Y.encodeStateAsUpdate(doc))
+    const whole = Y.encodeStateAsUpdate(doc)
+    sizeOf(doc).learn(whole.byteLength)
+    if (!removing && whole.byteLength >= DOCUMENT_LIMIT) throw new NoRoom(DOCUMENT_FULL)
+    Y.applyUpdate(draft, whole)
+    // What the list adds is the update it makes, as a room counts what a device sends it.
+    let added = 0
+    let items = false
+    draft.on('update', (update: Uint8Array) => {
+      added += update.byteLength
+      items ||= !removesOnly(update)
+    })
     const before = measured ? contentsOf(draft) : ''
     const created = draft.transact(() => makeAll(draft, changes, context, consequences))
+    if (!removing && whole.byteLength + added > DOCUMENT_LIMIT) throw new NoRoom(CHANGE_TOO_LARGE)
+    // A room taking only removals drops an update that carries any item, so a removal that writes one would be shown
+    // here and never kept: clearing a value to '' rather than null, or cutting words that join two paragraphs.
+    if (items && context.collectionFull !== undefined) throw new NoRoom(context.collectionFull)
+    if (items && whole.byteLength >= DOCUMENT_BACKSTOP) throw new NoRoom(DOCUMENT_FULL)
     return { created, consequences, ...(measured ? { unchanged: contentsOf(draft) === before } : {}) }
   } finally {
     draft.destroy()
@@ -964,6 +1013,9 @@ function rehearse(doc: Y.Doc, changes: unknown[], context: ChangeContext, measur
  * with `as`, and later changes in the list refer to it as `@name`. A list in
  * which any change has a consequence is refused with all of them, each
  * measured after the changes before it, unless the call carries `confirm`.
+ * While the document or its collection is full, a list is made only if every
+ * change in it is a removal, and a list that would take the document past its
+ * limit is refused whole.
  */
 export function applyChanges(doc: Y.Doc, changes: unknown, context: ChangeContext = {}, accepting: Accepting = {}): Created[] {
   const list = listOf(changes)

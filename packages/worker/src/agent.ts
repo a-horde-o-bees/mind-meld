@@ -10,9 +10,10 @@ import {
   readSchema,
   versionsNamed,
   whatIf,
+  type ChangeContext,
   type PageQuery,
-  type Past,
 } from '@mind-meld/document/collab/operations'
+import { sizeOf } from '@mind-meld/document/collab/fullness'
 import {
   calledAs,
   deleteKept,
@@ -75,8 +76,15 @@ export { NeedsAccepting, OperationError }
 /**
  * Answer a call, reading from the document's history where the call asks for the past.
  * Everything the call writes is written inside `writing`, in one synchronous run after its last await.
+ * `collectionFull` says why the document's collection takes only removals, while it does.
  */
-export async function answerRoomCall(doc: Y.Doc, call: Exclude<RoomCall, { call: 'writers' }>, history: History, writing: <T>(write: () => T) => T = (write) => write()): Promise<unknown> {
+export async function answerRoomCall(
+  doc: Y.Doc,
+  call: Exclude<RoomCall, { call: 'writers' }>,
+  history: History,
+  writing: <T>(write: () => T) => T = (write) => write(),
+  collectionFull?: string,
+): Promise<unknown> {
   switch (call.call) {
     case 'versions':
       return history.versions(call)
@@ -87,13 +95,15 @@ export async function answerRoomCall(doc: Y.Doc, call: Exclude<RoomCall, { call:
       return { ...whole, base: toBase64(whole.base), steps: whole.steps.map((step) => ({ ...step, update: toBase64(step.update) })) }
     }
     case 'schema':
+      if (call.version === undefined) return { ...(answerNow(doc, call) as object), size: sizeOf(doc).fullness() }
+      return answerNow(await history.at(call.version), call)
     case 'records':
       return answerNow(call.version === undefined ? doc : await history.at(call.version), call)
     case 'change':
     case 'what_if': {
       // A list of changes is made at once, so the versions it restores from are found first. One not kept is left out, and the change naming it refuses.
       const found = await history.pasts(versionsNamed(call.changes))
-      return writing(() => answerNow(doc, call, (version) => found.get(version)))
+      return writing(() => answerNow(doc, call, { past: (version) => found.get(version), ...(collectionFull === undefined ? {} : { collectionFull }) }))
     }
     default:
       return writing(() => answerNow(doc, call))
@@ -107,16 +117,16 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' | 'history' }>, past?: (version: number) => Past | undefined): unknown {
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'versions' | 'flags' | 'history' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
     case 'schema':
       return call.full ? readSchema(doc) : readOutline(doc)
     case 'records':
       return readPaged(doc, call.query)
     case 'change':
-      return applyChanges(doc, call.changes, { people: call.people, ...(past ? { past } : {}) }, { confirm: call.confirm === true })
+      return applyChanges(doc, call.changes, { people: call.people, ...context }, { confirm: call.confirm === true })
     case 'what_if':
-      return whatIf(doc, call.changes, { people: call.people, ...(past ? { past } : {}) })
+      return whatIf(doc, call.changes, { people: call.people, ...context })
     case 'template':
       applyOne(doc, { op: 'apply_template', template: call.key })
       return null

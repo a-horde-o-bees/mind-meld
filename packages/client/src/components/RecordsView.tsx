@@ -13,7 +13,7 @@ import type { ReadRecord } from '@mind-meld/document/collab/operations'
 import { readingOf, type Reading } from '@mind-meld/document/collab/reading'
 import { nobody, paint } from '../collab/colours'
 import { UNKNOWN_NAME } from '@mind-meld/document/lib/writers'
-import type { DocHandle } from '../collab/docs'
+import { contextFor, type DocHandle } from '../collab/docs'
 import { GLOW_MS, showIn, type Glow } from '../collab/highlights'
 import { useGlows } from '../collab/hooks'
 import { useLastEdit } from '../collab/last-edit'
@@ -213,7 +213,7 @@ const NO_MEMBERS: Member[] = []
 function useChannel(doc: Y.Doc, members: Member[]): Channel {
   const people = useRef(members)
   people.current = members
-  return useMemo(() => channelOf(doc, () => ({ people: Object.fromEntries(people.current.map((member) => [member.userId, member.name])) })), [doc])
+  return useMemo(() => channelOf(doc, () => ({ ...contextFor(doc), people: Object.fromEntries(people.current.map((member) => [member.userId, member.name])) })), [doc])
 }
 
 /**

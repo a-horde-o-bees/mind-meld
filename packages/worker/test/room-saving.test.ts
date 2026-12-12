@@ -109,11 +109,13 @@ describe('telling an open copy whether its changes are taken', () => {
     expect(reader.told()).toEqual([])
   })
 
-  it('tells an editor its document holds more than one document can, once it does, and a reader nothing', async () => {
-    const { open } = await scene()
+  it('tells an editor its document holds more than a room takes changes to, once it does, and a reader nothing', async () => {
+    const { room, open } = await scene()
     const editor = await open('editor')
     const reader = await open('reader')
-    await editor.type('x'.repeat(CAPS.documentBytes + 1000))
+    room.document.getText('t').insert(0, 'x'.repeat(CAPS.documentBackstopBytes))
+    expect(editor.told()).toEqual([])
+    await editor.type('x')
     expect(editor.told()).toEqual([documentFull])
     expect(reader.told()).toEqual([])
   })

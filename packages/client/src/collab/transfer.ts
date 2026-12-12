@@ -3,6 +3,7 @@ import type { CollectionItem } from '@mind-meld/document/lib/types'
 import type { Base } from '@mind-meld/document/lib/types'
 import { adoptItem, createItem, deleteFolder, deleteItem, folderContents, plantFolders, saveTemplate, updateItem, type SavedTemplate } from '@mind-meld/document/collab/collection-index'
 import { applyShape, applyTemplate, inferBase, readShape, type Shape, type Template } from '@mind-meld/document/collab/templates'
+import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/document/collab/fullness'
 import { Refused } from '../lib/saving'
 import { acquireDoc, indexRoomFor, makeId, releaseDoc, roomFor, type DocHandle } from './docs'
 
@@ -141,6 +142,7 @@ async function copyInto(
   const source = acquireDoc(sourceRoom, fromCollectionId)
   try {
     await synced(source)
+    if (sizeOf(source.doc).wouldPass(0, DOCUMENT_LIMIT)) throw new Error(COPY_TOO_LARGE)
     const id = makeId()
     await register(roomFor(item.type, id), targetCollectionId)
     const created = createItem(index, item.type, title, authorId, place?.folder ?? null, item.icon, item.base, id)
