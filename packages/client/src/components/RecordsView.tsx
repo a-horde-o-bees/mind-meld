@@ -1,6 +1,6 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import { updateListed } from '@mind-meld/document/collab/collection-list'
+import { contentsOf } from '../collab/contents'
 import { fragmentText } from '@mind-meld/document/collab/rich-text'
 import type { RowFrame } from '@mind-meld/document/collab/rows'
 import { question } from '@mind-meld/document/lib/delete-prompt'
@@ -9,7 +9,7 @@ import { blockText, hasStructure, type Block } from '@mind-meld/document/collab/
 import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '@mind-meld/document/collab/outline'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '@mind-meld/document/lib/block'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/document/collab/channel'
-import type { ReadRecord } from '@mind-meld/document/collab/operations'
+import { OperationError, type ReadRecord } from '@mind-meld/document/collab/operations'
 import { readingOf, type Reading } from '@mind-meld/document/collab/reading'
 import { nobody, paint } from '../collab/colours'
 import { UNKNOWN_NAME } from '@mind-meld/document/lib/writers'
@@ -310,7 +310,13 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
       collectionId={collectionId}
       listed={listed}
       handle={handle}
-      first={{ synced, onTemplate: (template) => updateListed(listDoc, listed.id, { icon: iconAfter(listed.icon, template), base: template.base }) }}
+      first={{
+        synced,
+        onTemplate: (template) =>
+          void contentsOf(listDoc, { id: collectionId, role: readOnly ? 'reader' : 'editor' })
+            .change([{ op: 'change_document', document: listed.id, icon: iconAfter(listed.icon, template), base: template.base }])
+            .catch((err: unknown) => window.alert(err instanceof OperationError ? err.reason : String(err))),
+      }}
     />
   )
   // A block is shown where it stands: through the menu when the document opens on the block at the top around it, and on a page of its own otherwise.

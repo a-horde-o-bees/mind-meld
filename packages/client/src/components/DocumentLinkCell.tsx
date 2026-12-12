@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { getListed, listedMap } from '@mind-meld/document/collab/collection-list'
+import { useContents, useContentsValue } from '../collab/contents'
 import { listRoomFor } from '../collab/docs'
-import { useDoc, useYValue } from '../collab/hooks'
+import { useDoc } from '../collab/hooks'
 import { documentLinkFromAddress, linkedDocument, locateDocument } from '../lib/document-link'
 import { buildHash } from '../lib/router'
 
@@ -82,11 +82,8 @@ function LinkedDocument({ link }: { link: string }) {
   const target = linkedDocument(link)
   const listHandle = useDoc(collectionId ? listRoomFor(collectionId) : null, collectionId)
   const listDoc = listHandle?.doc ?? null
-  const listed = useYValue(
-    listDoc ? listedMap(listDoc) : null,
-    () => (listDoc && target ? getListed(listDoc, target.id) : null),
-    [listDoc, link],
-  )
+  const contents = useContents(listDoc, { id: collectionId ?? '', role: 'reader' })
+  const listed = useContentsValue(contents, (read) => (target ? read.document(target.id) : null), null, [link])
 
   if (!collectionId || !target || !listed) {
     return (

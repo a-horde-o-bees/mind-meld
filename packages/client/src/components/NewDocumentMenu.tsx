@@ -1,18 +1,21 @@
 import { useState } from 'react'
-import type * as Y from 'yjs'
-import { deleteTemplate, listTemplates } from '@mind-meld/document/collab/collection-list'
-import { useYValue } from '../collab/hooks'
+import type { LocalCollection, SavedTemplate } from '@mind-meld/document/collab/collection-channel'
+import { deleteTemplate } from '../collab/deleting'
+import { useContentsValue } from '../collab/contents'
+import { reporting } from './DocumentMenu'
 import { BASIC, groupTemplates } from '@mind-meld/document/collab/templates'
 import { starterOf, starterOfSaved, type Starter } from '../collab/transfer'
+
+const NO_TEMPLATES: SavedTemplate[] = []
 
 /**
  * What a new document can start as: the plain kinds, each just that one thing,
  * and under "From template" every customized version, gathered by the plain
  * kind it is a version of.
  */
-export function NewDocumentItems({ listDoc, onPick }: { listDoc: Y.Doc; onPick: (starter: Starter) => void }) {
+export function NewDocumentItems({ contents, onPick }: { contents: LocalCollection; onPick: (starter: Starter) => void }) {
   const [expanded, setExpanded] = useState(false)
-  const saved = useYValue(listDoc.getMap('templates'), () => listTemplates(listDoc), [listDoc])
+  const saved = useContentsValue(contents, (read) => read.templates(), NO_TEMPLATES)
   return (
     <>
       {BASIC.map((template) => (
@@ -42,9 +45,11 @@ export function NewDocumentItems({ listDoc, onPick }: { listDoc: Y.Doc; onPick: 
                   className="menu__remove"
                   title={`Delete the template “${template.title}”`}
                   aria-label={`Delete the template ${template.title}`}
-                  onClick={() => {
-                    if (window.confirm(`Delete the template “${template.title}”? Documents made from it stay.`)) deleteTemplate(listDoc, template.id)
-                  }}
+                  onClick={() =>
+                    void reporting(async () => {
+                      await deleteTemplate(contents, template)
+                    })
+                  }
                 >
                   ✕
                 </button>

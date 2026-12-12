@@ -7,9 +7,9 @@ import {
 } from 'dockview-react'
 import 'dockview-react/dist/styles/dockview.css'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { getListed, listedMap, updateListed } from '@mind-meld/document/collab/collection-list'
+import { useContents, useContentsValue } from '../collab/contents'
 import { listRoomFor, roomFor } from '../collab/docs'
-import { useDoc, useYValue } from '../collab/hooks'
+import { useDoc } from '../collab/hooks'
 import { RoomProvider } from '../collab/fullness'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { canWrite, type Collection } from '../lib/collections'
@@ -18,7 +18,7 @@ import type { PhonePane } from '../lib/phone'
 import { captureThumbnail, pruneThumbnails, useThumbnail } from '../lib/thumbnails'
 import type { Person } from '@mind-meld/document/lib/types'
 import { arrangementOf, byCollection, panelId, settleTabGroups, tabOf, type Tab } from '../lib/workbench'
-import { DocumentMenu } from './DocumentMenu'
+import { DocumentMenu, reporting } from './DocumentMenu'
 import { Overview } from './Overview'
 import { HistoryView } from './HistoryView'
 import { RecordsView } from './RecordsView'
@@ -220,12 +220,10 @@ function useListed(tab: Tab) {
   const collection = collections.find((each) => each.id === tab.collectionId) ?? null
   const listHandle = useDoc(collection ? listRoomFor(tab.collectionId) : null, collection ? tab.collectionId : null)
   const listDoc = listHandle?.doc ?? null
-  const listed = useYValue(
-    listDoc ? listedMap(listDoc) : null,
-    () => (listDoc ? getListed(listDoc, tab.id) : null),
-    [listDoc, tab.id],
-  )
-  return { collection, collections, selfId, selfName, listHandle, listDoc, listed }
+  const contents = useContents(listDoc, { id: tab.collectionId, role: collection?.role, writer: selfId })
+  const listed = useContentsValue(contents, (read) => read.document(tab.id), null, [tab.id])
+  const rename = (title: string) => void reporting(async () => { await contents?.change([{ op: 'change_document', document: tab.id, title }]) })
+  return { collection, collections, selfId, selfName, listHandle, listDoc, listed, rename }
 }
 
 /** The open document's ⋯ menu, for someone who can change it. */
@@ -390,7 +388,7 @@ function PhoneBar({
 
 /** The open document's name on a phone, with its menu, turning into a field while it is renamed. */
 function PhoneTitle({ tab }: { tab: Tab }) {
-  const { listDoc, listed } = useListed(tab)
+  const { listDoc, listed, rename } = useListed(tab)
   const [renaming, setRenaming] = useState(false)
   if (renaming && listDoc && listed) {
     return (
@@ -399,7 +397,7 @@ function PhoneTitle({ tab }: { tab: Tab }) {
         label="Document name"
         onDone={(next) => {
           setRenaming(false)
-          if (next !== null) updateListed(listDoc, listed.id, { title: next })
+          if (next !== null) rename(next)
         }}
       />
     )
@@ -483,7 +481,7 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
 }
 
 function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
-  const { collection, listHandle, listDoc, listed } = useListed(params)
+  const { collection, listHandle, listDoc, listed, rename } = useListed(params)
   const [renaming, setRenaming] = useState(false)
   const writable = collection !== null && canWrite(collection)
   const title = listed?.title || 'Untitled'
@@ -521,7 +519,7 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
           label="Document name"
           onDone={(next) => {
             setRenaming(false)
-            if (next !== null) updateListed(listDoc, listed.id, { title: next })
+            if (next !== null) rename(next)
           }}
         />
       </div>

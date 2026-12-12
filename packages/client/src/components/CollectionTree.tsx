@@ -8,17 +8,9 @@ import {
 import { useTree } from '@headless-tree/react'
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import {
-  listChildren,
-  listFolders,
-  moveFolder,
-  moveListed,
-  renameFolder,
-  updateListed,
-  type Child,
-  type Folder,
-} from '@mind-meld/document/collab/collection-list'
+import type { Child, CollectionChange, Folder, LocalCollection } from '@mind-meld/document/collab/collection-channel'
 import { setTreeDrag } from '../lib/document-drag'
+import { reporting } from './DocumentMenu'
 import type { ListedDocument } from '@mind-meld/document/lib/types'
 
 const ROOT = 'root'
@@ -33,23 +25,20 @@ const FLAG_TITLES = {
 }
 
 /** Everything the tree asks about, read once for each change to the list. */
-function snapshot(doc: Y.Doc) {
+function snapshot(contents: LocalCollection) {
   const nodes = new Map<string, Node>([[ROOT, { kind: 'root' }]])
   const children = new Map<string, string[]>()
-  for (const parent of [null, ...listFolders(doc).map((folder) => folder.id)]) {
-    const listed = listChildren(doc, parent)
+  for (const parent of [null, ...contents.folders().map((folder) => folder.id)]) {
+    const listed = contents.children(parent)
     children.set(parent ?? ROOT, listed.map((child) => child.id))
     for (const child of listed) nodes.set(child.id, child)
   }
   return { nodes, children }
 }
 
-function useVersion(doc: Y.Doc): number {
+function useVersion(contents: LocalCollection): number {
   const [version, bump] = useReducer((count: number) => count + 1, 0)
-  useEffect(() => {
-    doc.on('update', bump)
-    return () => doc.off('update', bump)
-  }, [doc])
+  useEffect(() => contents.watch(bump), [contents])
   return version
 }
 
@@ -61,6 +50,7 @@ const nameOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : nod
  */
 export function CollectionTree({
   doc,
+  contents,
   collectionId,
   label,
   writable,
@@ -69,7 +59,9 @@ export function CollectionTree({
   listedMenu,
   folderMenu,
 }: {
+  /** The list itself, which a drag to another collection carries. */
   doc: Y.Doc
+  contents: LocalCollection
   collectionId: string
   label: string
   writable: boolean
@@ -78,8 +70,8 @@ export function CollectionTree({
   listedMenu: (listed: ListedDocument, rename: () => void) => ReactNode
   folderMenu: (folder: Folder, rename: () => void) => ReactNode
 }) {
-  const version = useVersion(doc)
-  const data = useMemo(() => snapshot(doc), [doc, version])
+  const version = useVersion(contents)
+  const data = useMemo(() => snapshot(contents), [contents, version])
 
   // Folders are open unless closed here. Remembering the open ones would show
   // every folder closed until the list has arrived from the server.
@@ -108,11 +100,20 @@ export function CollectionTree({
       const parent = target.item.getId() === ROOT ? null : target.item.getId()
       // Dropped onto a folder rather than between two rows, an entry goes last.
       const start = 'insertionIndex' in target ? target.insertionIndex : Number.MAX_SAFE_INTEGER
-      items.forEach((item, offset) => {
+      // A folder dropped inside itself stays where it is, and the rest still move.
+      const parents = new Map(contents.folders().map((folder) => [folder.id, folder.parent]))
+      const inside = (id: string) => {
+        for (let at = parent; at !== null; at = parents.get(at) ?? null) if (at === id) return true
+        return false
+      }
+      const moves = items.flatMap((item, offset): CollectionChange[] => {
         const node = item.getItemData()
-        if (node.kind === 'doc') moveListed(doc, node.id, start + offset, parent)
-        if (node.kind === 'folder') moveFolder(doc, node.id, parent, start + offset)
+        if (node.kind === 'folder' && inside(node.id)) return []
+        if (node.kind === 'doc') return [{ op: 'move_document', document: node.id, in: parent, index: start + offset }]
+        if (node.kind === 'folder') return [{ op: 'move_folder', folder: node.id, in: parent, index: start + offset }]
+        return []
       })
+      if (moves.length > 0) void reporting(async () => { await contents.change(moves) })
       if (parent !== null) target.item.expand()
     },
     canRename: () => writable,
@@ -120,8 +121,8 @@ export function CollectionTree({
       const node = item.getItemData()
       const name = value.trim()
       if (name === '' || name === nameOf(node)) return
-      if (node.kind === 'doc') updateListed(doc, node.id, { title: name })
-      if (node.kind === 'folder') renameFolder(doc, node.id, name)
+      if (node.kind === 'doc') void reporting(async () => { await contents.change([{ op: 'change_document', document: node.id, title: name }]) })
+      if (node.kind === 'folder') void reporting(async () => { await contents.change([{ op: 'change_folder', folder: node.id, title: name }]) })
     },
     onPrimaryAction: (item) => {
       const node = item.getItemData()
