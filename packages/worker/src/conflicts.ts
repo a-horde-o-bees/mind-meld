@@ -10,9 +10,9 @@ const BOOKKEEPING = '$'
 /**
  * Put the values a merge chose between back in front of people. On a field of
  * a record both are flagged and neither is the record's value until someone
- * settles it. On a name, a setting or a place, which must hold something, the
- * one the merge kept stands and both are flagged beside it. Anything else a
- * merge lost stays in the history alone.
+ * settles it. On a name, part of a configuration or a place, which must hold
+ * something, the one the merge kept stands and both are flagged beside it.
+ * Anything else a merge lost stays in the history alone.
  *
  * `writerOf` says who sent what was written where, as the history recorded them.
  * Answers how many places were flagged.

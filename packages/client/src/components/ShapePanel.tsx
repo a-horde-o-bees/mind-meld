@@ -19,10 +19,10 @@ import { Expandable, InlineText, Menu, RenameInput } from './ui'
 
 // Stands for the document's own records in the target chooser, where an empty value means nothing is chosen yet.
 
-// What a chooser shows while its setting is in conflict, which no option it offers can be.
+// What a chooser shows while what it configures is in conflict, which no option it offers can be.
 const UNSET = '\u0000unsettled'
 
-/** The choice a chooser offers nothing for while its setting is in conflict: it is shown and cannot be picked. */
+/** The choice a chooser offers nothing for while what it configures is in conflict: it is shown and cannot be picked. */
 function Unset() {
   return (
     <option value={UNSET} disabled>
@@ -32,7 +32,7 @@ function Unset() {
 }
 
 /**
- * The box for a setting in conflict: neither ticked nor unticked, since
+ * The box for configuration in conflict: neither ticked nor unticked, since
  * neither candidate takes effect. Ticking or unticking it sets it, which
  * settles it.
  */
@@ -44,10 +44,10 @@ function UnsettledBox({ label, onChange }: { label: string; onChange: (on: boole
   return <input ref={box} type="checkbox" checked={false} aria-label={`${label}: ${UNSETTLED_WORDS}`} onChange={(event) => onChange(event.target.checked)} />
 }
 
-type Setting = NonNullable<Field['unsettled']>[number]
+type ConfigPart = NonNullable<Field['unsettled']>[number]
 
-// The words for each setting that can be in conflict, where a field's row sums them up.
-const SETTING_WORDS: Record<Setting, string> = {
+// The words for each part of a field's configuration that can be in conflict, where its row sums them up.
+const CONFIG_PART_WORDS: Record<ConfigPart, string> = {
   hidden: 'hidden',
   required: 'required',
   unique: 'unique',
@@ -295,13 +295,13 @@ const numberOr = (raw: string): number | undefined => (raw.trim() === '' || !Num
 /** What a field is set up with, then the conditions its values are flagged against, gathered under one heading because none of them is ever enforced on a write. */
 function FieldProperties({ shown, data, field }: { shown: Reading; data: Channel; field: Field }) {
   const limits = field.limits ?? {}
-  const unsettled = (setting: Setting) => field.unsettled?.includes(setting) ?? false
+  const unsettled = (part: ConfigPart) => field.unsettled?.includes(part) ?? false
   const mark = (...keys: string[]) => <UnsettledMark places={keys.map((key) => `fields|${field.id}|${key}`)} />
-  // An input left empty over a setting in conflict changes nothing: only something written settles it.
-  const written = (setting: Setting, raw: string) => !(unsettled(setting) && raw.trim() === '')
-  // An input not typed into is drawn afresh once its setting is settled, so it shows what was kept.
-  const drawn = (setting: Setting) => (unsettled(setting) ? 'unsettled' : 'set')
-  const set = (settings: Omit<Extract<Change, { op: 'change_field' }>, 'op' | 'field'>) => asking(data, [{ op: 'change_field', field: field.id, ...settings }])
+  // An input left empty over configuration in conflict changes nothing: only something written settles it.
+  const written = (part: ConfigPart, raw: string) => !(unsettled(part) && raw.trim() === '')
+  // An input not typed into is drawn afresh once what it configures is settled, so it shows what was kept.
+  const drawn = (part: ConfigPart) => (unsettled(part) ? 'unsettled' : 'set')
+  const set = (configuration: Omit<Extract<Change, { op: 'change_field' }>, 'op' | 'field'>) => asking(data, [{ op: 'change_field', field: field.id, ...configuration }])
   const limit = (patch: Limits) => attempt(() => set({ limits: { ...limits, ...patch } }))
   const preset = (value: Value) => attempt(() => set({ default: value }))
   const held = field.defaultValue
@@ -526,7 +526,7 @@ function ShapeField({ shown, data, field, index }: { shown: Reading; data: Chann
               ...(unfit > 0 ? [unfit === 1 ? '⚠ 1 value does not fit' : `⚠ ${unfit} values do not fit`] : []),
               ...setup(shown, field),
               ...summarise({ ...field, unique: field.unique && canBeUnique(field) }),
-              ...(field.unsettled ? [`⚠ ${UNSETTLED_WORDS}: ${field.unsettled.map((setting) => SETTING_WORDS[setting]).join(', ')}`] : []),
+              ...(field.unsettled ? [`⚠ ${UNSETTLED_WORDS}: ${field.unsettled.map((part) => CONFIG_PART_WORDS[part]).join(', ')}`] : []),
             ]}
           >
             {() => <FieldProperties shown={shown} data={data} field={field} />}

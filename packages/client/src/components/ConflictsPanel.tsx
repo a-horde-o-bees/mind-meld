@@ -23,9 +23,9 @@ const ASPECTS: Record<string, string> = {
   nameBy: 'which field names its records',
 }
 
-/** What a flagged place is, in words: the thing it belongs to and which of its settings. */
+/** What a flagged place is, in words: the thing it belongs to and which part of it. */
 function placeOf(shown: Reading, { map, id, key }: Collision): { what: string; aspect: string } {
-  const aspect = key === 'name' ? 'name' : key === 'kind' ? 'type' : key === 'order' || key === '$order' ? 'position' : (ASPECTS[key] ?? 'settings')
+  const aspect = key === 'name' ? 'name' : key === 'kind' ? 'type' : key === 'order' || key === '$order' ? 'position' : (ASPECTS[key] ?? 'configuration')
   if (map === 'fields') return { what: `Field ${quoted(shown.field(id)?.name)}`, aspect }
   if (map === 'tables') return { what: `Table ${quoted(shown.tables().find((table) => table.id === id)?.name)}`, aspect }
   if (map === 'records') {
@@ -35,7 +35,7 @@ function placeOf(shown: Reading, { map, id, key }: Collision): { what: string; a
   return { what: 'Choice', aspect }
 }
 
-// Settings that are on or off, where nothing stored is off.
+// Parts of a configuration that are on or off, where nothing stored is off.
 const FLAGS = ['hidden', 'required', 'unique', 'owned']
 
 // Limits as stored, in words.
@@ -87,7 +87,7 @@ function cellValue(shown: Reading, field: Field, value: Candidate['value']): str
   return String(value)
 }
 
-/** The list of conflicts opened, pointing at those of these records, or of these names, settings and places as `map|id|key`, where it was opened from something that depends on them. */
+/** The list of conflicts opened, pointing at those of these records, or of these names, configuration and places as `map|id|key`, where it was opened from something that depends on them. */
 export interface ConflictsOpen {
   records: string[]
   places?: string[]
@@ -136,7 +136,7 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
           ))}
           {places.map((collision) => {
             const { what, aspect } = placeOf(shown, collision)
-            // A setting in conflict takes no effect, so none of its candidates is showing; at a name, a kind or a place the one the merge kept stands.
+            // Configuration in conflict takes no effect, so none of its candidates is showing; at a name, a kind or a place the one the merge kept stands.
             const stands = 'standing' in collision
             return (
               <Conflict

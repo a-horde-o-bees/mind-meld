@@ -122,7 +122,7 @@ describe('two people setting one value without seeing each other’s', () => {
     expect(flagged.filter((each) => each.map === 'records').map((each) => each.key)).toEqual(['$order'])
   })
 
-  it('flags a field’s setting with neither as standing, and gives it no effect on any copy until it is written again', async () => {
+  it('flags a field’s configuration with neither as standing, and gives it no effect on any copy until it is written again', async () => {
     const { server, ana, ben, name, send, receive } = await room()
     setFieldRules(ana, name.id, { description: 'From Ana', required: true })
     setFieldRules(ben, name.id, { description: 'From Ben', required: false })

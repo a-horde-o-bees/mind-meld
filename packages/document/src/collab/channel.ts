@@ -7,8 +7,8 @@ import type { BlockProps } from './blocks'
 import type { FieldKind, Value } from './records'
 import type { Filling, From, Origin, SavedBlock } from './saved-blocks'
 
-/** What add_field and change_field set on a field, each left as it is when not given. */
-type FieldSettings = {
+/** What add_field and change_field configure on a field, each part left as it is when not given. */
+type FieldConfiguration = {
   kind?: FieldKind
   hidden?: boolean
   unique?: boolean
@@ -44,14 +44,14 @@ export type Change =
   | { op: 'change_table'; table: string; name: string }
   | { op: 'delete_table'; table: string }
   | { op: 'name_records_by'; of: string; field: string }
-  | ({ op: 'add_field'; table: string; name: string; kind: FieldKind; choices?: string[]; as?: string } & FieldSettings)
+  | ({ op: 'add_field'; table: string; name: string; kind: FieldKind; choices?: string[]; as?: string } & FieldConfiguration)
   /** `index` is its place among the fields of its table, from 0. */
-  | ({ op: 'change_field'; field: string; name?: string; index?: number } & FieldSettings)
+  | ({ op: 'change_field'; field: string; name?: string; index?: number } & FieldConfiguration)
   | { op: 'delete_field'; field: string }
   | { op: 'add_choice'; field: string; name: string; as?: string }
   | { op: 'rename_choice'; choice: string; name: string }
   | { op: 'delete_choice'; choice: string }
-  /** Keep one of the candidates of a conflict: over a name, a setting or a place, or over a record's value. */
+  /** Keep one of the candidates of a conflict: over a name, part of a configuration or a place, or over a record's value. */
   | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
   | { op: 'settle_conflict'; record: string; field: string; value: Value }
   /** `in` is the block it goes inside, null for the top of the document; without `index` it goes last there. */
