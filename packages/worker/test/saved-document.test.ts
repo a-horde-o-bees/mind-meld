@@ -42,6 +42,7 @@ describe('saving a change', () => {
     const name = addField(first.doc, { name: 'Name', kind: 'text' })
     const record = addRecord(first.doc, { values: { [name.id]: 'a' } })
     await first.save()
+    await first.saved.whenFilled()
 
     const keys = room.written()
     setValue(first.doc, record.id, name.id, 'b')
@@ -116,18 +117,69 @@ describe('saving a new snapshot as a room wakes', () => {
     return { room, name, record }
   }
 
-  it('happens once the document has been quiet for an hour, and not again until it changes', async () => {
+  it('does not happen while the history replays quickly: the document is kept once, as its history', async () => {
     const { room, name } = await worked()
     room.pass(QUIET_MS + 1)
     const woken = await room.wake()
-    expect(room.logs).toEqual([expect.objectContaining({ rule: 'quiet hour', pendingRows: 2 })])
-    expect(room.logs[0]!.pendingBytes).toBeGreaterThan(0)
-    expect(room.logs[0]!.documentBytes).toBe(Y.encodeStateAsUpdate(woken.doc).byteLength)
+    expect(room.logs).toEqual([])
+    expect(woken.saved.storedBytes).toBe(woken.history.bytes)
+    expect(values(woken.doc)).toEqual([{ [name.id]: 'a' }])
+  })
 
-    room.pass(QUIET_MS + 1)
+  it('happens, once a snapshot is needed, again after the document has been quiet for an hour, and not again until it changes', async () => {
+    const { room, name, record } = await worked()
+    const busy = await room.wake()
+    for (let count = 0; count <= PENDING_ROWS; count++) {
+      room.pass(SESSION_GAP_MS)
+      setValue(busy.doc, record.id, name.id, `v${count}`)
+      await busy.save()
+    }
+    await room.wake()
+    expect(room.logs.map((log) => log.rule)).toEqual(['pending rows'])
     const again = await room.wake()
-    expect(room.logs).toHaveLength(1)
-    expect(values(again.doc)).toEqual([{ [name.id]: 'a' }])
+    setValue(again.doc, record.id, name.id, 'later')
+    await again.save()
+    room.pass(QUIET_MS + 1)
+    const woken = await room.wake()
+    expect(room.logs.map((log) => log.rule)).toEqual(['pending rows', 'quiet hour'])
+    expect(room.logs[1]!.documentBytes).toBe(Y.encodeStateAsUpdate(woken.doc).byteLength)
+    room.pass(QUIET_MS + 1)
+    expect(values((await room.wake()).doc)).toEqual([{ [name.id]: 'later' }])
+    expect(room.logs).toHaveLength(2)
+  })
+
+  it('lets a snapshot go as a room wakes, once the history replays quickly, so the document is not kept twice', async () => {
+    const old = new Y.Doc()
+    const name = addField(old, { name: 'Name', kind: 'text' })
+    const record = addRecord(old, { values: { [name.id]: 'old' } })
+    const room = world()
+    const parts = splitSnapshot(Y.encodeStateAsUpdate(old))
+    await room.store.put({ [SNAPSHOT_COUNT_KEY]: parts.length, ...Object.fromEntries(parts.map((part, index) => [snapshotKey(index), part.buffer])) })
+
+    const woken = await room.wake()
+    expect(room.store.data.get(SNAPSHOT_COUNT_KEY)).toBe(0)
+    expect(woken.saved.storedBytes).toBe(woken.history.bytes)
+    setValue(woken.doc, record.id, name.id, 'new')
+    await woken.save()
+    expect(values((await room.wake()).doc)).toEqual([{ [name.id]: 'new' }])
+  })
+
+  it('keeps a snapshot that holds a change the history could not store', async () => {
+    const room = world()
+    const first = await room.wake()
+    const name = addField(first.doc, { name: 'Name', kind: 'text' })
+    addRecord(first.doc, { values: { [name.id]: 'kept' } })
+    const put = room.store.put
+    room.store.put = async (entries) => {
+      if (Object.keys(entries).some((key) => key.startsWith('history:entry:'))) throw new Error('storage refused')
+      return put(entries)
+    }
+    await first.save()
+    room.store.put = put
+    const woken = await room.wake()
+    await woken.saved.discardHistory(woken.doc, Number.POSITIVE_INFINITY)
+    expect(room.store.data.get(SNAPSHOT_COUNT_KEY)).toBeGreaterThan(0)
+    expect(values((await room.wake()).doc)).toEqual([{ [name.id]: 'kept' }])
   })
 
   it('happens past 2 MB of pending changes', async () => {
@@ -172,10 +224,14 @@ describe('saving a new snapshot as a room wakes', () => {
   })
 
   it('counts storage once: the snapshot, and the history that holds the changes since', async () => {
-    const { room } = await worked()
+    const { room, name, record } = await worked()
     const before = await room.wake()
     expect(before.saved.storedBytes).toBe(before.history.bytes)
-    room.pass(QUIET_MS + 1)
+    for (let count = 0; count <= PENDING_ROWS; count++) {
+      room.pass(SESSION_GAP_MS)
+      setValue(before.doc, record.id, name.id, `v${count}`)
+      await before.save()
+    }
     const after = await room.wake()
     expect(after.saved.bytes).toBe(Y.encodeStateAsUpdate(after.doc).byteLength)
     expect(after.saved.storedBytes).toBe(after.saved.bytes + after.history.bytes)

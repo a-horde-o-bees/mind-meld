@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthScreens } from './components/AuthScreens'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
+import { FreeStorage } from './components/FreeStorage'
 import { Settings } from './components/Settings'
 import { Sidebar } from './components/Sidebar'
 import { Workbench } from './components/Workbench'
 import { applyKeptAppearance, readAppearance } from './lib/appearance'
 import { useSession } from './lib/auth-client'
-import { useCollections, type Collection } from './lib/collections'
+import { canWrite, useCollections, type Collection } from './lib/collections'
 import { phonePane, usePhone } from './lib/phone'
-import { useRoute } from './lib/router'
+import { buildHash, useRoute } from './lib/router'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
 import type { Tab } from './lib/workbench'
 import type { Person, CollectionItem } from '@mind-meld/document/lib/types'
@@ -63,9 +64,19 @@ function Workspace({ self }: { self: Person }) {
   )
 
   const inSettings = route.page === 'settings'
+  // Settings and the storage page stand over the workbench, which must not take the address back meanwhile.
+  const onPage = route.page !== undefined
   // Where Done in settings goes back to.
   const lastTab = useRef<Tab | null>(null)
   if (active) lastTab.current = active
+  // Where Done on the storage page goes back to: settings when it was opened from there.
+  const beforeStorage = useRef<string | null>(null)
+  const previousHash = useRef(location.hash)
+  useEffect(() => {
+    if (route.page === 'storage' && !previousHash.current.startsWith('#/storage/')) beforeStorage.current = previousHash.current
+    previousHash.current = location.hash
+  }, [route])
+  const freeing = route.page === 'storage' ? collections?.find((candidate) => candidate.id === route.collectionId) ?? null : null
 
   const sidebar = useSidebarWidth()
   const phone = usePhone() ? phonePane(route) : null
@@ -117,10 +128,32 @@ function Workspace({ self }: { self: Person }) {
             // The workbench stays mounted under settings, and must not take the address back.
             // The tab already at the address may have a record open, which the tab does not carry.
             const here = tab !== null && tab.collectionId === route.collectionId && tab.id === route.id
-            if (!inSettings && !here) navigate(tab ?? {})
+            if (!onPage && !here) navigate(tab ?? {})
           }}
         />
-        {inSettings && <Settings self={self} onClose={() => navigate(lastTab.current ?? {})} />}
+        {inSettings && <Settings self={self} collections={collections} onClose={() => navigate(lastTab.current ?? {})} />}
+        {route.page === 'storage' &&
+          (freeing && canWrite(freeing) ? (
+            <FreeStorage
+              key={freeing.id}
+              collection={freeing}
+              onClose={() => {
+                const back = beforeStorage.current
+                location.hash = back && back !== '#/' ? back : buildHash(lastTab.current ?? {})
+              }}
+            />
+          ) : (
+            <section className="settings" aria-label="Free up storage">
+              <div className="settings__page">
+                <p className="detail__hint">Only an editor of a collection can free its storage.</p>
+                <div>
+                  <button type="button" className="button" onClick={() => navigate(lastTab.current ?? {})}>
+                    Done
+                  </button>
+                </div>
+              </div>
+            </section>
+          ))}
       </main>
     </div>
   )

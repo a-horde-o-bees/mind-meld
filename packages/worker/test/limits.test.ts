@@ -6,6 +6,7 @@ import {
   listCollections,
   moveDocument,
   resolveRoomAccess,
+  storageOfDocuments,
   unregisterDocument,
 } from '../src/collections'
 import type { Env } from '../src/env'
@@ -287,6 +288,29 @@ describe('per-collection storage', () => {
 
     expect(await storageOfCollections(db, ana)).toEqual(new Map([[shared.id, 8_000_000]]))
     expect(await storageOfCollections(db, ben)).toEqual(new Map([[shared.id, 8_000_000], [bens.id, 7_000_000]]))
+  })
+
+  it("lists what each of a collection's documents stores, largest first, for an editor and nobody else", async () => {
+    const ana = await addUser(db, 'ana')
+    const ben = await addUser(db, 'ben')
+    const cal = await addUser(db, 'cal')
+    const shared = await createCollection(db, ana, 'shared')
+    const elsewhere = await createCollection(db, ana, 'elsewhere')
+    await addMember(db, shared.id, ben, 'reader')
+    await resolveRoomAccess(db, ana, 'doc_small', shared.id)
+    await resolveRoomAccess(db, ana, 'doc_large', shared.id)
+    await resolveRoomAccess(db, ana, 'doc_elsewhere', elsewhere.id)
+    await recordDocumentBytes(db, 'doc_small', 2_000)
+    await recordDocumentBytes(db, 'doc_large', 9_000)
+    await recordDocumentBytes(db, 'doc_elsewhere', 5_000)
+
+    expect(await storageOfDocuments(db, ana, shared.id)).toEqual({
+      used: 11_000,
+      limit: CAPS.storageBytesPerCollection,
+      documents: [{ room: 'doc_large', bytes: 9_000 }, { room: 'doc_small', bytes: 2_000 }],
+    })
+    await expect(storageOfDocuments(db, ben, shared.id)).rejects.toMatchObject({ status: 403 })
+    await expect(storageOfDocuments(db, cal, shared.id)).rejects.toMatchObject({ status: 404 })
   })
 
   it('registers a new document only while its collection is under both caps, whoever creates it, and again once one is deleted', async () => {

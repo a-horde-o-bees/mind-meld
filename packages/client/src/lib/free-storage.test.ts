@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest'
+import {
+  axisOf,
+  beforeOf,
+  beginsFrom,
+  canFree,
+  chartPaths,
+  cutAt,
+  cutForTyped,
+  cutLabel,
+  cutOf,
+  DAY,
+  DROP_ALL,
+  fullness,
+  KEEP_ALL,
+  measure,
+  needed,
+  NO_CHOICES,
+  positionOf,
+  rejoined,
+  rowFigure,
+  totals,
+  typedValue,
+  withAll,
+  withDeleted,
+  without,
+  withOwn,
+  type HistorySizes,
+  type Row,
+} from './free-storage'
+
+const D1 = Date.UTC(2026, 11, 1)
+const D2 = D1 + DAY
+const D3 = D2 + DAY
+const NOW = D3 + 15 * 60 * 60 * 1000
+
+/** A document whose history began on 1 December and runs to today, 3 December. */
+const sizes = (over: Partial<HistorySizes> = {}): HistorySizes => ({
+  stored: 1000,
+  contents: 400,
+  days: [
+    { day: '2026-12-01', start: D1, frees: 0, bytes: 100 },
+    { day: '2026-12-02', start: D2, frees: 100, bytes: 300 },
+    { day: '2026-12-03', start: D3, frees: 400, bytes: 200 },
+  ],
+  complete: true,
+  ...over,
+})
+
+const row = (room: string, measured: HistorySizes | null, bytes = 1000): Row => ({ room, bytes, measured: measured && measure(measured) })
+
+describe('what a cut frees of a document', () => {
+  it("is the server's figure for the day the cut falls before", () => {
+    expect(rowFigure(row('a', sizes()), withAll(NO_CHOICES, D2))).toEqual({ of: 1000, frees: 100, pending: true, deleted: false })
+    expect(rowFigure(row('a', sizes()), withAll(NO_CHOICES, D3)).frees).toBe(400)
+  })
+
+  it("is everything the history holds when it is all dropped, which ends at the last day's figures", () => {
+    expect(rowFigure(row('a', sizes()), withAll(NO_CHOICES, DROP_ALL)).frees).toBe(600)
+  })
+
+  it('is nothing, and nothing to do, at or before the first day of its history', () => {
+    expect(rowFigure(row('a', sizes()), NO_CHOICES)).toEqual({ of: 1000, frees: 0, pending: false, deleted: false })
+    expect(rowFigure(row('a', sizes()), withAll(NO_CHOICES, D1)).pending).toBe(false)
+    expect(rowFigure(row('a', sizes()), withAll(NO_CHOICES, D1 - 5 * DAY)).frees).toBe(0)
+  })
+
+  it('is everything it stores once it is to be deleted, whatever its date', () => {
+    const choices = withDeleted(withAll(NO_CHOICES, D2), 'a', true)
+    expect(rowFigure(row('a', sizes()), choices)).toEqual({ of: 1000, frees: 1000, pending: true, deleted: true })
+    expect(rowFigure(row('a', null, 700), choices)).toEqual({ of: 700, frees: 700, pending: true, deleted: true })
+    expect(rowFigure(row('a', sizes()), withDeleted(choices, 'a', false)).frees).toBe(100)
+  })
+
+  it('is unknown, not guessed, while its figures have not come or that day is not yet measured', () => {
+    expect(rowFigure(row('a', null), withAll(NO_CHOICES, D2))).toEqual({ of: 1000, frees: null, pending: null, deleted: false })
+    const partial = sizes({ complete: false, days: [sizes().days[0]!, { ...sizes().days[1]!, frees: null, bytes: null }, { ...sizes().days[2]!, bytes: null }] })
+    expect(rowFigure(row('a', partial), withAll(NO_CHOICES, D2)).frees).toBeNull()
+    expect(rowFigure(row('a', partial), withAll(NO_CHOICES, D3)).frees).toBe(400)
+    expect(rowFigure(row('a', partial), withAll(NO_CHOICES, DROP_ALL)).frees).toBeNull()
+  })
+
+  it('reads what it stores from its own figures once they come', () => {
+    expect(rowFigure(row('a', sizes(), 900), NO_CHOICES).of).toBe(1000)
+  })
+
+  it('is nothing for a document with no history', () => {
+    expect(rowFigure(row('a', { stored: 50, contents: 50, days: [], complete: true }), withAll(NO_CHOICES, DROP_ALL))).toMatchObject({ frees: 0, pending: false })
+  })
+})
+
+describe('a document’s own date', () => {
+  it('stands while the cut for all moves, until its Reset rejoins it', () => {
+    let choices = withOwn(withAll(NO_CHOICES, D2), 'a', D3)
+    choices = withAll(choices, D1)
+    expect(cutOf(choices, 'a')).toBe(D3)
+    expect(cutOf(choices, 'b')).toBe(D1)
+    choices = rejoined(choices, 'a')
+    expect(cutOf(choices, 'a')).toBe(D1)
+  })
+
+  it('is today once its history is dropped', () => {
+    expect(cutOf(withOwn(NO_CHOICES, 'a', DROP_ALL), 'a')).toBe(DROP_ALL)
+  })
+
+  it('is gone with its deletion once the document is done, leaving the rest pending', () => {
+    let choices = withDeleted(withOwn(withOwn(NO_CHOICES, 'a', D2), 'b', D3), 'c', true)
+    choices = without(choices, ['a', 'c'])
+    expect(choices.own).toEqual(new Map([['b', D3]]))
+    expect(choices.deleted.size).toBe(0)
+  })
+})
+
+describe('the total', () => {
+  const rows = [row('a', sizes()), row('b', sizes({ stored: 500, days: [{ day: '2026-12-02', start: D2, frees: 0, bytes: 50 }, { day: '2026-12-03', start: D3, frees: 50, bytes: 20 }] }), 480), row('c', null, 300)]
+
+  it('adds up what each document frees and what the collection would store after', () => {
+    const choices = withDeleted(withOwn(withAll(NO_CHOICES, D3), 'c', KEEP_ALL), 'c', true)
+    expect(totals(rows, choices)).toEqual({ stored: 1800, frees: 400 + 50 + 300, after: 1050, pending: 3, unknown: 0 })
+  })
+
+  it('is unknown while any part of it is, and cannot be freed then', () => {
+    const figures = totals(rows, withAll(NO_CHOICES, D3))
+    expect(figures).toMatchObject({ frees: null, after: null, unknown: 1 })
+    expect(canFree(figures)).toBe(false)
+    expect(needed(rows, withAll(NO_CHOICES, D3))).toEqual(['c'])
+  })
+
+  it('needs no figures while nothing is cut, and has nothing to free', () => {
+    const figures = totals(rows, NO_CHOICES)
+    expect(figures).toEqual({ stored: 1800, frees: 0, after: 1800, pending: 0, unknown: 0 })
+    expect(canFree(figures)).toBe(false)
+    expect(needed(rows, NO_CHOICES)).toEqual([])
+  })
+
+  it('can be freed once something is chosen and all of it is known', () => {
+    expect(canFree(totals(rows, withDeleted(NO_CHOICES, 'c', true)))).toBe(true)
+  })
+
+  it('is coloured past 90% of the limit and again past it', () => {
+    expect(fullness(90, 100)).toBe('fine')
+    expect(fullness(91, 100)).toBe('warn')
+    expect(fullness(100, 100)).toBe('warn')
+    expect(fullness(101, 100)).toBe('danger')
+  })
+})
+
+describe('the days a cut falls on', () => {
+  const axis = axisOf([D2 + 3600_000, D1 + 7200_000], NOW)
+
+  it('run from the earliest day of any document to today', () => {
+    expect(axis).toEqual({ first: D1, days: 3 })
+    expect(axisOf([], NOW)).toEqual({ first: D3, days: 1 })
+  })
+
+  it('keep everything at the start, drop everything at the end, and cut before each day between', () => {
+    expect(cutAt(0, axis)).toBe(KEEP_ALL)
+    expect(cutAt(1, axis)).toBe(D2)
+    expect(cutAt(2, axis)).toBe(D3)
+    expect(cutAt(3, axis)).toBe(DROP_ALL)
+    for (const position of [0, 1, 2, 3]) expect(positionOf(cutAt(position, axis), axis)).toBe(position)
+  })
+
+  it('send midnight UTC of the chosen day, and for dropping all a time past now', () => {
+    expect(beforeOf(D2, NOW)).toBe(D2)
+    expect(beforeOf(DROP_ALL, NOW)).toBeGreaterThan(NOW)
+  })
+})
+
+describe('the date of a cut', () => {
+  const axis = { first: D1, days: 3 }
+
+  it('reads as the local date of the midnight UTC it falls at', () => {
+    expect(cutLabel(D2, axis, 'en-GB', 'Asia/Tokyo')).toBe('2 Dec 2026')
+    expect(cutLabel(D2, axis, 'en-GB', 'America/New_York')).toBe('1 Dec 2026')
+    expect(cutLabel(DROP_ALL, axis, 'en-GB', 'America/New_York')).toBe('Today')
+    expect(cutLabel(KEEP_ALL, axis, 'en-GB', 'UTC')).toBe('1 Dec 2026')
+  })
+
+  it('is named to the minute in the last step, in local time', () => {
+    const named = beginsFrom(D2, 'en-GB', 'America/New_York')
+    expect(named).toContain('1 December 2026')
+    expect(named).toContain('19:00')
+    expect(beginsFrom(DROP_ALL)).toMatch(/^now/)
+  })
+
+  it('picks, when typed, the UTC day whose midnight falls on that local date', () => {
+    expect(cutForTyped('2026-12-02', axis, 'Asia/Tokyo')).toBe(D2)
+    expect(cutForTyped('2026-12-01', axis, 'America/New_York')).toBe(D2)
+    expect(cutForTyped('2026-12-02', axis, 'UTC')).toBe(D2)
+  })
+
+  it('is held to the days there are when typed', () => {
+    expect(cutForTyped('2026-11-20', axis, 'UTC')).toBe(KEEP_ALL)
+    expect(cutForTyped('2026-12-01', axis, 'UTC')).toBe(KEEP_ALL)
+    expect(cutForTyped('2026-12-03', axis, 'UTC')).toBe(D3)
+    expect(cutForTyped('2026-12-04', axis, 'UTC')).toBe(DROP_ALL)
+    expect(cutForTyped('2026-12-03', axis, 'America/New_York')).toBe(DROP_ALL)
+    expect(cutForTyped('', axis)).toBeNull()
+    expect(cutForTyped('2026-13-40', axis, 'UTC')).toBeNull()
+  })
+
+  it('shows in a date field as the same local date, and today for dropping all', () => {
+    expect(typedValue(D2, axis, NOW, 'America/New_York')).toBe('2026-12-01')
+    expect(typedValue(DROP_ALL, axis, NOW, 'Asia/Tokyo')).toBe('2026-12-04')
+    expect(cutForTyped(typedValue(D2, axis, NOW, 'America/New_York'), axis, 'America/New_York')).toBe(D2)
+  })
+})
+
+describe('a document’s chart', () => {
+  it('places each day at the middle of its day on the axis, on its own scale, from where its history starts', () => {
+    const measured = measure(sizes({ days: [{ day: '2026-12-02', start: D2, frees: 0, bytes: 50 }, { day: '2026-12-03', start: D3, frees: 50, bytes: 100 }] }))
+    const { line, area } = chartPaths(measured, { first: D1, days: 3 })
+    expect(line).toBe('M1.5,52.00 L2.5,4.00')
+    expect(area).toBe('M1,100 L1,52.00 L1.5,52.00 L2.5,4.00 L3,4.00 L3,100 Z')
+  })
+
+  it('draws a document whose days free a negligible share of it as a near-flat line', () => {
+    // Like a document that only grew: 140 KB stored, about 22 bytes freed a day.
+    const flat = measure(sizes({ stored: 140_000, days: [0, 1, 2].map((index) => ({ day: '', start: D1 + index * DAY, frees: index * 22, bytes: 22 })) }))
+    const heights = chartPaths(flat, { first: D1, days: 3 }).line.split(' L').map((point) => 100 - Number(point.split(',')[1]))
+    expect(Math.max(...heights)).toBeLessThan(1)
+  })
+
+  it('draws a document whose days free several percent of it on the scale of its largest day', () => {
+    // Like a journal of 142 KB whose days free 6 to 14 KB each.
+    const busy = measure(sizes({ stored: 142_000, days: [6_000, 14_000, 9_000].map((bytes, index) => ({ day: '', start: D1 + index * DAY, frees: 0, bytes })) }))
+    const heights = chartPaths(busy, { first: D1, days: 3 }).line.split(' L').map((point) => 100 - Number(point.split(',')[1]))
+    expect(heights.map((height) => Math.round(height))).toEqual([41, 96, 62])
+  })
+
+  it('draws a day not yet measured on the baseline', () => {
+    const measured = measure(sizes({ stored: 100, complete: false, days: [{ day: '2026-12-01', start: D1, frees: 0, bytes: null }, { day: '2026-12-02', start: D2, frees: null, bytes: 10 }] }))
+    expect(chartPaths(measured, { first: D1, days: 3 }).line).toBe('M0.5,100.00 L1.5,4.00')
+  })
+})

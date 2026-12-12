@@ -45,6 +45,14 @@ describe('buildHash', () => {
     expect(buildHash({ page: 'settings' })).toBe('#/settings')
   })
 
+  it("round-trips the page that frees a collection's storage", () => {
+    const route = { collectionId: 'c 1', type: null, id: null, page: 'storage' } as const
+    expect(buildHash(route)).toBe('#/storage/c%201')
+    expect(parseHash(buildHash(route))).toEqual(route)
+    expect(parseHash('#/storage').page).toBeUndefined()
+    expect(parseHash('#/storage/c1/doc').page).toBeUndefined()
+  })
+
   it('falls back to the root when incomplete', () => {
     expect(buildHash({})).toBe('#/')
     expect(buildHash({ type: 'doc', id: 'abc123' })).toBe('#/')

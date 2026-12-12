@@ -174,6 +174,25 @@ export async function membership(
 }
 
 /**
+ * What each document in a collection stores, largest first, for one of its
+ * editors: what freeing the collection's storage starts from.
+ */
+export async function storageOfDocuments(
+  db: D1Database,
+  userId: string,
+  collectionId: string,
+): Promise<{ used: number; limit: number; documents: { room: string; bytes: number }[] }> {
+  const member = await membership(db, userId, collectionId)
+  if (!member) throw new CollectionError(404, 'No such collection.')
+  if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can free a collection’s storage.')
+  const { results } = await db
+    .prepare(`select "room", "bytes" from "document" where "collectionId" = ? order by "bytes" desc, "room"`)
+    .bind(collectionId)
+    .all<{ room: string; bytes: number }>()
+  return { used: results.reduce((sum, row) => sum + row.bytes, 0), limit: CAPS.storageBytesPerCollection, documents: results }
+}
+
+/**
  * The caller's standing in a collection they mean to manage. A collection the
  * caller is not in answers exactly like one that does not exist.
  */

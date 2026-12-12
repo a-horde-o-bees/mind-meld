@@ -135,6 +135,12 @@ interface Meta {
   compactedAt: number
   /** Counts every write that adds or rewrites an entry. Absent in a history kept before it was counted. */
   revision?: number
+  /** When the newest change stored was made. Absent until a change is stored with it counted. */
+  changedAt?: number
+  /** The start of the newest UTC day that had changes and has ended, once a later day's change is stored. */
+  closed?: number
+  /** The start of the newest day whose record was written as its day ended. */
+  recorded?: number
 }
 
 interface Recorded {
@@ -153,26 +159,40 @@ const ENTRY = 'history:entry:'
 const UPDATE = 'history:update:'
 const FLAG = 'history:flag:'
 const BASE = 'history:base:'
+/** Where the figures of discards were kept before days were recorded: cleared as a room fills its records. */
 const FOLDING = 'history:folding:'
+const DAY_RECORD = 'history:day:'
 
 const pad = (value: number) => String(value).padStart(12, '0')
 const entryKey = (version: number) => `${ENTRY}${pad(version)}`
 const updateKey = (version: number, part: number) => `${UPDATE}${pad(version)}:${pad(part)}`
 const flagKey = (version: number, index: number) => `${FLAG}${pad(version)}:${pad(index)}`
 const baseKey = (generation: number, part: number) => `${BASE}${pad(generation)}:${pad(part)}`
-const foldingKey = (reach: number) => `${FOLDING}${pad(reach)}`
+const dayKey = (day: number) => `${DAY_RECORD}${pad(day)}`
 
-/** What a discard that folds every entry up to one would make of them, as `keptAfterDiscards` keeps it. */
-interface Folding {
-  /** The base it was built on. */
-  generation: number
-  /** The history's revision when it was built: an entry it folds written since makes it stale. */
-  built: number
-  /** What the entries it folds take. */
-  folded: number
-  /** What the base it builds takes. */
+/**
+ * What a UTC day that had changes left, kept from when the day ended: the
+ * newest entry a discard before the next midnight folds, and what the
+ * document as that entry left it takes, encoded as a base. Neither changes
+ * when entries are merged or folded later, since those keep the document at
+ * each midnight as it was; it goes when its day is folded into the base, and
+ * when an entry it folds grows past that midnight.
+ */
+export interface DayRecord {
+  reach: number
   base: number
 }
+
+/** A fill of the days' records in progress: the replay it measures them with, kept between days. */
+export interface FillRun {
+  entries: StoredEntry[] | null
+  doc: Y.Doc | null
+  applied: number
+  revision: number
+  generation: number
+}
+
+export const newFillRun = (): FillRun => ({ entries: null, doc: null, applied: 0, revision: -1, generation: -1 })
 
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
@@ -343,11 +363,20 @@ export class History {
     if (pending.length === 0) return 0
 
     const puts: Record<string, unknown> = {}
+    const stale: string[] = []
     const written = (this.meta.revision = (this.meta.revision ?? 0) + 1)
     let remembers: Y.Doc | null = null
     for (const each of pending) {
+      const last = this.meta.changedAt
+      if (last !== undefined && dayStart(each.at) > dayStart(last)) this.meta.closed = dayStart(last)
+      this.meta.changedAt = Math.max(last ?? each.at, each.at)
       const recent = await this.loadRecent()
       const grows = this.entryFor(each, recent)
+      // An entry that grows past midnight is no longer folded by a discard before it, so that day's record no longer holds.
+      for (let day = grows ? dayStart(grows.entry.to) : each.at; day < dayStart(each.at); day += DAY) {
+        stale.push(dayKey(day))
+        if (this.meta.recorded !== undefined && this.meta.recorded >= day) this.meta.recorded = day - DAY
+      }
       const update = grows ? Y.mergeUpdates([grows.update!, each.update]) : each.update
       const parts = partsOf(update)
       const entry: Entry = grows
@@ -392,6 +421,7 @@ export class History {
     if (this.authorsChanged) puts[AUTHORS_KEY] = this.authors
     this.authorsChanged = false
     await this.putAll(puts)
+    await this.deleteAll(stale)
     return pending.reduce((sum, each) => sum + each.update.byteLength, 0)
   }
 
@@ -597,10 +627,13 @@ export class History {
       const aged = all.filter((entry) => !folded.includes(entry) && entry.to < mergeBefore)
       let group: StoredEntry[] = []
       const groups: StoredEntry[][] = []
+      const crosses = (entry: StoredEntry) => dayOf(entry.from) !== dayOf(entry.to)
       for (const entry of aged) {
         const first = group[0]
         // A change of shape stays a step of its own, so the state on either side of it can still be read.
-        if (first && dayOf(first.from) === dayOf(entry.from) && first.shape === entry.shape) group.push(entry)
+        // So does a step that runs across midnight: merged with others, it would carry them past it, and
+        // change what a discard before that midnight folds.
+        if (first && !crosses(first) && !crosses(entry) && dayOf(first.from) === dayOf(entry.from) && first.shape === entry.shape) group.push(entry)
         else groups.push((group = [entry]))
       }
       for (const each of groups) if (each.length > 1) await this.mergeEntries(each)
@@ -633,64 +666,116 @@ export class History {
   }
 
   /**
-   * What the history would take after `discard` before each of `befores`,
-   * given in ascending order, and the newest entry each would fold. Each base
-   * is built as `fold` builds it, so the bytes are what a discard would leave,
-   * not an estimate. What a discard folds is kept in storage by the newest
-   * entry it folds, and built again only once an entry it folds has been
-   * rewritten or the base has changed; the entries it keeps count at their
-   * size now, so a change made since needs nothing built again. Building
-   * encodes the whole document once for each, so a call builds no more than
-   * `budget` bytes of them, apart from the last; those it leaves answer null,
-   * for a later call to build.
+   * Whether a day that had changes may have ended without its record: one
+   * comparison, of the newest such day against the day up to which every
+   * record is written. A history kept before records were has neither.
    */
-  keptAfterDiscards(befores: number[], budget = Number.POSITIVE_INFINITY): Promise<{ reach: number; bytes: number | null }[]> {
+  get daysUnrecorded(): boolean {
+    if (this.meta.recorded === undefined) return this.meta.next - 1 > this.meta.base
+    return this.meta.closed !== undefined && this.meta.closed > this.meta.recorded
+  }
+
+  /**
+   * Write the record of the oldest day that had changes and ended without
+   * one, carrying the replay that measures it in `run` to the next call.
+   * Answers whether there was one. Each call is one turn of the history, so
+   * changes saved between calls are stored in between; a replay a change
+   * has since made stale is started again.
+   */
+  recordNextDay(now: number, run: FillRun): Promise<boolean> {
+    return this.inTurn(async () => {
+      await this.write()
+      if (!run.entries || run.revision !== (this.meta.revision ?? 0) || run.generation !== this.meta.baseGeneration) {
+        const entries = await this.stored(this.meta.base + 1, this.meta.next)
+        const replayed = run.entries?.[run.applied - 1]?.version ?? null
+        const stale = run.generation !== this.meta.baseGeneration || entries.some((entry) => replayed !== null && entry.version <= replayed && (entry.written ?? 0) > run.revision)
+        if (stale) Object.assign(run, { doc: null, applied: 0 })
+        else run.applied = entries.filter((entry) => replayed !== null && entry.version <= replayed).length
+        Object.assign(run, { entries, revision: this.meta.revision ?? 0, generation: this.meta.baseGeneration })
+        // Left by the figures as they were kept before days were recorded.
+        await this.deleteAll([...(await this.storage.list({ prefix: FOLDING })).keys()])
+      }
+      const { days, records } = await this.dayRecords(run.entries!, now)
+      const day = days.find((each) => !records.has(each))
+      if (day === undefined) {
+        await this.recordedThrough(days, dayStart(now) - DAY)
+        return false
+      }
+      const all = run.entries!
+      const end = foldedBefore(all, day + DAY).length
+      let record: DayRecord = { reach: this.meta.base, base: this.meta.baseBytes }
+      if (end > 0) {
+        if (!run.doc) {
+          run.doc = new Y.Doc({ gc: true })
+          const base = await this.readBase()
+          if (base.byteLength > 0) Y.applyUpdate(run.doc, base)
+        }
+        for (; run.applied < end; run.applied++) Y.applyUpdate(run.doc, await this.readUpdate(all[run.applied]!))
+        record = { reach: all[end - 1]!.version, base: Y.encodeStateAsUpdate(run.doc).byteLength }
+      }
+      await this.storage.put({ [dayKey(day)]: record })
+      await this.recordedThrough(days, day)
+      return true
+    })
+  }
+
+  /** Move on the day up to which every record is written, and the newest day with changes that has ended. */
+  private async recordedThrough(days: number[], recorded: number): Promise<void> {
+    const closed = days.length > 0 ? Math.max(this.meta.closed ?? days[days.length - 1]!, days[days.length - 1]!) : this.meta.closed
+    if (recorded === this.meta.recorded && closed === this.meta.closed) return
+    this.meta.recorded = recorded
+    this.meta.closed = closed
+    await this.storage.put({ [META_KEY]: this.meta })
+  }
+
+  /**
+   * Every day before `now`'s that had changes, ascending, and the records
+   * kept for them. A record of a day folded away whole goes with it. The one
+   * notion of which days need a record, for the room's fill and the figures alike.
+   */
+  private async dayRecords(all: StoredEntry[], now: number): Promise<{ days: number[]; records: Map<number, DayRecord> }> {
+    const today = dayStart(now)
+    const changed = new Set<number>()
+    for (const entry of all) for (let day = dayStart(entry.from); day <= dayStart(entry.to); day += DAY) if (day < today) changed.add(day)
+    const days = [...changed].sort((a, b) => a - b)
+    const records = new Map([...(await this.storage.list<DayRecord>({ prefix: DAY_RECORD }))].map(([key, record]) => [Number(key.slice(DAY_RECORD.length)), record]))
+    const gone = [...records.keys()].filter((day) => days.length === 0 || day < days[0]!)
+    await this.deleteAll(gone.map(dayKey))
+    for (const day of gone) records.delete(day)
+    return { days, records }
+  }
+
+  /**
+   * What the history would take after a discard before each of `befores`
+   * that falls at a midnight before `now`, and the newest entry each would
+   * fold, worked out from the records of the days that had changes and the
+   * entries' sizes, building nothing. A cut that needs a day with no record
+   * yet answers null, and so does any cut after the last midnight. Also
+   * answers what the entries stored take, which a discard of all of them folds.
+   */
+  cutsBefore(befores: number[], now: number): Promise<{ answers: ({ reach: number; bytes: number; base: number } | null)[]; missing: boolean; entries: number }> {
     return this.inTurn(async () => {
       await this.write()
       const all = await this.stored(this.meta.base + 1, this.meta.next)
-      const cached = await this.storage.list<Folding>({ prefix: FOLDING })
-      const revision = this.meta.revision ?? 0
-      const used = new Map<number, Folding>()
-      let doc: Y.Doc | null = null
-      let applied = 0
-      let end = 0
-      let folded = 0
-      let written = 0
-      let spent = 0
-      const answers: { reach: number; bytes: number | null }[] = []
-      for (const [index, before] of befores.entries()) {
-        for (; end < all.length && all[end]!.to < before; end++) {
-          folded += all[end]!.bytes
-          written = Math.max(written, all[end]!.written ?? 0)
-        }
-        if (end === 0) {
-          answers.push({ reach: this.meta.base, bytes: this.meta.bytes })
-          continue
-        }
-        const reach = all[end - 1]!.version
-        let folding = used.get(reach) ?? cached.get(foldingKey(reach))
-        if (!folding || folding.generation !== this.meta.baseGeneration || folding.built < written || folding.folded !== folded) {
-          if (spent >= budget && index < befores.length - 1) {
-            answers.push({ reach, bytes: null })
-            continue
-          }
-          if (!doc) {
-            doc = new Y.Doc({ gc: true })
-            const base = await this.readBase()
-            if (base.byteLength > 0) Y.applyUpdate(doc, base)
-          }
-          for (; applied < end; applied++) Y.applyUpdate(doc, await this.readUpdate(all[applied]!))
-          folding = { generation: this.meta.baseGeneration, built: revision, folded, base: Y.encodeStateAsUpdate(doc).byteLength }
-          spent += folding.base
-        }
-        used.set(reach, folding)
-        answers.push({ reach, bytes: this.meta.bytes - this.meta.baseBytes - folded + folding.base })
-      }
-      const puts = Object.fromEntries([...used].filter(([reach, folding]) => cached.get(foldingKey(reach)) !== folding).map(([reach, folding]) => [foldingKey(reach), folding]))
-      await this.putAll(puts)
-      await this.deleteAll([...cached.keys()].filter((key) => !used.has(Number(key.slice(FOLDING.length)))))
-      return answers
+      const { days, records } = await this.dayRecords(all, now)
+      const unchanged = { reach: this.meta.base, bytes: this.meta.bytes, base: this.meta.baseBytes }
+      const answers = befores.map((before) => {
+        if (before > dayStart(now)) return null
+        const day = days.filter((each) => each + DAY <= before).pop()
+        if (day === undefined) return unchanged
+        const record = records.get(day)
+        if (!record) return null
+        if (record.reach <= this.meta.base) return unchanged
+        const folded = all.filter((entry) => entry.version <= record.reach).reduce((sum, entry) => sum + entry.bytes, 0)
+        return grows(record.base, this.meta.baseBytes, folded) ? unchanged : { reach: record.reach, bytes: this.meta.bytes - this.meta.baseBytes - folded + record.base, base: record.base }
+      })
+      return { answers, missing: days.some((day) => !records.has(day)), entries: all.reduce((sum, entry) => sum + entry.bytes, 0) }
     })
+  }
+
+  /** What the history takes now, and what its changes after the oldest state take. */
+  get sizes(): { bytes: number; base: number } {
+    return { bytes: this.meta.bytes, base: this.meta.baseBytes }
   }
 
   /** When the oldest entry still kept began, or null when every change is folded into the base. */
@@ -702,10 +787,12 @@ export class History {
     })
   }
 
+  /** Fold `entries` into the base, unless the base built from them would take more than they and the base do now. */
   private async fold(entries: StoredEntry[]): Promise<void> {
     const last = entries[entries.length - 1]!
     const doc = await this.build(last.version, true)
     const base = Y.encodeStateAsUpdate(doc)
+    if (grows(base.byteLength, this.meta.baseBytes, entries.reduce((sum, entry) => sum + entry.bytes, 0))) return
     const parts = splitSnapshot(base)
     const previous = { generation: this.meta.baseGeneration, parts: this.meta.baseParts }
     const generation = previous.generation + 1
@@ -750,6 +837,16 @@ export class History {
       ...entries.slice(0, -1).flatMap((entry) => [entryKey(entry.version), ...Array.from({ length: entry.parts }, (_, part) => updateKey(entry.version, part))]),
     ])
   }
+}
+
+/**
+ * Whether a base built from the old one and the entries it folds would take
+ * more than they do. An encoding of the whole can be a few bytes longer than
+ * the changes that made it, where later insertions split what one change
+ * wrote; such a fold is not made, so folding never adds to what is stored.
+ */
+function grows(built: number, base: number, folded: number): boolean {
+  return built > base + folded
 }
 
 /** The entries, oldest first, up to the first one still being made at `before`. */
@@ -803,6 +900,10 @@ function copyOf(doc: Y.Doc): Y.Doc {
   const copy = new Y.Doc({ gc: true })
   Y.applyUpdateV2(copy, Y.encodeStateAsUpdateV2(doc))
   return copy
+}
+
+function dayStart(time: number): number {
+  return dayOf(time) * DAY
 }
 
 function dayOf(time: number): number {
