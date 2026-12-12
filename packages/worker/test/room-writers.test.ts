@@ -61,13 +61,13 @@ async function scene() {
     room.fetch(new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify({ call: 'change', changes: [{ op: 'add_table', name }], people: {} }), headers: { [USER_HEADERS.id]: user } }))
 
   const history = (room as unknown as { history: History }).history
-  /** Who the history says writes under each number whose clock `work` moves, leaving out the copies' own. */
+  /** Who the history says first sent a change under each number whose clock `work` moves, leaving out the copies' own. */
   async function writersOf(work: () => Promise<unknown>, copies: Y.Doc[] = []): Promise<Map<number, string>> {
     const before = Y.decodeStateVector(Y.encodeStateVector(room.document))
     await work()
     const moved = new Map<number, string>()
     for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVector(room.document))) {
-      if (clock !== (before.get(client) ?? 0) && !copies.some((copy) => copy.clientID === client)) moved.set(client, history.writerOf(client))
+      if (clock !== (before.get(client) ?? 0) && !copies.some((copy) => copy.clientID === client)) moved.set(client, history.writerOf({ client, clock: 0 }))
     }
     return moved
   }

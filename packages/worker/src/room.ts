@@ -2,7 +2,7 @@ import type { Connection, ConnectionContext, WSMessage } from 'partyserver'
 import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
 import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall } from './agent'
-import { History, HistoryError, UNKNOWN_AUTHOR } from './history'
+import { History, HistoryError } from './history'
 import { RoomWriters } from './room-writers'
 import type { Found } from './history-flags'
 import { flagCollisions } from './conflicts'
@@ -99,7 +99,7 @@ export class DocRoom extends YServer<Env> {
   private ledger: Ledger = { ...NEW_LEDGER }
   private history = new History(this.ctx.storage)
   private saved = new SavedDocument(this.ctx.storage, this.history, () => this.name)
-  private writers = new RoomWriters(this.document, (client) => this.history.writerOf(client) !== UNKNOWN_AUTHOR)
+  private writers = new RoomWriters(this.document, (client) => this.history.used(client))
   private flags = new FlagRecords(this.ctx.storage)
   /** What merges have chosen between since the room last flagged any. */
   private collided: Found[] = []
@@ -138,7 +138,7 @@ export class DocRoom extends YServer<Env> {
     this.flags.watch(
       this.document,
       (origin) => this.authorOf(origin),
-      (client) => this.history.writerOf(client),
+      (at) => this.history.writerOf(at),
       (origin) => this.authorOf(origin) === MERGE_AUTHOR,
     )
     this.document.on('update', () => {
@@ -155,7 +155,7 @@ export class DocRoom extends YServer<Env> {
     await super.onStart()
     // A document still opens when its flags cannot be reviewed; the next wake reviews them again.
     try {
-      this.writeAs(MERGE_AUTHOR, () => this.flags.review(this.document, (client) => this.history.writerOf(client)))
+      this.writeAs(MERGE_AUTHOR, () => this.flags.review(this.document, (at) => this.history.writerOf(at)))
       await this.flags.flush()
     } catch (err) {
       console.error(`[room ${this.name}] flags not reviewed:`, err)
@@ -266,7 +266,7 @@ export class DocRoom extends YServer<Env> {
     const found = this.collided
     this.collided = []
     try {
-      if (found.length > 0) this.writeAs(MERGE_AUTHOR, () => flagCollisions(this.document, found, (client) => this.history.writerOf(client)))
+      if (found.length > 0) this.writeAs(MERGE_AUTHOR, () => flagCollisions(this.document, found, (at) => this.history.writerOf(at)))
     } catch (err) {
       console.error(`[room ${this.name}] conflict not flagged:`, err)
     }

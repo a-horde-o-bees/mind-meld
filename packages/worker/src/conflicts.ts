@@ -1,5 +1,6 @@
 import type * as Y from 'yjs'
 import type { Found } from './history-flags'
+import type { WrittenAt } from './history'
 import { flagCollision } from '@mind-meld/document/collab/collisions'
 import { flagConflict } from '@mind-meld/document/collab/records'
 
@@ -13,16 +14,16 @@ const BOOKKEEPING = '$'
  * one the merge kept stands and both are flagged beside it. Anything else a
  * merge lost stays in the history alone.
  *
- * `writerOf` says who writes under a number, as the history recorded them.
+ * `writerOf` says who sent what was written where, as the history recorded them.
  * Answers how many places were flagged.
  */
-export function flagCollisions(doc: Y.Doc, found: Found[], writerOf: (client: number) => string): number {
+export function flagCollisions(doc: Y.Doc, found: Found[], writerOf: (at: WrittenAt) => string): number {
   let flagged = 0
   doc.transact(() => {
     for (const each of found) {
       if (each.kind !== 'conflict' || !each.where || each.where.id === null) continue
       const { map, id, key } = each.where
-      const candidates = [each.dropped, ...(each.kept ? [each.kept] : [])].map((written) => ({ value: written.value, by: writerOf(written.client) }))
+      const candidates = [each.dropped, ...(each.kept ? [each.kept] : [])].map((written) => ({ value: written.value, by: writerOf(written) }))
       const value = map === 'records' && !key.startsWith(BOOKKEEPING)
       if (value ? flagConflict(doc, id, key, candidates) : flagCollision(doc, { map, id, key }, candidates)) flagged += 1
     }

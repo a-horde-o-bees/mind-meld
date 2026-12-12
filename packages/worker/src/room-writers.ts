@@ -3,8 +3,8 @@ import type * as Y from 'yjs'
 /**
  * The numbers a room writes its own changes under: one for each writer it
  * writes as (each person's agent, an agent for nobody, and the room's own
- * flags), so the history, which names a number by the first writer seen
- * under it, names every change the room makes rightly.
+ * flags), so each has one sender and the history, which records a new
+ * writer under a number each time its sender changes, keeps one for it.
  *
  * A number is minted the first time a writer writes in a wake and kept only
  * while the room is awake. A number continues its own clock, and this

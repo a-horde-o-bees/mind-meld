@@ -39,13 +39,13 @@ async function room() {
     history.watch(server, authorOf, () => 0, (found) => collided.push(...found))
     flags = new FlagRecords(storage)
     await flags.load()
-    flags.watch(server, authorOf, (client) => history.writerOf(client), (origin) => authorOf(origin) === 'merge')
-    asRoom(() => flags.review(server, (client) => history.writerOf(client)))
+    flags.watch(server, authorOf, (at) => history.writerOf(at), (origin) => authorOf(origin) === 'merge')
+    asRoom(() => flags.review(server, (at) => history.writerOf(at)))
     await flags.flush()
   }
   await open(null)
   const settle = async () => {
-    asRoom(() => flagCollisions(server, collided.splice(0), (client) => history.writerOf(client)))
+    asRoom(() => flagCollisions(server, collided.splice(0), (at) => history.writerOf(at)))
     asRoom(() => flags.check(server))
     await flags.flush()
   }
@@ -295,6 +295,23 @@ describe('a flag the room finds unrecorded as it wakes', () => {
       { value: 'from ben', by: 'ben' },
     ])
     expect(at.server.getMap('conflicts').has(`${at.name.id}|${at.record.id}|forged`)).toBe(false)
+  })
+
+  it('is taken out when a copy wrote it under the number the room writes its flags under', async () => {
+    const at = await room()
+    await inConflict(at)
+    const key = `${at.name.id}|${at.record.id}|forged`
+    const rooms = at.server.clientID
+    unchecked(
+      at,
+      (doc) => {
+        doc.clientID = rooms
+        doc.getMap('conflicts').set(key, { value: 'from nobody', writer: 'ana' })
+      },
+      'ben',
+    )
+    await at.wake()
+    expect(at.server.getMap('conflicts').has(key)).toBe(false)
   })
 
   it('is kept as it stands when the room wrote it and lost its record', async () => {

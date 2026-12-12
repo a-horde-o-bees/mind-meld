@@ -194,6 +194,20 @@ export interface FillRun {
 
 export const newFillRun = (): FillRun => ({ entries: null, doc: null, applied: 0, revision: -1, generation: -1 })
 
+/**
+ * Who sent what is written under one number: one writer for all of it, or
+ * each writer with the clock their part begins at, oldest first. A number
+ * takes a second part only when someone else sends a change under it, so it
+ * is nearly always one writer.
+ */
+type Senders = string | [clock: number, writer: string][]
+
+/** Where a thing was written: the number it was written under and its clock there. */
+export interface WrittenAt {
+  client: number
+  clock: number
+}
+
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 
@@ -219,7 +233,7 @@ export const UNKNOWN_AUTHOR = 'unknown'
 
 export class History {
   private meta: Meta = { next: 1, base: 0, baseGeneration: 0, baseParts: 0, baseBytes: 0, bytes: 0, compactedAt: 0 }
-  private authors: Record<string, string> = {}
+  private authors: Record<string, Senders> = {}
   private authorsChanged = false
   /** The newest entries, oldest first, with the changes of those small enough to grow. Null until read. */
   private recent: { entry: Entry; update: Uint8Array | null }[] | null = null
@@ -238,7 +252,7 @@ export class History {
    */
   async open(state: Uint8Array | null, now: number): Promise<void> {
     const stored = await this.storage.get<Meta>(META_KEY)
-    this.authors = (await this.storage.get<Record<string, string>>(AUTHORS_KEY)) ?? {}
+    this.authors = (await this.storage.get<Record<string, Senders>>(AUTHORS_KEY)) ?? {}
     if (stored) {
       this.meta = stored
       return
@@ -291,9 +305,8 @@ export class History {
     doc.on('afterTransaction', (tr: Y.Transaction) => {
       const author = authorOf(tr.origin)
       for (const [client, state] of tr.afterState) {
-        if (state === (tr.beforeState.get(client) ?? 0) || this.authors[client] !== undefined) continue
-        this.authors[client] = author
-        this.authorsChanged = true
+        const from = tr.beforeState.get(client) ?? 0
+        if (state !== from) this.sent(client, from, author)
       }
       // Looking for what a merge lost reads Yjs's own structures, and runs
       // while the document is finishing a change: a failure here must cost a
@@ -315,14 +328,43 @@ export class History {
     })
   }
 
-  /** Who writes under a number: an author as `watch` named them. */
-  writerOf(client: number): string {
-    return this.authors[client] ?? UNKNOWN_AUTHOR
+  /** Record that `author` sent what is written under `client` from clock `from` on. */
+  private sent(client: number, from: number, author: string): void {
+    const known = this.authors[client]
+    if (known === undefined) {
+      this.authors[client] = author
+      this.authorsChanged = true
+      return
+    }
+    const parts = typeof known === 'string' ? [[0, known] as [number, string]] : known
+    if (parts[parts.length - 1]![1] === author && parts[parts.length - 1]![0] <= from) return
+    const kept = parts.filter(([clock]) => clock < from)
+    if (kept[kept.length - 1]?.[1] !== author) kept.push([from, author])
+    this.authors[client] = kept.length === 1 ? kept[0]![1] : kept
+    this.authorsChanged = true
+  }
+
+  /** Who sent what is written at `at`: an author as `watch` named them. */
+  writerOf(at: WrittenAt): string {
+    const known = this.authors[at.client]
+    if (known === undefined) return UNKNOWN_AUTHOR
+    if (typeof known === 'string') return known
+    let writer = known[0]![1]
+    for (const [clock, each] of known) {
+      if (clock > at.clock) break
+      writer = each
+    }
+    return writer
+  }
+
+  /** Whether anything has been recorded written under a number. */
+  used(client: number): boolean {
+    return this.authors[client] !== undefined
   }
 
   /** Every writer recorded writing under any number. */
   writers(): string[] {
-    return [...new Set(Object.values(this.authors))]
+    return [...new Set(Object.values(this.authors).flatMap((known) => (typeof known === 'string' ? [known] : known.map(([, writer]) => writer))))]
   }
 
   /** Read an arriving update before the document takes it, for what the document will discard. */
@@ -403,7 +445,7 @@ export class History {
           remembers ??= await this.build(this.meta.next - 1, false)
           where = traceWhere(remembers, found.trace)
         }
-        const by = (written: { client: number; value: unknown }) => ({ by: this.authors[written.client] ?? UNKNOWN_AUTHOR, value: written.value })
+        const by = (written: WrittenAt & { value: unknown }) => ({ by: this.writerOf(written), value: written.value })
         const flag: Flag =
           found.kind === 'conflict'
             ? { kind: 'conflict', version: entry.version, at: each.at, where, kept: found.kept && by(found.kept), dropped: by(found.dropped) }

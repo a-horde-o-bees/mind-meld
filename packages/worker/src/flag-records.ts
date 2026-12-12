@@ -3,7 +3,7 @@ import { FLAG_MAPS, flagEntry, flagsOf, placeOfFlag, plain, same, writerOf, type
 import { MERGE_WRITER, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 import { flagCollision } from '@mind-meld/document/collab/collisions'
 import { flagConflict } from '@mind-meld/document/collab/records'
-import type { HistoryStorage } from './history'
+import type { HistoryStorage, WrittenAt } from './history'
 import { whereOf } from './history-flags'
 
 /** Where a room keeps each flag it wrote, by the map and key the flag has in the document. */
@@ -44,14 +44,15 @@ export class FlagRecords {
    * Hold every flag the document holds to the record, as it stands after a
    * sleep in which a change may have been saved without being checked. A flag
    * that differs from its record is put back. One with no record is judged by
-   * who wrote it, as `writerOfClient` says from the number it was written
-   * under: one stored with a name was written before rooms kept a record and
-   * is kept as it stands; one the room wrote, whose record it lost, is kept;
-   * one a known writer wrote is taken out, since no copy may write one; and
-   * one nobody can tell keeps its value under no writer. Call it from inside
-   * the room's own writing, so what it writes is recorded.
+   * who sent it, as `writerAt` says from the number and clock it was written
+   * at: one stored with a name was written before rooms kept a record and is
+   * kept as it stands; one the room sent, whose record it lost, is kept; one a
+   * known writer sent is taken out, since no copy may write one, even under a
+   * number the room writes under; and one nobody can tell keeps its value
+   * under no writer. Call it from inside the room's own writing, so what it
+   * writes is recorded.
    */
-  review(doc: Y.Doc, writerOfClient: (client: number) => string): void {
+  review(doc: Y.Doc, writerAt: (at: WrittenAt) => string): void {
     doc.transact(() => {
       for (const name of FLAG_MAPS) {
         const map = doc.getMap<unknown>(name)
@@ -66,7 +67,7 @@ export class FlagRecords {
             this.record(name, key, held)
             continue
           }
-          const by = writerOfClient(map._map.get(key)!.id.client)
+          const by = writerAt(map._map.get(key)!.id)
           if (by === MERGE_WRITER) this.record(name, key, held)
           else if (by === UNKNOWN_WRITER) map.set(key, flagEntry((held as { value?: unknown }).value ?? null, UNKNOWN_WRITER))
           else map.delete(key)
@@ -77,11 +78,12 @@ export class FlagRecords {
 
   /**
    * Watch every change to `doc`. `writer` names who sent a change from the
-   * origin it carries, `writerOf` who writes under a number, and `own` says
-   * whether the room wrote it itself: what the room writes to a flag is
-   * recorded, and what anyone else writes is checked at the next `check`.
+   * origin it carries, `writerAt` who sent what was written at a number and
+   * clock, and `own` says whether the room wrote it itself: what the room
+   * writes to a flag is recorded, and what anyone else writes is checked at
+   * the next `check`.
    */
-  watch(doc: Y.Doc, writer: (origin: unknown) => string, writerOfClient: (client: number) => string, own: (origin: unknown) => boolean): void {
+  watch(doc: Y.Doc, writer: (origin: unknown) => string, writerAt: (at: WrittenAt) => string, own: (origin: unknown) => boolean): void {
     doc.on('afterTransaction', (tr: Y.Transaction) => {
       const mine = own(tr.origin)
       for (const map of FLAG_MAPS) {
@@ -104,7 +106,7 @@ export class FlagRecords {
           // What stands is this change's own value, or one it uncovered by removing it: the history knows who wrote that.
           const head = type._map.get(where.key)
           const theirs = !head || head.id.clock >= (tr.beforeState.get(head.id.client) ?? 0) || Y.isDeleted(tr.deleteSet, head.id)
-          this.places.set(`${place.map}|${place.id}|${place.key}`, { place, writer: theirs ? author : writerOfClient(head.id.client) })
+          this.places.set(`${place.map}|${place.id}|${place.key}`, { place, writer: theirs ? author : writerAt(head.id) })
         }
       }
     })
