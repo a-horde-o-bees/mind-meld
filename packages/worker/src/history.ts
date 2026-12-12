@@ -300,6 +300,11 @@ export class History {
     return this.authors[client] ?? UNKNOWN_AUTHOR
   }
 
+  /** Every writer recorded writing under any number. */
+  writers(): string[] {
+    return [...new Set(Object.values(this.authors))]
+  }
+
   /** Read an arriving update before the document takes it, for what the document will discard. */
   arriving(doc: Y.Doc, update: Uint8Array): void {
     try {

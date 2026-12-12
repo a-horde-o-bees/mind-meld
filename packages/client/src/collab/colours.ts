@@ -1,3 +1,4 @@
+import { MERGE_WRITER, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
 import type { Author } from './highlights'
 
 /**
@@ -38,7 +39,7 @@ const TURN = 137.508
  * The colour-blind safe set, each a hue and how much lighter or darker than the
  * usual tone it is drawn. Hue alone cannot hold eight colours apart for someone
  * who sees no red, no green or no blue, so these also differ in lightness. No
- * hue is 0, which is the hue of a change nobody is named for.
+ * hue is 0, which is the hue of a change made by no person.
  */
 const SAFE: readonly (readonly [hue: number, shade: number])[] = [
   [20, 6],
@@ -67,12 +68,21 @@ export function paint(hue: number, property: '--lit-hue' | '--hue' = '--lit-hue'
   return { [property]: hue, '--lit-shade': `${shadeOf(hue)}%` }
 }
 
+/**
+ * Whether changes are shown as made by no person: by nobody that can be
+ * named, or by the system itself. They show in one muted colour and take
+ * none of the colours handed out to people.
+ */
+export function nobody(author: Author | null): boolean {
+  return !author || author.id === UNKNOWN_WRITER || author.id === MERGE_WRITER
+}
+
 export function createColours(): Colours {
   // The order people appeared in, so a change of palette recolours them all.
   const given = new Map<string, number>()
   return {
     hueOf(author) {
-      if (!author) return 0
+      if (!author || nobody(author)) return 0
       let position = given.get(author.id)
       if (position === undefined) {
         position = given.size

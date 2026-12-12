@@ -6,6 +6,8 @@ import { writeUpdate } from 'y-protocols/sync'
 import * as Y from 'yjs'
 import { createTeller, type Seen } from '@mind-meld/document/lib/seen'
 import type { ItemType } from '@mind-meld/document/lib/types'
+import { nameWriter, readLearned, type Learned } from '../lib/writer-names'
+import { createColours } from './colours'
 import { createHighlights, type Highlights } from './highlights'
 import { hearRoomMessage } from './notices'
 import { createOutbox, readCopies, type Outbox } from './outbox'
@@ -83,13 +85,13 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
     // The session cookie authorises the upgrade. The collection is not a
     // credential: it tells the server where a document it has never seen was
     // created, and the server checks the account's role there itself.
-    // The number this copy writes its changes under is what lets the server
-    // tell the other copies whose changes those are.
-    params: { collection: collectionId, client: String(doc.clientID) },
+    params: { collection: collectionId },
     connect: true,
   })
   // Catching up on what was missed is not someone changing the document now.
-  const highlights = createHighlights(doc, (origin) => origin === provider && provider.synced)
+  // Until a view of the document names writers as it does, they are called what this device last learned.
+  let learned: Learned | null = null
+  const highlights = createHighlights(doc, (origin) => origin === provider && provider.synced, Date.now, createColours(), (writer) => nameWriter(writer, (learned ??= readLearned())))
   provider.on('custom-message', highlights.hearAuthors)
 
   const sending = paceSending(provider, doc)
