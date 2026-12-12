@@ -167,7 +167,7 @@ describe('the collection creator migration', () => {
 })
 
 describe('the clean slate migration', () => {
-  it('drops every document’s row and keeps accounts, collections, members, invitations and settings', () => {
+  it('drops every document’s row and keeps accounts, collections, members, invites and settings', () => {
     const sqlite = new DatabaseSync(':memory:')
     for (const file of files.filter((each) => each < '0016')) apply(sqlite, file)
     sqlite.exec(`
