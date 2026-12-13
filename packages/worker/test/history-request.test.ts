@@ -114,11 +114,4 @@ describe('the history a person opens, a page at a time', () => {
     expect((await get('document_first/history/bytes?of=oldest&generation=0')).status).toBe(404)
     expect(asked).toEqual([])
   })
-
-  it('tells a copy of the app from before pages to reload, in words it shows, and asks the room nothing', async () => {
-    const response = await get('document_first/history')
-    expect(response.status).toBe(410)
-    expect(await response.json()).toEqual({ error: 'This copy of the app is out of date. Reload the page to open the history.' })
-    expect(asked).toEqual([])
-  })
 })

@@ -189,10 +189,6 @@ async function answering(handle: () => Promise<Response>): Promise<Response> {
   }
 }
 
-/** What a copy of the app that asks a route this Worker no longer has is answered, which it shows as it is. */
-const OUT_OF_DATE = 'This copy of the app is out of date. Reload the page to carry on.'
-const outOfDate = () => json({ error: OUT_OF_DATE }, 410)
-
 async function wipeRoom(env: Env, name: string): Promise<void> {
   const stub = env.Room.get(env.Room.idFromName(name))
   await stub.fetch(new Request('https://room.internal/', { method: 'DELETE' }))
@@ -267,33 +263,23 @@ async function forgetGoogleGrant(token: string): Promise<void> {
   })
 }
 
-const HISTORY = '/history'
-const DISCARD = '/history/discard'
-const SIZES = '/history/sizes'
 const STEPS = '/history/steps'
 const BYTES = '/history/bytes'
 const WRITERS = '/writers'
 
 async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const path = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
-  const suffix = [DISCARD, SIZES, STEPS, BYTES, HISTORY, WRITERS].find((each) => path.endsWith(each)) ?? ''
+  const suffix = [STEPS, BYTES, WRITERS].find((each) => path.endsWith(each)) ?? ''
   const name = path.slice(0, path.length - suffix.length)
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  // Only a copy of the app older than the collection's channel, which moves a document, discards its history and reads what it adds each day, comes here.
-  if (suffix === DISCARD || suffix === SIZES || (suffix === '' && request.method === 'PATCH')) return outOfDate()
   const methods = suffix === '' ? ['DELETE', 'GET', 'PUT'] : ['GET']
   if (!methods.includes(request.method)) {
     return json({ error: 'method not allowed' }, 405)
   }
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
-
-  if (suffix === HISTORY) {
-    // Only a copy of the app that asks for the whole history in one answer comes here, and it shows the error as it is.
-    return json({ error: 'This copy of the app is out of date. Reload the page to open the history.' }, 410)
-  }
 
   if (suffix === STEPS) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
@@ -457,8 +443,7 @@ async function handleCollectionRequest(
     return json(await reach.read(id, read as OnlineRead))
   }
 
-  // Only a copy of the app older than the channel, which gave each change and read a route of its own, comes here.
-  return outOfDate()
+  return json({ error: 'not found' }, 404)
 }
 
 async function announce(
