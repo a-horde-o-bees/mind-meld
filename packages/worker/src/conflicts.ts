@@ -10,8 +10,10 @@ const BOOKKEEPING = '$'
 /**
  * Put the values combining chose between back in front of people. On a field of
  * a record both are kept as a conflict and neither is the record's value until someone
- * settles it. On a name, part of a configuration or a place, which must hold
- * something, the one combining kept stands and both are kept as a conflict beside it.
+ * settles it. On a name, part of a configuration or a place, the one combining
+ * kept is stored and both are kept as a conflict beside it: a document reads a
+ * name or a place as what is stored meanwhile, and a collection's contents read
+ * the part as having no value.
  * Anything else combining lost stays in the history alone.
  *
  * `writerOf` says who sent what was written where, as the history recorded them,

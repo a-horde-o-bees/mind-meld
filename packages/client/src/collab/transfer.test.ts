@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { adoptListed, createFolder, listDocument, listFolders, listedDocuments } from '@mind-meld/core/collab/collection-list'
+import { adoptListed, createFolder, listDocument, listFolders, listedDocuments, saveTemplate } from '@mind-meld/core/collab/collection-list'
+import { readTemplates, UNSETTLED_TEMPLATE } from '@mind-meld/core/collab/contents'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
 import { addField, addRecord, listRecords } from '@mind-meld/core/collab/things'
 import { applyTemplate, readTemplateStructure, TEMPLATES } from '@mind-meld/core/collab/templates'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
@@ -61,10 +64,21 @@ describe('making a document with its starting contents', () => {
 
   it('fills only the document the call makes, from a template saved in the collection', async () => {
     const structure = structured((doc) => applyTemplate(doc, TASKS))
-    const created = await createDocument(new Y.Doc(), 'c1', starterOfCustom({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, structure: JSON.stringify(structure), order: 'a0' }), 'u1')
+    const list = new Y.Doc()
+    const template = saveTemplate(list, { title: 'Chores', icon: TASKS.icon, base: TASKS.base, structure: JSON.stringify(structure) })
+    const created = await createDocument(list, 'c1', starterOfCustom(template), 'u1')
     const room = roomFor('document', created.id)
     expect(made).toEqual([room])
     expect(readTemplateStructure(rooms.get(room)!)).toEqual(structure)
+  })
+
+  it('refuses to start a document from a custom template in conflict, saying why, and makes nothing', async () => {
+    const list = new Y.Doc()
+    const template = saveTemplate(list, { title: 'Chores', icon: TASKS.icon, base: TASKS.base, structure: '{}' })
+    addPlaceConflict(list, { map: 'templates', id: template.id, key: 'structure' }, [{ value: '{"fields":{}}', by: 'u2' }], CONTENTS_PLACES)
+    await expect(createDocument(list, 'c1', starterOfCustom(readTemplates(list)[0]!), 'u1')).rejects.toThrow(UNSETTLED_TEMPLATE)
+    expect(made).toEqual([])
+    expect(listedDocuments(list)).toEqual([])
   })
 
   it('fills a new document as a copy, and leaves the one it copies as it was', async () => {

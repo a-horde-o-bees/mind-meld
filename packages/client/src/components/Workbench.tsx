@@ -24,6 +24,7 @@ import { HistoryView } from './HistoryView'
 import { RecordsView } from './RecordsView'
 import type { CollectionCustomBlocksSource } from './CustomBlocks'
 import { RenameInput } from './ui'
+import { shownTitle, ShownIcon } from './UnsettledNames'
 
 const Collections = createContext<{ collections: Collection[]; selfId: string; selfName: string }>({ collections: [], selfId: '', selfName: '' })
 
@@ -393,7 +394,7 @@ function PhoneTitle({ tab }: { tab: Tab }) {
   if (renaming && listDoc && listed) {
     return (
       <RenameInput
-        value={listed.title}
+        value={listed.title ?? ''}
         label="Document name"
         onDone={(next) => {
           setRenaming(false)
@@ -414,8 +415,8 @@ function TabName({ tab }: { tab: Tab }) {
   const { listed } = useListed(tab)
   return (
     <>
-      <span aria-hidden="true">{listed?.icon ?? '…'}</span>
-      <span className="phone-bar__name">{listed ? listed.title || 'Untitled' : 'Loading…'}</span>
+      {listed ? <ShownIcon thing={listed} /> : <span aria-hidden="true">…</span>}
+      <span className="phone-bar__name">{listed ? shownTitle(listed) : 'Loading…'}</span>
     </>
   )
 }
@@ -433,7 +434,7 @@ function Thumbnail({ userId, tab }: { userId: string; tab: Tab }) {
     <img className="tab-card__picture" src={image} alt="" />
   ) : (
     <span className="tab-card__picture tab-card__picture--none" aria-hidden="true">
-      {listed?.icon ?? '…'}
+      {listed ? (listed.icon ?? '⚠') : '…'}
     </span>
   )
 }
@@ -484,7 +485,7 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
   const { collection, listHandle, listDoc, listed, rename } = useListed(params)
   const [renaming, setRenaming] = useState(false)
   const writable = collection !== null && canWrite(collection)
-  const title = listed?.title || 'Untitled'
+  const title = listed ? shownTitle(listed) : 'Untitled'
   const history = useHistoryOpen(listed?.id ?? null)
 
   // A tab whose document was deleted closes itself, but only once the server
@@ -515,7 +516,7 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
     return (
       <div className="doc-tab">
         <RenameInput
-          value={listed.title}
+          value={listed.title ?? ''}
           label="Document name"
           onDone={(next) => {
             setRenaming(false)
@@ -535,7 +536,7 @@ function DocTab({ api, params }: IDockviewPanelHeaderProps<Tab>) {
         if (event.button === 1) api.close()
       }}
     >
-      <span aria-hidden="true">{listed?.icon ?? '…'}</span>
+      {listed ? <ShownIcon thing={listed} /> : <span aria-hidden="true">…</span>}
       <span className="doc-tab__title">{listed ? title : 'Loading…'}</span>
       {history && <span className="doc-tab__history">History</span>}
       <TabMenu tab={params} onRename={() => setRenaming(true)} />

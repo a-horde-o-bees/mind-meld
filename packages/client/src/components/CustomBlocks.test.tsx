@@ -5,8 +5,12 @@ import { addBlock, changeBlock, getBlock } from '@mind-meld/core/collab/blocks'
 import { channelOf } from '@mind-meld/core/collab/channel'
 import { readingOf } from '@mind-meld/core/collab/reading'
 import { saveBlock, liftBlock, listCustomBlocks, originOf, placeBlock, recordSavers, setOrigin, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
+import { localCollection } from '@mind-meld/core/collab/collection-channel'
 import { learn, nameWriter } from '../lib/writer-names'
-import { CodeNotice, codeSaid, CustomBlockActions, ReachableCustomBlocks, savedOver, type CollectionCustomBlocks } from './CustomBlocks'
+import { CodeNotice, codeSaid, CustomBlockActions, CustomBlockName, ReachableCustomBlocks, savedOver, type CollectionCustomBlocks } from './CustomBlocks'
+import { candidatesAt } from './UnsettledNames'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
 
 const learned = learn({}, [
   { userId: 'u-ana', name: 'Ana' },
@@ -24,7 +28,7 @@ function collectionCustomBlocksWith(writer: string | null, me = 'u-ana', customB
   list.clientID = 1
   saveBlock(list, customBlock)
   if (writer !== null) recordSavers(list, () => writer)
-  return { collection: 'c1', label: 'Household', list, room: 'collection_c1', canSave: true, me, entries: listCustomBlocks(list), nameOf: (writer) => nameWriter(writer, learned) }
+  return { collection: 'c1', label: 'Household', list, room: 'collection_c1', canSave: true, me, entries: listCustomBlocks(list), listed: localCollection(list).customBlocks(), conflicts: [], nameOf: (writer) => nameWriter(writer, learned) }
 }
 
 /** A document holding a copy placed from the collection's custom block, and the notice drawn on it. */
@@ -97,7 +101,7 @@ describe('who saved a block with code', () => {
 describe('renaming a custom block where it is offered', () => {
   const actions = (canSave: boolean) => {
     const collectionCustomBlocks = { ...collectionCustomBlocksWith('u-ana'), canSave }
-    return renderToStaticMarkup(<CustomBlockActions collectionCustomBlocks={collectionCustomBlocks} entry={collectionCustomBlocks.entries[0]!} onRename={() => {}} />)
+    return renderToStaticMarkup(<CustomBlockActions collectionCustomBlocks={collectionCustomBlocks} listed={collectionCustomBlocks.listed[0]!} onRename={() => {}} />)
   }
 
   it('is offered, beside deleting it, to someone who can change the collection it is saved to', () => {
@@ -119,5 +123,28 @@ describe('saving a block over a custom block', () => {
     expect(savedOver(lifted, collectionCustomBlocks.entries[0]!, 'Counter')).toMatchObject({ name: 'Tally', blocks: [{ block: { name: 'Counter' } }] })
     const unnamed = liftBlock(doc, addBlock(doc, { kind: 'code', script: 'render(2)' }).id).customBlock
     expect(savedOver(unnamed, collectionCustomBlocks.entries[0]!, 'Code')).toMatchObject({ name: 'Tally', blocks: [{ block: { name: 'Tally' } }] })
+  })
+
+  it('names it anew from the block where its name is in conflict, never by the word that stands for it', () => {
+    const collectionCustomBlocks = collectionCustomBlocksWith('u-ana')
+    const doc = new Y.Doc()
+    const lifted = liftBlock(doc, addBlock(doc, { kind: 'code', name: 'Counter', script: 'render(1)' }).id).customBlock
+    const shownAs = { ...collectionCustomBlocks.entries[0]!, customBlock: { ...collectionCustomBlocks.entries[0]!.customBlock, name: 'Unsettled' } }
+    expect(savedOver(lifted, shownAs, 'Counter', false)).toMatchObject({ name: 'Counter' })
+  })
+})
+
+describe('a custom block whose name is in conflict, where it is listed', () => {
+  it('shows every name it could settle to, one per line under one mark, and its name as it is otherwise', () => {
+    const list = new Y.Doc()
+    const saved = saveBlock(list, coded())
+    addPlaceConflict(list, { map: 'blocks', id: saved.id, key: 'name' }, [{ value: 'Counter', by: 'u-ben' }], CONTENTS_PLACES)
+    const contents = localCollection(list)
+    const [listed] = contents.customBlocks()
+    const shown = renderToStaticMarkup(<CustomBlockName listed={listed!} candidates={candidatesAt(contents.conflicts(), 'blocks', saved.id, 'name')} />)
+    expect(shown).toContain('records__conflict')
+    expect(shown.match(/unsettled-titles__one/g)).toHaveLength(2)
+    expect(shown).toContain('aria-label="Unsettled: Counter or Tally"')
+    expect(renderToStaticMarkup(<CustomBlockName listed={{ ...listed!, name: 'Tally', unsettled: undefined }} candidates={[]} />)).toBe('Tally')
   })
 })

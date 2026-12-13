@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { createFolder, deleteFolder, deleteListed, listDocument, listFolders, listTemplates, listedDocuments, moveFolder, moveListed, renameFolder, saveTemplate, updateListed } from '@mind-meld/core/collab/collection-list'
-import { contentsConflicts, CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
-import { makeContents } from '@mind-meld/core/collab/contents'
+import { contentsConflicts, CONTENTS_PLACES, type ContentsConflict } from '@mind-meld/core/collab/contents-conflicts'
+import { makeContents, readCustomBlocks, readDocument } from '@mind-meld/core/collab/contents'
 import { conflictsMap } from '@mind-meld/core/collab/conflict-entries'
 import { listCustomBlocks, saveBlock, saveOver, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
-import type { PlaceConflict } from '@mind-meld/core/collab/place-conflicts'
 import { addConflicts } from '../src/conflicts'
 import { ConflictGuard } from '../src/conflict-guard'
 import { History } from '../src/history'
@@ -75,7 +74,7 @@ async function apart(at: Room, ana: (doc: Y.Doc) => void, ben: (doc: Y.Doc) => v
   at.receive(at.ben)
 }
 
-const sorted = (candidates: PlaceConflict['candidates']) => [...candidates].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+const sorted = (candidates: ContentsConflict['candidates']) => [...candidates].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
 const placesOf = (doc: Y.Doc) => contentsConflicts(doc).map(({ map, key }) => `${map}|${key}`).sort()
 const conflictAt = (doc: Y.Doc, map: string, key: string) => contentsConflicts(doc).find((each) => each.map === map && each.key === key)
 
@@ -102,13 +101,15 @@ const ORDERS = ['ana first', 'ben first'] as const
 describe('every conflict in a collection’s contents is kept, with each candidate’s writer', () => {
   for (const order of ORDERS) {
     describe(`arriving ${order}`, () => {
-      it('keeps a document’s title renamed two ways, what the merge kept standing', async () => {
+      it('keeps a document’s title renamed two ways, and reads it with no title until one is kept', async () => {
         const at = await listRoom()
         await apart(at, (doc) => updateListed(doc, at.plan.id, { title: 'Plan A' }), (doc) => updateListed(doc, at.plan.id, { title: 'Plan B' }), order)
         const conflict = conflictAt(at.server, 'documents', 'title')!
         expect(conflict.id).toBe(at.plan.id)
         expect(sorted(conflict.candidates)).toEqual([{ value: 'Plan A', by: 'ana' }, { value: 'Plan B', by: 'ben' }])
-        expect(listedDocuments(at.server).find((each) => each.id === at.plan.id)!.title).toBe(conflict.standing)
+        expect(conflict).not.toHaveProperty('standing')
+        expect(readDocument(at.server, at.plan.id)).not.toHaveProperty('title')
+        expect(readDocument(at.server, at.plan.id)!.unsettled).toEqual(['title'])
         expect(placesOf(at.server)).toEqual(['documents|title'])
         converged(at)
       })
@@ -128,12 +129,13 @@ describe('every conflict in a collection’s contents is kept, with each candida
         converged(at)
       })
 
-      it('keeps a document moved into two folders, showing it where the merge put it', async () => {
+      it('keeps a document moved into two folders, and reads it in neither until one is kept', async () => {
         const at = await listRoom()
         await apart(at, (doc) => moveListed(doc, at.plan.id, 0, at.trips.id), (doc) => moveListed(doc, at.plan.id, 0, at.work.id), order)
         const folder = conflictAt(at.server, 'documents', 'folder')!
         expect(sorted(folder.candidates)).toEqual([{ value: at.trips.id, by: 'ana' }, { value: at.work.id, by: 'ben' }].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))))
-        expect(listedDocuments(at.server).find((each) => each.id === at.plan.id)!.folder).toBe(folder.standing)
+        expect(readDocument(at.server, at.plan.id)).not.toHaveProperty('folder')
+        expect(readDocument(at.server, at.plan.id)!.unsettled).toEqual(['folder', 'order'])
         // Each went first into an empty folder, so both put it at the same place there.
         expect(placesOf(at.server)).toEqual(['documents|folder'])
         converged(at)
@@ -173,7 +175,9 @@ describe('every conflict in a collection’s contents is kept, with each candida
         const held = conflictAt(at.server, 'blocks', 'block')!
         expect(held.candidates.map((each) => [JSON.parse(String(each.value)).blocks[0].text, each.by]).sort()).toEqual([['From Ana', 'ana'], ['From Ben', 'ben']])
         expect(held.candidates.every((each) => !('name' in JSON.parse(String(each.value))))).toBe(true)
-        expect({ ...JSON.parse(String(held.standing)), name: 'Board' }).toEqual(listCustomBlocks(at.server)[0]!.customBlock)
+        expect(held).not.toHaveProperty('standing')
+        expect(readCustomBlocks(at.server)[0]).not.toHaveProperty('customBlock')
+        expect(readCustomBlocks(at.server)[0]).toMatchObject({ name: 'Board', unsettled: ['customBlock'] })
         expect(placesOf(at.server)).toEqual(['blocks|block'])
         converged(at)
       })
@@ -183,7 +187,10 @@ describe('every conflict in a collection’s contents is kept, with each candida
         await apart(at, (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Kanban' }]), (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Tasks' }]), order)
         expect(sorted(conflictAt(at.server, 'blocks', 'name')!.candidates)).toEqual([{ value: 'Kanban', by: 'ana' }, { value: 'Tasks', by: 'ben' }])
         expect(placesOf(at.server)).toEqual(['blocks|name'])
-        expect(listCustomBlocks(at.server)[0]).toMatchObject({ version: at.board.version, customBlock: { ...block('Board'), name: conflictAt(at.server, 'blocks', 'name')!.standing } })
+        expect(listCustomBlocks(at.server)[0]).toMatchObject({ version: at.board.version, customBlock: { blocks: block('Board').blocks } })
+        // Read with no name until one is kept, and still with what it holds.
+        expect(readCustomBlocks(at.server)[0]).not.toHaveProperty('name')
+        expect(readCustomBlocks(at.server)[0]).toMatchObject({ unsettled: ['name'], customBlock: { blocks: block('Board').blocks } })
         converged(at)
       })
 
@@ -319,12 +326,12 @@ describe('the cases a collection’s contents settle as a document does', () => 
         at.receive(at.ben)
         at.receive(at.cal)
         await apart(at, (doc) => moveFolder(doc, inner.id, at.trips.id, 0), (doc) => moveFolder(doc, inner.id, at.work.id, 0), order)
-        const standing = conflictAt(at.server, 'folders', 'parent')!.standing as string
-        deleteFolder(at.cal, standing)
+        const stored = at.server.getMap<Y.Map<unknown>>('folders').get(inner.id)!.get('parent') as string
+        deleteFolder(at.cal, stored)
         await at.send(at.cal, 'cal')
         at.receive(at.ana)
         at.receive(at.ben)
-        expect(conflictAt(at.server, 'folders', 'parent')!.candidates.map((each) => each.value)).toContain(standing)
+        expect(conflictAt(at.server, 'folders', 'parent')!.candidates.map((each) => each.value)).toContain(stored)
         expect(listFolders(at.server).find((each) => each.id === inner.id)!.unplaced).toBe('orphan')
         converged(at)
       })

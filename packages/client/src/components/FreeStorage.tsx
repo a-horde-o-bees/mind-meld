@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import type { Folder } from '@mind-meld/core/collab/collection-channel'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { ReadFolder } from '@mind-meld/core/collab/collection-channel'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
+import { shownTitle } from '@mind-meld/core/collab/contents'
+import { UNSETTLED_WORDS } from '@mind-meld/core/lib/unsettled'
 import { contentsOf, useContentsValue } from '../collab/contents'
 import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
 import { useDoc } from '../collab/hooks'
@@ -155,7 +157,7 @@ type Progress =
   | { stage: 'running'; done: number; of: number; doing: string }
   | { stage: 'failed'; message: string }
 
-const NOTHING_LISTED: { documents: ListedDocument[]; folders: Folder[] } = { documents: [], folders: [] }
+const NOTHING_LISTED: { documents: ReadDocument[]; folders: ReadFolder[] } = { documents: [], folders: [] }
 
 /** The screen where an editor frees a collection's storage by cutting its documents' history back to a date, or deleting them. */
 export function FreeStorage({ collection, onClose }: { collection: Collection; onClose: () => void }) {
@@ -200,12 +202,15 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
     if (!storage) return []
     const byRoom = new Map(listing.documents.map((listed) => [roomFor(listed.type, listed.id), listed]))
     const folders = new Map(listing.folders.map((folder) => [folder.id, folder]))
-    const pathOf = (folder: string | null) => {
+    // A thing whose place is unsettled stands under "Unsettled", as the sidebar lists it.
+    const pathOf = (folder: string | null | undefined) => {
       const names: string[] = []
-      for (let at = folder === null ? undefined : folders.get(folder); at && names.length < 32; at = at.parent === null ? undefined : folders.get(at.parent)) {
-        names.unshift(at.title || 'Untitled folder')
+      let unplaced = folder === undefined
+      for (let at = folder ? folders.get(folder) : undefined; at && names.length < 32; at = at.parent ? folders.get(at.parent) : undefined) {
+        names.unshift(at.title === undefined ? UNSETTLED_WORDS : at.title || 'Untitled folder')
+        unplaced = at.parent === undefined
       }
-      return [collection.name, ...names].join(' / ')
+      return [collection.name, ...(unplaced ? [UNSETTLED_WORDS] : []), ...names].join(' / ')
     }
     return storage.documents.map((each) => {
       const listed = byRoom.get(each.room)
@@ -214,8 +219,8 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
         room: each.room,
         bytes: each.bytes,
         measured: answer ? measure(answer) : null,
-        title: listed?.title || 'Untitled',
-        path: pathOf(listed?.folder ?? null),
+        title: listed ? shownTitle(listed) : 'Untitled',
+        path: pathOf(listed ? listed.folder : null),
         listedId: listed?.id ?? null,
       }
     })

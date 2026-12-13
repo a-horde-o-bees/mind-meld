@@ -24,15 +24,17 @@ import { dropVerdict, getTreeDrag, useTreeDrag, type TreeDrag } from '../lib/doc
 import { matchesText, parseQuery } from '../lib/query'
 import { DRAG_SENSORS } from '../lib/drag'
 import { useRoute } from '../lib/router'
-import type { ListedDocument, Person } from '@mind-meld/core/lib/types'
+import type { Person } from '@mind-meld/core/lib/types'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
 import { CollectionTree } from './CollectionTree'
 import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
 import { CollectionSettingsDialog } from './CollectionSettingsDialog'
 import { ConflictMark, ContentsConflicts } from './ContentsConflicts'
+import { shownTitle, ShownIcon } from './UnsettledNames'
 import { Avatar, Menu } from './ui'
 
 
-const NOTHING_LISTED: { documents: ListedDocument[]; folderCount: number } = { documents: [], folderCount: 0 }
+const NOTHING_LISTED: { documents: ReadDocument[]; folderCount: number } = { documents: [], folderCount: 0 }
 
 export function Sidebar({
   collections,
@@ -49,7 +51,7 @@ export function Sidebar({
   invites: ReceivedInvite[]
   self: Person
   activeId: string | null
-  onOpen: (collection: Collection, listed: ListedDocument) => void
+  onOpen: (collection: Collection, listed: ReadDocument) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
   onSettings: () => void
@@ -167,7 +169,7 @@ export function Sidebar({
 
       {dropping && (
         <TransferDialog
-          title={dropping.drag.entry.kind === 'folder' ? dropping.drag.entry.folder.title || 'Untitled' : dropping.drag.entry.listed.title || 'Untitled'}
+          title={shownTitle(dropping.drag.entry.kind === 'folder' ? dropping.drag.entry.folder : dropping.drag.entry.listed)}
           target={dropping.target.name}
           note={dropping.drag.entry.kind === 'folder' ? 'Everything in the folder goes with it.' : undefined}
           onMove={() => transfer('move')}
@@ -374,7 +376,7 @@ function CollectionSection({
   self: Person
   search: string
   activeId: string | null
-  onOpen: (collection: Collection, listed: ListedDocument) => void
+  onOpen: (collection: Collection, listed: ReadDocument) => void
   onChanged: () => Promise<void>
   onClosed: (collectionId: string) => void
   /** A document or folder of another collection was dropped on this one. */
@@ -402,7 +404,7 @@ function CollectionSection({
   const searching = search.trim() !== ''
   const visible = useMemo(() => {
     const query = parseQuery(search)
-    return documents.filter((listed) => matchesText(query, `${listed.title} ${TYPE_LABELS[listed.type]}`))
+    return documents.filter((listed) => matchesText(query, `${shownTitle(listed)} ${TYPE_LABELS[listed.type]}`))
   }, [documents, search])
 
   const newDocumentItems = (folder: string | null, close: () => void) =>
@@ -548,10 +550,10 @@ function CollectionSection({
         visible.map((listed) => (
           <div key={listed.id} className={`sidebar__item ${listed.id === activeId ? 'is-active' : ''}`}>
             <button type="button" className="sidebar__open" onClick={() => onOpen(collection, listed)}>
-              <span aria-hidden="true">{listed.icon}</span>
-              <span className="sidebar__item-title">{listed.title || 'Untitled'}</span>
+              <ShownIcon thing={listed} />
+              <span className="sidebar__item-title">{shownTitle(listed)}</span>
             </button>
-            {conflicted.has(listed.id) && <ConflictMark name={listed.title} onOpen={() => setConflictsOpen(`documents|${listed.id}`)} />}
+            {conflicted.has(listed.id) && <ConflictMark name={shownTitle(listed)} onOpen={() => setConflictsOpen(`documents|${listed.id}`)} />}
           </div>
         ))
       )}
@@ -565,7 +567,7 @@ function CollectionSection({
           activeId={activeId}
           onOpen={(listed) => onOpen(collection, listed)}
           collectionId={collection.id}
-          conflicted={conflicted}
+          conflicts={conflicts}
           onConflict={setConflictsOpen}
           listedMenu={(listed, rename) => (
             <DocumentMenu
@@ -578,7 +580,7 @@ function CollectionSection({
             />
           )}
           folderMenu={(folder, rename) => (
-            <Menu label="⋯" title={`${folder.title} actions`} align="right">
+            <Menu label="⋯" title={`${shownTitle(folder)} actions`} align="right">
               {(close) => (
                 <>
                   <button type="button" onClick={() => { rename(); close() }}>

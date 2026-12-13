@@ -1,6 +1,6 @@
 import { createFolder, moveListed, updateListed } from '@mind-meld/core/collab/collection-list'
 import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
-import { makeContents, READ_ONLY_COLLECTION, readDocuments, readTemplates } from '@mind-meld/core/collab/contents'
+import { makeContents, READ_ONLY_COLLECTION, readDocuments, readTemplates, UNSETTLED_CUSTOM_BLOCK } from '@mind-meld/core/collab/contents'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
 import { readRecords, readStructure } from '@mind-meld/core/collab/operations'
 import { MIXED, ONLINE_OPS } from '@mind-meld/core/collab/online'
@@ -924,19 +924,24 @@ describe('what an agent reads and settles of a conflict in a collection’s cont
     addPlaceConflict(list, { map: 'documents', id, key: 'title' }, [{ value: 'Chores A', by: 'ben' }, { value: 'Chores B', by: 'agent:ben' }], CONTENTS_PLACES)
     await db.prepare(`update "user" set "name" = 'Benjamin' where "id" = 'ben'`).run()
 
-    const read = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts: unknown[] }
+    const read = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts: unknown[]; documents: { id: string }[] }
     expect(read.conflicts).toEqual([
       {
         map: 'documents',
         id,
         key: 'title',
-        standing: 'Chores B',
         candidates: [
           { value: 'Chores A', by: 'ben', name: 'Benjamin' },
           { value: 'Chores B', by: 'agent:ben', name: 'Agent of Benjamin' },
         ],
       },
     ])
+    expect(read.documents.find((each) => each.id === id)).toEqual({ id, icon: expect.any(String), unsettled: ['title'] })
+    const alone = (await call('ana', 'read', { document: id })).result as unknown as Record<string, unknown>
+    expect(alone).not.toHaveProperty('title')
+    expect(alone.unsettled).toEqual(['title'])
+    const found = (await call('ana', 'search', { words: 'unsettled' })).result as unknown as { documents: { id: string }[] }
+    expect(found.documents.map((each) => each.id)).toEqual([id])
     await call('ana', 'update', { collection: shared, changes: [{ op: 'settle_conflict', map: 'documents', id, key: 'title', value: 'Chores A' }] })
     const after = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts?: unknown[]; documents: { id: string; title: string }[] }
     expect(after.conflicts).toBeUndefined()
@@ -959,9 +964,11 @@ describe('what an agent reads and settles of a conflict in a collection’s cont
     const ana = JSON.stringify({ blocks: [{ id: 'b1', in: null, block: { kind: 'text' }, text: 'From Ana' }], slots: [] })
     addPlaceConflict(list, { map: 'blocks', id: customBlock.id, key: 'name' }, [{ value: 'Kanban', by: 'ben' }], CONTENTS_PLACES)
     addPlaceConflict(list, { map: 'blocks', id: customBlock.id, key: 'block' }, [{ value: ana, by: 'ben' }], CONTENTS_PLACES)
-    const read = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts: { key: string; standing: unknown; candidates: { value: unknown }[] }[] }
+    const read = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts: { key: string; candidates: { value: unknown }[] }[] }
     expect(read.conflicts.map((each) => each.key).sort()).toEqual(['block', 'name'])
-    expect(read.conflicts.find((each) => each.key === 'name')).toMatchObject({ standing: 'Board', candidates: [{ value: 'Kanban' }, { value: 'Board' }] })
+    expect(read.conflicts.find((each) => each.key === 'name')).toEqual({ map: 'blocks', id: customBlock.id, key: 'name', candidates: [expect.objectContaining({ value: 'Kanban' }), expect.objectContaining({ value: 'Board' })] })
+    // Read with neither its name nor what it holds until each is kept.
+    expect(((await call('ana', 'read', { collection: shared, custom_blocks: true })).result as unknown as { custom_blocks: unknown[] }).custom_blocks).toEqual([{ id: customBlock.id, version: customBlock.version, unsettled: ['name', 'needs'] }])
     expect(read.conflicts.find((each) => each.key === 'block')!.candidates[0]!.value).toBe(ana)
     const settled = await call('ana', 'update', {
       collection: shared,
@@ -1197,6 +1204,31 @@ describe('custom blocks', () => {
     expect(after.blocks.length - before).toBe((await structureOf(food)).blocks.length)
     const copy = after.blocks.find((block) => block.id === (placed.result as unknown as [{ id: string }])[0]!.id)!
     expect(copy).toMatchObject({ name: 'Places to eat', in: null, of: after.tables[1]!.id })
+  })
+
+  it('lists a custom block whose contents are in conflict with its name and no needs, and refuses to place it, saying why', async () => {
+    const food = await newFood()
+    const customBlock = await save('ana', { document: food, block: opening(await structureOf(food)).id, name: 'Places to eat' })
+    const list = world.docs.get(listRoomOf(shared))!
+    const stored = list.getMap<Y.Map<unknown>>('blocks').get(customBlock.id)!.get('block') as string
+    addPlaceConflict(list, { map: 'blocks', id: customBlock.id, key: 'block' }, [{ value: stored.replace('"slots":', '"slots":[],"was":'), by: 'ben' }], CONTENTS_PLACES)
+    expect(await customBlockList('ana')).toEqual([{ id: customBlock.id, version: customBlock.version, name: 'Places to eat', unsettled: ['needs'] }])
+    const chores = await newTasks()
+    const refused = await call('ana', 'update', { document: chores, changes: [{ op: 'place_block', custom_block: customBlock.id, make: customBlock.needs.map((slot) => slot.id) }] })
+    expect(refused.error).toBe(`change 0 (place_block): ${UNSETTLED_CUSTOM_BLOCK}`)
+    expect((await call('ana', 'whatif', { document: chores, changes: [{ op: 'place_block', custom_block: customBlock.id }] })).error).toContain(UNSETTLED_CUSTOM_BLOCK)
+  })
+
+  it('lists a custom block whose name alone is in conflict with no name, and places it', async () => {
+    const food = await newFood()
+    const customBlock = await save('ana', { document: food, block: opening(await structureOf(food)).id, name: 'Places to eat' })
+    addPlaceConflict(world.docs.get(listRoomOf(shared))!, { map: 'blocks', id: customBlock.id, key: 'name' }, [{ value: 'Eating out', by: 'ben' }], CONTENTS_PLACES)
+    const [listed] = await customBlockList('ana')
+    expect(listed).not.toHaveProperty('name')
+    expect(listed).toMatchObject({ id: customBlock.id, unsettled: ['name'], needs: customBlock.needs })
+    const chores = await newTasks()
+    const placed = await call('ana', 'update', { document: chores, changes: [{ op: 'place_block', custom_block: customBlock.id, make: customBlock.needs.map((slot) => slot.id) }] })
+    expect(placed.result).toMatchObject([{ change: 0 }])
   })
 
   it('says of a custom block that holds code that it does and who saved it, and tells the copy placed from it', async () => {

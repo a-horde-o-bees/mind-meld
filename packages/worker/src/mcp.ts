@@ -2,9 +2,9 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { fromBase64, NeedsAccepting, OperationError, toBase64, type RoomCall } from './agent'
 import { canWrite, CollectionError, membership, nameOf, registerDocument, resolveRoomAccess, type Role, type RoomAccess } from './collections'
-import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsCreated, type ContentsWhatIf, type Folder, type PlaceConflict, type CustomTemplate } from '@mind-meld/core/collab/collection-channel'
-import { changesOf, TITLE_MOST } from '@mind-meld/core/collab/contents'
-import type { Base, ListedDocument } from '@mind-meld/core/lib/types'
+import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsConflict, type ContentsCreated, type ContentsWhatIf, type ReadDocument, type ReadFolder, type ReadTemplate } from '@mind-meld/core/collab/collection-channel'
+import { changesOf, shownTitle, TITLE_MOST, UNSETTLED_CUSTOM_BLOCK } from '@mind-meld/core/collab/contents'
+import type { Base } from '@mind-meld/core/lib/types'
 import { BASES } from '@mind-meld/core/lib/types'
 import type { CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import { kindOf, type OnlineAnswer, type OnlineRead } from '@mind-meld/core/collab/online'
@@ -97,11 +97,12 @@ async function peopleOf(access: AgentAccess, collectionId: string): Promise<Reco
 async function prepared(access: AgentAccess, collectionId: string, given: Record<string, unknown>[]): Promise<{ changes: Record<string, unknown>[]; people: Record<string, string> }> {
   const people = await peopleOf(access, collectionId)
   const changes = await Promise.all(
-    given.map(async (change) => {
+    given.map(async (change, at) => {
       if (change.op !== 'place_block' || typeof change.custom_block !== 'string') return change
       const from = typeof change.collection === 'string' ? change.collection : collectionId
       await collectionRole(access, from)
-      const entry = (await access.rooms(listRoomOf(from), { call: 'read_contents', of: 'custom_blocks', id: change.custom_block })) as { id: string; version: string; customBlock: unknown }
+      const entry = (await access.rooms(listRoomOf(from), { call: 'read_contents', of: 'custom_blocks', id: change.custom_block })) as { id: string; version: string; customBlock?: unknown }
+      if (entry.customBlock === undefined) throw new ToolError(`change ${at} (place_block): ${UNSETTLED_CUSTOM_BLOCK}`, undefined, UNSETTLED_CUSTOM_BLOCK)
       return { ...change, custom_block: entry.customBlock, from: { collection: from, block: entry.id, version: entry.version } }
     }),
   )
@@ -128,7 +129,7 @@ export function contentsOf(access: AgentAccess, collectionId: string, role: Role
     {
       whatIf: async (changes, prepared) => (await access.rooms(room, { call: 'change_contents', changes, prepared, what_if: true })) as ContentsWhatIf,
       make: async (changes, prepared, accepting) => (await access.rooms(room, { call: 'change_contents', changes, prepared, ...(accepting.confirm ? { confirm: true } : {}) })) as ContentsCreated[],
-      templates: async () => (await access.rooms(room, { call: 'read_contents', of: 'templates' })) as CustomTemplate[],
+      templates: async () => (await access.rooms(room, { call: 'read_contents', of: 'templates' })) as ReadTemplate[],
     },
     {
       role,
@@ -188,25 +189,25 @@ function cleanName(name: string): string {
   return cleaned
 }
 
-/** Where each document of a collection is filed, as the path of folder titles down to it. */
-function pathsOf(folders: Folder[]): (id: string | null) => string | undefined {
+/** Where each document of a collection is filed, as the path of folder titles down to it. A folder whose place is unsettled starts its path, and one whose title is unsettled is called "Unsettled". */
+function pathsOf(folders: ReadFolder[]): (id: string | null | undefined) => string | undefined {
   const byId = new Map(folders.map((folder) => [folder.id, folder]))
   // The folders as read have already had any loop broken, so this walk ends.
-  const path = (id: string | null): string[] => {
-    const folder = id === null ? undefined : byId.get(id)
-    return folder ? [...path(folder.parent), folder.title] : []
+  const path = (id: string | null | undefined): string[] => {
+    const folder = id === null || id === undefined ? undefined : byId.get(id)
+    return folder ? [...path(folder.parent), shownTitle(folder)] : []
   }
   return (id) => (path(id).length > 0 ? path(id).join(' / ') : undefined)
 }
 
-async function listed(access: AgentAccess, collectionId: string): Promise<{ documents: ListedDocument[]; folders: Folder[]; conflicts?: PlaceConflict[] }> {
-  return (await access.rooms(listRoomOf(collectionId), { call: 'read_contents', of: 'documents' })) as { documents: ListedDocument[]; folders: Folder[]; conflicts?: PlaceConflict[] }
+async function listed(access: AgentAccess, collectionId: string): Promise<{ documents: ReadDocument[]; folders: ReadFolder[]; conflicts?: ContentsConflict[] }> {
+  return (await access.rooms(listRoomOf(collectionId), { call: 'read_contents', of: 'documents' })) as { documents: ReadDocument[]; folders: ReadFolder[]; conflicts?: ContentsConflict[] }
 }
 
-/** The documents of a collection as an agent reads them: each with the path of the folder it is filed in, if any. */
-function documentsListed({ documents, folders }: { documents: ListedDocument[]; folders: Folder[] }) {
+/** The documents of a collection as an agent reads them: each with the path of the folder it is filed in, if any, and the parts of it in conflict, which it is read without. */
+function documentsListed({ documents, folders }: { documents: ReadDocument[]; folders: ReadFolder[] }) {
   const path = pathsOf(folders)
-  return documents.map(({ id, title, icon, folder }) => ({ id, title, icon, ...(path(folder) === undefined ? {} : { folder: path(folder) }) }))
+  return documents.map(({ id, title, icon, folder, unsettled }) => ({ id, title, icon, ...(path(folder) === undefined ? {} : { folder: path(folder) }), ...(unsettled ? { unsettled } : {}) }))
 }
 
 /** What saving a block named in an update list needs, read before the list is made. */
@@ -238,7 +239,7 @@ async function lifting(access: AgentAccess, collectionId: string, changes: Recor
         if (name !== undefined && typeof name !== 'string') throw new ToolError('"name" is what to call the custom block.')
         const { room } = await documentAccess(access, document, true)
         // Saved over another, it keeps what that one is called unless it is given a name.
-        const called = name !== undefined ? cleanName(name) : over !== undefined ? ((await access.rooms(list, { call: 'read_contents', of: 'custom_blocks', id: over })) as { customBlock: { name: string } }).customBlock.name : undefined
+        const called = name !== undefined ? cleanName(name) : over !== undefined ? ((await access.rooms(list, { call: 'read_contents', of: 'custom_blocks', id: over })) as { name?: string }).name : undefined
         const lift = (await access.rooms(room, { call: 'lift', block, ...(called ? { name: called } : {}), ...(over !== undefined ? { over: { collection: collectionId, block: over } } : {}) })) as { customBlock: CustomBlock; wired: Record<string, string>; pieces: string[] }
         lifted.push({ at, room, block, wired: lift.wired, pieces: lift.pieces })
         return over !== undefined ? { op: 'save_over_custom_block', custom_block: over, block: lift.customBlock } : { op: 'save_custom_block', block: lift.customBlock, ...(as === undefined ? {} : { as }) }
@@ -411,7 +412,7 @@ const REFERENCE = {
 - search with words and a document answers a page of the records holding every word among their values, case ignored, each { id, table, name, matched }: matched is the fields a word was found in. A value is looked through as the app shows it, a choice, a person or a record referred to by name. A checkbox, a schedule and a document's address hold no words, and a value in conflict matches none of its candidates.`,
   history: `Reading the past, with read and history, and putting it back with update.
 - read with a document and history true answers with sessions, newest first: stretches of work with less than an hour of quiet inside them, each { from, to, by, structure, steps }, and a page counts steps, so a session can run on into the next page. Steps: each is { version, from, to, by, structure, seen? }. by is the writer ids of who made it: an account id for a person, "agent:" before an account id for that person's agent, "agent" for an agent acting for nobody, "system" for Mind Meld itself flagging values users set without seeing each other's, and "unknown" when nobody can be told. The answer's names gives, for each id in the page, what to call it as it is called today: the person's name, "Agent of" and their name, "Deleted account" or "Agent of deleted account" for an account that is gone, "An agent", "Mind Meld" or "Unknown". It names former members of the collection too. seen is what its author had on screen as they made it, { block?, record?, where? }: the block the document was open on, the record it was opened on and the values its records were narrowed to. It is missing where Mind Meld was not told, as for an agent's change or one made offline. One user's changes to one field are one step, as is a single change made to several places at once, and older steps are combined a day at a time. structure is true when fields, choices or tables changed in the step rather than records only. "oldest" is the earliest state still kept, itself a version. History is kept for a number of days that a collection's editors set, or else that the person who created the document set as their default.
-- read with a collection and history true answers the collection's history, newest first, a page at a time: every change to its contents and every change made to it online, each with who made it and when, as "entries". Every member reads it, and nothing in it can be restored. Each entry has kind. kind "contents" is a step of its contents, { version, from, at, writers, differences }: at is when Mind Meld stored it, which for a change made offline is when it arrived; a step older than the detailed history is a whole day's changes from from, by everyone who made them, as what the day changed overall. Each difference is { thing, id, name, change }, thing one of document, folder, template or block, name what it was called, and change one of: added, with after; deleted, with before, each { name, icon?, place? }; renamed and icon, with before and after; moved, with before and after, each a place { folder, title }, both null at the top of the collection; reordered, with place and between, the names either side of it there, null at an end; saved_over, with the custom block's name before and after; left, with before and to, and arrived, with after and from, for what a move to or from another collection took out or brought in, to and from being { id, name? }, named only where this account is a member of it; conflict_kept, with part and candidates [{ value, by }], where users changed one thing at the same time without seeing each other's change; conflict_settled, with part, candidates and kept, the candidate that stands. kind "online" is a change made online as the collection records it, { id, at, writer, op } and what it changed, "was" beside what replaced it: op one of make_collection, rename_collection, keep_history, invite, change_invite_role, cancel_invite, join, decline, change_role, remove_member, move_document_to and move_folder_to. member is an account id; invited is { member } once someone joined by the invite, and until then { invite }, with email only for the account that sent it while it waits; a move lists its documents and folders by id, with titles, what each was called here. names gives what to call each writer id and account id of the page, as for a document's steps. next, while older entries remain, is the cursor of the next page. An answer of changed true says the history was thinned since the page before: read it again without cursor, from the newest. History is kept for as many days as the collection keeps its documents' history.
+- read with a collection and history true answers the collection's history, newest first, a page at a time: every change to its contents and every change made to it online, each with who made it and when, as "entries". Every member reads it, and nothing in it can be restored. Each entry has kind. kind "contents" is a step of its contents, { version, from, at, writers, differences }: at is when Mind Meld stored it, which for a change made offline is when it arrived; a step older than the detailed history is a whole day's changes from from, by everyone who made them, as what the day changed overall. Each difference is { thing, id, name, change }, thing one of document, folder, template or block, name what it was called, "Unsettled" while that was in conflict, as is a folder's title in a place, and change one of: added, with after; deleted, with before, each { name, icon?, place? }; renamed and icon, with before and after; moved, with before and after, each a place { folder, title }, both null at the top of the collection; reordered, with place and between, the names either side of it there, null at an end; saved_over, with the custom block's name before and after; left, with before and to, and arrived, with after and from, for what a move to or from another collection took out or brought in, to and from being { id, name? }, named only where this account is a member of it; conflict_kept, with part and candidates [{ value, by }], where users changed one thing at the same time without seeing each other's change; conflict_settled, with part, candidates and kept, the candidate that stands. kind "online" is a change made online as the collection records it, { id, at, writer, op } and what it changed, "was" beside what replaced it: op one of make_collection, rename_collection, keep_history, invite, change_invite_role, cancel_invite, join, decline, change_role, remove_member, move_document_to and move_folder_to. member is an account id; invited is { member } once someone joined by the invite, and until then { invite }, with email only for the account that sent it while it waits; a move lists its documents and folders by id, with titles, what each was called here. names gives what to call each writer id and account id of the page, as for a document's steps. next, while older entries remain, is the cursor of the next page. An answer of changed true says the history was thinned since the page before: read it again without cursor, from the newest. History is kept for as many days as the collection keeps its documents' history.
 - Pass a version to read with the document, alone, with full, or with table, block or record, to read the document as it stood after that step. The version just before a step with structure true shows the old structure with the data that was in it, which is what to read when moving changes made against the old structure into the new one.
 - Four changes put back what a version held, each made with update like any other and recorded in history as one change on top of everything since, by you as the person's agent. version is a number: a step's version from read with history, or the number it gives as oldest, and it means the document as it stood after that step, or the oldest state kept. To undo what a step did, restore from the version before it, which is the step listed after it in the history (it is older), or the oldest number for the first step kept. A version older than what history keeps, or one that never was, is refused. A restore that finds the document already as the version had it changes nothing.
 - restore_version { version } makes the whole document, its structure and everything in it, what it was at that version, and history marks the step as restoring it. It is refused for the oldest number, the state no step made.
@@ -426,7 +427,7 @@ const REFERENCE = {
 - save_custom_template { document, title? } offers the tables, fields, choices and blocks of one of the collection's documents, none of its records, to everyone in the collection as a custom template, called by the document's title unless given one. create with its id as template starts a document from it, and read with templates lists every template the collection can use, the system's and its custom ones. delete_custom_template { custom_template } removes a custom template, and needs confirm.
 - save_custom_block { document, block, name?, over? } saves a block of a document, with the blocks inside it and those its rows open, to the collection, to be placed again as a custom block (guide custom_blocks): block is the block's id in the document, which then records that it is a copy of what was saved. It is called by name, or else by the block's own name. With over, the id of a custom block, it replaces that one instead, keeping what it is called unless given a name, and the copies placed from it then offer the newer version. A custom block holds no data and names no table or field: read with custom_blocks lists each with the slots it needs. change_custom_block { custom_block, name } renames one, a name being 1 to ${TITLE_MOST} characters: its copies are not offered a newer version by it, and who saved it stays who saved what it holds. delete_custom_block { custom_block } removes one, and needs confirm.
 - A change that makes a folder, a custom template or a custom block may carry "as": "name", and later changes in the same list refer to it as "@name".
-- read with the collection lists under "conflicts" what users changed in its contents at the same time without seeing each other's change, as a document's read does: each { map, id, key, standing, candidates: [{ value, by, name }] }, where map is "documents", "folders", "templates" or "blocks", id the id of the one in conflict, and key what of it: a title, an icon, the folder it is in ("folder" for a document, "parent" for a folder, null being the top of the collection), its place among what is there ("order"), a custom block's name ("name"), or what it holds ("block", JSON of the block without its name). standing is what holds meanwhile, and by is the writer id Mind Meld recorded writing each candidate (guide history), name what to call it today. One candidate is kept with settle_conflict, sent in the collection's update list with map, id, key and value as for a document's (guide structure), value one of its candidates' values. Writing the place settles it too: change_document or change_folder for a title or an icon, move_document or move_folder for where it sits, change_custom_block for a custom block's name, and save_custom_block with over for what it holds, and for its name where it gives it another. Keeping either part of where something sits settles both. Two users who settle one conflict two ways without seeing each other's are themselves in conflict.`,
+- read with the collection lists under "conflicts" what users changed in its contents at the same time without seeing each other's change: each { map, id, key, candidates: [{ value, by, name }] }, where map is "documents", "folders", "templates" or "blocks", id the id of the one in conflict, and key what of it: a title, an icon, the folder it is in ("folder" for a document, "parent" for a folder, null being the top of the collection), its place among what is there ("order"), a custom block's name ("name"), or what it holds ("block", JSON of the block without its name). by is the writer id Mind Meld recorded writing each candidate (guide history), name what to call it today. A part in conflict has no value until one candidate is kept: the thing is read without it and lists it under its "unsettled". A document is read without its title, its icon or, where its place is in conflict, its folder, listing "title", "icon" or "folder" and "order"; a folder without its title or its place, listing "title" or "parent" and "order", and its path, and the path of each document in it, starts at it; a folder whose title is unsettled is called "Unsettled" in every path; a custom template without its title, icon or structure; a custom block, read with custom_blocks, without its name, listing "name", or without what it holds, listing "needs", and then also without code. A custom block whose name alone is in conflict can still be placed; one whose block is in conflict cannot, nor can a custom template in conflict be started from: the change is refused until one is kept. One candidate is kept with settle_conflict, sent in the collection's update list with map, id, key and value as for a document's (guide structure), value one of its candidates' values. Writing the place settles it too: change_document or change_folder for a title or an icon, move_document or move_folder for where it sits, change_custom_block for a custom block's name, and save_custom_block with over for what it holds, and for its name where it gives it another. Keeping either part of where something sits settles both. Two users who settle one conflict two ways without seeing each other's are themselves in conflict.`,
   online: `Who can reach a collection and what it keeps: changes made at once on the server, never offline, each in an update list given the collection's id. A list holds these or the collection's contents (guide collection), never both, and at most ${MOST_ONLINE} of these. Each needs the account to be an editor of the collection, except joining, declining and leaving it. The Private collection cannot be renamed, shared, left or deleted. A change that replaces a value carries "was", the value it expects to replace, as a read gave it: the name, the number of days, or the role. Without it, or where someone has changed the value since, the change is refused and says what the value is now.
 - rename_collection { name, was }
 - keep_history { days, was } is how many days every document in the collection keeps its history, from 0 to ${RETENTION_MOST_DAYS}. Fewer than now discards what is older for everyone, and needs confirm. read with history_days says how many it keeps now.
@@ -547,7 +548,7 @@ async function readCollection(access: AgentAccess, id: string, args: ReadArgs) {
       role: member.role,
       personal: member.personal,
       documents: documentsListed(list),
-      ...(list.folders.length > 0 ? { folders: list.folders.map((folder) => ({ id: folder.id, path: path(folder.id)! })) } : {}),
+      ...(list.folders.length > 0 ? { folders: list.folders.map((folder) => ({ id: folder.id, path: path(folder.id)!, ...(folder.unsettled ? { unsettled: folder.unsettled } : {}) })) } : {}),
       ...(list.conflicts && list.conflicts.length > 0 ? { conflicts: list.conflicts } : {}),
       members: people.members.length,
       invites: people.invites.length,
@@ -571,7 +572,7 @@ async function readCollection(access: AgentAccess, id: string, args: ReadArgs) {
       case 'templates':
         answer.templates = [
           ...TEMPLATES.map(({ key, label, icon }) => ({ id: key, title: label, icon, kind: 'system' })),
-          ...((await access.rooms(listRoomOf(id), { call: 'read_contents', of: 'templates' })) as CustomTemplate[]).map(({ id: template, title, icon, base }) => ({ id: template, title, icon, base, kind: 'custom' })),
+          ...((await access.rooms(listRoomOf(id), { call: 'read_contents', of: 'templates' })) as ReadTemplate[]).map(({ id: template, title, icon, base, unsettled }) => ({ id: template, title, icon, base, kind: 'custom', ...(unsettled ? { unsettled } : {}) })),
         ]
         break
       case 'history_days':
@@ -625,9 +626,10 @@ async function readDocument(access: AgentAccess, id: string, args: ReadArgs) {
     default: {
       const [structure, entry] = await Promise.all([
         access.rooms(room, { call: 'structure', ...(mode === 'full' ? { full: true } : {}), ...past }).then((answer) => named(access, answer)),
-        access.rooms(listRoomOf(collection), { call: 'read_contents', of: 'documents', id }) as Promise<ListedDocument | null>,
+        access.rooms(listRoomOf(collection), { call: 'read_contents', of: 'documents', id }) as Promise<ReadDocument | null>,
       ])
-      return { id, title: entry?.title ?? '', icon: entry?.icon ?? '', collection, ...(structure as object), ...(mode === undefined ? { more: MORE.document } : {}) }
+      const unsettled = entry?.unsettled?.filter((part) => part === 'title' || part === 'icon') ?? []
+      return { id, ...(entry && !('title' in entry) ? {} : { title: entry?.title ?? '' }), ...(entry && !('icon' in entry) ? {} : { icon: entry?.icon ?? '' }), ...(unsettled.length > 0 ? { unsettled } : {}), collection, ...(structure as object), ...(mode === undefined ? { more: MORE.document } : {}) }
     }
   }
 }
@@ -676,8 +678,8 @@ export const TOOLS = [
       const lists = await Promise.all(collections.map((collection) => listed(access, collection.id)))
       const documents = lists.flatMap((list, at) =>
         documentsListed(list)
-          .filter((each) => holds(each.title))
-          .map(({ id, title, icon, folder }) => ({ id, title, icon, collection: collections[at]!.id, ...(folder === undefined ? {} : { folder }) })),
+          .filter((each) => holds(shownTitle(each)))
+          .map(({ id, title, icon, folder, unsettled }) => ({ id, title, icon, collection: collections[at]!.id, ...(folder === undefined ? {} : { folder }), ...(unsettled ? { unsettled } : {}) })),
       )
       const end = start + (args.limit ?? 50)
       return {
@@ -751,7 +753,7 @@ export const TOOLS = [
       const role = await collectionRole(access, collection)
       const given = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
       const [made] = (await changeOne(access, collection, role, { op: 'add_document', ...given } as CollectionChange)) as ContentsCreated[]
-      const { id, title, icon } = (await access.rooms(listRoomOf(collection), { call: 'read_contents', of: 'documents', id: made!.id })) as ListedDocument
+      const { id, title, icon } = (await access.rooms(listRoomOf(collection), { call: 'read_contents', of: 'documents', id: made!.id })) as ReadDocument
       return { id, title, icon, ...(access.origin ? { link: `${access.origin}/#/${encodeURIComponent(collection)}/document/${id}` } : {}) }
     },
   }),

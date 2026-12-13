@@ -68,7 +68,8 @@ describe('the views and panels that read a document only through the channel', (
     expect(collabTaken('./CustomBlocks.tsx')).toEqual({
       channel: ['changeAsking'],
       // Custom blocks are saved in a collection's list, reached through the collection's channel.
-      contents: ['conflictedIn', 'contentsOf', 'useContents', 'useContentsConflicts', 'useContentsValue'],
+      // What a custom block in conflict is called, and why it is not placed, take no document.
+      contents: ['UNSETTLED_CUSTOM_BLOCK', 'contentsOf', 'customBlockName', 'placeable', 'useContents', 'useContentsConflicts', 'useContentsValue'],
       deleting: ['deleteCustomBlock'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],

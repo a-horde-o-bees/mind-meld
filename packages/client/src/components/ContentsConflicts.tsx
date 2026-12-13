@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { LocalCollection, PlaceConflict } from '@mind-meld/core/collab/collection-channel'
+import type { LocalCollection, ContentsConflict } from '@mind-meld/core/collab/collection-channel'
 import { UNKNOWN_NAME } from '@mind-meld/core/lib/writers'
+import { customBlockName as entryName, shownTitle } from '@mind-meld/core/collab/contents'
 import { useContentsConflicts } from '../collab/contents'
 import { listRoomFor } from '../collab/docs'
 import { onlineOf } from '../collab/online'
@@ -10,20 +11,20 @@ import { Conflict } from './ConflictsPanel'
 import { reporting } from './DocumentMenu'
 
 /** What a mark of something in a collection's contents in conflict says. */
-export const CONTENTS_CONFLICT_NOTE = 'Changed at the same time, each without seeing the other. What shows now stands until one is kept.'
+export const CONTENTS_CONFLICT_NOTE = 'Changed at the same time, each without seeing the other. Keep the one that should stand.'
 
-const quoted = (name: string | undefined) => `“${name || 'Untitled'}”`
+const quoted = (name: string) => `“${name}”`
 
 /** One thing of the contents with something in conflict, and each part of it that is. */
 export interface ConflictedThing {
   /** `map|id`, as `thingOf` gives it. */
   key: string
   title: string
-  parts: { key: string; aspect: string; candidates: { label: string; by: string; standing: boolean; keep: () => Promise<unknown> }[] }[]
+  parts: { key: string; aspect: string; candidates: { label: string; by: string; keep: () => Promise<unknown> }[] }[]
 }
 
 /** The thing a conflict is on, as `map|id`. */
-export const thingOf = ({ map, id }: Pick<PlaceConflict, 'map' | 'id'>) => `${map}|${id}`
+export const thingOf = ({ map, id }: Pick<ContentsConflict, 'map' | 'id'>) => `${map}|${id}`
 
 const PLACE = ['folder', 'parent']
 
@@ -34,28 +35,30 @@ const PLACE = ['folder', 'parent']
  * conflict, its place among what is there goes with it and is not offered
  * apart: keeping either settles where it sits.
  */
-export function conflictedThings(contents: LocalCollection, conflicts: readonly PlaceConflict[], nameOf: (writer: string) => string): ConflictedThing[] {
+export function conflictedThings(contents: LocalCollection, conflicts: readonly ContentsConflict[], nameOf: (writer: string) => string): ConflictedThing[] {
   const documents = new Map(contents.documents().map((each) => [each.id, each]))
   const folders = new Map(contents.folders().map((each) => [each.id, each]))
   const templates = new Map(contents.templates().map((each) => [each.id, each]))
   const customBlocks = new Map(contents.customBlocks().map((each) => [each.id, each]))
-  const titleOf = ({ map, id }: PlaceConflict): string => {
-    if (map === 'documents') return `Document ${quoted(documents.get(id)?.title)}`
-    if (map === 'folders') return `Folder ${quoted(folders.get(id)?.title)}`
-    if (map === 'templates') return `Template ${quoted(templates.get(id)?.title)}`
-    return `Custom block ${quoted(customBlocks.get(id)?.customBlock.name)}`
+  const titleOf = ({ map, id }: ContentsConflict): string => {
+    const named = (thing: { title?: string } | undefined) => quoted(thing ? shownTitle(thing) : 'Untitled')
+    if (map === 'documents') return `Document ${named(documents.get(id))}`
+    if (map === 'folders') return `Folder ${named(folders.get(id))}`
+    if (map === 'templates') return `Template ${named(templates.get(id))}`
+    const entry = customBlocks.get(id)
+    return `Custom block ${quoted(entry ? entryName(entry) : 'Untitled')}`
   }
-  const labelOf = (conflict: PlaceConflict, value: unknown, by: string, standing: boolean): string => {
+  const labelOf = (conflict: ContentsConflict, value: unknown, by: string): string => {
     if (PLACE.includes(conflict.key)) {
       if (value === null) return 'Top of the collection'
       const folder = folders.get(String(value))
-      return folder ? `In ${quoted(folder.title)}` : 'In a folder that is gone'
+      return folder ? `In ${quoted(shownTitle(folder))}` : 'In a folder that is gone'
     }
-    if (conflict.key === 'order') return by !== UNKNOWN_NAME ? `Where ${by} put it` : standing ? 'Where it is now' : 'Somewhere else'
-    if (conflict.key === 'structure' || (conflict.map === 'blocks' && conflict.key === 'block')) return by !== UNKNOWN_NAME ? `As ${by} saved it` : standing ? 'As it is now' : 'Another version'
+    if (conflict.key === 'order') return by !== UNKNOWN_NAME ? `Where ${by} put it` : 'Somewhere else'
+    if (conflict.key === 'structure' || (conflict.map === 'blocks' && conflict.key === 'block')) return by !== UNKNOWN_NAME ? `As ${by} saved it` : 'Another version'
     return value === null || value === '' ? 'Empty' : String(value)
   }
-  const aspectOf = ({ key }: PlaceConflict): string => (key === 'title' ? 'title' : key === 'name' ? 'name' : key === 'icon' ? 'icon' : PLACE.includes(key) ? 'folder' : key === 'order' ? 'position' : 'what it holds')
+  const aspectOf = ({ key }: ContentsConflict): string => (key === 'title' ? 'title' : key === 'name' ? 'name' : key === 'icon' ? 'icon' : PLACE.includes(key) ? 'folder' : key === 'order' ? 'position' : 'what it holds')
 
   const things = new Map<string, ConflictedThing>()
   const placed = new Set(conflicts.filter((each) => PLACE.includes(each.key)).map(thingOf))
@@ -67,9 +70,8 @@ export function conflictedThings(contents: LocalCollection, conflicts: readonly 
       key: conflict.key,
       aspect: aspectOf(conflict),
       candidates: conflict.candidates.map((each) => {
-        const standing = JSON.stringify(each.value) === JSON.stringify(conflict.standing)
         const by = nameOf(each.by)
-        return { label: labelOf(conflict, each.value, by, standing), by, standing, keep: () => contents.change([{ op: 'settle_conflict', map: conflict.map, id: conflict.id, key: conflict.key, value: each.value }]) }
+        return { label: labelOf(conflict, each.value, by), by, keep: () => contents.change([{ op: 'settle_conflict', map: conflict.map, id: conflict.id, key: conflict.key, value: each.value }]) }
       }),
     })
   }
@@ -143,7 +145,7 @@ export function ContentsConflictsDialog({ things, readOnly, pointed, onClose }: 
     <div className="modal" role="dialog" aria-modal="true" aria-label="Conflicts">
       <div className="modal__panel conflicts__list">
         <h2>Conflicts</h2>
-        <p className="conflicts__note">These were changed at the same time, each without seeing the other. What shows now stands until one is kept. {readOnly ? '' : 'Keep the one that should stand.'}</p>
+        <p className="conflicts__note">These were changed at the same time, each without seeing the other.{readOnly ? '' : ' Keep the one that should stand.'}</p>
         {things.flatMap((thing) =>
           thing.parts.map((part, index) => (
             <Conflict
@@ -167,10 +169,11 @@ export function ContentsConflictsDialog({ things, readOnly, pointed, onClose }: 
 }
 
 /** The mark beside a document or folder with something in conflict, which opens the list at it. */
-export function ConflictMark({ name, onOpen }: { name: string; onOpen: () => void }) {
+export function ConflictMark({ name, words, onOpen }: { name: string; /** Said beside the mark, where there is room. */ words?: string; onOpen: () => void }) {
   return (
-    <button type="button" className="records__unsettled sidebar__conflict" title={CONTENTS_CONFLICT_NOTE} aria-haspopup="dialog" aria-label={`${name || 'Untitled'}: in conflict`} onClick={onOpen}>
+    <button type="button" className="records__unsettled sidebar__conflict" title={CONTENTS_CONFLICT_NOTE} aria-haspopup="dialog" aria-label={`${name}: in conflict`} onClick={onOpen}>
       <span aria-hidden="true">⚠</span>
+      {words && <span aria-hidden="true">{words}</span>}
     </button>
   )
 }

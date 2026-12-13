@@ -9,15 +9,18 @@ import type { Reading } from '@mind-meld/core/collab/reading'
 import { RefusedChange } from '@mind-meld/core/collab/records'
 import { question } from '@mind-meld/core/lib/delete-prompt'
 import { calledAs, canMake, codeSavedBy, copyOf, hasCode, liftBlock, exactFilling, newerFor, originOf, saverOf, type Filling, type CustomBlockEntry, type From, type CustomBlock, type TableSlot } from '@mind-meld/core/collab/custom-blocks'
-import type { LocalCollection } from '@mind-meld/core/collab/collection-channel'
+import type { ContentsConflict, LocalCollection, ReadCustomBlock } from '@mind-meld/core/collab/collection-channel'
+import { customBlockName, placeable, UNSETTLED_CUSTOM_BLOCK } from '@mind-meld/core/collab/contents'
 import { deleteCustomBlock } from '../collab/deleting'
-import { conflictedIn, contentsOf, useContents, useContentsConflicts, useContentsValue } from '../collab/contents'
+import { contentsOf, useContents, useContentsConflicts, useContentsValue } from '../collab/contents'
 import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 import { UNSETTLED_WORDS } from '@mind-meld/core/lib/unsettled'
 import type { Member } from '../lib/collections'
 import { addable } from '../lib/fullness'
 import { nameWriter, useWriterNames } from '../lib/writer-names'
 import { RenameInput } from './ui'
+import { CONTENTS_CONFLICT_NOTE } from './ContentsConflicts'
+import { candidatesAt, StackedTitles } from './UnsettledNames'
 import type { Reach } from './RecordsView'
 
 /** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
@@ -35,11 +38,14 @@ export interface CollectionCustomBlocksSource {
 }
 
 export interface CollectionCustomBlocks extends CollectionCustomBlocksSource {
+  /** The custom blocks that can be placed: every one but those whose contents are in conflict. */
   entries: CustomBlockEntry[]
+  /** Every custom block in the order it is listed, as it reads: a name or contents in conflict left out until one is kept in the collection's conflicts. */
+  listed: ReadCustomBlock[]
+  /** What is in conflict in the collection's contents, which says what a custom block whose name is in conflict could be called. */
+  conflicts: readonly ContentsConflict[]
   /** What to call a writer the collection's list records. */
   nameOf: (writer: string) => string
-  /** The custom blocks saved over two ways apart, kept in the collection's conflicts until one is kept. */
-  unsettled?: ReadonlySet<string>
 }
 
 export const ReachableCustomBlocks = createContext<CollectionCustomBlocks[]>([])
@@ -58,22 +64,26 @@ export function useCollectionCustomBlocks(sources: CollectionCustomBlocksSource[
   const secondContents = useContents(second?.list ?? null, { id: second?.collection ?? '' })
   const one = useContentsValue(firstContents, (read) => read.customBlocks(), NO_CUSTOM_BLOCKS)
   const two = useContentsValue(secondContents, (read) => read.customBlocks(), NO_CUSTOM_BLOCKS)
-  const unsettledOne = useUnsettledCustomBlocks(firstContents)
-  const unsettledTwo = useUnsettledCustomBlocks(secondContents)
-  const nameOne = useWriterNames(first?.room ?? '', members, savers(one))
-  const nameTwo = useWriterNames(second?.room ?? '', NOBODY, savers(two))
-  return [...(first ? [{ ...first, entries: one, nameOf: nameOne, unsettled: unsettledOne }] : []), ...(second ? [{ ...second, entries: two, nameOf: nameTwo, unsettled: unsettledTwo }] : [])]
+  const settledOne = useMemo(() => settled(one), [one])
+  const settledTwo = useMemo(() => settled(two), [two])
+  const conflictsOne = useContentsConflicts(firstContents)
+  const conflictsTwo = useContentsConflicts(secondContents)
+  const nameOne = useWriterNames(first?.room ?? '', members, savers(settledOne))
+  const nameTwo = useWriterNames(second?.room ?? '', NOBODY, savers(settledTwo))
+  return [...(first ? [{ ...first, entries: settledOne, listed: one, conflicts: conflictsOne, nameOf: nameOne }] : []), ...(second ? [{ ...second, entries: settledTwo, listed: two, conflicts: conflictsTwo, nameOf: nameTwo }] : [])]
 }
 
-const NO_CUSTOM_BLOCKS: CustomBlockEntry[] = []
+const NO_CUSTOM_BLOCKS: ReadCustomBlock[] = []
 
-function useUnsettledCustomBlocks(contents: LocalCollection | null): ReadonlySet<string> {
-  const conflicts = useContentsConflicts(contents)
-  return useMemo(() => conflictedIn(conflicts, 'blocks'), [conflicts])
-}
+// One whose name is in conflict is called "Unsettled" wherever it is shown with one label; saving over it names it anew.
+const settled = (entries: ReadCustomBlock[]): CustomBlockEntry[] =>
+  entries.flatMap((read) => {
+    const entry = placeable(read)
+    return entry ? [read.name === undefined ? { ...entry, customBlock: { ...entry.customBlock, name: UNSETTLED_WORDS } } : entry] : []
+  })
 
 /** What the mark of a custom block in conflict says, and where it is settled. */
-export const unsettledCustomBlockSaid = (label: string) => `Changed at the same time, each without seeing the other. What shows now stands until one is kept, from the conflicts of ${label} in the sidebar.`
+export const unsettledCustomBlockSaid = (label: string) => `Saved over at the same time, each without seeing the other. Keep the one that should stand in the conflicts of ${label} in the sidebar before placing it.`
 
 /** The channel onto the collection blocks are saved to, as whoever is looking may change it. */
 const contentsFor = (collectionCustomBlocks: CollectionCustomBlocksSource): LocalCollection => contentsOf(collectionCustomBlocks.list, { id: collectionCustomBlocks.collection, role: collectionCustomBlocks.canSave ? 'editor' : 'reader' })
@@ -119,7 +129,9 @@ export function saverSaid(collectionCustomBlocks: Pick<CollectionCustomBlocks, '
 export const codeSaid = (collectionCustomBlocks: CollectionCustomBlocks, by: string | undefined) => `Contains code, saved to ${collectionCustomBlocks.label} by ${saverSaid(collectionCustomBlocks, by)}. It runs apart from the app and reaches only the tables it is wired to.`
 
 /** A block lifted to be saved over a custom block, keeping what the custom block is called whatever the block itself is called. */
-export function savedOver(lifted: CustomBlock, over: CustomBlockEntry, shown: string): CustomBlock {
+export function savedOver(lifted: CustomBlock, over: CustomBlockEntry, shown: string, named = true): CustomBlock {
+  // With no settled name to keep, it is called what the block is called, which settles its name.
+  if (!named) return calledAs(lifted, shown)
   const called = calledAs(lifted, over.customBlock.name || shown)
   return { ...called, name: over.customBlock.name || called.name }
 }
@@ -183,7 +195,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
             runLater(async () => {
               if (!window.confirm(`Save this over “${original.customBlock.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
               const { customBlock, wired, pieces } = liftBlock(doc, block.id, origin.filling)
-              const [entry] = await contentsFor(home).change([{ op: 'save_over_custom_block', custom_block: original.id, block: savedOver(customBlock, original, shown) }])
+              const [entry] = await contentsFor(home).change([{ op: 'save_over_custom_block', custom_block: original.id, block: savedOver(customBlock, original, shown, home.listed.find((each) => each.id === original.id)?.name !== undefined) }])
               data.change([{ op: 'set_origin', block: block.id, origin: { collection: home.collection, block: entry!.id, version: entry!.version!, filling: wired, pieces } }])
             })
           }
@@ -213,51 +225,52 @@ export function CustomBlockOffers({ reach, holder, close, onAsk }: { reach: Reac
   return (
     <>
       {reachable
-        .filter((collectionCustomBlocks) => collectionCustomBlocks.entries.length > 0)
+        .filter((collectionCustomBlocks) => collectionCustomBlocks.listed.length > 0)
         .map((collectionCustomBlocks) => (
           <span key={collectionCustomBlocks.collection} className="menu__group">
             <button type="button" title="Custom blocks" aria-expanded={open === collectionCustomBlocks.collection} onClick={() => setOpen(open === collectionCustomBlocks.collection ? null : collectionCustomBlocks.collection)}>
               Custom blocks in {collectionCustomBlocks.label} <span aria-hidden="true">{open === collectionCustomBlocks.collection ? '▾' : '▸'}</span>
             </button>
             {open === collectionCustomBlocks.collection &&
-              collectionCustomBlocks.entries.map((entry) => (
-                <span key={entry.id} className="menu__template">
-                  {renaming === entry.id ? (
-                    <RenameInput
-                      value={entry.customBlock.name}
-                      label="Custom block name"
-                      onDone={(next) => {
-                        setRenaming(null)
-                        if (next !== null) attemptLater(() => contentsFor(collectionCustomBlocks).change([{ op: 'change_custom_block', custom_block: entry.id, name: next }]))
-                      }}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      className="menu__nested"
-                      onClick={() => {
-                        const filling = matchSlots(shown, entry.customBlock)
-                        if (unfilled(shown, entry.customBlock, filling).length === 0) attempt(() => place(data, entry.customBlock, filling, { in: holder, from: from(collectionCustomBlocks, entry) }))
-                        else onAsk({ collectionCustomBlocks, entry })
-                        close()
-                      }}
-                    >
-                      {entry.customBlock.name || 'Untitled'}
-                      {collectionCustomBlocks.unsettled?.has(entry.id) && (
-                        <span className="records__unsettled" title={unsettledCustomBlockSaid(collectionCustomBlocks.label)}>
-                          <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
-                        </span>
-                      )}
-                      {hasCode(entry.customBlock) && (
-                        <span className="menu__code" title={codeSaid(collectionCustomBlocks, entry.by)}>
-                          code
-                        </span>
-                      )}
-                    </button>
-                  )}
-                  {renaming !== entry.id && <CustomBlockActions collectionCustomBlocks={collectionCustomBlocks} entry={entry} onRename={() => setRenaming(entry.id)} />}
-                </span>
-              ))}
+              collectionCustomBlocks.listed.map((listed) => {
+                const entry = collectionCustomBlocks.entries.find((each) => each.id === listed.id)
+                const called = <CustomBlockName listed={listed} candidates={candidatesAt(collectionCustomBlocks.conflicts, 'blocks', listed.id, 'name')} />
+                return (
+                  <span key={listed.id} className="menu__template">
+                    {renaming === listed.id ? (
+                      <RenameInput
+                        value={listed.name ?? ''}
+                        label="Custom block name"
+                        onDone={(next) => {
+                          setRenaming(null)
+                          if (next !== null) attemptLater(() => contentsFor(collectionCustomBlocks).change([{ op: 'change_custom_block', custom_block: listed.id, name: next }]))
+                        }}
+                      />
+                    ) : entry ? (
+                      <button
+                        type="button"
+                        className="menu__nested"
+                        onClick={() => {
+                          const filling = matchSlots(shown, entry.customBlock)
+                          if (unfilled(shown, entry.customBlock, filling).length === 0) attempt(() => place(data, entry.customBlock, filling, { in: holder, from: from(collectionCustomBlocks, entry) }))
+                          else onAsk({ collectionCustomBlocks, entry })
+                          close()
+                        }}
+                      >
+                        {called}
+                        {hasCode(entry.customBlock) && (
+                          <span className="menu__code" title={codeSaid(collectionCustomBlocks, entry.by)}>
+                            code
+                          </span>
+                        )}
+                      </button>
+                    ) : (
+                      <UnsettledCustomBlockOffer label={collectionCustomBlocks.label} called={listed.name === undefined ? called : listed.name || 'Untitled'} onChosen={close} />
+                    )}
+                    {renaming !== listed.id && <CustomBlockActions collectionCustomBlocks={collectionCustomBlocks} listed={listed} onRename={() => setRenaming(listed.id)} />}
+                  </span>
+                )
+              })}
           </span>
         ))}
     </>
@@ -265,23 +278,56 @@ export function CustomBlockOffers({ reach, holder, close, onAsk }: { reach: Reac
 }
 
 /** Beside a custom block where it is offered, for someone who may change the collection it is saved to: renaming it and deleting it. */
-export function CustomBlockActions({ collectionCustomBlocks, entry, onRename }: { collectionCustomBlocks: CollectionCustomBlocks; entry: CustomBlockEntry; onRename: () => void }) {
+export function CustomBlockActions({ collectionCustomBlocks, listed, onRename }: { collectionCustomBlocks: CollectionCustomBlocks; listed: ReadCustomBlock; onRename: () => void }) {
   if (!collectionCustomBlocks.canSave) return null
   return (
     <>
-      <button type="button" className="menu__remove" title="Rename this custom block" aria-label={`Rename the custom block ${entry.customBlock.name || 'Untitled'}`} onClick={onRename}>
+      <button type="button" className="menu__remove" title="Rename this custom block" aria-label={`Rename the custom block ${customBlockName(listed)}`} onClick={onRename}>
         ✎
       </button>
       <button
         type="button"
         className="menu__remove"
         title="Delete this custom block"
-        aria-label={`Delete the custom block ${entry.customBlock.name || 'Untitled'}`}
-        onClick={() => attemptLater(() => deleteCustomBlock(contentsFor(collectionCustomBlocks), entry, collectionCustomBlocks.label))}
+        aria-label={`Delete the custom block ${customBlockName(listed)}`}
+        onClick={() => attemptLater(() => deleteCustomBlock(contentsFor(collectionCustomBlocks), listed, collectionCustomBlocks.label))}
       >
         ✕
       </button>
     </>
+  )
+}
+
+/** What a custom block is called where it is listed: its name, or while that is in conflict every name it could settle to, one per line under one mark. */
+export function CustomBlockName({ listed, candidates }: { listed: ReadCustomBlock; candidates: string[] }) {
+  if (listed.name !== undefined) return <>{listed.name || 'Untitled'}</>
+  return (
+    <span className="records__conflict menu__conflicted" title={CONTENTS_CONFLICT_NOTE}>
+      <span className="records__conflict-note" aria-hidden="true">
+        ⚠ Renamed at the same time
+      </span>
+      <StackedTitles candidates={candidates} />
+    </span>
+  )
+}
+
+/** A custom block whose contents are in conflict, where it is listed: there is nothing to place until one is kept, and choosing it says so. */
+export function UnsettledCustomBlockOffer({ label, called, onChosen }: { label: string; called: ReactNode; onChosen: () => void }) {
+  return (
+    <button
+      type="button"
+      className="menu__nested"
+      title={unsettledCustomBlockSaid(label)}
+      onClick={() => {
+        window.alert(UNSETTLED_CUSTOM_BLOCK)
+        onChosen()
+      }}
+    >
+      {called}
+      <span className="records__unsettled">
+        <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
+      </span>
+    </button>
   )
 }
 

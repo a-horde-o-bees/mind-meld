@@ -1,6 +1,6 @@
 import type * as Y from 'yjs'
 import { makeId } from '../lib/id'
-import type { Base, ListedDocument } from '../lib/types'
+import type { Base } from '../lib/types'
 import type { Consequence } from './consequences'
 import { NeedsAccepting, OperationError, type Accepting } from './operations'
 import { TEMPLATES } from './templates'
@@ -18,16 +18,17 @@ import {
   readCustomBlocks,
   readTemplates,
   READ_ONLY_COLLECTION,
-  type Child,
   type CollectionChange,
+  type ContentsConflict,
   type ContentsCreated,
   type ContentsWhatIf,
-  type Folder,
-  type PlaceConflict,
   type Prepared,
   type Readied,
-  type CustomBlockEntry,
-  type CustomTemplate,
+  type ReadChild,
+  type ReadCustomBlock,
+  type ReadDocument,
+  type ReadFolder,
+  type ReadTemplate,
 } from './contents'
 
 /**
@@ -75,7 +76,7 @@ type Starting = { by: 'template'; key: string } | { by: 'structure'; structure: 
 export interface ListAt {
   whatIf(changes: unknown[], prepared: Prepared): ContentsWhatIf | Promise<ContentsWhatIf>
   make(changes: unknown[], prepared: Prepared, accepting: Accepting): ContentsCreated[] | Promise<ContentsCreated[]>
-  templates(): CustomTemplate[] | Promise<CustomTemplate[]>
+  templates(): ReadTemplate[] | Promise<ReadTemplate[]>
 }
 
 export interface ChannelOptions {
@@ -109,16 +110,17 @@ export interface CollectionChannel {
   read<R extends OnlineRead>(read: R): Promise<OnlineAnswer<R>>
 }
 
-/** A channel onto a collection's list that this device holds, read as it stands. */
+/** A channel onto a collection's list that this device holds, read as it stands: a part of a thing that is in conflict is left out of it and named under its `unsettled`. */
 export interface LocalCollection extends CollectionChannel {
-  documents(): ListedDocument[]
-  document(id: string): ListedDocument | null
-  folders(): Folder[]
-  children(parent: string | null): Child[]
-  templates(): CustomTemplate[]
-  customBlocks(): CustomBlockEntry[]
-  /** What two people changed in the contents without seeing each other's change, as a document's read lists its own. */
-  conflicts(): PlaceConflict[]
+  documents(): ReadDocument[]
+  document(id: string): ReadDocument | null
+  folders(): ReadFolder[]
+  /** What a folder, or the top with null, holds. A thing whose place is unsettled is in none. */
+  children(parent: string | null): ReadChild[]
+  templates(): ReadTemplate[]
+  customBlocks(): ReadCustomBlock[]
+  /** What two people changed in the contents without seeing each other's change, each with every candidate. */
+  conflicts(): ContentsConflict[]
   /** Be told after every change to the list, whoever made it, until the answer is called. */
   watch(changed: () => void): () => void
 }
@@ -325,5 +327,5 @@ export async function changeAsking(channel: CollectionChannel, changes: Collecti
   }
 }
 
-export type { CollectionChange, ContentsCreated, ContentsWhatIf, Folder, Child, CustomTemplate, CustomBlockEntry, PlaceConflict }
+export type { CollectionChange, ContentsConflict, ContentsCreated, ContentsWhatIf, ReadChild, ReadCustomBlock, ReadDocument, ReadFolder, ReadTemplate }
 export type { Online, OnlineChange, OnlineDone, OnlineRead, OnlineAnswer }

@@ -16,7 +16,8 @@ import { phonePane, usePhone } from './lib/phone'
 import { buildHash, useRoute } from './lib/router'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
 import type { Tab } from './lib/workbench'
-import type { Person, ListedDocument } from '@mind-meld/core/lib/types'
+import type { Person } from '@mind-meld/core/lib/types'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
 
 export function App() {
   const originStatus = useOriginStatus()
@@ -60,7 +61,7 @@ function SignedIn({ self }: { self: Person }) {
   const collection = collections?.find((candidate) => candidate.id === route.collectionId) ?? null
   const collectionId = collection?.id ?? null
 
-  const open = (target: Collection, next: ListedDocument) =>
+  const open = (target: Collection, next: ReadDocument) =>
     navigate({ collectionId: target.id, type: next.type, id: next.id })
 
   const active = useMemo<Tab | null>(

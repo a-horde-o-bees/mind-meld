@@ -3,6 +3,7 @@ import { listChildren } from './collection-list'
 import { CONTENTS_PLACES } from './contents-conflicts'
 import { entryAt, openPlaceConflicts, plain, prefixOf, same, type Held } from './conflict-entries'
 import { UNKNOWN_WRITER } from '../lib/writers'
+import { UNSETTLED_WORDS } from '../lib/unsettled'
 import type { OnlineChangeRecord, OnlineChangeRecordCollection } from './online'
 
 /**
@@ -288,6 +289,8 @@ export class ContentsReplay {
         else held.set(id, one)
       }
     }
+    // A conflict over what a thing is called, opened or settled, changes what it is called too.
+    for (const conflict of [...before.conflicts.values(), ...after.conflicts.values()]) if (conflict.map in touched) touched[conflict.map as MapName].add(conflict.id)
     before.conflicts = after.conflicts
     this.remember(before, touched)
     return differences
@@ -298,7 +301,7 @@ export class ContentsReplay {
       const ids = touched ? touched[map] : state[map].keys()
       for (const id of ids) {
         const one = state[map].get(id)
-        if (one) this.called.set(id, one.title)
+        if (one) this.called.set(id, titled(state, map, id, one.title))
       }
     }
   }
@@ -320,8 +323,14 @@ function collectTouched(tops: Map<Y.AbstractType<unknown>, MapName>, tr: Y.Trans
 /** The folder a document or folder sits in, as `state` reads it: one that is not there is the top, as the list shows it. */
 function placeIn(state: View, folder: string | null): CollectionHistoryPlace {
   const held = folder === null ? undefined : state.folders.get(folder)
-  return held ? { folder, title: held.title } : { folder: null, title: null }
+  return held ? { folder, title: titled(state, 'folders', folder!, held.title) } : { folder: null, title: null }
 }
+
+/** The key what a thing is called is stored under, which a conflict over it is kept at. */
+const NAMED_BY: Record<MapName, readonly string[]> = { documents: ['title'], folders: ['title'], templates: ['title'], blocks: ['name'] }
+
+/** What a thing is called in `state`: "Unsettled" while what names it is in conflict there. */
+const titled = (state: View, map: MapName, id: string, name: string): string => (NAMED_BY[map].some((key) => state.conflicts.has(prefixOf({ map, id, key }))) ? UNSETTLED_WORDS : name)
 
 function thingDifferences(doc: Y.Doc, before: View, after: View, touched: Record<MapName, Set<string>>): CollectionHistoryDifference[] {
   const found: CollectionHistoryDifference[] = []
@@ -331,13 +340,13 @@ function thingDifferences(doc: Y.Doc, before: View, after: View, touched: Record
     for (const id of touched[map]) {
       const was = before[map].get(id) as Partial<DocumentState & FolderState & TemplateState & BlockState> | undefined
       const now = after[map].get(id) as Partial<DocumentState & FolderState & TemplateState & BlockState> | undefined
-      const nameOf = (one: typeof was) => one?.title ?? one?.name ?? ''
+      const nameOf = (one: typeof was, state: View) => titled(state, map, id, one?.title ?? one?.name ?? '')
       const whole = (one: NonNullable<typeof was>, state: View): CollectionHistoryThing => ({
-        name: nameOf(one),
+        name: nameOf(one, state),
         ...(one.icon !== undefined ? { icon: one.icon } : {}),
         ...(map === 'documents' ? { place: placeIn(state, one.folder ?? null) } : map === 'folders' ? { place: placeIn(state, one.parent ?? null) } : {}),
       })
-      const base = { thing, id, name: nameOf(now ?? was) }
+      const base = { thing, id, name: now ? nameOf(now, after) : nameOf(was, before) }
       if (!was && !now) continue
       if (!was) {
         found.push({ ...base, change: 'added', after: whole(now!, after) })
@@ -350,18 +359,18 @@ function thingDifferences(doc: Y.Doc, before: View, after: View, touched: Record
       if (map === 'blocks') {
         // A step that writes a custom block whole under `saved` renames it by saving it over with the same contents.
         const renamedOnly = was.holds === now.holds && was.name !== now.name
-        if (was.version !== now.version && !renamedOnly) found.push({ ...base, change: 'saved_over', before: was.name!, after: now.name! })
-        else if (was.name !== now.name) found.push({ ...base, change: 'renamed', before: was.name!, after: now.name! })
+        if (was.version !== now.version && !renamedOnly) found.push({ ...base, change: 'saved_over', before: nameOf(was, before), after: nameOf(now, after) })
+        else if (was.name !== now.name) found.push({ ...base, change: 'renamed', before: nameOf(was, before), after: nameOf(now, after) })
         continue
       }
-      if (was.title !== now.title) found.push({ ...base, change: 'renamed', before: was.title!, after: now.title! })
+      if (was.title !== now.title) found.push({ ...base, change: 'renamed', before: nameOf(was, before), after: nameOf(now, after) })
       if (was.icon !== now.icon && was.icon !== undefined && now.icon !== undefined) found.push({ ...base, change: 'icon', before: was.icon, after: now.icon })
       if (map === 'documents' || map === 'folders') {
         const key = map === 'documents' ? 'folder' : 'parent'
         const from = placeIn(before, was[key] ?? null)
         const to = placeIn(after, now[key] ?? null)
         if (from.folder !== to.folder) found.push({ ...base, change: 'moved', before: from, after: to })
-        else if (was.order !== now.order) found.push({ ...base, change: 'reordered', place: to, between: neighbours(doc, to.folder, id) })
+        else if (was.order !== now.order) found.push({ ...base, change: 'reordered', place: to, between: neighbours(doc, after, to.folder, id) })
       }
     }
   }
@@ -369,12 +378,12 @@ function thingDifferences(doc: Y.Doc, before: View, after: View, touched: Record
 }
 
 /** What stands either side of a thing among what is in its place, by name. */
-function neighbours(doc: Y.Doc, folder: string | null, id: string): [string | null, string | null] {
+function neighbours(doc: Y.Doc, state: View, folder: string | null, id: string): [string | null, string | null] {
   const children = listChildren(doc, folder)
   const at = children.findIndex((child) => child.id === id)
   const called = (index: number) => {
     const child = children[index]
-    return child ? (child.kind === 'folder' ? child.folder.title : child.listed.title) : null
+    return child ? (child.kind === 'folder' ? titled(state, 'folders', child.id, child.folder.title) : titled(state, 'documents', child.id, child.listed.title)) : null
   }
   return at === -1 ? [null, null] : [called(at - 1), called(at + 1)]
 }
@@ -407,8 +416,9 @@ function conflictDifferences(doc: Y.Doc, before: View, after: View): CollectionH
   const thingName = (conflict: ConflictState): string | null => {
     const map = conflict.map as MapName
     if (!(map in MAPS)) return null
-    const one = (after[map].get(conflict.id) ?? before[map].get(conflict.id)) as { title?: string; name?: string } | undefined
-    return one ? (one.title ?? one.name ?? '') : null
+    const now = after[map].get(conflict.id) as { title?: string; name?: string } | undefined
+    const one = now ?? (before[map].get(conflict.id) as { title?: string; name?: string } | undefined)
+    return one ? titled(now ? after : before, map, conflict.id, one.title ?? one.name ?? '') : null
   }
   for (const [key, now] of after.conflicts) {
     const was = before.conflicts.get(key)

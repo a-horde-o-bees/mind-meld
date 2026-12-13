@@ -214,7 +214,7 @@ const STRUCTURE_ENTRIES = ['fields', 'choices', 'tables', 'blocks'] as const
 const STRUCTURE_VALUES = ['own'] as const
 
 /** Every customized template, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
-export function groupTemplates(customTemplates: CustomTemplate[]): { base: Base; label: string; built: Template[]; custom: CustomTemplate[] }[] {
+export function groupTemplates<T extends Pick<CustomTemplate, 'base'>>(customTemplates: T[]): { base: Base; label: string; built: Template[]; custom: T[] }[] {
   return BASES.map((base) => ({ base, label: BASE_LABELS[base], built: SPECIAL.filter((each) => each.base === base), custom: customTemplates.filter((each) => each.base === base) })).filter(
     (group) => group.built.length + group.custom.length > 0,
   )

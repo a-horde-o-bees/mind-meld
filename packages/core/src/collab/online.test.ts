@@ -108,4 +108,6 @@ describe('what a move to another collection does to the two lists', () => {
     expect(() => movingOut(new Y.Doc(), { document: 'd1' })).toThrow('There is no document d1 in this collection.')
     expect(() => movingOut(new Y.Doc(), { folder: 'f1' })).toThrow('There is no folder f1 in this collection.')
   })
+
+  it.todo('decides what moving a thing with a part in conflict to another collection does')
 })

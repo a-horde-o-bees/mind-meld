@@ -8,17 +8,24 @@ import {
 import { useTree } from '@headless-tree/react'
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import type { Child, CollectionChange, Folder, LocalCollection } from '@mind-meld/core/collab/collection-channel'
+import type { CollectionChange, ContentsConflict, ReadDocument, ReadFolder, LocalCollection } from '@mind-meld/core/collab/collection-channel'
+import { placeUnsettled } from '@mind-meld/core/collab/contents'
+import { UNSETTLED_WORDS } from '@mind-meld/core/lib/unsettled'
 import { setTreeDrag } from '../lib/document-drag'
 import { reporting } from './DocumentMenu'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
 import { ConflictMark } from './ContentsConflicts'
+import { candidatesAt, shownTitle, ShownIcon, StackedTitles } from './UnsettledNames'
 
 const ROOT = 'root'
+/** The group at the top that holds what has no settled place, with what is under it. */
+const UNSETTLED = 'unsettled'
 const INDENT = 16
 
+/** A document or folder as the tree shows it. */
+type Shown = { kind: 'folder'; id: string; folder: ReadFolder } | { kind: 'doc'; id: string; listed: ReadDocument }
+
 /** `gone` stands in for an id the tree still remembers after its entry was deleted. */
-type Node = Child | { kind: 'root' } | { kind: 'gone' }
+type Node = Shown | { kind: 'root' } | { kind: 'unsettled' } | { kind: 'gone' }
 
 const UNPLACED_TITLES = {
   loop: 'Two users moved folders into each other. This one is shown here until a user moves it.',
@@ -26,13 +33,28 @@ const UNPLACED_TITLES = {
 }
 
 /** Everything the tree asks about, read once for each change to the list. */
-function snapshot(contents: LocalCollection) {
+export function treeOf(contents: LocalCollection) {
   const nodes = new Map<string, Node>([[ROOT, { kind: 'root' }]])
   const children = new Map<string, string[]>()
-  for (const parent of [null, ...contents.folders().map((folder) => folder.id)]) {
+  const folders = contents.folders()
+  for (const parent of [null, ...folders.map((folder) => folder.id)]) {
     const listed = contents.children(parent)
     children.set(parent ?? ROOT, listed.map((child) => child.id))
     for (const child of listed) nodes.set(child.id, child)
+  }
+  // What has no settled place is in none of the folders above: it is listed apart, folders first, the same way on every device.
+  const unplaced: Shown[] = [
+    ...folders.filter(placeUnsettled).map((folder) => ({ kind: 'folder' as const, id: folder.id, folder })),
+    ...contents
+      .documents()
+      .filter(placeUnsettled)
+      .map((listed) => ({ kind: 'doc' as const, id: listed.id, listed })),
+  ]
+  if (unplaced.length > 0) {
+    nodes.set(UNSETTLED, { kind: 'unsettled' })
+    for (const each of unplaced) nodes.set(each.id, each)
+    children.set(UNSETTLED, unplaced.sort((a, b) => (a.kind !== b.kind ? (a.kind === 'folder' ? -1 : 1) : a.id < b.id ? -1 : 1)).map((each) => each.id))
+    children.set(ROOT, [UNSETTLED, ...(children.get(ROOT) ?? [])])
   }
   return { nodes, children }
 }
@@ -43,9 +65,14 @@ function useVersion(contents: LocalCollection): number {
   return version
 }
 
-const NONE: ReadonlySet<string> = new Set()
+const NO_CONFLICTS: readonly ContentsConflict[] = []
 
-const nameOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : node.kind === 'doc' ? node.listed.title : '')
+/** What a row is called where one label fits. */
+const nameOf = (node: Node) => (node.kind === 'folder' ? shownTitle(node.folder) : node.kind === 'doc' ? shownTitle(node.listed) : node.kind === 'unsettled' ? UNSETTLED_WORDS : '')
+/** What a row is called as stored, undefined while that is in conflict. */
+const titleOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : node.kind === 'doc' ? node.listed.title : undefined)
+
+const UNSETTLED_GROUP_NOTE = 'Moved at the same time, each without seeing the other. Each stays here, with what is in it, until a place is kept or it is moved.'
 
 /**
  * The folders and documents of one collection as a tree: click to open, drag
@@ -61,7 +88,7 @@ export function CollectionTree({
   onOpen,
   listedMenu,
   folderMenu,
-  conflicted = NONE,
+  conflicts = NO_CONFLICTS,
   onConflict,
 }: {
   /** The list itself, which a drag to another collection carries. */
@@ -71,21 +98,22 @@ export function CollectionTree({
   label: string
   writable: boolean
   activeId: string | null
-  onOpen: (listed: ListedDocument) => void
-  listedMenu: (listed: ListedDocument, rename: () => void) => ReactNode
-  folderMenu: (folder: Folder, rename: () => void) => ReactNode
-  /** The documents and folders with something in conflict, each marked. */
-  conflicted?: ReadonlySet<string>
+  onOpen: (listed: ReadDocument) => void
+  listedMenu: (listed: ReadDocument, rename: () => void) => ReactNode
+  folderMenu: (folder: ReadFolder, rename: () => void) => ReactNode
+  /** What is in conflict in the collection's contents: each document and folder with something in conflict is marked. */
+  conflicts?: readonly ContentsConflict[]
   /** Open the collection's conflicts at a document's or folder's, as `map|id`. */
   onConflict?: (thing: string) => void
 }) {
   const version = useVersion(contents)
-  const data = useMemo(() => snapshot(contents), [contents, version])
+  const data = useMemo(() => treeOf(contents), [contents, version])
+  const conflicted = useMemo(() => new Set(conflicts.filter((each) => each.map === 'documents' || each.map === 'folders').map((each) => each.id)), [conflicts])
 
   // Folders are open unless closed here. Remembering the open ones would show
   // every folder closed until the list has arrived from the server.
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
-  const folderIds = useMemo(() => [...data.nodes].filter(([, node]) => node.kind === 'folder').map(([id]) => id), [data])
+  const folderIds = useMemo(() => [...data.nodes].filter(([, node]) => node.kind === 'folder' || node.kind === 'unsettled').map(([id]) => id), [data])
   const expandedItems = useMemo(() => folderIds.filter((id) => !closed.has(id)), [folderIds, closed])
 
   const tree = useTree<Node>({
@@ -96,15 +124,16 @@ export function CollectionTree({
       setClosed(new Set(folderIds.filter((id) => !open.has(id))))
     },
     getItemName: (item) => nameOf(item.getItemData()),
-    isItemFolder: (item) => item.getItemData().kind === 'folder' || item.getItemData().kind === 'root',
+    isItemFolder: (item) => ['folder', 'root', 'unsettled'].includes(item.getItemData().kind),
     dataLoader: {
       getItem: (id) => data.nodes.get(id) ?? { kind: 'gone' },
       getChildren: (id) => data.children.get(id) ?? [],
     },
     indent: INDENT,
     canReorder: true,
-    canDrag: () => writable,
-    canDrop: (_items, target) => target.item.isFolder(),
+    canDrag: (items) => writable && items.every((item) => item.getItemData().kind !== 'unsettled'),
+    // Nothing is put into the group of what has no settled place: a thing leaves it by being given one.
+    canDrop: (_items, target) => target.item.isFolder() && target.item.getId() !== UNSETTLED,
     onDrop: (items, target) => {
       const parent = target.item.getId() === ROOT ? null : target.item.getId()
       // Dropped onto a folder rather than between two rows, an entry goes last.
@@ -125,11 +154,12 @@ export function CollectionTree({
       if (moves.length > 0) void reporting(async () => { await contents.change(moves) })
       if (parent !== null) target.item.expand()
     },
-    canRename: () => writable,
+    canRename: (item) => writable && (item.getItemData().kind === 'doc' || item.getItemData().kind === 'folder'),
     onRename: (item, value) => {
       const node = item.getItemData()
       const name = value.trim()
-      if (name === '' || name === nameOf(node)) return
+      // A name in conflict is written whatever it is called, which settles it.
+      if (name === '' || name === titleOf(node)) return
       if (node.kind === 'doc') void reporting(async () => { await contents.change([{ op: 'change_document', document: node.id, title: name }]) })
       if (node.kind === 'folder') void reporting(async () => { await contents.change([{ op: 'change_folder', folder: node.id, title: name }]) })
     },
@@ -149,7 +179,48 @@ export function CollectionTree({
       {tree.getItems().map((row) => {
         const node = row.getItemData()
         if (node.kind === 'root' || node.kind === 'gone') return null
-        const rename = () => row.startRenaming()
+        if (node.kind === 'unsettled') {
+          return (
+            <div key={row.getId()} className="sidebar__item sidebar__unsettled-group" style={{ paddingLeft: row.getItemMeta().level * INDENT }}>
+              <button {...row.getProps()} type="button" className="sidebar__open" title={UNSETTLED_GROUP_NOTE}>
+                <span aria-hidden="true">{row.isExpanded() ? '▾' : '▸'}</span>
+                <span className="records__unsettled" aria-hidden="true">
+                  ⚠
+                </span>
+                <span className="sidebar__item-title">{UNSETTLED_WORDS}</span>
+              </button>
+            </div>
+          )
+        }
+        const rename = () => {
+          row.startRenaming()
+          // A name in conflict has nothing to start from.
+          if (titleOf(node) === undefined) tree.applySubStateUpdate('renamingValue', '')
+        }
+        const map = node.kind === 'doc' ? 'documents' : 'folders'
+        const titles = titleOf(node) === undefined ? candidatesAt(conflicts, map, node.id, 'title') : []
+        const mark = conflicted.has(node.id) && onConflict ? <ConflictMark name={nameOf(node)} words={titles.length > 0 ? 'Changed at the same time' : undefined} onOpen={() => onConflict(`${map}|${node.id}`)} /> : null
+        const open = (title: ReactNode) => (
+          <button
+            {...row.getProps()}
+            type="button"
+            className="sidebar__open"
+            title={writable ? 'Double-click to rename, drag to move' : undefined}
+            onDoubleClick={rename}
+            onDragStartCapture={() =>
+              writable && setTreeDrag({ collectionId, list: doc, entry: node.kind === 'doc' ? { kind: 'doc', listed: node.listed } : { kind: 'folder', folder: node.folder } })
+            }
+            onDragEndCapture={() => setTreeDrag(null)}
+          >
+            {node.kind === 'doc' ? <ShownIcon thing={node.listed} /> : <span aria-hidden="true">{row.isExpanded() ? '▾' : '▸'}</span>}
+            {node.kind === 'folder' && node.folder.unplaced && (
+              <span className="records__unplaced" title={UNPLACED_TITLES[node.folder.unplaced]}>
+                ⚠
+              </span>
+            )}
+            {title}
+          </button>
+        )
         return (
           <div
             key={row.getId()}
@@ -168,28 +239,16 @@ export function CollectionTree({
                 // Clicking away keeps the name, as it does everywhere else a name is edited in place.
                 onBlur={() => tree.completeRenaming()}
               />
+            ) : titles.length > 0 ? (
+              // Every title it could settle to, one per line under one mark, as a value in conflict is shown in a document.
+              <div className="records__conflict sidebar__conflicted">
+                {mark ?? <span className="records__conflict-note">⚠</span>}
+                {open(<StackedTitles candidates={titles} />)}
+              </div>
             ) : (
-              <button
-                {...row.getProps()}
-                type="button"
-                className="sidebar__open"
-                title={writable ? 'Double-click to rename, drag to move' : undefined}
-                onDoubleClick={rename}
-                onDragStartCapture={() =>
-                  writable && setTreeDrag({ collectionId, list: doc, entry: node.kind === 'doc' ? { kind: 'doc', listed: node.listed } : { kind: 'folder', folder: node.folder } })
-                }
-                onDragEndCapture={() => setTreeDrag(null)}
-              >
-                <span aria-hidden="true">{node.kind === 'doc' ? node.listed.icon : row.isExpanded() ? '▾' : '▸'}</span>
-                {node.kind === 'folder' && node.folder.unplaced && (
-                  <span className="records__unplaced" title={UNPLACED_TITLES[node.folder.unplaced]}>
-                    ⚠
-                  </span>
-                )}
-                <span className="sidebar__item-title">{nameOf(node) || 'Untitled'}</span>
-              </button>
+              open(<span className="sidebar__item-title">{nameOf(node)}</span>)
             )}
-            {conflicted.has(node.id) && onConflict && <ConflictMark name={nameOf(node)} onOpen={() => onConflict(`${node.kind === 'doc' ? 'documents' : 'folders'}|${node.id}`)} />}
+            {titles.length === 0 && mark}
             {writable && (node.kind === 'doc' ? listedMenu(node.listed, rename) : folderMenu(node.folder, rename))}
           </div>
         )
