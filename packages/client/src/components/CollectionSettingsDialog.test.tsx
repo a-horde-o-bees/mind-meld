@@ -24,22 +24,22 @@ const dialog = (role: Role | Collection) =>
 
 const actions = (writable: boolean, manageable: boolean, personal = false) =>
   renderToStaticMarkup(
-    <CollectionActions personal={personal} writable={writable} manageable={manageable} onSettings={() => {}} onFreeStorage={() => {}} onDelete={() => {}} />,
+    <CollectionActions personal={personal} writable={writable} manageable={manageable} onSettings={() => {}} onHistory={() => {}} onFreeStorage={() => {}} onDelete={() => {}} />,
   ).replace(/<\/button>/g, '\n').replace(/<[^>]+>/g, '').trim().split('\n')
 
 describe("a shared collection's menu", () => {
-  it('offers its settings, and no longer Share or Rename, to an editor', () => {
-    expect(actions(true, true)).toEqual(['Settings', 'Free up storage', 'Delete collection'])
+  it('offers its settings and its history beside them, and no longer Share or Rename, to an editor', () => {
+    expect(actions(true, true)).toEqual(['Settings', 'History', 'Free up storage', 'Delete collection'])
   })
 
-  it('offers its settings to a reader too', () => {
-    expect(actions(false, false)).toEqual(['Settings'])
+  it('offers its settings and its history to a reader too', () => {
+    expect(actions(false, false)).toEqual(['Settings', 'History'])
   })
 })
 
 describe("the Private collection's menu", () => {
-  it('offers only its settings', () => {
-    expect(actions(true, false, true)).toEqual(['Settings'])
+  it('offers only its settings and its history', () => {
+    expect(actions(true, false, true)).toEqual(['Settings', 'History'])
   })
 })
 

@@ -57,6 +57,13 @@ describe('buildHash', () => {
     expect(parseHash('#/storage/c1/doc').page).toBeUndefined()
   })
 
+  it("round-trips a collection's history, a page of its own", () => {
+    const route = { collectionId: 'c 1', type: null, id: null, page: 'history' } as const
+    expect(buildHash(route)).toBe('#/history/c%201')
+    expect(parseHash(buildHash(route))).toEqual(route)
+    expect(parseHash('#/history').page).toBeUndefined()
+  })
+
   it('falls back to the root when incomplete', () => {
     expect(buildHash({})).toBe('#/')
     expect(buildHash({ type: 'document', id: 'abc123' })).toBe('#/')

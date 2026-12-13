@@ -19,6 +19,7 @@ import * as Y from 'yjs'
 import { answerRoomCall, fromBase64, NeedsAccepting, OperationError, versionsRead, writes, type RoomCall } from '../src/agent'
 import { createCollection } from '../src/collections'
 import { History, HistoryError } from '../src/history'
+import { ContentsHistory } from '../src/collection-history'
 import { memoryStorage } from './history-storage'
 import { CAPS } from '../src/limits'
 import { addPerson } from '../src/members'
@@ -33,6 +34,7 @@ function rooms() {
   const said = { writer: 'agent:ana' }
   const asked: string[] = []
   const histories = new Map<string, History>()
+  const contents = new Map<string, ContentsHistory>()
   const ask = async (room: string, call: RoomCall) => {
     asked.push(room)
     if (!docs.has(room)) {
@@ -44,7 +46,8 @@ function rooms() {
     // A room answers who its conflict entries name from its own record, which an entry written only by the room matches.
     if (call.call === 'writers') return [...new Set([...conflictsMap(docs.get(room)!).values()].map(writerOf))]
     try {
-      const answer = await answerRoomCall(docs.get(room)!, call, histories.get(room)!)
+      if (call.call === 'contents_history' && !contents.has(room)) contents.set(room, new ContentsHistory(room, histories.get(room)!))
+      const answer = await answerRoomCall(docs.get(room)!, call, histories.get(room)!, undefined, undefined, undefined, contents.get(room))
       // A collection's room records who saved each saved block after every change, from its history.
       if (writes(call) && room.startsWith('collection_')) recordSavers(docs.get(room)!, (at) => histories.get(room)!.writerOf(at))
       return answer
@@ -63,6 +66,7 @@ function rooms() {
     wipe: async (room) => {
       docs.delete(room)
       histories.delete(room)
+      contents.delete(room)
     },
     recheck: async () => {},
     tell: async () => {},
@@ -439,9 +443,9 @@ describe('what an agent’s tools reach', () => {
   it('records an online change an agent makes, and a collection it makes, as made by the agent of its person', async () => {
     await call('ana', 'update', { collection: shared, changes: [{ op: 'rename_collection', name: 'Home', was: 'Household' }] })
     const { id } = (await call('ana', 'create', { name: 'Work' })).result as unknown as { id: string }
-    const { changes } = await online(db, 'ben', world.runtime).read(shared, { of: 'changes' })
-    expect(changes[0]).toMatchObject({ writer: 'agent:ana', op: 'rename_collection', was: 'Household', name: 'Home' })
-    expect((await online(db, 'ana', world.runtime).read(id, { of: 'changes' })).changes).toMatchObject([{ writer: 'agent:ana', op: 'make_collection' }])
+    const { entries } = await online(db, 'ben', world.runtime).read(shared, { of: 'history' })
+    expect(entries[0]).toMatchObject({ kind: 'online', writer: 'agent:ana', op: 'rename_collection', was: 'Household', name: 'Home' })
+    expect((await online(db, 'ana', world.runtime).read(id, { of: 'history' })).entries).toMatchObject([{ kind: 'online', writer: 'agent:ana', op: 'make_collection' }])
   })
 
   it('invites an address and withdraws the invite by its id', async () => {
@@ -691,7 +695,8 @@ describe('reading from a summary down', () => {
       history_sizes: { stored: 0, contents: 0, days: [], complete: true },
     })
     expect((await call('ana', 'read', { collection: shared, table: 't-tasks' })).error).toBe('table is read with document, not collection.')
-    expect((await call('ana', 'read', { collection: shared, record: 'r', limit: 5 })).error).toBe('record, limit are read with document, not collection.')
+    expect((await call('ana', 'read', { collection: shared, record: 'r', limit: 5 })).error).toBe('record is read with document, not collection.')
+    expect((await call('ana', 'read', { collection: shared, limit: 5 })).error).toBe('limit and cursor page a collection’s history: give history true with them.')
     expect((await call('ana', 'read', { document: id, members: true })).error).toBe('members is read with collection, not document.')
     expect((await call('ana', 'read', { members: true })).error).toMatch(/^members needs collection or document/)
     expect((await call('ana', 'read', { collection: shared, document: id })).error).toBe('Give collection or document, not both.')
@@ -846,6 +851,25 @@ describe('reading the past', () => {
       system: 'Mind Meld',
       unknown: 'Unknown',
     })
+  })
+})
+
+describe('what an agent reads of a collection’s history', () => {
+  it('reads a rename of the collection and a rename of a document in one answer, newest first, each with its writer named', async () => {
+    const id = await newTasks()
+    await call('ana', 'update', { collection: shared, changes: [{ op: 'rename_collection', name: 'Home', was: 'Household' }] })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await call('ana', 'update', { collection: shared, changes: [{ op: 'change_document', document: id, title: 'Jobs' }] })
+    const { history } = (await call('ben', 'read', { collection: shared, history: true })).result as unknown as { history: { entries: { kind: string; op?: string; writer?: string; writers?: string[]; differences?: unknown[] }[]; names: Record<string, string> } }
+    expect(history.entries.slice(0, 2)).toMatchObject([
+      { kind: 'contents', writers: ['agent:ana'], differences: [{ thing: 'document', id, change: 'renamed', before: 'Chores', after: 'Jobs' }] },
+      { kind: 'online', writer: 'agent:ana', op: 'rename_collection', was: 'Household', name: 'Home' },
+    ])
+    expect(history.names['agent:ana']).toBe('Agent of ana')
+    const paged = (await call('ben', 'read', { collection: shared, history: true, limit: 1 })).result as unknown as { history: { entries: unknown[]; next: string } }
+    expect(paged.history.entries).toHaveLength(1)
+    const next = (await call('ben', 'read', { collection: shared, history: true, limit: 1, cursor: paged.history.next })).result as unknown as { history: { entries: { op?: string }[] } }
+    expect(next.history.entries).toMatchObject([{ op: 'rename_collection' }])
   })
 })
 

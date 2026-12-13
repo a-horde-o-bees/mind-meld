@@ -3,6 +3,7 @@ import type { ListedDocument } from '../lib/types'
 import { LAST_EDITOR_LEAVING } from '../lib/delete-prompt'
 import { adoptListed, deleteFolder, deleteListed, folderContents, getListed, listFolders, plantFolders, type Folder } from './collection-list'
 import type { ContentsWhatIf } from './contents'
+import type { CollectionHistoryPage } from './collection-history'
 import { OperationError, type Accepting } from './operations'
 
 /**
@@ -88,8 +89,8 @@ export type OnlineRead =
   | { of: 'storage' }
   /** What a document stores and what its history adds each day. */
   | { of: 'history_sizes'; document: string }
-  /** The record of the online changes made to the collection, newest first, a page at a time: `before` is the `next` the page before answered. */
-  | { of: 'changes'; before?: number; limit?: number }
+  /** The collection's history, every change to its contents and every change made online, newest first, a page at a time: `cursor` is the `next` the page before answered. */
+  | { of: 'history'; cursor?: string; limit?: number }
 
 export interface Member {
   userId: string
@@ -162,22 +163,14 @@ export type OnlineChangeRecord = { id: number; at: number; writer: string } & (
   | ({ op: 'move_document_to' | 'move_folder_to'; documents: string[]; folders: string[] } & ({ to: OnlineChangeRecordCollection } | { from: OnlineChangeRecordCollection }))
 )
 
-/** A page of a collection's record of online changes, with what to call each account it names today: one that is gone has no name. */
-export interface OnlineChangeRecordPage {
-  changes: OnlineChangeRecord[]
-  names: Record<string, string>
-  /** Where the next page begins, as `before`; absent on the last. */
-  next?: number
-}
-
 export type OnlineAnswer<R extends OnlineRead> = R extends { of: 'members' }
   ? { members: Member[]; invites: Invite[] }
   : R extends { of: 'history_days' }
     ? { days: number }
     : R extends { of: 'storage' }
       ? CollectionStorage
-      : R extends { of: 'changes' }
-        ? OnlineChangeRecordPage
+      : R extends { of: 'history' }
+        ? CollectionHistoryPage
         : HistorySizes
 
 export interface CollectionSummary {

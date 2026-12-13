@@ -8,6 +8,7 @@ import type { Base, ListedDocument } from '@mind-meld/core/lib/types'
 import { BASES } from '@mind-meld/core/lib/types'
 import type { SavedBlock } from '@mind-meld/core/collab/saved-blocks'
 import { kindOf, type OnlineAnswer, type OnlineRead } from '@mind-meld/core/collab/online'
+import type { CollectionHistoryPage } from '@mind-meld/core/collab/collection-history'
 import { MOST_ONLINE, online, Refusal, removeDocument, type Runtime } from './online'
 import { listRoomOf, isValidRoom } from './routing'
 import { DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
@@ -303,6 +304,17 @@ async function namesFor(access: AgentAccess, writers: string[]): Promise<Record<
   return Object.fromEntries(ids.map((id) => [id, writerName(id, people, looked)]))
 }
 
+/** Every writer and account a page of a collection's history names. */
+function namedIn(page: CollectionHistoryPage): string[] {
+  return page.entries.flatMap((entry) => {
+    if (entry.kind === 'contents') return [...entry.writers, ...entry.differences.flatMap((each) => ('candidates' in each ? each.candidates.map((candidate) => candidate.by) : []))]
+    const each = [entry.writer]
+    if ('member' in entry) each.push(entry.member)
+    if ('invited' in entry && 'member' in entry.invited) each.push(entry.invited.member)
+    return each
+  })
+}
+
 /**
  * An answer with each candidate of a conflict named, beside the writer id the
  * room recorded: a conflict's candidates sit in a list under `candidates`, and
@@ -399,6 +411,7 @@ const REFERENCE = {
 - search with words and a document answers a page of the records holding every word among their values, case ignored, each { id, table, name, matched }: matched is the fields a word was found in. A value is looked through as the app shows it, a choice, a person or a record referred to by name. A checkbox, a schedule and a document's address hold no words, and a value in conflict matches none of its candidates.`,
   history: `Reading the past, with read and history, and putting it back with update.
 - read with a document and history true answers with sessions, newest first: stretches of work with less than an hour of quiet inside them, each { from, to, by, structure, steps }, and a page counts steps, so a session can run on into the next page. Steps: each is { version, from, to, by, structure, seen? }. by is the writer ids of who made it: an account id for a person, "agent:" before an account id for that person's agent, "agent" for an agent acting for nobody, "system" for Mind Meld itself flagging values users set without seeing each other's, and "unknown" when nobody can be told. The answer's names gives, for each id in the page, what to call it as it is called today: the person's name, "Agent of" and their name, "Deleted account" or "Agent of deleted account" for an account that is gone, "An agent", "Mind Meld" or "Unknown". It names former members of the collection too. seen is what its author had on screen as they made it, { block?, record?, where? }: the block the document was open on, the record it was opened on and the values its records were narrowed to. It is missing where Mind Meld was not told, as for an agent's change or one made offline. One user's changes to one field are one step, as is a single change made to several places at once, and older steps are combined a day at a time. structure is true when fields, choices or tables changed in the step rather than records only. "oldest" is the earliest state still kept, itself a version. History is kept for a number of days that a collection's editors set, or else that the person who created the document set as their default.
+- read with a collection and history true answers the collection's history, newest first, a page at a time: every change to its contents and every change made to it online, each with who made it and when, as "entries". Every member reads it, and nothing in it can be restored. Each entry has kind. kind "contents" is a step of its contents, { version, from, at, writers, differences }: at is when Mind Meld stored it, which for a change made offline is when it arrived; a step older than the detailed history is a whole day's changes from from, by everyone who made them, as what the day changed overall. Each difference is { thing, id, name, change }, thing one of document, folder, template or block, name what it was called, and change one of: added, with after; deleted, with before, each { name, icon?, place? }; renamed and icon, with before and after; moved, with before and after, each a place { folder, title }, both null at the top of the collection; reordered, with place and between, the names either side of it there, null at an end; saved_over, with the saved block's name before and after; left, with before and to, and arrived, with after and from, for what a move to or from another collection took out or brought in, to and from being { id, name? }, named only where this account is a member of it; conflict_kept, with part and candidates [{ value, by }], where users changed one thing at the same time without seeing each other's change; conflict_settled, with part, candidates and kept, the candidate that stands. kind "online" is a change made online as the collection records it, { id, at, writer, op } and what it changed, "was" beside what replaced it: op one of make_collection, rename_collection, keep_history, invite, change_invite_role, cancel_invite, join, decline, change_role, remove_member, move_document_to and move_folder_to. member is an account id; invited is { member } once someone joined by the invite, and until then { invite }, with email only for the account that sent it while it waits; a move lists its documents and folders by id, with titles, what each was called here. names gives what to call each writer id and account id of the page, as for a document's steps. next, while older entries remain, is the cursor of the next page. An answer of changed true says the history was thinned since the page before: read it again without cursor, from the newest. History is kept for as many days as the collection keeps its documents' history.
 - Pass a version to read with the document, alone, with full, or with table, block or record, to read the document as it stood after that step. The version just before a step with structure true shows the old structure with the data that was in it, which is what to read when moving changes made against the old structure into the new one.
 - Four changes put back what a version held, each made with update like any other and recorded in history as one change on top of everything since, by you as the person's agent. version is a number: a step's version from read with history, or the number it gives as oldest, and it means the document as it stood after that step, or the oldest state kept. To undo what a step did, restore from the version before it, which is the step listed after it in the history (it is older), or the oldest number for the first step kept. A version older than what history keeps, or one that never was, is refused. A restore that finds the document already as the version had it changes nothing.
 - restore_version { version } makes the whole document, its structure and everything in it, what it was at that version, and history marks the step as restoring it. It is refused for the oldest number, the state no step made.
@@ -462,6 +475,7 @@ export const MORE = {
     history_days: 'true: how many days its documents keep their history',
     storage: 'true: what each document stores, and the collection’s total and limit',
     history_sizes: 'a document id of it: what that document stores and what its history adds each day',
+    history: 'true: its history, newest first: every change to its contents and every change made to it online',
   },
   document: {
     full: 'true: every detail of its structure, with each block’s configuration',
@@ -476,6 +490,9 @@ export const MORE = {
 
 const COLLECTION_READS = Object.keys(MORE.collection) as (keyof typeof MORE.collection)[]
 const DOCUMENT_READS = [...Object.keys(MORE.document), 'limit', 'cursor']
+/** What reads only with a collection, and only with a document: a history is read of either, in pages. */
+const COLLECTION_ONLY = COLLECTION_READS.filter((read) => !DOCUMENT_READS.includes(read))
+const DOCUMENT_ONLY = DOCUMENT_READS.filter((read) => !(COLLECTION_READS as string[]).includes(read) && read !== 'limit' && read !== 'cursor')
 
 const readInput = z.object({
   collection: collectionId.optional(),
@@ -490,7 +507,7 @@ const readInput = z.object({
   table: z.string().optional().describe(`With document, ${MORE.document.table}.`),
   block: z.string().optional().describe(`With document, ${MORE.document.block}: a table, list or text block, on its own or with record where the block shows the records pointing at the record it is handed.`),
   record: z.string().optional().describe(`With document, ${MORE.document.record}.`),
-  history: z.boolean().optional().describe(`With document, ${MORE.document.history}.`),
+  history: z.boolean().optional().describe(`With document, ${MORE.document.history}. With collection, ${MORE.collection.history}.`),
   lost: z.boolean().optional().describe(`With document, ${MORE.document.lost}.`),
   version,
   limit,
@@ -514,6 +531,7 @@ async function readCollection(access: AgentAccess, id: string, args: ReadArgs) {
   const member = await membership(access.db, access.userId, id)
   if (!member) throw new ToolError(NO_COLLECTION)
   const reads = asked(args, COLLECTION_READS)
+  if ((args.limit !== undefined || args.cursor !== undefined) && !reads.includes('history')) throw new ToolError('limit and cursor page a collection’s history: give history true with them.')
   if (reads.length === 0) {
     const [name, list, people, saved, templates] = await Promise.all([
       nameOf(access.db, id),
@@ -565,6 +583,12 @@ async function readCollection(access: AgentAccess, id: string, args: ReadArgs) {
       case 'history_sizes':
         answer.history_sizes = await readOnline(access, id, { of: 'history_sizes', document: args.history_sizes! })
         break
+      case 'history': {
+        const page = await readOnline(access, id, { of: 'history', ...(args.limit === undefined ? {} : { limit: args.limit }), ...(args.cursor === undefined ? {} : { cursor: args.cursor }) })
+        const { names: _names, ...rest } = page
+        answer.history = { ...rest, names: await namesFor(access, namedIn(page)) }
+        break
+      }
     }
   }
   return answer
@@ -674,12 +698,12 @@ export const TOOLS = [
     run: async (access, args) => {
       if (args.collection !== undefined && args.document !== undefined) throw new ToolError('Give collection or document, not both.')
       if (args.document !== undefined) {
-        const wrong = asked(args, COLLECTION_READS)
+        const wrong = asked(args, COLLECTION_ONLY)
         if (wrong.length > 0) throw new ToolError(`${wrong.join(', ')} ${wrong.length > 1 ? 'are' : 'is'} read with collection, not document.`)
         return readDocument(access, args.document, args)
       }
       if (args.collection !== undefined) {
-        const wrong = asked(args, DOCUMENT_READS)
+        const wrong = asked(args, DOCUMENT_ONLY)
         if (wrong.length > 0) throw new ToolError(`${wrong.join(', ')} ${wrong.length > 1 ? 'are' : 'is'} read with document, not collection.`)
         return readCollection(access, args.collection, args)
       }

@@ -484,7 +484,8 @@ async function handleCollectionRequest(
   if (resource === 'reads' && rest.length === 0) {
     if (request.method !== 'GET') return notAllowed()
     const number = (name: string) => (url.searchParams.has(name) ? { [name]: Number(url.searchParams.get(name)) } : {})
-    const read = { of: url.searchParams.get('of'), ...(url.searchParams.has('document') ? { document: url.searchParams.get('document') } : {}), ...number('before'), ...number('limit') }
+    const text = (name: string) => (url.searchParams.has(name) ? { [name]: url.searchParams.get(name) } : {})
+    const read = { of: url.searchParams.get('of'), ...text('document'), ...text('cursor'), ...number('limit') }
     return json(await reach.read(id, read as OnlineRead))
   }
 

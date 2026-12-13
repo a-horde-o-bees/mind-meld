@@ -3896,7 +3896,8 @@ td.structure__tools {
 /* What a changeset put in and took out: marked one way whoever wrote it, as the account chose. */
 .history .diff ins,
 .history__bubble ins,
-.marks__sample ins {
+.marks__sample ins,
+.chist ins {
   border-radius: 2px;
   background: var(--diff-added);
   text-decoration: none;
@@ -3905,6 +3906,7 @@ td.structure__tools {
 .history .diff del,
 .history__bubble del,
 .marks__sample del,
+.chist del,
 .history .was {
   border-radius: 2px;
   background: var(--diff-removed);
@@ -4179,6 +4181,81 @@ button.history__bubble {
 
 .history__nothing {
   color: var(--text-faint);
+}
+
+/* A collection's history: one entry under another, each change in it what was there before beside what replaced it. */
+.chist__page {
+  max-width: 760px;
+}
+
+.chist__list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chist__entry {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.chist__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.chist__who {
+  font-weight: 600;
+}
+
+.chist__when,
+.chist__by,
+.chist__note {
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+.chist__rows,
+.chist__candidates {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chist__row {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.chist__diff {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+}
+
+.chist__arrow {
+  color: var(--text-faint);
+}
+
+.chist del,
+.chist ins {
+  padding: 0 3px;
+}
+
+.chist__candidates {
+  padding-left: 12px;
 }
 
 .history__restore-blocked {
