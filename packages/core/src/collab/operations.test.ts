@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readBlock, readDocumentSummary, readPaged, readRecords, readStructure, versionsNamed, whatIf, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { applyChanges, OperationError, readBlock, readDocumentSummary, readPaged, readRecords, readStructure, searchRecords, versionsNamed, whatIf, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { UNSETTLED_WORDS } from '../lib/unsettled'
 import { missingBlocks } from './blocks'
 import { channelOf, type Change } from './channel'
@@ -1103,3 +1103,128 @@ describe('what an agent reads of a value in conflict', () => {
   })
 })
 
+
+describe('looking for records by what they hold', () => {
+  const places = () => {
+    const doc = new Y.Doc()
+    const made = applyChanges(
+      doc,
+      [
+        { op: 'add_table', name: 'Places', as: 'places' },
+        { op: 'add_field', table: '@places', name: 'Name', kind: 'text', as: 'name' },
+        { op: 'add_field', table: '@places', name: 'Kind', kind: 'choice', choices: ['Bakery', 'Diner'], as: 'kind' },
+        { op: 'add_field', table: '@places', name: 'Seats', kind: 'number', as: 'seats' },
+        { op: 'add_field', table: '@places', name: 'Opened', kind: 'date', as: 'opened' },
+        { op: 'add_field', table: '@places', name: 'Site', kind: 'link', as: 'site' },
+        { op: 'add_field', table: '@places', name: 'Owner', kind: 'person', as: 'owner' },
+        { op: 'add_field', table: '@places', name: 'Notes', kind: 'richtext', as: 'notes' },
+        { op: 'add_field', table: '@places', name: 'Code', kind: 'text', hidden: true, as: 'code' },
+        { op: 'add_field', table: '@places', name: 'Closed', kind: 'checkbox', as: 'closed' },
+        { op: 'add_table', name: 'Orders', as: 'orders' },
+        { op: 'add_field', table: '@orders', name: 'What', kind: 'text', as: 'what' },
+        { op: 'add_field', table: '@orders', name: 'At', kind: 'reference', target: '@places', as: 'at' },
+        { op: 'add_field', table: '@orders', name: 'Also', kind: 'reference', target: '@places', several: true, as: 'also' },
+        { op: 'add_record', table: '@places', values: { '@name': 'Rise Bakery', '@seats': 42, '@opened': '2021-03-04', '@site': 'https://rise.example.com', '@owner': 'u1', '@code': 'XQ-7', '@closed': true }, as: 'rise' },
+        { op: 'add_record', table: '@places', values: { '@name': 'Moonlight Diner' }, as: 'moon' },
+        { op: 'write_text', record: '@rise', field: '@notes', markdown: '**Sourdough** on _Fridays_' },
+        { op: 'add_record', table: '@orders', values: { '@what': 'Croissants', '@at': '@rise', '@also': ['@moon'] }, as: 'croissants' },
+        { op: 'add_record', table: '@orders', values: { '@what': 'Pie' }, as: 'pie' },
+      ],
+      { people: { u1: 'Ana Lima' } },
+    )
+    const ids = Object.fromEntries(made.flatMap((each) => (each.as ? [[each.as, each.id]] : [])))
+    const kind = readStructure(doc).tables[0]!.fields.find((field) => field.id === ids.kind)!.choices!
+    applyChanges(doc, [{ op: 'set_values', record: ids.moon, values: { [ids.kind!]: kind[1]!.id } }])
+    return { doc, ids }
+  }
+  const people = { u1: 'Ana Lima' }
+  const ids = (found: { records: { id: string }[] }) => found.records.map((record) => record.id)
+
+  it('looks through every value as the app shows it: text, numbers, dates, links, choices, people, records referred to and formatted text', () => {
+    const { doc, ids: at } = places()
+    const look = (words: string) => searchRecords(doc, { words }, { people })
+    expect(look('rise')).toEqual({ records: [{ id: at.rise, table: at.places, name: 'Rise Bakery', matched: [at.name, at.site] }, { id: at.croissants, table: at.orders, name: 'Croissants', matched: [at.at] }], total: 2 })
+    expect(ids(look('42'))).toEqual([at.rise])
+    expect(ids(look('2021-03'))).toEqual([at.rise])
+    expect(look('Ana').records).toEqual([{ id: at.rise, table: at.places, name: 'Rise Bakery', matched: [at.owner] }])
+    expect(look('diner').records.map((record) => [record.id, record.matched])).toEqual([
+      [at.moon, [at.name, at.kind]],
+      [at.croissants, [at.also]],
+    ])
+    expect(look('sourdough fridays').records).toEqual([{ id: at.rise, table: at.places, name: 'Rise Bakery', matched: [at.notes] }])
+    // The words of formatted text, not how it is written.
+    expect(ids(look('**'))).toEqual([])
+  })
+
+  it('needs every word somewhere in one record, in any order and any case, and says each field any of them was found in', () => {
+    const { doc, ids: at } = places()
+    expect(searchRecords(doc, { words: '  BAKERY   croissants ' }, { people }).records).toEqual([{ id: at.croissants, table: at.orders, name: 'Croissants', matched: [at.what, at.at] }])
+    expect(ids(searchRecords(doc, { words: 'bakery diner' }, { people }))).toEqual([at.croissants])
+    expect(searchRecords(doc, { words: 'nowhere' })).toEqual({ records: [], total: 0 })
+  })
+
+  it('looks through a hidden field, and finds no words in a box', () => {
+    const { doc, ids: at } = places()
+    expect(searchRecords(doc, { words: 'xq-7' }).records).toEqual([{ id: at.rise, table: at.places, name: 'Rise Bakery', matched: [at.code] }])
+    expect(ids(searchRecords(doc, { words: 'closed' }))).toEqual([])
+  })
+
+  it('names a person nobody gave a name for as the document remembers them', () => {
+    const { doc, ids: at } = places()
+    expect(ids(searchRecords(doc, { words: 'Ana Lima' }))).toEqual([at.rise])
+  })
+
+  it('refuses to look for nothing, saying why', () => {
+    const { doc } = places()
+    for (const words of ['', '   ', undefined]) expect(() => searchRecords(doc, { words } as never)).toThrow(new OperationError('give "words": what to look for'))
+  })
+
+  it('finds a value in conflict by none of its candidates, and calls a record named by one Unsettled', () => {
+    const { doc, ids: at } = places()
+    addConflict(doc, at.pie!, at.what!, [{ value: 'Apple pie', by: 'Ana' }, { value: 'Cherry pie', by: 'Ben' }])
+    expect(ids(searchRecords(doc, { words: 'apple' }))).toEqual([])
+    expect(ids(searchRecords(doc, { words: 'cherry' }))).toEqual([])
+    applyChanges(doc, [{ op: 'set_values', record: at.pie, values: { [at.at!]: at.moon } }])
+    expect(searchRecords(doc, { words: 'moonlight' }).records.find((record) => record.id === at.pie)).toEqual({ id: at.pie, table: at.orders, name: UNSETTLED_WORDS, matched: [at.at] })
+  })
+
+  it('answers a page at a time, in the tables’ order and each table’s order of records', () => {
+    const doc = new Y.Doc()
+    const [table, field] = applyChanges(doc, [
+      { op: 'add_table', name: 'Notes', as: 't' },
+      { op: 'add_field', table: '@t', name: 'Says', kind: 'text' },
+    ])
+    const made = applyChanges(doc, Array.from({ length: 5 }, (_, at) => ({ op: 'add_record', table: table!.id, values: { [field!.id]: `note ${at}` } })))
+    applyChanges(doc, [{ op: 'move_record', record: made[4]!.id, index: 0 }])
+    const first = searchRecords(doc, { words: 'note', limit: 2 })
+    expect(first).toMatchObject({ total: 5, next: '2' })
+    expect(ids(first)).toEqual([made[4]!.id, made[0]!.id])
+    const last = searchRecords(doc, { words: 'note', limit: 2, cursor: '4' })
+    expect(ids(last)).toEqual([made[3]!.id])
+    expect(last).not.toHaveProperty('next')
+    expect(() => searchRecords(doc, { words: 'note', limit: 0 })).toThrow(OperationError)
+  })
+
+  it('reads whatever document it is given, a past version as well as the document now', () => {
+    const { doc, ids: at } = places()
+    const then = new Y.Doc()
+    Y.applyUpdate(then, Y.encodeStateAsUpdate(doc))
+    applyChanges(doc, [{ op: 'set_values', record: at.moon, values: { [at.name!]: 'Sunrise Grill' } }])
+    expect(ids(searchRecords(then, { words: 'moonlight' }))).toEqual([at.moon, at.croissants])
+    expect(ids(searchRecords(doc, { words: 'moonlight' }))).toEqual([])
+  })
+})
+
+describe('the blocks a summary outlines', () => {
+  it('lists each block by id, kind, name and where it sits, from the top down, and nothing else of it, and none where there are none', () => {
+    const doc = new Y.Doc()
+    applyTemplate(doc, TEMPLATES.find((template) => template.key === 'restaurants')!)
+    const summary = readDocumentSummary(doc)
+    const full = readStructure(doc).blocks
+    expect(summary.blocks!).toEqual(full.map((block) => ({ id: block.id, kind: block.kind, ...(block.name ? { name: block.name } : {}), in: block.in })))
+    expect(summary.blocks!.length).toBeGreaterThan(2)
+    expect(summary.blocks!.some((block) => block.in !== null)).toBe(true)
+    for (const block of summary.blocks!) expect(Object.keys(block).every((key) => ['id', 'kind', 'name', 'in'].includes(key))).toBe(true)
+    expect(readDocumentSummary(new Y.Doc())).not.toHaveProperty('blocks')
+  })
+})

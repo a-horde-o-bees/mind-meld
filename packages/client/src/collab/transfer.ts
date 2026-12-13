@@ -4,7 +4,7 @@ import type { Base } from '@mind-meld/core/lib/types'
 import { copyTitle } from '@mind-meld/core/collab/contents'
 import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
-import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/core/collab/templates'
+import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/core/collab/templates'
 import { Refused } from '../lib/saving'
 import { acquireDoc, forgetDoc, listRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
 import { onlineOf, serverOnline } from './online'
@@ -114,11 +114,6 @@ export function contentsOf(list: Y.Doc, changing: Changing): LocalCollection {
     beyond: { ...deviceBeyond(changing.id, changing.copiedFrom), ...changing.beyond },
     online: { reach: serverOnline, collection: changing.id },
   })
-}
-
-/** Fill a new, empty document with everything a copied one held, as `Beyond.copy` read it. The two share no room, so they never sync again. */
-export function seedCopy(contents: Uint8Array, target: Y.Doc): void {
-  Y.applyUpdate(target, contents)
 }
 
 /**

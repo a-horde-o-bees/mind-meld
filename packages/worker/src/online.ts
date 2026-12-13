@@ -33,6 +33,7 @@ import {
   resolveRoomAccess,
   roomsToDelete,
   storageOfDocuments,
+  unregisterDocument,
   type Plan,
   type Role,
 } from './collections'
@@ -55,6 +56,7 @@ import {
   roomsOf,
   settingRole,
 } from './members'
+import { collectionStoresTooMuch } from './limits'
 import { keeping, readCollectionRetention } from './retention'
 import { collectionOfListRoom, isValidRoom, listRoomOf } from './routing'
 
@@ -90,6 +92,19 @@ export interface Runtime {
   announce(collectionId: string, collectionName: string, added: { email: string; role: Role; hasAccount: boolean }): Promise<void>
   /** Carry on with work after the answer is sent. */
   later(work: Promise<unknown>): void
+}
+
+/**
+ * Remove a deleted document, for a member allowed to delete it: its
+ * registration, then its storage. Where that frees a collection that was
+ * full, its other rooms look again.
+ */
+export async function removeDocument(db: D1Database, userId: string, room: string, runtime: Runtime): Promise<void> {
+  const collectionId = await locateDocument(db, userId, room)
+  const full = collectionId !== null && (await collectionStoresTooMuch(db, collectionId))
+  await unregisterDocument(db, userId, room)
+  await runtime.wipe(room)
+  if (full && !(await collectionStoresTooMuch(db, collectionId))) runtime.later(roomsOf(db, collectionId).then((rooms) => runtime.recheck(rooms)))
 }
 
 /** A refusal, with the status a request is answered with. */

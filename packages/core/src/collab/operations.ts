@@ -2,10 +2,10 @@ import * as Y from 'yjs'
 import { nextDue, parseSchedule, formatSchedule, type Outcome, type Schedule } from '../lib/schedule'
 import { arrange, sorted } from '../lib/arrange'
 import { nest } from '../lib/nest'
-import { UNSETTLED, isUnsettled } from '../lib/unsettled'
+import { UNSETTLED, isUnsettled, unsettledIn } from '../lib/unsettled'
 import { listPlaceConflicts, settlePlaceConflict, type PlaceConflict } from './place-conflicts'
-import { readMarkdown, TextConflict, writeMarkdown } from './markdown'
-import { handedOn, refined, type BlockConfig, type Passed } from '../lib/block'
+import { fromMarkdown, readMarkdown, TextConflict, writeMarkdown } from './markdown'
+import { handedOn, refined, rowMatches, type BlockConfig, type Passed } from '../lib/block'
 import type { Limits } from '../lib/rules'
 import { consequenceSaid } from '../lib/delete-prompt'
 import { foresee, type Consequence } from './consequences'
@@ -17,7 +17,7 @@ import * as saving from './saved-blocks'
 import * as restoring from './restore'
 import { applyTemplate, TEMPLATES } from './templates'
 import { makeId } from '../lib/id'
-import { recordName, recordTitle } from './rows'
+import { frameIn, recordName, recordTitle, titleIn, type Names } from './rows'
 import { RefusedChange, type Field, type FieldKind, type RecordItem, type Value } from './records'
 
 /**
@@ -173,8 +173,18 @@ export interface TableSummary extends Naming {
   fields: FieldSummary[]
 }
 
+/** A block as the summary outlines it: what it is and where it sits, and nothing of its configuration. */
+export interface BlockSummary {
+  id: string
+  kind: BlockConfig['kind']
+  name?: string
+  in: string | null
+}
+
 export interface DocumentSummary {
   tables: TableSummary[]
+  /** From the top down, each block straight before what it holds; absent where it has none. */
+  blocks?: BlockSummary[]
   conflicts?: PlaceConflict[]
 }
 
@@ -194,13 +204,23 @@ function tableSummaryOf(doc: Y.Doc, table: string): Omit<TableSummary, 'id' | 'n
   }
 }
 
+const outlineOf = (doc: Y.Doc): { blocks?: BlockSummary[] } => {
+  const outline = blocks.blocksTopToBottom(doc).map((block) => ({ id: block.id, kind: block.kind, ...(block.name ? { name: block.name } : {}), in: block.in }))
+  return outline.length > 0 ? { blocks: outline } : {}
+}
+
 /**
  * A document's structure at a glance: each table's fields by id, name and kind,
- * and the field its records are named by. Enough to find one's way around;
- * choices, blocks and the rest come with `readStructure`.
+ * the field its records are named by, and its blocks in outline. Enough to
+ * find one's way around; choices, what each block shows and the rest come
+ * with `readStructure`.
  */
 export function readDocumentSummary(doc: Y.Doc): DocumentSummary {
-  return { tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...tableSummaryOf(doc, id) })), ...conflictsOf(doc) }
+  return {
+    tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...tableSummaryOf(doc, id) })),
+    ...outlineOf(doc),
+    ...conflictsOf(doc),
+  }
 }
 
 export type ReadValue = Value | string[] | Schedule
@@ -425,6 +445,70 @@ export function readPaged(doc: Y.Doc, query: PageQuery = {}): ReadList<ReadRecor
     return { ...record!, ...nameOf(doc, item), ...(Object.keys(referring).length > 0 ? { referring } : {}) }
   }
   return paged(readRecords(doc, which), { limit, cursor })
+}
+
+export interface RecordSearch {
+  /** What to look for: each word, in any order and any case, somewhere among a record's values. */
+  words: string
+  limit?: number
+  cursor?: string
+}
+
+/** A record that holds every word looked for, with the fields any of them was found in. */
+export interface FoundRecord {
+  id: string
+  table: string
+  name: string
+  matched: string[]
+}
+
+// A box, a schedule's pattern and a document's address show no words of their own.
+const WORDLESS = new Set<FieldKind>(['checkbox', 'schedule', 'document'])
+
+/**
+ * The records that hold every word looked for, a page at a time, table by
+ * table in the tables' order and each table's records in theirs. A value
+ * is looked through as the app shows it: a choice, a person and a record
+ * referred to by name, formatted text as its words. A value in conflict has
+ * none, and a hidden field is looked through like any other.
+ */
+export function searchRecords(doc: Y.Doc, query: RecordSearch, context: Pick<ChangeContext, 'people'> = {}): ReadList<FoundRecord> {
+  const words = typeof query.words === 'string' ? query.words.trim() : ''
+  if (words === '') throw new OperationError('give "words": what to look for')
+  const sought = words.toLowerCase().split(/\s+/)
+  const tables = records.listTables(doc)
+  const held = new Map(tables.map((table) => [table.id, records.listRecords(doc, records.inTable(table.id))]))
+  const byId = new Map([...held.values()].flat().map((record) => [record.id, record]))
+  const choices = new Map<string, records.Choice[]>()
+  const names: Names = {
+    record: (id) => byId.get(id) ?? null,
+    choices: (field) => {
+      if (!choices.has(field)) choices.set(field, records.listChoices(doc, field))
+      return choices.get(field)!
+    },
+    nameField: (table) => records.nameField(doc, table),
+  }
+  const person = (id: string) => context.people?.[id] ?? records.rememberedName(doc, id) ?? 'Former member'
+  const shown = (field: Field, record: RecordItem): string[] => {
+    if (WORDLESS.has(field.kind) || unsettledIn(record, field.id)) return []
+    if (field.kind === 'richtext') {
+      const said: string[] = []
+      fromMarkdown(readMarkdown(records.richText(doc, record.id, field.id))).forEach((node) => said.push(node.textContent))
+      return said
+    }
+    return frameIn(names, field, record, person)?.parts ?? []
+  }
+  const found: FoundRecord[] = []
+  for (const table of tables) {
+    const fields = records.listFields(doc, table.id, { includeHidden: true })
+    for (const record of held.get(table.id)!) {
+      const said = fields.map((field) => [field.id, shown(field, record)] as const)
+      if (!rowMatches(said.flatMap(([, parts]) => parts), words)) continue
+      const matched = said.filter(([, parts]) => sought.some((word) => parts.join(' ').toLowerCase().includes(word))).map(([id]) => id)
+      found.push({ id: record.id, table: table.id, name: titleIn(names, record), matched })
+    }
+  }
+  return paged(found, query)
 }
 
 /** The document as it stood at a version of its history: after the step of that number, or the oldest state history keeps. */

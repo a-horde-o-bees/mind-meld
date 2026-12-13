@@ -246,6 +246,11 @@ export function applyTemplateStructure(doc: Y.Doc, structure: TemplateStructure)
   })
 }
 
+/** Fill a new, empty document with everything a copied one held. The two share no room, so they never sync again. */
+export function seedCopy(contents: Uint8Array, target: Y.Doc): void {
+  Y.applyUpdate(target, contents)
+}
+
 /** The plain kind a document made before kinds were recorded comes closest to. */
 export function inferBase(doc: Y.Doc): Base {
   const opening = openingOn(doc, null)

@@ -235,6 +235,6 @@ describe('filling a document directly, which is done only as it is made', () => 
 
     expect(importers('applyTemplate', TEMPLATES).filter((file) => !['core/src/collab/operations.ts', 'client/src/collab/transfer.ts'].includes(file))).toEqual([])
     expect(importers('applyTemplateStructure', TEMPLATES).filter((file) => file !== 'client/src/collab/transfer.ts')).toEqual([])
-    expect(importers('seedCopy', 'client/src/collab/transfer')).toEqual([])
+    expect(importers('seedCopy', TEMPLATES)).toEqual(['client/src/collab/transfer.ts'])
   })
 })
