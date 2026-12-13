@@ -86,17 +86,14 @@ export async function orderCollections(order: Record<string, string>): Promise<v
   await request('/api/collections', 'PATCH', { order })
 }
 
-/** How an invite waiting in the members table is described. */
-export function waitingInvite(invite: Pick<Invite, 'hasAccount'>): string {
-  return invite.hasAccount ? 'Invited, not joined yet' : 'Invited, no account yet'
+/** Who an invite waiting in the members table is for: its address to a member who invited it, and to anyone else only who invited it. */
+export function invitedWho(invite: Pick<Invite, 'email' | 'invitedBy'>): string {
+  if (invite.email !== undefined) return invite.email
+  return invite.invitedBy.length > 0 ? `Someone invited by ${listOfNames(invite.invitedBy)}` : 'Someone invited'
 }
 
-/** What an editor is told once they have invited someone. */
-export function invitedNotice(added: { email: string; hasAccount: boolean }): string {
-  return added.hasAccount
-    ? `${added.email} is invited. They get access once they join.`
-    : `${added.email} has no account yet. They can join once they sign up with that address.`
-}
+/** What an editor is told once they have invited someone, the same whoever has the address. */
+export const INVITED = 'Invited. They get access once they join with that address.'
 
 export const ROLE_LABELS: Record<Role, string> = { editor: 'Editor', reader: 'Reader' }
 

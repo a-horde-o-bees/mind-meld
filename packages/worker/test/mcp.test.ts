@@ -20,7 +20,7 @@ import { History, HistoryError } from '../src/history'
 import { memoryStorage } from './history-storage'
 import { CAPS } from '../src/limits'
 import { addPerson } from '../src/members'
-import type { Runtime } from '../src/online'
+import { online, type Runtime } from '../src/online'
 import { listRoomOf } from '../src/routing'
 import { agentServer, CHANGE_GROUPS, contentsOf, ToolError, TOOLS } from '../src/mcp'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -406,6 +406,40 @@ describe('what an agent may reach', () => {
       { id: 'ana', name: 'ana', role: 'editor' },
       { id: 'ben', name: 'ben', role: 'reader' },
     ])
+  })
+})
+
+describe('the addresses a member is shown', () => {
+  it('shows no member another member’s address, nor an invite’s address they did not type, in anything they can read of a collection', async () => {
+    await addMember(db, shared, 'cy', 'editor')
+    await newTasks()
+    await addPerson(db, 'ana', shared, 'dee@example.com', 'reader')
+    await addPerson(db, 'cy', shared, 'eve@example.com', 'editor')
+    await addPerson(db, 'ana', shared, 'fay@example.com', 'reader')
+    await addPerson(db, 'cy', shared, 'fay@example.com', 'reader')
+    const quiet = async () => {}
+    const runtime: Runtime = { rooms: world.ask, discard: () => Promise.reject(new Error('unused')), sizes: () => Promise.reject(new Error('unused')), wipe: quiet, recheck: quiet, tell: quiet, announce: quiet, later: () => {} }
+
+    /** Every answer `who` can get about the collection, as one text. */
+    const everything = async (who: string) => {
+      const reach = online(db, who, runtime)
+      const answers: unknown[] = [
+        await reach.read(shared, { of: 'members' }),
+        await reach.read(shared, { of: 'history_days' }),
+        await reach.read(shared, { of: 'storage' }).catch((err: unknown) => String(err)),
+        await reach.collections(),
+        await reach.whatIf(shared, [{ op: 'invite', email: 'gus@example.com', role: 'reader' }]),
+      ]
+      for (const [tool, args] of [['list_collections', {}], ['list_members', { collection: shared }], ['list_documents', { collection: shared }], ['saved_blocks', { collection: shared }]] as const) {
+        answers.push(await call(who, tool, args))
+      }
+      return JSON.stringify(answers)
+    }
+    const addresses = (text: string) => [...new Set(text.match(/[a-z]+@example\.com/g) ?? [])].sort()
+
+    expect(addresses(await everything('ana'))).toEqual(['ana@example.com', 'dee@example.com', 'fay@example.com'])
+    expect(addresses(await everything('cy'))).toEqual(['cy@example.com', 'eve@example.com', 'fay@example.com'])
+    expect(addresses(await everything('ben'))).toEqual(['ben@example.com'])
   })
 })
 

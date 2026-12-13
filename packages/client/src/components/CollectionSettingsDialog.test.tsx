@@ -141,28 +141,45 @@ describe('a new name for a collection', () => {
 })
 
 describe("a collection's members", () => {
-  const member = (userId: string, role: Role): Member => ({ userId, name: userId, email: `${userId}@example.com`, image: null, role })
-  const rows = (editor: boolean) =>
+  const member = (userId: string, role: Role, email?: string): Member => ({ userId, name: userId, ...(email ? { email } : {}), image: null, role })
+  const table = (editor: boolean) =>
     renderToStaticMarkup(
       <MembersTable
-        members={[member('u-ana', 'editor'), member('u-ben', 'reader')]}
-        invites={[{ email: 'cy@example.com', role: 'reader', hasAccount: false }]}
+        members={[member('u-ana', 'editor', 'ana@example.com'), member('u-ben', 'reader')]}
+        invites={[
+          { id: 'i-dee', email: 'dee@example.com', role: 'reader', invitedBy: ['u-ana'] },
+          { id: 'i-eve', role: 'editor', invitedBy: ['u-ben', 'u-cal'] },
+        ]}
         selfId="u-ana"
         editor={editor}
         onRole={() => {}}
         onRemove={() => {}}
+        onInviteRole={() => {}}
         onWithdraw={() => {}}
       />,
     )
-      .split('<tr>')
-      .slice(2)
-      .map((row) => [...row.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]))
+  const rows = (editor: boolean) => table(editor).split('<tr>').slice(2)
+  const buttons = (editor: boolean) => rows(editor).map((row) => [...row.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]))
+  const selects = (editor: boolean) => rows(editor).map((row) => [...row.matchAll(/aria-label="([^"]*)"/g)].map((match) => match[1]))
 
   it('give an editor Remove on every other member and Withdraw on each invite, and nothing on their own row', () => {
-    expect(rows(true)).toEqual([[], ['Remove'], ['Withdraw']])
+    expect(buttons(true)).toEqual([[], ['Remove'], ['Withdraw'], ['Withdraw']])
   })
 
-  it('give a reader no button on any row', () => {
-    expect(rows(false)).toEqual([[], [], []])
+  it('give a reader no button and no role to change on any row', () => {
+    expect(buttons(false)).toEqual([[], [], [], []])
+    expect(selects(false)).toEqual([[], [], [], []])
+  })
+
+  it('let an editor change the role every invite offers, whoever sent it', () => {
+    expect(selects(true)).toEqual([['Role of u-ana'], ['Role of u-ben'], ['Role offered to dee@example.com'], ['Role offered to Someone invited by u-ben and u-cal']])
+  })
+
+  it('show only the addresses the answer carries, a picture labelled by name alone for anyone else, and each other invite as who invited it', () => {
+    const shown = table(true)
+    expect(shown.match(/[a-z]+@example\.com/g)).toEqual(['ana@example.com', 'ana@example.com', 'dee@example.com', 'dee@example.com'])
+    expect(shown).toContain('Someone invited by u-ben and u-cal')
+    expect(rows(true).map((row) => /title="([^"]*)"/.exec(row)?.[1])).toEqual(['u-ana (ana@example.com)', 'u-ben', undefined, undefined])
+    expect(rows(true)[1]).not.toContain('members__email')
   })
 })

@@ -21,9 +21,11 @@ export type OnlineChange =
   | { op: 'rename_collection'; name: string }
   /** How many days every document in the collection keeps its history. Keeping fewer discards what is older, so it is held until accepted. */
   | { op: 'keep_history'; days: number }
-  /** Invite an address, which joins or declines; inviting it again offers the role given last. */
+  /** Invite an address, which joins or declines; inviting it again offers the role given last. Inviting a member changes nothing, and answers as any invite does. */
   | { op: 'invite'; email: string; role: Role }
-  | { op: 'cancel_invite'; email: string }
+  /** `invite` is the id the members read gives a waiting invite. */
+  | { op: 'cancel_invite'; invite: string }
+  | { op: 'change_invite_role'; invite: string; role: Role }
   | { op: 'change_role'; member: string; role: Role }
   /** Removing oneself is leaving, which deletes the collection when one is its last editor, and is held until accepted then. */
   | { op: 'remove_member'; member: string }
@@ -45,6 +47,7 @@ export const ONLINE_OPS: readonly OnlineOp[] = [
   'keep_history',
   'invite',
   'cancel_invite',
+  'change_invite_role',
   'change_role',
   'remove_member',
   'join',
@@ -59,7 +62,6 @@ export const isOnlineOp = (op: unknown): op is OnlineOp => typeof op === 'string
 
 /** What one change of an online list did, where its caller needs to know. */
 export type OnlineDone =
-  | { change: number; op: 'invite'; email: string; role: Role; hasAccount: boolean }
   | { change: number; op: 'keep_history'; days: number }
   /** `deleted` when it was the last editor leaving, and the collection went with them. */
   | { change: number; op: 'remove_member'; deleted?: true }
@@ -67,7 +69,7 @@ export type OnlineDone =
   | { change: number; op: 'move_document_to' | 'move_folder_to'; documents: ListedDocument[] }
   /** `underway` while part of the discard is still to be carried out: the same change made again carries out more. */
   | { change: number; op: 'discard_history'; storedBefore: number; storedAfter: number; underway?: true }
-  | { change: number; op: Exclude<OnlineOp, 'invite' | 'keep_history' | 'remove_member' | 'move_document_to' | 'move_folder_to' | 'discard_history'> }
+  | { change: number; op: Exclude<OnlineOp, 'keep_history' | 'remove_member' | 'move_document_to' | 'move_folder_to' | 'discard_history'> }
 
 /** Something read online about one collection. */
 export type OnlineRead =
@@ -81,17 +83,20 @@ export type OnlineRead =
 export interface Member {
   userId: string
   name: string
-  email: string
+  /** Only on the member who reads it: nobody is shown another's address. */
+  email?: string
   image: string | null
   role: Role
 }
 
 /** An invite as the collection's members see it. */
 export interface Invite {
-  email: string
+  id: string
+  /** Only for a member who invited the address: nobody else is shown it. */
+  email?: string
   role: Role
-  /** Whether a confirmed account has the address, so the person can join now. */
-  hasAccount: boolean
+  /** The names of the members who invited the address, first inviter first. */
+  invitedBy: string[]
 }
 
 /** What a document's room answers for its history. */

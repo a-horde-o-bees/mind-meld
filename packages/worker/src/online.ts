@@ -39,6 +39,7 @@ import {
 } from './collections'
 import {
   cancelling,
+  changingInviteRole,
   declineInvite,
   declining,
   hasAccount,
@@ -237,24 +238,40 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         }
       }
       case 'invite': {
+        // Answered the same whoever has the address: what differs by it is done after the answer, or not at all for a member.
         const invite = await inviting(db, userId, collection, args.email, args.role)
         return {
           plan: invite,
           counted: invite.counted,
           made: async () => {
-            const added = { email: invite.address, role: invite.role, hasAccount: await hasAccount(db, invite.address) }
-            runtime.later(nameHere(collection).then((name) => runtime.announce(collection, name, added)))
-            tellInvited(collection, added.email)
-            return { op, ...added } as Done
+            if (!invite.member) {
+              const { address: email, role } = invite
+              runtime.later(
+                Promise.all([nameHere(collection), hasAccount(db, email)]).then(([name, has]) => runtime.announce(collection, name, { email, role, hasAccount: has })),
+              )
+              tellInvited(collection, email)
+            }
+            return { op }
           },
         }
       }
       case 'cancel_invite': {
-        const cancel = await cancelling(db, userId, collection, args.email)
+        const cancel = await cancelling(db, userId, collection, args.invite)
         return {
           plan: cancel,
           made: async () => {
             tellInvited(collection, cancel.address)
+            return { op }
+          },
+        }
+      }
+      case 'change_invite_role': {
+        const change = await changingInviteRole(db, userId, collection, args.invite, args.role)
+        return {
+          plan: change,
+          unchanged: change.was === change.role,
+          made: async () => {
+            tellInvited(collection, change.address)
             return { op }
           },
         }

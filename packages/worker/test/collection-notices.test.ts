@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCollection, listCollections, resolveRoomAccess } from '../src/collections'
+import { listMembers } from '../src/members'
 import type { Env } from '../src/env'
 import worker from '../src/index'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -39,7 +40,7 @@ function throughChannel(path: string, method: string, body?: unknown): { path: s
   else if (resource === 'members') {
     change = method === 'PATCH' ? { op: 'change_role', member: target, role: given.role } : { op: 'remove_member', member: target }
     confirm = given.deleteIfLast === true
-  } else if (resource === 'invites') change = { op: 'cancel_invite', email: decodeURIComponent(target!) }
+  } else if (resource === 'invites') change = method === 'PATCH' ? { op: 'change_invite_role', invite: target, role: given.role } : { op: 'cancel_invite', invite: target }
   else change = { op: resource }
   return { path: `/api/collections/${id}/changes`, method: 'POST', body: { changes: [change], ...(confirm ? { confirm } : {}) }, one: true }
 }
@@ -85,17 +86,40 @@ beforeEach(async () => {
 })
 
 describe('an open app hearing that its collections changed', () => {
-  it('is told, with the members, when its account is invited or the invite withdrawn', async () => {
+  it('is told, with the members, when its account is invited, the invite’s role changed or the invite withdrawn', async () => {
     // An account has a personal collection from the first time its app loads.
     const bens = await personalRoom('ben')
     const anas = await personalRoom('ana')
     const response = await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
     expect(response.status).toBe(200)
     expect(told.sort()).toEqual([anas, bens].sort())
+    const [invite] = (await listMembers(db, 'ana', household)).invites
 
     told = []
-    await asAna(`/api/collections/${household}/invites/ben@example.com`, 'DELETE')
+    expect((await asAna(`/api/collections/${household}/invites/${invite!.id}`, 'PATCH', { role: 'reader' })).status).toBe(200)
     expect(told.sort()).toEqual([anas, bens].sort())
+
+    told = []
+    expect((await asAna(`/api/collections/${household}/invites/${invite!.id}`, 'DELETE')).status).toBe(200)
+    expect(told.sort()).toEqual([anas, bens].sort())
+  })
+
+  it('tells nobody when a member is invited, and sends them nothing, answering as for an invite it makes', async () => {
+    const mailed = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const mails = () => mailed.mock.calls.filter(([line]) => String(line).startsWith('[mail]')).length
+    await addMember(db, household, 'ben', 'reader')
+    const anas = await personalRoom('ana')
+    const answer = async (email: string) => {
+      told = []
+      const response = await asAna(`/api/collections/${household}/members`, 'POST', { email, role: 'editor' })
+      return { status: response.status, body: await response.json() }
+    }
+    expect(await answer('ben@example.com')).toEqual({ status: 200, body: {} })
+    expect(told).toEqual([])
+    expect(mails()).toBe(0)
+    expect(await answer('dee@example.com')).toEqual({ status: 200, body: {} })
+    expect(told).toEqual([anas])
+    expect(mails()).toBe(1)
   })
 
   it('tells only the members of an invite for an address with no account', async () => {

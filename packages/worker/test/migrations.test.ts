@@ -274,3 +274,46 @@ describe('the account names migration', () => {
     expect(schema()).toEqual(schemaBefore)
   })
 })
+
+describe('the invite ids migration', () => {
+  it('gives every invite an id of its own, keeps every invite, inviter and cascade, and refuses an invite without one', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    for (const file of files.filter((each) => each < '0019')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values ('ana', 'Ana', 'ana@example.com', 1, 0, 0), ('ben', 'Ben', 'ben@example.com', 1, 0, 0);
+      insert into "collection" ("id", "name", "createdAt", "historyDays") values ('c', 'Household', 0, 30), ('d', 'Work', 0, 30);
+      insert into "collection_member" ("collectionId", "userId", "role") values ('c', 'ana', 'editor'), ('c', 'ben', 'editor'), ('d', 'ana', 'editor');
+      insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values ('c', 'cy@example.com', 'editor', 5), ('c', 'dee@example.com', 'reader', 6), ('d', 'cy@example.com', 'reader', 7);
+      insert into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values ('c', 'cy@example.com', 'ana', 5), ('c', 'cy@example.com', 'ben', 8), ('d', 'cy@example.com', 'ana', 7);
+    `)
+    const rows = (table: string) => sqlite.prepare(`select * from "${table}" order by 1, 2`).all()
+    const inviters = rows('collection_inviter')
+    const schema = () => sqlite.prepare(`select "type", "name", "sql" from sqlite_master where "tbl_name" != 'collection_invite' order by "name"`).all()
+    const schemaBefore = schema()
+
+    apply(sqlite, files.find((each) => each.startsWith('0019'))!)
+
+    const invites = sqlite.prepare(`select "id", "collectionId", "email", "role", "createdAt" from "collection_invite" order by "createdAt"`).all() as { id: string }[]
+    expect(invites.map(({ id: _id, ...rest }) => rest)).toEqual([
+      { collectionId: 'c', email: 'cy@example.com', role: 'editor', createdAt: 5 },
+      { collectionId: 'c', email: 'dee@example.com', role: 'reader', createdAt: 6 },
+      { collectionId: 'd', email: 'cy@example.com', role: 'reader', createdAt: 7 },
+    ])
+    for (const invite of invites) expect(invite.id).toMatch(/^[0-9a-f]{32}$/)
+    expect(new Set(invites.map((invite) => invite.id)).size).toBe(3)
+    expect(rows('collection_inviter')).toEqual(inviters)
+    expect(schema()).toEqual(schemaBefore)
+    expect(sqlite.prepare(`select "name" from sqlite_master where "name" = 'collection_invite_email_idx'`).all()).toEqual([{ name: 'collection_invite_email_idx' }])
+    expect(sqlite.prepare(`pragma foreign_key_check`).all()).toEqual([])
+
+    expect(() => sqlite.exec(`insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values ('c', 'eve@example.com', 'reader', 9)`)).toThrow(/NOT NULL/)
+    expect(() => sqlite.exec(`insert into "collection_invite" values ('${invites[0]!.id}', 'd', 'eve@example.com', 'reader', 9)`)).toThrow(/UNIQUE/)
+    expect(() => sqlite.exec(`insert into "collection_invite" values ('x', 'c', 'eve@example.com', 'owner', 9)`)).toThrow(/CHECK/)
+
+    sqlite.exec(`delete from "collection_invite" where "collectionId" = 'c' and "email" = 'cy@example.com'`)
+    expect(sqlite.prepare(`select "collectionId", "userId" from "collection_inviter"`).all()).toEqual([{ collectionId: 'd', userId: 'ana' }])
+    sqlite.exec(`delete from "collection" where "id" = 'd'`)
+    expect(sqlite.prepare(`select "email" from "collection_invite"`).all()).toEqual([{ email: 'dee@example.com' }])
+    expect(sqlite.prepare(`select count(*) as "n" from "collection_inviter"`).get()).toEqual({ n: 0 })
+  })
+})

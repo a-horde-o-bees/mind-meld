@@ -12,9 +12,10 @@ function colorFor(id: string): string {
   return `hsl(${hash % 360} 65% 45%)`
 }
 
-export function Avatar({ person, size = 26, title }: { person: Person; size?: number; title?: string }) {
+/** A person's picture, labelled with their name, and with their address only where it is given: one's own. */
+export function Avatar({ person, size = 26, title }: { person: Pick<Person, 'id' | 'name' | 'image'> & { email?: string }; size?: number; title?: string }) {
   const [failed, setFailed] = useState(false)
-  const label = title ?? `${person.name} (${person.email})`
+  const label = title ?? (person.email === undefined ? person.name : `${person.name} (${person.email})`)
   const style = { width: size, height: size, fontSize: Math.round(size * 0.4) }
 
   if (person.image && !failed) {

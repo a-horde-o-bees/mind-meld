@@ -4,12 +4,12 @@ import {
   deletionQuestion,
   groupCollections,
   inviteText,
-  invitedNotice,
+  INVITED,
+  invitedWho,
   ordersForMove,
   readCachedCollections,
   removalQuestion,
   ROLE_LABELS,
-  waitingInvite,
   type Collection,
 } from './collections'
 
@@ -134,15 +134,14 @@ describe('an invite', () => {
     expect(inviteText({ name: 'Home', role: 'reader', invitedBy: [] })).toBe('You are invited to read “Home”.')
   })
 
-  it('shows as waiting in the members table, whether or not the address has an account', () => {
-    expect(waitingInvite({ hasAccount: false })).toBe('Invited, no account yet')
-    expect(waitingInvite({ hasAccount: true })).toBe('Invited, not joined yet')
+  it('shows its address in the members table to a member who invited it, and to anyone else who invited it', () => {
+    expect(invitedWho({ email: 'dee@example.com', invitedBy: ['Ana'] })).toBe('dee@example.com')
+    expect(invitedWho({ invitedBy: ['Ana'] })).toBe('Someone invited by Ana')
+    expect(invitedWho({ invitedBy: ['Ana', 'Ben'] })).toBe('Someone invited by Ana and Ben')
+    expect(invitedWho({ invitedBy: [] })).toBe('Someone invited')
   })
 
-  it('tells the editor who invited what happens next', () => {
-    expect(invitedNotice({ email: 'ben@example.com', hasAccount: true })).toBe('ben@example.com is invited. They get access once they join.')
-    expect(invitedNotice({ email: 'cy@example.com', hasAccount: false })).toBe(
-      'cy@example.com has no account yet. They can join once they sign up with that address.',
-    )
+  it('tells the editor who invited what happens next, the same whoever has the address', () => {
+    expect(INVITED).toBe('Invited. They get access once they join with that address.')
   })
 })
