@@ -29,11 +29,11 @@ const refusal = async (made: Promise<unknown>) => {
 describe("a collection's online side, from this device", () => {
   it('sends a list of changes in one request to the collection, and answers what each did', async () => {
     const sent = server(() => Response.json({ done: [{ change: 0, op: 'rename_collection' }] }))
-    expect(await onlineOf('c 1').change([{ op: 'rename_collection', name: 'Home' }])).toEqual([{ change: 0, op: 'rename_collection' }])
+    expect(await onlineOf('c 1').change([{ op: 'rename_collection', name: 'Home', was: 'House' }])).toEqual([{ change: 0, op: 'rename_collection' }])
     await onlineOf('c 1').change([{ op: 'delete_collection' }], { confirm: true })
     await onlineOf('c 1').read({ of: 'history_sizes', document: 'd1' })
     expect(sent).toEqual([
-      { path: '/api/collections/c%201/changes', method: 'POST', body: { changes: [{ op: 'rename_collection', name: 'Home' }] } },
+      { path: '/api/collections/c%201/changes', method: 'POST', body: { changes: [{ op: 'rename_collection', name: 'Home', was: 'House' }] } },
       { path: '/api/collections/c%201/changes', method: 'POST', body: { changes: [{ op: 'delete_collection' }], confirm: true } },
       { path: '/api/collections/c%201/reads?of=history_sizes&document=d1', method: 'GET' },
     ])
@@ -46,7 +46,7 @@ describe("a collection's online side, from this device", () => {
     const list = new Y.Doc()
     const channel = contentsOf(list, { id: 'c1' })
     const before = Y.encodeStateAsUpdate(list)
-    const err = await refusal(channel.change([{ op: 'rename_collection', name: 'Home' }] as OnlineChange[]))
+    const err = await refusal(channel.change([{ op: 'rename_collection', name: 'Home', was: 'House' }] as OnlineChange[]))
     expect([err.message, err.reason]).toEqual([OFFLINE, OFFLINE])
     expect(OFFLINE).toBe('The server could not be reached. Try again when you are online.')
     expect(await refusal(serverOnline.collections())).toMatchObject({ reason: OFFLINE })
@@ -64,7 +64,7 @@ describe("a collection's online side, from this device", () => {
 
   it('says a refusal in the server’s words, and passes on what is to be accepted for the app to ask', async () => {
     server(() => Response.json({ error: 'Only an editor can do that.' }, { status: 403 }))
-    const refused = await refusal(onlineOf('c1').change([{ op: 'rename_collection', name: 'Home' }]))
+    const refused = await refusal(onlineOf('c1').change([{ op: 'rename_collection', name: 'Home', was: 'House' }]))
     expect(refusalSaid(refused)).toBe('Only an editor can do that.')
 
     const consequences = [{ change: 0, op: 'remove_member', of: { kind: 'collection', id: 'c1', name: 'Household' }, documents: 2 }]

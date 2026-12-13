@@ -216,7 +216,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
     const op = args.op as OnlineOp
     switch (op) {
       case 'rename_collection': {
-        const plan = await renaming(db, userId, collection, args.name)
+        const plan = await renaming(db, userId, collection, args.name, args.was)
         return {
           plan,
           unchanged: typeof args.name === 'string' && args.name.trim() === (await nameHere(collection)),
@@ -229,7 +229,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         }
       }
       case 'keep_history': {
-        const keep = await keeping(db, userId, collection, { days: args.days })
+        const keep = await keeping(db, userId, collection, { days: args.days, was: args.was })
         return {
           plan: keep,
           unchanged: keep.days === keep.was,
@@ -266,7 +266,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         }
       }
       case 'change_invite_role': {
-        const change = await changingInviteRole(db, userId, collection, args.invite, args.role)
+        const change = await changingInviteRole(db, userId, collection, args.invite, args.role, args.was)
         return {
           plan: change,
           unchanged: change.was === change.role,
@@ -277,7 +277,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         }
       }
       case 'change_role': {
-        const plan = await settingRole(db, userId, collection, args.member, args.role)
+        const plan = await settingRole(db, userId, collection, args.member, args.role, args.was)
         const now = await membership(db, args.member as string, collection)
         return {
           plan,

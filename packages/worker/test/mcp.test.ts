@@ -206,6 +206,7 @@ describe('the tools an agent has', () => {
     expect(await guide('reading')).toContain('"referring"')
     expect(await guide('collection')).toContain('add_folder')
     expect(await guide('online')).toContain('change_invite_role')
+    expect(await guide('online')).toContain('carries "was"')
     expect((await call('ana', 'guide', { topic: 'how' })).result).toEqual({ how: records.how })
   })
 
@@ -407,7 +408,7 @@ describe('what an agent’s tools reach', () => {
     const mixed = [{ op: 'rename_collection', name: 'Home' }, { op: 'add_folder', title: 'Kitchen' }]
     expect((await call('ana', 'update', { collection: shared, changes: mixed })).error).toBe(MIXED)
     expect((await call('ana', 'whatif', { collection: shared, changes: mixed })).result).toEqual({ would: 'refuse', message: MIXED, reason: MIXED })
-    const seven = Array.from({ length: 7 }, (_, at) => ({ op: 'rename_collection', name: `Home ${at}` }))
+    const seven = Array.from({ length: 7 }, (_, at) => ({ op: 'rename_collection', name: `Home ${at}`, was: at <= 1 ? 'Household' : `Home ${at - 1}` }))
     expect((await call('ana', 'update', { collection: shared, changes: seven })).error).toBe(TOO_MANY_ONLINE)
     expect((await call('ana', 'whatif', { collection: shared, changes: seven })).result).toMatchObject({ would: 'refuse', message: TOO_MANY_ONLINE })
     expect((await call('ana', 'update', { collection: shared, changes: seven.slice(1) })).result).toHaveLength(6)
@@ -415,21 +416,22 @@ describe('what an agent’s tools reach', () => {
   })
 
   it('makes a collection’s online changes, answering what each did', async () => {
-    expect(await call('ana', 'update', { collection: shared, changes: [{ op: 'rename_collection', name: 'Home' }, { op: 'keep_history', days: 400 }] })).toEqual({ result: [
+    expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'rename_collection', name: 'Home' }] })).error).toBe('change 0 (rename_collection): Say as was the name this replaces: the collection is called “Household”.')
+    expect(await call('ana', 'update', { collection: shared, changes: [{ op: 'rename_collection', name: 'Home', was: 'Household' }, { op: 'keep_history', days: 400, was: 365 }] })).toEqual({ result: [
       { change: 0, op: 'rename_collection' },
       { change: 1, op: 'keep_history', days: 400 },
     ] })
     expect((await call('ana', 'read', { collection: shared, history_days: true })).result).toEqual({ history_days: 400 })
-    const fewer = await call('ana', 'update', { collection: shared, changes: [{ op: 'keep_history', days: 10 }] })
+    const fewer = await call('ana', 'update', { collection: shared, changes: [{ op: 'keep_history', days: 10, was: 400 }] })
     expect(JSON.parse(fewer.error!)).toMatchObject({ consequences: [{ change: 0, op: 'keep_history', keeps: { days: 10, was: 400 } }] })
-    expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'keep_history', days: 10 }], confirm: true })).result).toEqual([{ change: 0, op: 'keep_history', days: 10 }])
+    expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'keep_history', days: 10, was: 400 }], confirm: true })).result).toEqual([{ change: 0, op: 'keep_history', days: 10 }])
   })
 
   it('invites an address and withdraws the invite by its id', async () => {
     expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'invite', email: 'dee@example.com', role: 'reader' }] })).result).toEqual([{ change: 0, op: 'invite' }])
     const { invites } = (await call('ana', 'read', { collection: shared, members: true })).result as unknown as { invites: { id: string; email?: string; role: string }[] }
     expect(invites).toMatchObject([{ email: 'dee@example.com', role: 'reader', invitedBy: ['ana'] }])
-    expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'change_invite_role', invite: invites[0]!.id, role: 'editor' }] })).result).toEqual([{ change: 0, op: 'change_invite_role' }])
+    expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'change_invite_role', invite: invites[0]!.id, role: 'editor', was: 'reader' }] })).result).toEqual([{ change: 0, op: 'change_invite_role' }])
     expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'cancel_invite', invite: invites[0]!.id }] })).result).toEqual([{ change: 0, op: 'cancel_invite' }])
     expect((await call('ana', 'read', { collection: shared })).result).toMatchObject({ invites: 0 })
   })

@@ -1,4 +1,4 @@
-import { canWrite, carryOut, CollectionError, membership, plan, type Plan } from './collections'
+import { canWrite, carryOut, CollectionError, guarded, joined, membership, plan, type Plan } from './collections'
 import { DEFAULT_HISTORY_DAYS, RETENTION_MOST_DAYS } from './history'
 import { collectionOfListRoom } from './routing'
 
@@ -67,18 +67,35 @@ export async function readCollectionRetention(db: D1Database, userId: string, co
  * editor may: shortening it discards history for everyone, and it cannot be
  * brought back.
  */
-export async function setCollectionRetention(db: D1Database, userId: string, collectionId: string, input: { days?: unknown }): Promise<number> {
+export async function setCollectionRetention(db: D1Database, userId: string, collectionId: string, input: { days?: unknown; was?: unknown }): Promise<number> {
   const keep = await keeping(db, userId, collectionId, input)
   await carryOut(db, [keep])
   return keep.days
 }
 
-/** A new number of days checked and ready to set, with the number it replaces. */
-export async function keeping(db: D1Database, userId: string, collectionId: string, input: { days?: unknown }): Promise<Plan & { days: number; was: number }> {
+const daysOf = (days: number) => `${days} ${days === 1 ? 'day' : 'days'}`
+
+/**
+ * A new number of days checked and ready to set, with the number it replaces
+ * as it was read. It is refused when it is made unless the collection still
+ * keeps the number `input.was` says.
+ */
+export async function keeping(db: D1Database, userId: string, collectionId: string, input: { days?: unknown; was?: unknown }): Promise<Plan & { days: number; was: number }> {
   const member = await membership(db, userId, collectionId)
   if (!member) throw new CollectionError(404, 'No such collection.')
   if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can change how long history is kept.')
   const days = clean(input)
   const was = (await db.prepare(OF_COLLECTION).bind(collectionId).first<{ days: number }>())!.days
-  return { ...plan([db.prepare(`update "collection" set "historyDays" = ? where "id" = ?`).bind(days, collectionId)]), days, was }
+  if (typeof input.was !== 'number') throw new CollectionError(400, `Say as was how many days this replaces: history is kept for ${daysOf(was)} here.`)
+  return {
+    ...joined(
+      guarded(db, `(select "historyDays" from "collection" where "id" = ?) = ?`, [collectionId, input.was], async () => {
+        const now = await db.prepare(OF_COLLECTION).bind(collectionId).first<{ days: number }>()
+        return now ? new CollectionError(409, `History is now kept for ${daysOf(now.days)} here. Change it from that.`) : new CollectionError(404, 'No such collection.')
+      }),
+      plan([db.prepare(`update "collection" set "historyDays" = ? where "id" = ?`).bind(days, collectionId)]),
+    ),
+    days,
+    was,
+  }
 }

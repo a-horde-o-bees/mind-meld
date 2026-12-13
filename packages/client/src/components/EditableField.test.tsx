@@ -1,7 +1,7 @@
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { CLOSED, fieldReducer, valueToSave, type FieldState } from '../lib/editable-field'
+import { CLOSED, fieldReducer, valueReplaced, valueToSave, type FieldState } from '../lib/editable-field'
 import { parseRetention } from '../lib/retention'
 import { FieldView } from './EditableField'
 
@@ -14,7 +14,7 @@ function all(node: ReactNode, match: (element: ReactElement<Props>) => boolean):
   return [...(match(node) ? [node] : []), ...all(node.props.children as ReactNode, match)]
 }
 
-const open = (typed: string, refusal: string | null = null): FieldState => ({ open: true, typed, busy: false, refusal })
+const open = (typed: string, refusal: string | null = null, from: number | null = 30): FieldState => ({ open: true, typed, busy: false, refusal, from })
 
 const view = (state: FieldState, editable = true, handlers: { onSave?: (days: number) => void; onCancel?: () => void } = {}) =>
   FieldView({
@@ -54,7 +54,7 @@ describe('a setting at rest', () => {
 
 describe('a setting being edited', () => {
   it('opens on what is stored, in an input with a check and a cancel', () => {
-    expect(fieldReducer(CLOSED, { type: 'edit', stored: '30' })).toEqual(open('30'))
+    expect(fieldReducer(CLOSED, { type: 'edit', stored: '30', from: 30 })).toEqual(open('30'))
     const markup = renderToStaticMarkup(view(open('30')))
     expect(markup).toMatch(/<input[^>]*aria-label="Days history is kept"/)
     expect(buttons(view(open('30')))).toEqual(['Save days', 'Cancel'])
@@ -105,15 +105,27 @@ describe('a setting being edited', () => {
 
   it('closes once saved, and stays open with what was typed and the reason when refused', () => {
     const saving = fieldReducer(open('60'), { type: 'saving' })
-    expect(saving).toEqual({ open: true, typed: '60', busy: true, refusal: null })
+    expect(saving).toEqual({ open: true, typed: '60', busy: true, refusal: null, from: 30 })
     expect(check(view(saving)).props.disabled).toBe(true)
     expect(fieldReducer(saving, { type: 'saved' })).toEqual(CLOSED)
 
     const refused = fieldReducer(saving, { type: 'refused', reason: 'Only an editor can change how long history is kept.' })
-    expect(refused).toEqual(open('60', 'Only an editor can change how long history is kept.'))
+    expect(refused).toEqual(open('60', 'Only an editor can change how long history is kept.', null))
     const markup = renderToStaticMarkup(view(refused))
     expect(markup).toMatch(/<input[^>]*value="60"/)
     expect(markup).toContain('role="alert">Only an editor can change how long history is kept.</p>')
-    expect(fieldReducer(refused, { type: 'type', typed: '61' })).toEqual(open('61'))
+    expect(fieldReducer(refused, { type: 'type', typed: '61' })).toEqual(open('61', null, null))
+  })
+
+  it('saves in place of the value shown when editing began, and after a refusal in place of the value shown then', () => {
+    const editing = fieldReducer(CLOSED, { type: 'edit', stored: '30', from: 30 })
+    const typed = fieldReducer(editing, { type: 'type', typed: '60' })
+    // Someone else changed it while the field was open: what this person began from is what the save says it replaces.
+    expect(valueReplaced(typed, 90)).toBe(30)
+    const refused = fieldReducer(fieldReducer(typed, { type: 'saving' }), { type: 'refused', reason: 'History is now kept for 90 days here. Change it from that.' })
+    expect(refused).toMatchObject({ typed: '60', refusal: 'History is now kept for 90 days here. Change it from that.' })
+    expect(valueReplaced(refused, 90)).toBe(90)
+    expect(valueReplaced(fieldReducer(refused, { type: 'type', typed: '61' }), 90)).toBe(90)
+    expect(valueReplaced(fieldReducer(CLOSED, { type: 'edit', stored: 'Travel', from: 'Travel' }), 'Trips')).toBe('Travel')
   })
 })

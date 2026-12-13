@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { onCollectionsChanged } from '../collab/notices'
 import { serverOnline } from '../collab/online'
 import { keyBetween, keysBetween } from '@mind-meld/core/lib/fractional'
-import type { CollectionSummary, Invite, Member, ReceivedInvite, Role } from '@mind-meld/core/collab/online'
+import type { CollectionSummary, Invite, Member, OnlineChange, ReceivedInvite, Role } from '@mind-meld/core/collab/online'
 
 export type { Invite, Member, ReceivedInvite, Role }
 
@@ -11,6 +11,12 @@ export type Collection = CollectionSummary
 export function canWrite(collection: Collection): boolean {
   return collection.role !== 'reader'
 }
+
+/** A change of a member's role from the one the members table shows them with. */
+export const roleChange = (member: Member, role: Role): OnlineChange => ({ op: 'change_role', member: member.userId, role, was: member.role })
+
+/** A change of the role an invite offers from the one the members table shows it offering. */
+export const inviteRoleChange = (invite: Invite, role: Role): OnlineChange => ({ op: 'change_invite_role', invite: invite.id, role, was: invite.role })
 
 /**
  * The collections as the sidebar groups them: the Private one, those this

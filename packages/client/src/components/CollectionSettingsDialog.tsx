@@ -4,8 +4,10 @@ import { onlineOf, refusalSaid } from '../collab/online'
 import {
   canWrite,
   INVITED,
+  inviteRoleChange,
   invitedWho,
   removalQuestion,
+  roleChange,
   ROLE_LABELS,
   type Collection,
   type Invite,
@@ -27,7 +29,7 @@ export function parseCollectionName(typed: string): string | null {
   return name !== '' && name.length <= COLLECTION_NAME_MAX ? name : null
 }
 
-export function NameSection({ name, editable, onSave }: { name: string; editable: boolean; onSave: (name: string) => Promise<void> }) {
+export function NameSection({ name, editable, onSave }: { name: string; editable: boolean; onSave: (name: string, was: string) => Promise<void> }) {
   return (
     <section className="members__section">
       <h3>Name</h3>
@@ -55,7 +57,7 @@ export function HistorySection({
   name: string
   days: number | null
   editable: boolean
-  onSave: (days: number) => Promise<void>
+  onSave: (days: number, was: number) => Promise<void>
 }) {
   return (
     <section className="members__section">
@@ -211,8 +213,8 @@ export function CollectionSettingsDialog({
   self: Person
   /** How many documents the collection holds, for the question asked before leaving deletes it. */
   documents: number
-  /** Renames the collection; a refusal throws. */
-  onRename: (name: string) => Promise<void>
+  /** Renames the collection from the name `was`; a refusal throws once the collection's name as it stands is shown. */
+  onRename: (name: string, was: string) => Promise<void>
   onClose: () => void
   /** The person left; `deleted` when they were its last editor and the collection went with them. */
   onLeft: (deleted: boolean) => void
@@ -239,10 +241,11 @@ export function CollectionSettingsDialog({
       setNotice(null)
       try {
         await action()
-        await load()
       } catch (err) {
         setError(refusalSaid(err))
       }
+      // Refused or not, what stands now is shown, so a change made next is made against it.
+      await load().catch((err: unknown) => setError((shown) => shown ?? refusalSaid(err)))
     },
     [load],
   )
@@ -303,9 +306,9 @@ export function CollectionSettingsDialog({
                 invites={membership.invites}
                 selfId={self.id}
                 editor={editor}
-                onRole={(member, next) => void attempt(async () => void (await channel.change([{ op: 'change_role', member: member.userId, role: next }])))}
+                onRole={(member, next) => void attempt(async () => void (await channel.change([roleChange(member, next)])))}
                 onRemove={remove}
-                onInviteRole={(invite, next) => void attempt(async () => void (await channel.change([{ op: 'change_invite_role', invite: invite.id, role: next }])))}
+                onInviteRole={(invite, next) => void attempt(async () => void (await channel.change([inviteRoleChange(invite, next)])))}
                 onWithdraw={(invite) => void attempt(async () => void (await channel.change([{ op: 'cancel_invite', invite: invite.id }])))}
               />
             )}
@@ -335,11 +338,12 @@ export function CollectionSettingsDialog({
           name={collection.name}
           days={retention}
           editable={editor}
-          onSave={async (days) => {
+          onSave={async (days, was) => {
             // Asked already, where it keeps less than it does, so what that discards is accepted with it.
             try {
-              await channel.change([{ op: 'keep_history', days }], { confirm: true })
+              await channel.change([{ op: 'keep_history', days, was }], { confirm: true })
             } catch (err) {
+              await channel.read({ of: 'history_days' }).then((kept) => setRetention(kept.days), () => {})
               throw new Error(refusalSaid(err))
             }
             setRetention(days)

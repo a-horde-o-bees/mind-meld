@@ -54,7 +54,7 @@ describe('how long a document keeps its history', () => {
     expect(await retentionOf(db, 'document_a')).toEqual(DEFAULT_HISTORY_DAYS)
     expect(await retentionOf(db, 'document_b')).toEqual(DEFAULT_HISTORY_DAYS)
 
-    await setCollectionRetention(db, ana, shared, YEAR)
+    await setCollectionRetention(db, ana, shared, { ...YEAR, was: 365 })
     expect(await retentionOf(db, 'document_a')).toEqual(360)
     expect(await retentionOf(db, 'document_b')).toEqual(360)
     expect(await retentionOf(db, listRoomOf(shared))).toEqual(360)
@@ -110,14 +110,14 @@ describe('a collection’s limits', () => {
     const cy = await addUser(db, 'cy')
     await addMember(db, shared, cy, 'reader')
     expect(await readCollectionRetention(db, cy, shared)).toEqual(DEFAULT_HISTORY_DAYS)
-    expect(await status(setCollectionRetention(db, cy, shared, WEEK))).toBe(403)
+    expect(await status(setCollectionRetention(db, cy, shared, { ...WEEK, was: 365 }))).toBe(403)
 
-    await setCollectionRetention(db, ben, shared, WEEK)
+    await setCollectionRetention(db, ben, shared, { ...WEEK, was: 365 })
     expect(await readCollectionRetention(db, cy, shared)).toEqual(7)
 
     const dee = await addUser(db, 'dee')
     expect(await status(readCollectionRetention(db, dee, shared))).toBe(404)
-    expect(await status(setCollectionRetention(db, dee, shared, WEEK))).toBe(404)
+    expect(await status(setCollectionRetention(db, dee, shared, { ...WEEK, was: 365 }))).toBe(404)
   })
 
   it('are a whole number of days within the most allowed, for a collection and an account alike', async () => {
@@ -131,8 +131,8 @@ describe('a collection’s limits', () => {
   })
 
   it('reach from 0 to the most allowed', async () => {
-    expect(await setCollectionRetention(db, ana, shared, { days: 0 })).toBe(0)
-    expect(await setCollectionRetention(db, ana, shared, { days: 3650 })).toBe(3650)
+    expect(await setCollectionRetention(db, ana, shared, { days: 0, was: 365 })).toBe(0)
+    expect(await setCollectionRetention(db, ana, shared, { days: 3650, was: 0 })).toBe(3650)
     expect((await setAccountRetention(db, ana, { days: 0 })).days).toBe(0)
   })
 })
@@ -155,7 +155,7 @@ describe('a collection’s number over HTTP', () => {
 
   it('is read and set, and cannot be cleared', async () => {
     signedIn.id = ana
-    expect(await (await ask('PUT', WEEK)).json()).toEqual({ days: 7 })
+    expect(await (await ask('PUT', { ...WEEK, was: 365 })).json()).toEqual({ days: 7 })
     expect((await ask('DELETE')).status).toBe(405)
     expect(await (await ask('GET')).json()).toEqual({ days: 7 })
   })

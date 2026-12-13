@@ -1,5 +1,5 @@
 import { useReducer, type FormEvent, type InputHTMLAttributes, type KeyboardEvent } from 'react'
-import { CLOSED, fieldReducer, valueToSave, type FieldState } from '../lib/editable-field'
+import { CLOSED, fieldReducer, valueReplaced, valueToSave, type FieldState } from '../lib/editable-field'
 import { parseRetention, RETENTION_MOST_DAYS, RETENTION_REFUSED } from '../lib/retention'
 
 type Value = string | number
@@ -125,7 +125,9 @@ export function FieldView<T extends Value>({
 
 /**
  * A setting edited and saved on its own. Nothing is sent while typing; the
- * check sends the one value, and a refusal keeps the field open with its reason.
+ * check sends the one value with the value shown when editing began, and a
+ * refusal keeps the field open with its reason, what was typed and, for the
+ * next save, the value as it is shown then.
  */
 export function EditableField<T extends Value>({
   confirm,
@@ -134,8 +136,8 @@ export function EditableField<T extends Value>({
 }: Shown<T> & {
   /** Asked before saving; false leaves the field open with what was typed. */
   confirm?: (next: T) => boolean
-  /** Saves the value; a refusal throws with its reason. */
-  onSave: (next: T) => Promise<void>
+  /** Saves the value in place of `was`; a refusal throws with its reason, once the value shown is the one that stands. */
+  onSave: (next: T, was: T) => Promise<void>
 }) {
   const [state, dispatch] = useReducer(fieldReducer, CLOSED)
 
@@ -143,7 +145,7 @@ export function EditableField<T extends Value>({
     if (confirm && !confirm(next)) return
     dispatch({ type: 'saving' })
     try {
-      await onSave(next)
+      await onSave(next, valueReplaced(state, shown.value))
       dispatch({ type: 'saved' })
     } catch (err) {
       dispatch({ type: 'refused', reason: err instanceof Error ? err.message : 'That did not work.' })
@@ -154,7 +156,7 @@ export function EditableField<T extends Value>({
     <FieldView
       {...shown}
       state={state}
-      onEdit={() => dispatch({ type: 'edit', stored: String(shown.value) })}
+      onEdit={() => dispatch({ type: 'edit', stored: String(shown.value), from: shown.value })}
       onType={(typed) => dispatch({ type: 'type', typed })}
       onCancel={() => dispatch({ type: 'cancel' })}
       onSave={(next) => void save(next)}
@@ -172,7 +174,7 @@ export function HistoryDaysField({
   value: number
   editable: boolean
   confirm?: (next: number) => boolean
-  onSave: (days: number) => Promise<void>
+  onSave: (days: number, was: number) => Promise<void>
 }) {
   return (
     <EditableField

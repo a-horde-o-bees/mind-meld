@@ -89,7 +89,7 @@ beforeEach(async () => {
 
 describe('a list of online changes', () => {
   it('is refused before anything is made when it mixes in a change to the contents, saying to send two lists', async () => {
-    const changes = [{ op: 'rename_collection', name: 'Home' }, { op: 'add_folder', title: 'Bills' }]
+    const changes = [{ op: 'rename_collection', name: 'Home', was: 'Household' }, { op: 'add_folder', title: 'Bills' }]
     expect(await refusal(as('ana').change(household, changes, {}))).toMatchObject({ reason: MIXED })
     expect(await as('ana').whatIf(household, changes)).toMatchObject({ would: 'refuse', reason: MIXED })
     expect(await nameOf('ana', household)).toBe('Household')
@@ -97,8 +97,8 @@ describe('a list of online changes', () => {
 
   it('changes nothing when one change of it is refused, and says which and why', async () => {
     const changes: OnlineChange[] = [
-      { op: 'rename_collection', name: 'Home' },
-      { op: 'keep_history', days: 30 },
+      { op: 'rename_collection', name: 'Home', was: 'Household' },
+      { op: 'keep_history', days: 30, was: 365 },
       { op: 'invite', email: 'not an address', role: 'reader' },
     ]
     expect(await refusal(as('ana').change(household, changes, { confirm: true }))).toEqual({ message: 'change 2 (invite): That is not an email address.', reason: 'That is not an email address.', status: 400 })
@@ -111,9 +111,9 @@ describe('a list of online changes', () => {
     await addMember(db, household, 'ben', 'editor')
     // Each demotion alone leaves another editor; the second, made after the first, would leave none.
     const changes: OnlineChange[] = [
-      { op: 'rename_collection', name: 'Home' },
-      { op: 'change_role', member: 'ben', role: 'reader' },
-      { op: 'change_role', member: 'ana', role: 'reader' },
+      { op: 'rename_collection', name: 'Home', was: 'Household' },
+      { op: 'change_role', member: 'ben', role: 'reader', was: 'editor' },
+      { op: 'change_role', member: 'ana', role: 'reader', was: 'editor' },
     ]
     expect(await as('ana').whatIf(household, changes)).toEqual({ would: 'refuse', message: `change 2 (change_role): ${LAST_EDITOR}`, reason: LAST_EDITOR })
     expect(await refusal(as('ana').change(household, changes, {}))).toEqual({ message: `change 2 (change_role): ${LAST_EDITOR}`, reason: LAST_EDITOR, status: 400 })
@@ -135,7 +135,7 @@ describe('a list of online changes', () => {
       ['cy', { op: 'decline' }, 'Declining an invite is sent on its own, in a list with nothing else.'],
     ]
     for (const [who, change, reason] of alone) {
-      expect(await refusal(as(who).change(household, [{ op: 'keep_history', days: 400 }, change], { confirm: true }))).toMatchObject({ reason, message: `change 1 (${change.op}): ${reason}` })
+      expect(await refusal(as(who).change(household, [{ op: 'keep_history', days: 400, was: 365 }, change], { confirm: true }))).toMatchObject({ reason, message: `change 1 (${change.op}): ${reason}` })
     }
     expect(await readCollectionRetention(db, 'ana', household)).toBe(365)
     expect(await listCollections(db, 'ana')).toHaveLength(3)
@@ -149,11 +149,11 @@ describe('a list of online changes', () => {
 describe('what a list of online changes would do', () => {
   it('is answered in the shapes the channel answers, with nothing made', async () => {
     await listed(household, 'Bills')
-    expect(await as('ana').whatIf(household, [{ op: 'rename_collection', name: 'Home' }, { op: 'keep_history', days: 400 }])).toEqual({ would: 'go_through', created: [] })
-    expect(await as('ana').whatIf(household, [{ op: 'rename_collection', name: 'Household' }, { op: 'keep_history', days: 365 }])).toEqual({ would: 'change_nothing' })
+    expect(await as('ana').whatIf(household, [{ op: 'rename_collection', name: 'Home', was: 'Household' }, { op: 'keep_history', days: 400, was: 365 }])).toEqual({ would: 'go_through', created: [] })
+    expect(await as('ana').whatIf(household, [{ op: 'rename_collection', name: 'Household', was: 'Household' }, { op: 'keep_history', days: 365, was: 365 }])).toEqual({ would: 'change_nothing' })
     const deleting = await as('ana').whatIf(household, [{ op: 'delete_collection' }])
     expect(deleting).toMatchObject({ would: 'need_accepting', consequences: [{ change: 0, op: 'delete_collection', of: { kind: 'collection', id: household, name: 'Household' }, documents: 1 }] })
-    expect(await as('ben').whatIf(household, [{ op: 'rename_collection', name: 'Home' }])).toEqual({ would: 'refuse', message: 'change 0 (rename_collection): No such collection.', reason: 'No such collection.' })
+    expect(await as('ben').whatIf(household, [{ op: 'rename_collection', name: 'Home', was: 'Household' }])).toEqual({ would: 'refuse', message: 'change 0 (rename_collection): No such collection.', reason: 'No such collection.' })
     expect([await nameOf('ana', household), await readCollectionRetention(db, 'ana', household)]).toEqual(['Household', 365])
     expect(asked).toEqual([])
   })
@@ -204,11 +204,11 @@ describe('what is hard to reverse', () => {
   })
 
   it('holds keeping history for fewer days, and not for more', async () => {
-    const held = (await as('ana').change(household, [{ op: 'keep_history', days: 30 }], {}).catch((err: unknown) => err)) as NeedsAccepting
+    const held = (await as('ana').change(household, [{ op: 'keep_history', days: 30, was: 365 }], {}).catch((err: unknown) => err)) as NeedsAccepting
     expect(held.reason).toBe('keeping history for 30 days instead of 365 days: what is older is discarded for good, for every document in “Household”')
     expect(await readCollectionRetention(db, 'ana', household)).toBe(365)
-    expect(await as('ana').change(household, [{ op: 'keep_history', days: 400 }], {})).toEqual([{ change: 0, op: 'keep_history', days: 400 }])
-    expect(await as('ana').change(household, [{ op: 'keep_history', days: 30 }], { confirm: true })).toEqual([{ change: 0, op: 'keep_history', days: 30 }])
+    expect(await as('ana').change(household, [{ op: 'keep_history', days: 400, was: 365 }], {})).toEqual([{ change: 0, op: 'keep_history', days: 400 }])
+    expect(await as('ana').change(household, [{ op: 'keep_history', days: 30, was: 400 }], { confirm: true })).toEqual([{ change: 0, op: 'keep_history', days: 30 }])
   })
 })
 
@@ -217,13 +217,13 @@ describe('the refusals online changes give', () => {
 
   it('are those the rules always gave, in the same words', async () => {
     await addMember(db, household, 'ben', 'reader')
-    expect(await one('ben', { op: 'rename_collection', name: 'Home' })).toMatchObject({ reason: 'Only an editor can do that.', status: 403 })
-    expect(await one('ben', { op: 'keep_history', days: 30 })).toMatchObject({ reason: 'Only an editor can change how long history is kept.', status: 403 })
+    expect(await one('ben', { op: 'rename_collection', name: 'Home', was: 'Household' })).toMatchObject({ reason: 'Only an editor can do that.', status: 403 })
+    expect(await one('ben', { op: 'keep_history', days: 30, was: 365 })).toMatchObject({ reason: 'Only an editor can change how long history is kept.', status: 403 })
     expect(await one('ben', { op: 'invite', email: 'cy@example.com', role: 'reader' })).toMatchObject({ reason: 'Only an editor can do that.', status: 403 })
-    expect(await one('ana', { op: 'rename_collection', name: 'x'.repeat(81) })).toMatchObject({ reason: 'A collection name is 1 to 80 characters.', status: 400 })
-    expect(await one('ana', { op: 'keep_history', days: 3651 })).toMatchObject({ reason: 'History is kept for a whole number of days, from 0 to 3650.', status: 400 })
+    expect(await one('ana', { op: 'rename_collection', name: 'x'.repeat(81), was: 'Household' })).toMatchObject({ reason: 'A collection name is 1 to 80 characters.', status: 400 })
+    expect(await one('ana', { op: 'keep_history', days: 3651, was: 365 })).toMatchObject({ reason: 'History is kept for a whole number of days, from 0 to 3650.', status: 400 })
     expect(await one('ana', { op: 'invite', email: 'nobody', role: 'reader' })).toMatchObject({ reason: 'That is not an email address.', status: 400 })
-    expect(await one('ana', { op: 'change_role', member: 'ana', role: 'reader' })).toMatchObject({ reason: LAST_EDITOR, status: 400 })
+    expect(await one('ana', { op: 'change_role', member: 'ana', role: 'reader', was: 'editor' })).toMatchObject({ reason: LAST_EDITOR, status: 400 })
     expect(await one('ben', { op: 'remove_member', member: 'ana' })).toMatchObject({ reason: 'Only an editor can remove another member.', status: 403 })
     expect(await one('cy', { op: 'join' })).toMatchObject({ reason: 'No such invite.', status: 404 })
   })
@@ -234,7 +234,7 @@ describe('the refusals online changes give', () => {
     expect(await one('ben', { op: 'join' })).toMatchObject({ reason: EDIT_LIMIT_JOINING, status: 403 })
     expect(await as('ben').whatIf(household, [{ op: 'join' }])).toMatchObject({ would: 'refuse', reason: EDIT_LIMIT_JOINING })
     await addMember(db, garden, 'ben', 'reader')
-    expect(await one('ana', { op: 'change_role', member: 'ben', role: 'editor' }, garden)).toMatchObject({
+    expect(await one('ana', { op: 'change_role', member: 'ben', role: 'editor', was: 'reader' }, garden)).toMatchObject({
       reason: 'ben already edits 10 collections, the most an account can. They can leave one, or stay a reader here.',
       status: 403,
     })
@@ -243,6 +243,178 @@ describe('the refusals online changes give', () => {
   it('refuses an invite past the day’s limit', async () => {
     for (let index = 0; index < RATES.invite.max; index += 1) await as('ana').change(household, [{ op: 'invite', email: `p${index}@example.com`, role: 'reader' }], {})
     expect(await one('ana', { op: 'invite', email: 'cy@example.com', role: 'reader' })).toMatchObject({ reason: `An account can invite ${RATES.invite.max} people a day. Try again tomorrow.`, status: 429 })
+  })
+})
+
+describe('a change that replaces a value', () => {
+  let invite: string
+  const one = (who: string, change: Record<string, unknown>, accepting = { confirm: true }) => refusal(as(who).change(household, [change], accepting))
+  const days = () => readCollectionRetention(db, 'ana', household)
+  const inviteRole = async () => (await listMembers(db, 'ana', household)).invites[0]!.role
+
+  beforeEach(async () => {
+    await addMember(db, household, 'ben', 'editor')
+    await addMember(db, household, 'cy', 'reader')
+    await as('ana').change(household, [{ op: 'invite', email: 'dee@example.com', role: 'reader' }], {})
+    invite = (await listMembers(db, 'ana', household)).invites[0]!.id
+  })
+
+  it('is refused without was, or with one of the wrong kind, saying what the value is now, and a what-if says the same', async () => {
+    const said: [Record<string, unknown>, string][] = [
+      [{ op: 'rename_collection', name: 'Home' }, 'Say as was the name this replaces: the collection is called “Household”.'],
+      [{ op: 'keep_history', days: 30 }, 'Say as was how many days this replaces: history is kept for 365 days here.'],
+      [{ op: 'change_role', member: 'cy', role: 'editor' }, 'Say as was the role this replaces: cy is a reader here.'],
+      [{ op: 'change_invite_role', invite, role: 'editor' }, 'Say as was the role this replaces: that invite offers the reader role.'],
+    ]
+    for (const [change, reason] of said) {
+      for (const was of [undefined, null, 365, 'Household', 'owner']) {
+        const sent = was === undefined ? change : { ...change, was }
+        if (sent.op === 'rename_collection' && typeof was === 'string') continue
+        if (sent.op === 'keep_history' && typeof was === 'number') continue
+        expect(await one('ben', sent)).toEqual({ message: `change 0 (${String(change.op)}): ${reason}`, reason, status: 400 })
+        expect(await as('ben').whatIf(household, [sent])).toEqual({ would: 'refuse', message: `change 0 (${String(change.op)}): ${reason}`, reason })
+      }
+    }
+    expect([await nameOf('ana', household), await days(), await roleOf('cy', household), await inviteRole()]).toEqual(['Household', 365, 'reader', 'reader'])
+  })
+
+  it('is refused when made against a value someone has since changed, naming the value as it is now, and goes through made against that', async () => {
+    await as('ana').change(
+      household,
+      [
+        { op: 'rename_collection', name: 'Travel', was: 'Household' },
+        { op: 'keep_history', days: 90, was: 365 },
+        { op: 'change_role', member: 'cy', role: 'editor', was: 'reader' },
+        { op: 'change_invite_role', invite, role: 'editor', was: 'reader' },
+      ],
+      { confirm: true },
+    )
+    const stale: [OnlineChange, OnlineChange, string][] = [
+      [{ op: 'rename_collection', name: 'Trips', was: 'Household' }, { op: 'rename_collection', name: 'Trips', was: 'Travel' }, 'This collection is now called “Travel”. Rename it from that.'],
+      [{ op: 'keep_history', days: 30, was: 365 }, { op: 'keep_history', days: 30, was: 90 }, 'History is now kept for 90 days here. Change it from that.'],
+      [{ op: 'change_role', member: 'cy', role: 'reader', was: 'reader' }, { op: 'change_role', member: 'cy', role: 'reader', was: 'editor' }, 'cy is now an editor here. Change their role from that.'],
+      [{ op: 'change_invite_role', invite, role: 'reader', was: 'reader' }, { op: 'change_invite_role', invite, role: 'reader', was: 'editor' }, 'That invite now offers the editor role. Change it from that.'],
+    ]
+    for (const [made, retried, reason] of stale) {
+      expect(await one('ben', made)).toEqual({ message: `change 0 (${made.op}): ${reason}`, reason, status: 409 })
+      expect(await as('ben').whatIf(household, [made])).toEqual({ would: 'refuse', message: `change 0 (${made.op}): ${reason}`, reason })
+    }
+    expect([await nameOf('ana', household), await days(), await roleOf('cy', household), await inviteRole()]).toEqual(['Travel', 90, 'editor', 'editor'])
+    for (const [, retried] of stale) expect(await as('ben').change(household, [retried], { confirm: true })).toMatchObject([{ change: 0, op: retried.op }])
+    expect([await nameOf('ana', household), await days(), await roleOf('cy', household), await inviteRole()]).toEqual(['Trips', 30, 'reader', 'reader'])
+  })
+
+  it('names a member by name, and the one making the change as you', async () => {
+    expect(await one('ana', { op: 'change_role', member: 'ana', role: 'reader', was: 'reader' })).toMatchObject({ reason: 'You are now an editor here. Change your role from that.', status: 409 })
+    expect(await one('ana', { op: 'change_role', member: 'ana', role: 'reader' })).toMatchObject({ reason: 'Say as was the role this replaces: you are an editor here.', status: 400 })
+  })
+
+  it('makes exactly one of two renames, two numbers of days or two roles of an invite sent together against the same value, refusing the other with the value the first made', async () => {
+    const pairs: [OnlineChange, OnlineChange, () => Promise<unknown>, (made: unknown) => string][] = [
+      [
+        { op: 'rename_collection', name: 'Travel', was: 'Household' },
+        { op: 'rename_collection', name: 'Trips', was: 'Household' },
+        () => nameOf('ana', household),
+        (name) => `This collection is now called “${String(name)}”. Rename it from that.`,
+      ],
+      [{ op: 'keep_history', days: 90, was: 365 }, { op: 'keep_history', days: 30, was: 365 }, days, (kept) => `History is now kept for ${String(kept)} days here. Change it from that.`],
+      [
+        { op: 'change_invite_role', invite, role: 'editor', was: 'reader' },
+        { op: 'change_invite_role', invite, role: 'editor', was: 'reader' },
+        inviteRole,
+        () => 'That invite now offers the editor role. Change it from that.',
+      ],
+    ]
+    for (const [first, second, now, reason] of pairs) {
+      const outcomes = await Promise.allSettled([as('ana').change(household, [first], { confirm: true }), as('ben').change(household, [second], { confirm: true })])
+      const refused = outcomes.filter((outcome) => outcome.status === 'rejected')
+      expect(refused).toHaveLength(1)
+      expect((refused[0] as PromiseRejectedResult).reason).toMatchObject({ reason: reason(await now()), status: 409 })
+    }
+    expect(['Travel', 'Trips']).toContain(await nameOf('ana', household))
+    expect([90, 30]).toContain(await days())
+  })
+
+  it('makes exactly one of two role changes sent together against the same role', async () => {
+    const outcomes = await Promise.allSettled([
+      as('ana').change(household, [{ op: 'change_role', member: 'cy', role: 'editor', was: 'reader' }], {}),
+      as('ben').change(household, [{ op: 'change_role', member: 'cy', role: 'editor', was: 'reader' }], {}),
+    ])
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect((outcomes.find((outcome) => outcome.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ reason: 'cy is now an editor here. Change their role from that.', status: 409 })
+  })
+
+  it('changes nothing where was is the value and the new value is the same', async () => {
+    const same: OnlineChange[] = [
+      { op: 'rename_collection', name: 'Household', was: 'Household' },
+      { op: 'keep_history', days: 365, was: 365 },
+      { op: 'change_role', member: 'cy', role: 'reader', was: 'reader' },
+      { op: 'change_invite_role', invite, role: 'reader', was: 'reader' },
+    ]
+    for (const change of same) expect(await as('ben').whatIf(household, [change])).toEqual({ would: 'change_nothing' })
+    expect(await as('ben').whatIf(household, same)).toEqual({ would: 'change_nothing' })
+  })
+
+  it('refuses keeping history for fewer days against a number since changed before asking to accept it', async () => {
+    await as('ana').change(household, [{ op: 'keep_history', days: 400, was: 365 }], {})
+    const reason = 'History is now kept for 400 days here. Change it from that.'
+    expect(await one('ben', { op: 'keep_history', days: 30, was: 365 }, { confirm: false })).toMatchObject({ reason, status: 409 })
+    expect(await as('ben').whatIf(household, [{ op: 'keep_history', days: 30, was: 365 }])).toMatchObject({ would: 'refuse', reason })
+    expect(await as('ben').whatIf(household, [{ op: 'keep_history', days: 30, was: 400 }])).toMatchObject({ would: 'need_accepting' })
+    expect(await days()).toBe(400)
+    expect(await one('ana', { op: 'keep_history', days: 1, was: 400 }, { confirm: true }).catch(() => null)).toBeNull()
+  })
+
+  it('compares a name it expects as a name is cleaned, its surrounding spaces dropped and its case kept', async () => {
+    expect(await one('ben', { op: 'rename_collection', name: 'Home', was: 'household' })).toMatchObject({ reason: 'This collection is now called “Household”. Rename it from that.', status: 409 })
+    expect(await as('ben').change(household, [{ op: 'rename_collection', name: ' Home ', was: '  Household ' }], {})).toEqual([{ change: 0, op: 'rename_collection' }])
+    expect(await nameOf('ana', household)).toBe('Home')
+  })
+
+  it('refuses a reader as it always did, whatever was says, before saying what anything is now', async () => {
+    for (const was of [undefined, 'stale']) {
+      const changes: [Record<string, unknown>, string][] = [
+        [{ op: 'rename_collection', name: 'Home' }, 'Only an editor can do that.'],
+        [{ op: 'keep_history', days: 30 }, 'Only an editor can change how long history is kept.'],
+        [{ op: 'change_role', member: 'ben', role: 'reader' }, 'Only an editor can do that.'],
+        [{ op: 'change_invite_role', invite, role: 'editor' }, 'Only an editor can do that.'],
+      ]
+      for (const [change, reason] of changes) expect(await one('cy', was === undefined ? change : { ...change, was })).toMatchObject({ reason, status: 403 })
+    }
+  })
+
+  it('refuses renaming the Private collection as it always did, whatever was says', async () => {
+    const personal = (await listCollections(db, 'ana')).find((each) => each.personal)!.id
+    for (const change of [{ op: 'rename_collection', name: 'Mine' }, { op: 'rename_collection', name: 'Mine', was: 'Private' }]) {
+      expect(await refusal(as('ana').change(personal, [change], {}))).toMatchObject({ reason: 'The Private collection cannot be renamed or deleted.', status: 403 })
+    }
+  })
+
+  it('refuses a member removed meanwhile, or an invite withdrawn meanwhile, as missing, whatever was says', async () => {
+    await as('ana').change(household, [{ op: 'remove_member', member: 'cy' }], {})
+    await as('ana').change(household, [{ op: 'cancel_invite', invite }], {})
+    for (const was of ['reader', 'editor']) {
+      expect(await one('ben', { op: 'change_role', member: 'cy', role: 'editor', was })).toMatchObject({ reason: 'No such member.', status: 404 })
+      expect(await one('ben', { op: 'change_invite_role', invite, role: 'editor', was })).toMatchObject({ reason: 'No such invite.', status: 404 })
+    }
+  })
+
+  it('checks was before the limits on roles, which are about the roles as they are', async () => {
+    await as('ana').change(household, [{ op: 'change_role', member: 'ben', role: 'reader', was: 'editor' }], {})
+    expect(await one('ana', { op: 'change_role', member: 'ana', role: 'reader', was: 'editor' })).toMatchObject({ reason: LAST_EDITOR, status: 400 })
+    for (let index = 0; index < CAPS.editedCollectionsPerAccount; index += 1) await createCollection(db, 'cy', `c${index}`)
+    expect(await one('ana', { op: 'change_role', member: 'cy', role: 'editor', was: 'editor' })).toMatchObject({ reason: 'cy is now a reader here. Change their role from that.', status: 409 })
+    expect(await one('ana', { op: 'change_role', member: 'cy', role: 'editor', was: 'reader' })).toMatchObject({ reason: expect.stringMatching(/^cy already edits 10 collections/), status: 403 })
+  })
+})
+
+describe('inviting an address already invited', () => {
+  it('answers as any invite, adds the sender to who invited it, and leaves the role it offers as it is', async () => {
+    await addMember(db, household, 'ben', 'editor')
+    await as('ana').change(household, [{ op: 'invite', email: 'dee@example.com', role: 'reader' }], {})
+    expect(await as('ben').whatIf(household, [{ op: 'invite', email: 'dee@example.com', role: 'editor' }])).toEqual({ would: 'go_through', created: [] })
+    expect(await as('ben').change(household, [{ op: 'invite', email: 'dee@example.com', role: 'editor' }], {})).toEqual([{ change: 0, op: 'invite' }])
+    for (const who of ['ana', 'ben']) expect((await as(who).read(household, { of: 'members' })).invites).toEqual([expect.objectContaining({ role: 'reader', invitedBy: ['ana', 'ben'] })])
   })
 })
 
@@ -272,17 +444,17 @@ describe('what an online change answers', () => {
     const [elsewhere] = (await as('ana').read(garden, { of: 'members' })).invites
     expect(invite).toEqual({ id: expect.any(String), role: 'reader', invitedBy: ['ana'] })
 
-    for (const change of [{ op: 'change_invite_role', invite: invite!.id, role: 'editor' }, { op: 'cancel_invite', invite: invite!.id }] as OnlineChange[]) {
+    for (const change of [{ op: 'change_invite_role', invite: invite!.id, role: 'editor', was: 'reader' }, { op: 'cancel_invite', invite: invite!.id }] as OnlineChange[]) {
       expect(await refusal(as('cy').change(household, [change], {}))).toMatchObject({ reason: 'Only an editor can do that.', status: 403 })
     }
     for (const id of [elsewhere!.id, 'nothing']) {
-      for (const change of [{ op: 'change_invite_role', invite: id, role: 'editor' }, { op: 'cancel_invite', invite: id }] as OnlineChange[]) {
+      for (const change of [{ op: 'change_invite_role', invite: id, role: 'editor', was: 'reader' }, { op: 'cancel_invite', invite: id }] as OnlineChange[]) {
         expect(await refusal(as('ben').change(household, [change], {}))).toMatchObject({ reason: 'No such invite.', status: 404 })
       }
     }
 
-    expect(await as('ben').whatIf(household, [{ op: 'change_invite_role', invite: invite!.id, role: 'reader' }])).toEqual({ would: 'change_nothing' })
-    expect(await as('ben').change(household, [{ op: 'change_invite_role', invite: invite!.id, role: 'editor' }], {})).toEqual([{ change: 0, op: 'change_invite_role' }])
+    expect(await as('ben').whatIf(household, [{ op: 'change_invite_role', invite: invite!.id, role: 'reader', was: 'reader' }])).toEqual({ would: 'change_nothing' })
+    expect(await as('ben').change(household, [{ op: 'change_invite_role', invite: invite!.id, role: 'editor', was: 'reader' }], {})).toEqual([{ change: 0, op: 'change_invite_role' }])
     expect((await as('ben').read(household, { of: 'members' })).invites).toEqual([{ ...invite, role: 'editor' }])
     expect(await as('ben').change(household, [{ op: 'cancel_invite', invite: invite!.id }], {})).toEqual([{ change: 0, op: 'cancel_invite' }])
     expect((await as('ana').read(household, { of: 'members' })).invites).toEqual([])
@@ -290,7 +462,7 @@ describe('what an online change answers', () => {
   })
 
   it('announces an invite under the name the collection is given earlier in the same list', async () => {
-    await as('ana').change(household, [{ op: 'rename_collection', name: 'Home' }, { op: 'invite', email: 'ben@example.com', role: 'reader' }], {})
+    await as('ana').change(household, [{ op: 'rename_collection', name: 'Home', was: 'Household' }, { op: 'invite', email: 'ben@example.com', role: 'reader' }], {})
     await Promise.all(later)
     expect(asked.filter((each) => each.startsWith('announce'))).toEqual([`announce ${household} Home ben@example.com`])
   })
@@ -456,7 +628,7 @@ describe('the database queries one online list makes', () => {
   it('stays under the limit for the longest list of the costliest change, held or made', async () => {
     const invites: OnlineChange[] = Array.from({ length: MOST_ONLINE }, (_, index) => ({ op: 'invite', email: `p${index}@example.com`, role: 'reader' }))
     expect(await queriesOf('ana', household, invites)).toBeLessThanOrEqual(MOST)
-    const others: OnlineChange[] = [{ op: 'keep_history', days: 30 }, ...invites.slice(1).map((each, index) => ({ ...each, email: `q${index}@example.com` }))]
+    const others: OnlineChange[] = [{ op: 'keep_history', days: 30, was: 365 }, ...invites.slice(1).map((each, index) => ({ ...each, email: `q${index}@example.com` }))]
     expect(await queriesOf('ana', household, others, false)).toBeLessThanOrEqual(MOST)
     expect(await queriesOf('ana', household, others, true)).toBeLessThanOrEqual(MOST)
   })
