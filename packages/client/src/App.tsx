@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthScreens } from './components/AuthScreens'
 import { ChooseName } from './components/ChooseName'
+import { CollectionHistory } from './components/CollectionHistory'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
 import { FreeStorage } from './components/FreeStorage'
 import { RefusalNotice } from './components/RefusalNotice'
@@ -68,7 +69,7 @@ function SignedIn({ self }: { self: Person }) {
   )
 
   const inSettings = route.page === 'settings'
-  // Settings and the storage page stand over the workbench, which must not take the address back meanwhile.
+  // Settings, the storage page and a collection's history stand over the workbench, which must not take the address back meanwhile.
   const onPage = route.page !== undefined
   // Where Done in settings goes back to.
   const lastTab = useRef<Tab | null>(null)
@@ -81,6 +82,7 @@ function SignedIn({ self }: { self: Person }) {
     previousHash.current = location.hash
   }, [route])
   const freeing = route.page === 'storage' ? collections?.find((candidate) => candidate.id === route.collectionId) ?? null : null
+  const reviewing = route.page === 'history' ? collections?.find((candidate) => candidate.id === route.collectionId) ?? null : null
 
   const sidebar = useSidebarWidth()
   const phone = usePhone() ? phonePane(route) : null
@@ -136,6 +138,21 @@ function SignedIn({ self }: { self: Person }) {
           }}
         />
         {inSettings && <Settings self={self} collections={collections} onClose={() => navigate(lastTab.current ?? {})} />}
+        {route.page === 'history' &&
+          (reviewing ? (
+            <CollectionHistory key={reviewing.id} collection={reviewing} onClose={() => navigate(lastTab.current ?? {})} />
+          ) : (
+            <section className="settings" aria-label="History">
+              <div className="settings__page">
+                <p className="detail__hint">This account is not a member of that collection.</p>
+                <div>
+                  <button type="button" className="button" onClick={() => navigate(lastTab.current ?? {})}>
+                    Done
+                  </button>
+                </div>
+              </div>
+            </section>
+          ))}
         {route.page === 'storage' &&
           (freeing && canWrite(freeing) ? (
             <FreeStorage

@@ -314,6 +314,7 @@ export function CollectionActions({
   writable,
   manageable,
   onSettings,
+  onHistory,
   onFreeStorage,
   onDelete,
 }: {
@@ -322,6 +323,7 @@ export function CollectionActions({
   /** An editor of a collection that is not the personal one. */
   manageable: boolean
   onSettings: () => void
+  onHistory: () => void
   onFreeStorage: () => void
   onDelete: () => void
 }) {
@@ -329,6 +331,9 @@ export function CollectionActions({
     <>
       <button type="button" onClick={onSettings}>
         Settings
+      </button>
+      <button type="button" onClick={onHistory}>
+        History
       </button>
       {writable && !personal && (
         <button type="button" onClick={onFreeStorage}>
@@ -510,6 +515,7 @@ function CollectionSection({
               writable={writable}
               manageable={manageable}
               onSettings={() => { setShowingSettings(true); close() }}
+              onHistory={() => { navigate({ page: 'history', collectionId: collection.id }); close() }}
               onFreeStorage={() => { navigate({ page: 'storage', collectionId: collection.id }); close() }}
               onDelete={() => { removeCollection(); close() }}
             />

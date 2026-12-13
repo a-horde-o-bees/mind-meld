@@ -14,4 +14,8 @@ describe('phonePane', () => {
   it('gives settings the whole screen too', () => {
     expect(phonePane(parseHash('#/settings'))).toBe('file')
   })
+
+  it("gives a collection's history the whole screen", () => {
+    expect(phonePane(parseHash('#/history/c1'))).toBe('file')
+  })
 })

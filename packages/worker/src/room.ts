@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { YServer } from 'y-partyserver'
 import { answerRoomCall, NeedsAccepting, OperationError, readPast, versionsRead, writes, type PastRead, type RoomCall } from './agent'
 import { History, HistoryError } from './history'
+import { ContentsHistory } from './collection-history'
 import { RoomWriters } from './room-writers'
 import type { Loss } from './history-lost'
 import { addConflicts } from './conflicts'
@@ -125,6 +126,8 @@ export class Room extends YServer<Env> {
   private conflictGuard = new ConflictGuard(this.ctx.storage)
   /** On a collection's list alone, which keeps its saved blocks. */
   private savers: SavedSavers | null = null
+  /** On a collection's list alone, once its history is read: what each step of it changed (`ContentsHistory`). */
+  private contents: ContentsHistory | null = null
   /** What combining has chosen between since the room last added any as conflicts. */
   private conflictsFound: Loss[] = []
   /**
@@ -611,9 +614,10 @@ export class Room extends YServer<Env> {
     const writer = userId ? (request.headers.get(AS_PERSON_HEADER) === '1' ? userId : `agent:${userId}`) : 'agent'
     try {
       if (call.call === 'writers') return Response.json({ result: [...new Set([...this.history.writers(), ...this.conflictGuard.writers(this.document)])] })
+      if (call.call === 'contents_history' && collectionOfListRoom(this.name) !== null) this.contents ??= new ContentsHistory(this.name, this.history)
       const read = await this.readApart(call, request)
       const collectionFull = this.ledger.overStorage ? NOT_TAKING.collection : undefined
-      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write), collectionFull, read)
+      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write), collectionFull, read, this.contents)
       if (writes(call)) await this.checkConflicts()
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.

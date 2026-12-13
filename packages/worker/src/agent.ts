@@ -1,5 +1,6 @@
 import * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
+import type { ContentsBefore, ContentsHistory } from './collection-history'
 // When a document last changed is the system's own note, not a change to the collection's contents.
 import { touchListed } from '@mind-meld/core/collab/collection-list'
 import { contentsWhatIf, makeContents, readDocument, readConflicts, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
@@ -74,6 +75,8 @@ export type RoomCall =
   | { call: 'adopt'; block: string; origin: Origin }
   /** The writers the document's history and conflict entries name, which only the room itself keeps a record of. */
   | { call: 'writers' }
+  /** A collection's list alone: its part of a page of the collection's history (`collection-history.ts`). */
+  | { call: 'contents_history'; since: number; limit: number; before?: ContentsBefore; mark?: string; titled?: string[] }
 
 const WRITES: RoomCall['call'][] = ['change', 'template', 'fill_structure', 'fill_contents', 'change_contents', 'touch_listed', 'adopt', 'take_moved', 'let_go']
 
@@ -114,6 +117,7 @@ export async function readPast(call: RoomCall, history: History): Promise<PastRe
 /**
  * Answer a call, reading from the document's history where the call asks for
  * the past, or from `read`, what it read of the past already (`readPast`).
+ * `contents` is a collection's list's own, which a document's room has none of.
  * Everything the call writes is written inside `writing`, in one synchronous run after its last await.
  * `collectionFull` says why the document's collection takes only removals, while it does.
  */
@@ -124,9 +128,13 @@ export async function answerRoomCall(
   writing: <T>(write: () => T) => T = (write) => write(),
   collectionFull?: string,
   read?: PastRead,
+  contents?: ContentsHistory | null,
 ): Promise<unknown> {
   if (read && 'answer' in read) return read.answer
   switch (call.call) {
+    case 'contents_history':
+      if (!contents) throw new OperationError('Only a collection’s list keeps a history of its contents.')
+      return contents.page(call)
     case 'history_page':
       return history.versions(call)
     case 'lost':
@@ -177,7 +185,7 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'history_steps' }>, context: ChangeContext = {}): unknown {
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'history_steps' | 'contents_history' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
     case 'structure':
       return call.full ? readStructure(doc) : readDocumentSummary(doc)

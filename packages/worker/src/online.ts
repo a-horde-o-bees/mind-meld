@@ -59,7 +59,8 @@ import {
   settingRole,
 } from './members'
 import { collectionStoresTooMuch } from './limits'
-import { entry, inviteCancelled, inviteSent, memberRemoved, pruned, readOnlineChanges, type Writing } from './online-record'
+import { entry, inviteCancelled, inviteSent, memberRemoved, pruned, type Writing } from './online-record'
+import { readCollectionHistory } from './collection-history'
 import { keeping, readCollectionRetention } from './retention'
 import { collectionOfListRoom, isValidRoom, listRoomOf } from './routing'
 
@@ -494,8 +495,8 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
             return { days: await readCollectionRetention(db, userId, collection) } as never
           case 'storage':
             return (await storageOfDocuments(db, userId, collection)) as never
-          case 'changes':
-            return (await readOnlineChanges(db, userId, collection, read)) as never
+          case 'history':
+            return (await readCollectionHistory(db, userId, collection, read, runtime.rooms)) as never
           case 'history_sizes': {
             const room = documentRoom(read.document)
             if (!isValidRoom(room) || (await locateDocument(db, userId, room)) !== collection) throw new CollectionError(404, 'unknown room')

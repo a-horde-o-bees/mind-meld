@@ -1,13 +1,12 @@
-import type { OnlineChangeRecordInvite, OnlineChangeRecordCollection, OnlineChangeRecord, OnlineChangeRecordPage, Role } from '@mind-meld/core/collab/online'
-import { CollectionError, membership } from './collections'
-import { namesOf } from './history-names'
+import type { OnlineChangeRecordInvite, OnlineChangeRecordCollection, OnlineChangeRecord, Role } from '@mind-meld/core/collab/online'
 
 /**
  * The record of the online changes made to a collection: each entry written
  * in the batch that makes its change, so neither is made without the other,
  * and read by any member. It is kept as long as the collection keeps its
  * documents' history, and nothing runs to discard what is older: a change
- * recorded deletes it, and a read never answers it.
+ * recorded deletes it, and a read never answers it. It is read as part of the
+ * collection's history (`collection-history.ts`).
  *
  * Kept free of Worker-runtime imports beyond the D1 types, so it runs against
  * a real SQLite database in tests.
@@ -91,42 +90,48 @@ export function memberRemoved(db: D1Database, collection: string, writing: Writi
   return entryFrom(db, collection, writing, 'remove_member', `null, "userId", json_object('role', "role")`, `from "collection_member" where "collectionId" = ? and "userId" = ?`, [collection, member])
 }
 
-export const PAGE_DEFAULT = 50
-export const PAGE_MOST = 200
-
 type Row = { id: number; at: number; writer: string; op: string; invite: string | null; member: string | null; held: string }
 type Held = Record<string, unknown>
 
-function pageSize(limit: unknown): number {
-  return Math.min(Math.max(1, Math.trunc(typeof limit === 'number' && Number.isFinite(limit) ? limit : PAGE_DEFAULT)), PAGE_MOST)
-}
-
 const AMONG = `(select "value" from json_each(?))`
 
+/** Where a page of the record ends: older than `at`, or made at `at` with a smaller id. */
+export interface RecordBefore {
+  at: number
+  id: number
+}
+
+/** Entries of a collection's record as one member reads them, newest first, with the accounts they name. */
+export interface OnlineRead {
+  changes: OnlineChangeRecord[]
+  accounts: string[]
+  /** Whether there are older entries than these. */
+  more: boolean
+}
+
 /**
- * A page of a collection's record, newest first, as one member reads it. An
- * invite reads as the member who joined by it once one has; until then as its
- * id, with its address only for a member who invited it while it waits, as the
- * members read gives it. A collection a move names is named only for a member
- * of it. Accounts are named as they are called today, by `names`.
+ * Up to `limit` entries of a collection's record, newest first, made at
+ * `since` or after and before `before`, as one member reads them. An invite
+ * reads as the member who joined by it once one has; until then as its id,
+ * with its address only for a member who invited it while it waits, as the
+ * members read gives it. A collection a move names is named only for a
+ * member of it.
  */
-export async function readOnlineChanges(db: D1Database, userId: string, collection: string, query: { before?: unknown; limit?: unknown }): Promise<OnlineChangeRecordPage> {
-  if (!(await membership(db, userId, collection))) throw new CollectionError(404, 'No such collection.')
-  const limit = pageSize(query.limit)
-  const before = typeof query.before === 'number' && Number.isSafeInteger(query.before) ? query.before : null
+export async function readOnlineRecord(db: D1Database, userId: string, collection: string, query: { since: number; before: RecordBefore | null; limit: number }): Promise<OnlineRead> {
+  const { since, before, limit } = query
   const { results } = await db
     .prepare(
       `select "id", "at", "writer", "op", "invite", "member", "held" from "online_change"
-       where "collectionId" = ? and not ${AGED} and (? is null or "id" < ?)
-       order by "id" desc limit ?`,
+       where "collectionId" = ? and "at" >= ? and (? is null or "at" < ? or ("at" = ? and "id" < ?))
+       order by "at" desc, "id" desc limit ?`,
     )
-    .bind(collection, Date.now(), before, before, limit + 1)
+    .bind(collection, since, before?.at ?? null, before?.at ?? null, before?.at ?? null, before?.id ?? null, limit + 1)
     .all<Row>()
   const page = results.slice(0, limit)
 
   const invites = [...new Set(page.flatMap((row) => (row.invite === null ? [] : [row.invite])))]
   const moved = [...new Set(page.flatMap((row) => { const held = JSON.parse(row.held) as Held; return [held.to, held.from].filter((id): id is string => typeof id === 'string') }))]
-  const [joins, addresses, collections] = await Promise.all([
+  const [joins, addresses, named] = await Promise.all([
     invites.length === 0
       ? { results: [] }
       : db
@@ -144,16 +149,10 @@ export async function readOnlineChanges(db: D1Database, userId: string, collecti
           )
           .bind(collection, JSON.stringify(invites), userId)
           .all<{ id: string; email: string }>(),
-    moved.length === 0
-      ? { results: [] }
-      : db
-          .prepare(`select c."id", c."name" from "collection" c join "collection_member" m on m."collectionId" = c."id" where m."userId" = ? and c."id" in ${AMONG}`)
-          .bind(userId, JSON.stringify(moved))
-          .all<{ id: string; name: string }>(),
+    collectionsNamed(db, userId, moved),
   ])
   const joined = new Map(joins.results.map((row) => [row.invite, row.member]))
   const address = new Map(addresses.results.map((row) => [row.id, row.email]))
-  const named = new Map(collections.results.map((row) => [row.id, row.name]))
 
   const invited = (invite: string): OnlineChangeRecordInvite => {
     const member = joined.get(invite)
@@ -161,15 +160,14 @@ export async function readOnlineChanges(db: D1Database, userId: string, collecti
     const email = address.get(invite)
     return email === undefined ? { invite } : { invite, email }
   }
-  const collectionOf = (id: string): OnlineChangeRecordCollection => (named.has(id) ? { id, name: named.get(id)! } : { id })
 
   const changes = page.map((row): OnlineChangeRecord => {
     const { to, from, ...held } = JSON.parse(row.held) as Held
     const answer = { id: row.id, at: row.at, writer: row.writer, op: row.op, ...held } as Record<string, unknown>
     if (row.invite !== null) answer.invited = invited(row.invite)
     else if (row.member !== null) answer.member = row.member
-    if (typeof to === 'string') answer.to = collectionOf(to)
-    if (typeof from === 'string') answer.from = collectionOf(from)
+    if (typeof to === 'string') answer.to = named(to)
+    if (typeof from === 'string') answer.from = named(from)
     return answer as OnlineChangeRecord
   })
 
@@ -179,5 +177,41 @@ export async function readOnlineChanges(db: D1Database, userId: string, collecti
     if ('invited' in change && 'member' in change.invited) each.push(change.invited.member)
     return each
   })
-  return { changes, names: await namesOf(db, accounts), ...(results.length > limit ? { next: page[page.length - 1]!.id } : {}) }
+  return { changes, accounts, more: results.length > limit }
+}
+
+/** Collections by id, each named only for a member of it. */
+export async function collectionsNamed(db: D1Database, userId: string, ids: string[]): Promise<(id: string) => OnlineChangeRecordCollection> {
+  const { results } =
+    ids.length === 0
+      ? { results: [] }
+      : await db
+          .prepare(`select c."id", c."name" from "collection" c join "collection_member" m on m."collectionId" = c."id" where m."userId" = ? and c."id" in ${AMONG}`)
+          .bind(userId, JSON.stringify(ids))
+          .all<{ id: string; name: string }>()
+  const named = new Map(results.map((row) => [row.id, row.name]))
+  return (id) => (named.has(id) ? { id, name: named.get(id)! } : { id })
+}
+
+/** A move recorded in a collection: what it moved, and to or from where. */
+export interface RecordedMove {
+  at: number
+  writer: string
+  documents: string[]
+  folders: string[]
+  to?: string
+  from?: string
+}
+
+/** The moves to and from other collections recorded in a collection from `since` to `until`. */
+export async function movesBetween(db: D1Database, collection: string, since: number, until: number): Promise<RecordedMove[]> {
+  const { results } = await db
+    .prepare(`select "at", "writer", "held" from "online_change" where "collectionId" = ? and "op" in ('move_document_to', 'move_folder_to') and "at" >= ? and "at" <= ? order by "at"`)
+    .bind(collection, since, until)
+    .all<{ at: number; writer: string; held: string }>()
+  return results.map((row) => {
+    const held = JSON.parse(row.held) as Held
+    const ids = (value: unknown) => (Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [])
+    return { at: row.at, writer: row.writer, documents: ids(held.documents), folders: ids(held.folders), ...(typeof held.to === 'string' ? { to: held.to } : {}), ...(typeof held.from === 'string' ? { from: held.from } : {}) }
+  })
 }

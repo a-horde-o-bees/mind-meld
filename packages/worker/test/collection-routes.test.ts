@@ -20,7 +20,8 @@ beforeEach(async () => {
   env = {
     DB: db,
     APP_URL: 'https://planner.example.com',
-    Room: { idFromName: (name: string) => name, get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) },
+    // A collection's list holds no history of its contents here: only the record speaks.
+    Room: { idFromName: (name: string) => name, get: () => ({ fetch: async (request: Request) => (new URL(request.url).pathname === '/agent' ? Response.json({ result: { entries: [], mark: '0.0.0', titles: {} } }) : new Response(null, { status: 204 })) }) },
   } as unknown as Env
 })
 
@@ -54,11 +55,11 @@ describe("a collection's channel over HTTP", () => {
     expect((await ask(`/api/collections/${household}/reads?of=members`)).body).toMatchObject({ members: [{ userId: 'ana', role: 'editor' }], invites: [] })
   })
 
-  it('reads the record of online changes a page at a time, the app’s recorded as the person’s', async () => {
+  it('reads the collection’s history a page at a time, the app’s changes recorded as the person’s', async () => {
     await ask(`/api/collections/${household}/changes`, 'POST', { changes: [{ op: 'rename_collection', name: 'Home', was: 'Household' }] })
-    const first = (await ask(`/api/collections/${household}/reads?of=changes&limit=1`)).body as { changes: unknown[]; names: unknown; next: number }
-    expect(first).toMatchObject({ changes: [{ writer: 'ana', op: 'rename_collection', was: 'Household', name: 'Home' }], names: { ana: 'ana' } })
-    expect((await ask(`/api/collections/${household}/reads?of=changes&limit=1&before=${first.next}`)).body).toMatchObject({ changes: [{ writer: 'ana', op: 'make_collection' }] })
+    const first = (await ask(`/api/collections/${household}/reads?of=history&limit=1`)).body as { entries: unknown[]; names: unknown; next: string }
+    expect(first).toMatchObject({ entries: [{ kind: 'online', writer: 'ana', op: 'rename_collection', was: 'Household', name: 'Home' }], names: { ana: 'ana' } })
+    expect((await ask(`/api/collections/${household}/reads?of=history&limit=1&cursor=${encodeURIComponent(first.next)}`)).body).toMatchObject({ entries: [{ kind: 'online', writer: 'ana', op: 'make_collection' }] })
   })
 
   it('tells a copy of the app that asks a route it replaced to reload', async () => {

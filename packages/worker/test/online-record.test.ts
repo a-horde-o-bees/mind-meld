@@ -3,13 +3,14 @@ import * as Y from 'yjs'
 import { makeContents, readFolders } from '@mind-meld/core/collab/contents'
 import { OperationError } from '@mind-meld/core/collab/operations'
 import type { OnlineChange, OnlineChangeRecord } from '@mind-meld/core/collab/online'
+import type { CollectionHistoryEntry } from '@mind-meld/core/collab/collection-history'
 import { answerRoomCall, type RoomCall } from '../src/agent'
 import { deleteAccount } from '../src/account'
 import type { History } from '../src/history'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { addPerson, listMembers } from '../src/members'
 import { online, type Runtime } from '../src/online'
-import { PAGE_MOST } from '../src/online-record'
+import { PAGE_MOST } from '../src/collection-history'
 import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
 
@@ -29,7 +30,8 @@ const roomOf = (name: string) => {
 const quiet = async () => {}
 const runtime: Runtime = {
   writer: 'agent',
-  rooms: async (room, call) => answerRoomCall(roomOf(room), call as Exclude<RoomCall, { call: 'writers' }>, undefined as unknown as History),
+  // A list with no history of its contents: only the record speaks here.
+  rooms: async (room, call) => (call.call === 'contents_history' ? { entries: [], mark: '0.0.0', titles: {} } : answerRoomCall(roomOf(room), call as Exclude<RoomCall, { call: 'writers' }>, undefined as unknown as History)),
   discard: async () => ({ storedBefore: 0, storedAfter: 0, reopened: false }),
   sizes: async () => ({ stored: 0, contents: 0, days: [], complete: true }),
   wipe: quiet,
@@ -41,7 +43,13 @@ const runtime: Runtime = {
 
 const as = (userId: string, writer = userId) => online(db, userId, { ...runtime, writer })
 const change = (who: string, changes: OnlineChange[], collection = household, confirm = true) => as(who).change(collection, changes, { confirm })
-const record = (who: string, query: { before?: number; limit?: number } = {}, collection = household) => as(who).read(collection, { of: 'changes', ...query })
+/** An entry of the history as the record holds it, without what the list adds to a move. */
+const recordOf = ({ kind: _kind, titles: _titles, ...each }: Extract<CollectionHistoryEntry, { kind: 'online' }>) => each as OnlineChangeRecord
+/** The collection's history as `who` reads it, its record's entries alone. */
+const record = async (who: string, query: { cursor?: string; limit?: number } = {}, collection = household) => {
+  const { entries: found, ...page } = await as(who).read(collection, { of: 'history', ...query })
+  return { ...page, changes: found.flatMap((each) => (each.kind === 'online' ? [recordOf(each)] : [])) }
+}
 /** The record's entries as `who` reads them, newest first, without their ids and instants. */
 const entries = async (who: string, collection = household) => (await record(who, { limit: PAGE_MOST }, collection)).changes.map(({ id: _id, at: _at, ...rest }) => rest)
 const rows = () => db.prepare(`select * from "online_change" order by "id"`).all<Record<string, unknown>>().then((found) => found.results)
@@ -346,9 +354,9 @@ describe('reading the record', () => {
     const first = await record('ben', { limit: 2 })
     expect(first.changes.map((each) => each.op === 'rename_collection' && each.name)).toEqual(['Name 4', 'Name 3'])
     await change('ana', [{ op: 'rename_collection', name: 'Name 5', was: name }])
-    const second = await record('ben', { limit: 2, before: first.next })
+    const second = await record('ben', { limit: 2, cursor: first.next })
     expect(second.changes.map((each) => each.op === 'rename_collection' && each.name)).toEqual(['Name 2', 'Name 1'])
-    const third = await record('ben', { limit: 2, before: second.next })
+    const third = await record('ben', { limit: 2, cursor: second.next })
     expect(third.changes.map((each) => each.op)).toEqual(['rename_collection', 'make_collection'])
     expect(third).not.toHaveProperty('next')
     expect((await record('ben', { limit: 1 })).changes.map((each) => each.op === 'rename_collection' && each.name)).toEqual(['Name 5'])
