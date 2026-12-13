@@ -58,14 +58,14 @@ describe('keyBetween', () => {
     }
   })
 
-  it('rejects keys given in the wrong order', () => {
+  it('refuses keys given in the wrong order', () => {
     const a = keyBetween(null, null)
     const b = keyBetween(a, null)
     expect(() => keyBetween(b, a)).toThrow(OrderKeyError)
     expect(() => keyBetween(a, a)).toThrow(OrderKeyError)
   })
 
-  it('rejects malformed keys', () => {
+  it('refuses malformed keys', () => {
     expect(() => keyBetween('', null)).toThrow(OrderKeyError)
     expect(() => keyBetween('not a key!', null)).toThrow(OrderKeyError)
   })
