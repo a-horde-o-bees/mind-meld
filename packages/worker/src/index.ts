@@ -4,45 +4,20 @@ import { routePartykitRequest } from 'partyserver'
 import { accountFootprint, agentApproved, deleteAccount, listAgentApps, revokeAgentApp } from './account'
 import type { RoomCall } from './agent'
 import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
-import {
-  canWrite,
-  CollectionError,
-  createCollection,
-  deleteCollection,
-  listCollections,
-  orderCollections,
-  registerDocument,
-  renameCollection,
-  resolveRoomAccess,
-  roomsToDelete,
-  storageOfDocuments,
-  locateDocument,
-  moveDocument,
-  unregisterDocument,
-} from './collections'
+import { CollectionError, listCollections, orderCollections, registerDocument, resolveRoomAccess, locateDocument, unregisterDocument } from './collections'
 import { listVar, type Env } from './env'
-import { readAccountRetention, readCollectionRetention, setAccountRetention, setCollectionRetention } from './retention'
+import { readAccountRetention, setAccountRetention } from './retention'
 import { CAPS, collectionStoresTooMuch, storageOfCollections } from './limits'
 import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
 import { accountOf } from '@mind-meld/core/lib/writers'
 import { inviteEmail, sendMail } from './mailer'
-import {
-  addPerson,
-  cancelInvite,
-  declineInvite,
-  joinCollection,
-  listReceivedInvites,
-  listMembers,
-  personalRoomOf,
-  personalRoomOfAddress,
-  personalRoomsOfMembers,
-  removeMember,
-  roomsOf,
-  setRole,
-} from './members'
+import { roomsOf } from './members'
+import { online, Refusal, type Runtime } from './online'
+import { NeedsAccepting, OperationError } from '@mind-meld/core/collab/operations'
+import type { OnlineRead } from '@mind-meld/core/collab/online'
 import { agentServer, ToolError } from './mcp'
-import { ACCESS_HEADERS, AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, HISTORY_BYTES_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
+import { ACCESS_HEADERS, AGENT_PATH, AS_PERSON_HEADER, COLLECTIONS_PATH, DISCARD_PATH, HISTORY_BYTES_PATH, SIZES_PATH, USER_HEADERS, type DiscardAnswer } from './room'
 import { readMark, type StepsPage } from './history'
 import { collectionOfListRoom, listRoomOf, isValidRoom } from './routing'
 
@@ -184,12 +159,18 @@ function parsed(text: string): unknown {
   }
 }
 
-async function askRoom(env: Env, room: string, call: RoomCall, userId: string): Promise<unknown> {
+/** Make a call of a room as an account's agent, or with `asPerson` as the person, when they made it in the app. */
+async function askRoom(env: Env, room: string, call: RoomCall, userId: string, asPerson = false): Promise<unknown> {
   const response = await env.Room.get(env.Room.idFromName(room)).fetch(
-    new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify(call), headers: { [USER_HEADERS.id]: userId } }),
+    new Request(`https://room.internal${AGENT_PATH}`, {
+      method: 'POST',
+      body: JSON.stringify(call),
+      headers: { [USER_HEADERS.id]: userId, ...(asPerson ? { [AS_PERSON_HEADER]: '1' } : {}) },
+    }),
   )
   if (response.status === 400) {
     const { error, consequences } = (await response.json()) as { error: string; consequences?: unknown[] }
+    if (asPerson) throw new OperationError(error)
     throw new ToolError(error, consequences)
   }
   if (!response.ok) throw new Error(`room ${room} answered ${response.status}`)
@@ -201,9 +182,16 @@ async function answering(handle: () => Promise<Response>): Promise<Response> {
     return await handle()
   } catch (err) {
     if (err instanceof CollectionError) return json({ error: err.message }, err.status)
+    // What is to be accepted is answered as data, for the app to put to the person.
+    if (err instanceof NeedsAccepting) return json({ error: err.reason, consequences: err.consequences }, 409)
+    if (err instanceof OperationError) return json({ error: err.reason }, err instanceof Refusal ? err.status : 400)
     throw err
   }
 }
+
+/** What a copy of the app that asks a route this Worker no longer has is answered, which it shows as it is. */
+const OUT_OF_DATE = 'This copy of the app is out of date. Reload the page to carry on.'
+const outOfDate = () => json({ error: OUT_OF_DATE }, 410)
 
 async function wipeRoom(env: Env, name: string): Promise<void> {
   const stub = env.Room.get(env.Room.idFromName(name))
@@ -293,19 +281,14 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  const methods = suffix === DISCARD ? ['POST'] : suffix === '' ? ['DELETE', 'GET', 'PATCH', 'PUT'] : ['GET']
+  // Only a copy of the app older than the collection's channel, which moves a document, discards its history and reads what it adds each day, comes here.
+  if (suffix === DISCARD || suffix === SIZES || (suffix === '' && request.method === 'PATCH')) return outOfDate()
+  const methods = suffix === '' ? ['DELETE', 'GET', 'PUT'] : ['GET']
   if (!methods.includes(request.method)) {
     return json({ error: 'method not allowed' }, 405)
   }
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
-
-  if (suffix === DISCARD) return discardHistory(request, env, ctx, user.id, name)
-
-  if (suffix === SIZES) {
-    if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
-    return roomAt(env, name).fetch(new Request(`https://room.internal${SIZES_PATH}`))
-  }
 
   if (suffix === HISTORY) {
     // Only a copy of the app that asks for the whole history in one answer comes here, and it shows the error as it is.
@@ -356,14 +339,6 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
     return collectionId ? json({ collectionId }) : json({ error: 'unknown room' }, 404)
   }
 
-  if (request.method === 'PATCH') {
-    const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown }
-    await moveDocument(env.DB, user.id, name, body.collectionId)
-    // Whoever has the document open is checked against the new collection now.
-    await recheck(env, [name])
-    return json({ ok: true })
-  }
-
   if (request.method === 'PUT') {
     const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown }
     if (typeof body.collectionId !== 'string') return json({ error: 'Say which collection the document is made in.' }, 400)
@@ -399,27 +374,6 @@ function roomAt(env: Env, room: string): DurableObjectStub {
 }
 
 /**
- * Discard a document's history made before an instant, for an editor of its
- * collection. Freeing one document frees its collection, so when the discard
- * takes the collection from full to not, its other documents' rooms are told
- * to look again; while it was not full, none of them was turned away for it,
- * so none is woken.
- */
-async function discardHistory(request: Request, env: Env, ctx: ExecutionContext, userId: string, name: string): Promise<Response> {
-  const access = collectionOfListRoom(name) === null ? await resolveRoomAccess(env.DB, userId, name, null) : null
-  if (!access) return json({ error: 'unknown room' }, 404)
-  if (!canWrite(access.role)) return json({ error: 'Readers cannot discard a document’s history.' }, 403)
-  const { before } = ((await request.json().catch(() => null)) ?? {}) as { before?: unknown }
-  if (typeof before !== 'number' || !Number.isFinite(before)) {
-    return json({ error: 'Say before when to discard history, as milliseconds since 1970 began in UTC.' }, 400)
-  }
-  const response = await roomAt(env, name).fetch(new Request(`https://room.internal${DISCARD_PATH}`, { method: 'POST', body: JSON.stringify({ before }) }))
-  const { storedBefore, storedAfter, reopened } = (await response.json()) as DiscardAnswer
-  if (reopened) ctx.waitUntil(roomsOf(env.DB, access.collectionId).then((rooms) => recheck(env, rooms.filter((room) => room !== name))))
-  return json({ storedBefore, storedAfter })
-}
-
-/**
  * Tell the open apps behind these rooms to fetch their collections again, so a
  * share, a removal, a new role or a new name shows without a reload. Sent only
  * when one of those happens; nothing asks on a timer. Best effort: an app this
@@ -439,6 +393,29 @@ async function tellCollectionsChanged(env: Env, rooms: Promise<string[]> | strin
   }
 }
 
+/**
+ * What the Worker's runtime gives the online kind of a collection's channel,
+ * for one signed-in person making it in the app.
+ */
+function runtimeOf(env: Env, ctx: ExecutionContext, user: SessionUser): Runtime {
+  return {
+    rooms: (room, call) => askRoom(env, room, call, user.id, true),
+    discard: async (room, before) =>
+      (await (await roomAt(env, room).fetch(new Request(`https://room.internal${DISCARD_PATH}`, { method: 'POST', body: JSON.stringify({ before }) }))).json()) as DiscardAnswer,
+    sizes: async (room) => (await roomAt(env, room).fetch(new Request(`https://room.internal${SIZES_PATH}`))).json(),
+    wipe: (room) => wipeRoom(env, room),
+    recheck: (rooms) => recheck(env, rooms),
+    tell: (rooms) => tellCollectionsChanged(env, rooms),
+    announce: (_collectionId, collectionName, added) => announce(env, user, collectionName, added),
+    later: (work) => ctx.waitUntil(work),
+  }
+}
+
+/**
+ * A collection's channel, its online kind: the account's collections, one
+ * route for a list of changes to one collection and one for what is read of
+ * it. Ordering one's own collections is an account setting, kept apart.
+ */
 async function handleCollectionRequest(
   request: Request,
   env: Env,
@@ -448,28 +425,18 @@ async function handleCollectionRequest(
   const user = await getSessionUser(env, request)
   if (!user) return json({ error: 'sign in required' }, 401)
 
-  const [id = '', resource, target, ...rest] = url.pathname
+  const [id = '', resource, ...rest] = url.pathname
     .slice('/api/collections'.length)
     .split('/')
     .filter(Boolean)
     .map(decodeURIComponent)
-  const body = async () =>
-    ((await request.json().catch(() => null)) ?? {}) as { name?: unknown; email?: unknown; role?: unknown; order?: unknown; days?: unknown; deleteIfLast?: unknown }
+  const body = async () => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>
   const notAllowed = () => json({ error: 'method not allowed' }, 405)
-
-  if (rest.length > 0) return json({ error: 'not found' }, 404)
+  const reach = online(env.DB, user.id, runtimeOf(env, ctx, user))
 
   if (id === '') {
-    if (request.method === 'GET') {
-      const [collections, invites] = await Promise.all([
-        listCollections(env.DB, user.id),
-        listReceivedInvites(env.DB, user.id),
-      ])
-      return json({ collections, invites })
-    }
-    if (request.method === 'POST') {
-      return json({ collection: await createCollection(env.DB, user.id, (await body()).name) }, 201)
-    }
+    if (request.method === 'GET') return json(await reach.collections())
+    if (request.method === 'POST') return json({ collection: await reach.make((await body()).name as string) }, 201)
     if (request.method === 'PATCH') {
       await orderCollections(env.DB, user.id, (await body()).order)
       return json({ ok: true })
@@ -477,113 +444,33 @@ async function handleCollectionRequest(
     return notAllowed()
   }
 
-  if (resource === undefined) {
-    if (request.method === 'PATCH') {
-      await renameCollection(env.DB, user.id, id, (await body()).name)
-      ctx.waitUntil(tellCollectionsChanged(env, personalRoomsOfMembers(env.DB, id)))
-      return json({ ok: true })
-    }
-    if (request.method === 'DELETE') {
-      await deleteWholeCollection(env, user.id, id, ctx)
-      return json({ ok: true })
-    }
-    return notAllowed()
-  }
-
-  if (resource === 'members' && target === undefined) {
-    if (request.method === 'GET') return json(await listMembers(env.DB, user.id, id))
-    if (request.method === 'POST') {
-      const { email, role } = await body()
-      const added = await addPerson(env.DB, user.id, id, email, role)
-      ctx.waitUntil(announce(env, user, id, added))
-      ctx.waitUntil(tellInviteChanged(env, id, added.email))
-      return json(added, 201)
-    }
-    return notAllowed()
-  }
-
-  if (resource === 'members' && target !== undefined) {
-    if (request.method === 'PATCH') {
-      await setRole(env.DB, user.id, id, target, (await body()).role)
-    } else if (request.method === 'DELETE') {
-      if ((await removeMember(env.DB, user.id, id, target)) === 'last editor') {
-        // Asked for by name, so a person who was not shown that the collection
-        // goes, because another editor left after they looked, is told first.
-        if ((await body()).deleteIfLast !== true) throw new CollectionError(409, LAST_EDITOR_LEAVING)
-        await deleteWholeCollection(env, user.id, id, ctx)
-        return json({ ok: true, deleted: true })
-      }
-    } else {
-      return notAllowed()
-    }
-    ctx.waitUntil(recheckRooms(env, id))
-    ctx.waitUntil(tellCollectionsChanged(env, personalRoomOf(env.DB, target)))
-    return json({ ok: true })
-  }
-
-  if (resource === 'storage' && target === undefined) {
-    if (request.method !== 'GET') return notAllowed()
-    return json(await storageOfDocuments(env.DB, user.id, id))
-  }
-
-  if (resource === 'history' && target === undefined) {
-    if (request.method === 'GET') return json({ days: await readCollectionRetention(env.DB, user.id, id) })
-    if (request.method === 'PUT') return json({ days: await setCollectionRetention(env.DB, user.id, id, await body()) })
-    return notAllowed()
-  }
-
-  if (resource === 'invites' && target !== undefined) {
-    if (request.method !== 'DELETE') return notAllowed()
-    ctx.waitUntil(tellInviteChanged(env, id, await cancelInvite(env.DB, user.id, id, target)))
-    return json({ ok: true })
-  }
-
-  if ((resource === 'join' || resource === 'decline') && target === undefined) {
+  if (resource === 'changes' && rest.length === 0) {
     if (request.method !== 'POST') return notAllowed()
-    if (resource === 'join') await joinCollection(env.DB, user.id, id)
-    else await declineInvite(env.DB, user.id, id)
-    // The members' open people tables, and every open copy of this account's app.
-    const told = Promise.all([personalRoomsOfMembers(env.DB, id), personalRoomOf(env.DB, user.id)])
-    ctx.waitUntil(tellCollectionsChanged(env, told.then((rooms) => [...new Set(rooms.flat())])))
-    return json({ ok: true })
+    const { changes, confirm, what_if: whatIf } = await body()
+    if (whatIf === true) return json(await reach.whatIf(id, changes as unknown[]))
+    return json({ done: await reach.change(id, changes as unknown[], { confirm: confirm === true }) })
   }
 
-  return json({ error: 'not found' }, 404)
-}
+  if (resource === 'reads' && rest.length === 0) {
+    if (request.method !== 'GET') return notAllowed()
+    const read = { of: url.searchParams.get('of'), ...(url.searchParams.has('document') ? { document: url.searchParams.get('document') } : {}) }
+    return json(await reach.read(id, read as OnlineRead))
+  }
 
-/** An invite was made, changed or withdrawn: tell the invited person's open apps and the members' open lists of members. */
-function tellInviteChanged(env: Env, collectionId: string, email: string): Promise<void> {
-  const rooms = Promise.all([personalRoomOfAddress(env.DB, email), personalRoomsOfMembers(env.DB, collectionId)])
-  return tellCollectionsChanged(env, rooms.then((each) => each.flat()))
-}
-
-const LAST_EDITOR_LEAVING =
-  'You are the last editor. Leaving deletes this collection and its documents for all its members. Make another member an editor first, or leave and delete it.'
-
-/** Delete a collection with every room it holds, for one of its editors. */
-async function deleteWholeCollection(env: Env, userId: string, id: string, ctx: ExecutionContext): Promise<void> {
-  // Storage goes before the rows that name it: a failure part-way leaves a
-  // collection an editor can delete again, not rooms nothing points to.
-  const rooms = await roomsToDelete(env.DB, userId, id)
-  // Read before the delete takes the memberships with it.
-  const members = await personalRoomsOfMembers(env.DB, id)
-  await Promise.all([...rooms, listRoomOf(id)].map((room) => wipeRoom(env, room)))
-  await deleteCollection(env.DB, userId, id)
-  ctx.waitUntil(tellCollectionsChanged(env, members))
+  // Only a copy of the app older than the channel, which gave each change and read a route of its own, comes here.
+  return outOfDate()
 }
 
 async function announce(
   env: Env,
   inviter: SessionUser,
-  collectionId: string,
+  collectionName: string,
   added: { email: string; role: 'editor' | 'reader'; hasAccount: boolean },
 ): Promise<void> {
   try {
-    const collection = (await listCollections(env.DB, inviter.id)).find((each) => each.id === collectionId)
-    if (!collection) return
     await sendMail(env, {
       to: added.email,
-      ...inviteEmail(inviter.name, collection.name, added.role, env.APP_URL, added.hasAccount),
+      ...inviteEmail(inviter.name, collectionName, added.role, env.APP_URL, added.hasAccount),
     })
   } catch (err) {
     // The person is already invited; a failed notice must not undo or hide that.

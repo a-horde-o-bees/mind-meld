@@ -35,6 +35,9 @@ export const ACCESS_HEADERS = {
 /** Where the Worker sends a room what an agent asked for. Only the Worker can: outside requests never reach a room. */
 export const AGENT_PATH = '/agent'
 
+/** Set on a call to `AGENT_PATH` that a person made in the app, through the Worker, rather than their agent. */
+export const AS_PERSON_HEADER = 'x-tp-as-person'
+
 /** Where the Worker asks a room to discard its history before an instant, for one of the collection's editors. */
 export const DISCARD_PATH = '/history/discard'
 
@@ -598,7 +601,7 @@ export class Room extends YServer<Env> {
       await this.accountForStorage()
       this.askAgainIfTaking()
     }
-    const writer = userId ? `agent:${userId}` : 'agent'
+    const writer = userId ? (request.headers.get(AS_PERSON_HEADER) === '1' ? userId : `agent:${userId}`) : 'agent'
     try {
       if (call.call === 'writers') return Response.json({ result: [...new Set([...this.history.writers(), ...this.conflictGuard.writers(this.document)])] })
       const read = await this.readApart(call, request)

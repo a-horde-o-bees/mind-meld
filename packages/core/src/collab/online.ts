@@ -1,0 +1,226 @@
+import type * as Y from 'yjs'
+import type { ListedDocument } from '../lib/types'
+import { LAST_EDITOR_LEAVING } from '../lib/delete-prompt'
+import { adoptListed, deleteFolder, deleteListed, folderContents, getListed, listFolders, plantFolders, type Folder } from './collection-list'
+import type { ContentsWhatIf } from './contents'
+import { OperationError, type Accepting } from './operations'
+
+/**
+ * The online kind of operation on a collection: what changes who can reach
+ * it and what it keeps, made only with a connection, as a request the server
+ * answers at once. A collection's contents are the other kind, changed in its
+ * list on the device (`contents.ts`); the channel takes both
+ * (`collection-channel.ts`), one kind to a list. Who carries an online list
+ * out, and how, is whoever builds the channel's (`Online`).
+ */
+
+export type Role = 'editor' | 'reader'
+
+/** A change made online to one collection. `member` is an account id; `document` and `folder` are as the collection's list names them. */
+export type OnlineChange =
+  | { op: 'rename_collection'; name: string }
+  /** How many days every document in the collection keeps its history. Keeping fewer discards what is older, so it is held until accepted. */
+  | { op: 'keep_history'; days: number }
+  /** Invite an address, which joins or declines; inviting it again offers the role given last. */
+  | { op: 'invite'; email: string; role: Role }
+  | { op: 'cancel_invite'; email: string }
+  | { op: 'change_role'; member: string; role: Role }
+  /** Removing oneself is leaving, which deletes the collection when one is its last editor, and is held until accepted then. */
+  | { op: 'remove_member'; member: string }
+  /** Accept the invite this account has to the collection. */
+  | { op: 'join' }
+  | { op: 'decline' }
+  | { op: 'delete_collection' }
+  /** Move a document to another collection, keeping its id and everything in it. */
+  | { op: 'move_document_to'; document: string; collection: string }
+  /** Move a folder, with every folder and document under it, to another collection. */
+  | { op: 'move_folder_to'; folder: string; collection: string }
+  /** Discard a document's history made before an instant, in milliseconds since 1970 began in UTC. */
+  | { op: 'discard_history'; document: string; before: number }
+
+export type OnlineOp = OnlineChange['op']
+
+export const ONLINE_OPS: readonly OnlineOp[] = [
+  'rename_collection',
+  'keep_history',
+  'invite',
+  'cancel_invite',
+  'change_role',
+  'remove_member',
+  'join',
+  'decline',
+  'delete_collection',
+  'move_document_to',
+  'move_folder_to',
+  'discard_history',
+]
+
+export const isOnlineOp = (op: unknown): op is OnlineOp => typeof op === 'string' && (ONLINE_OPS as readonly string[]).includes(op)
+
+/** What one change of an online list did, where its caller needs to know. */
+export type OnlineDone =
+  | { change: number; op: 'invite'; email: string; role: Role; hasAccount: boolean }
+  | { change: number; op: 'keep_history'; days: number }
+  /** `deleted` when it was the last editor leaving, and the collection went with them. */
+  | { change: number; op: 'remove_member'; deleted?: true }
+  /** The documents as they are now listed in the collection they went to. */
+  | { change: number; op: 'move_document_to' | 'move_folder_to'; documents: ListedDocument[] }
+  /** `underway` while part of the discard is still to be carried out: the same change made again carries out more. */
+  | { change: number; op: 'discard_history'; storedBefore: number; storedAfter: number; underway?: true }
+  | { change: number; op: Exclude<OnlineOp, 'invite' | 'keep_history' | 'remove_member' | 'move_document_to' | 'move_folder_to' | 'discard_history'> }
+
+/** Something read online about one collection. */
+export type OnlineRead =
+  | { of: 'members' }
+  | { of: 'history_days' }
+  /** What each document stores and the collection's total and limit. */
+  | { of: 'storage' }
+  /** What a document stores and what its history adds each day. */
+  | { of: 'history_sizes'; document: string }
+
+export interface Member {
+  userId: string
+  name: string
+  email: string
+  image: string | null
+  role: Role
+}
+
+/** An invite as the collection's members see it. */
+export interface Invite {
+  email: string
+  role: Role
+  /** Whether a confirmed account has the address, so the person can join now. */
+  hasAccount: boolean
+}
+
+/** What a document's room answers for its history. */
+export interface HistorySizes {
+  stored: number
+  contents: number
+  /** Each UTC day, oldest first: what a discard before `start` frees, and what the day's history adds. Null until measured. */
+  days: { day: string; start: number; frees: number | null; bytes: number | null }[]
+  /** True once nothing more will be measured: a day still null then never will be, as for a document too large to measure it. */
+  complete: boolean
+}
+
+export interface CollectionStorage {
+  used: number
+  limit: number
+  documents: { room: string; bytes: number }[]
+}
+
+export type OnlineAnswer<R extends OnlineRead> = R extends { of: 'members' }
+  ? { members: Member[]; invites: Invite[] }
+  : R extends { of: 'history_days' }
+    ? { days: number }
+    : R extends { of: 'storage' }
+      ? CollectionStorage
+      : HistorySizes
+
+export interface CollectionSummary {
+  id: string
+  name: string
+  role: Role
+  personal: boolean
+  /** This account's own sidebar position for the collection; null until placed. */
+  order: string | null
+}
+
+/** A collection this account is invited to and has neither joined nor declined. */
+export interface ReceivedInvite {
+  collectionId: string
+  name: string
+  role: Role
+  /** Who invited the account, first inviter first; empty for an invite older than the record of who made it. */
+  invitedBy: string[]
+}
+
+/**
+ * Where online operations are carried out, as whoever builds the channel
+ * reaches it: the server from a device, the database and the rooms in the
+ * Worker. Making a collection, and what collections an account has, belong to
+ * no one collection, and are offered here beside the channel.
+ */
+export interface Online {
+  /** Make a list of online changes to one collection, all checked before any is made; a refusal throws an `OperationError`, a list held until accepted a `NeedsAccepting`. */
+  change(collection: string, changes: unknown[], accepting: Accepting): Promise<OnlineDone[]>
+  whatIf(collection: string, changes: unknown[]): Promise<ContentsWhatIf>
+  read<R extends OnlineRead>(collection: string, read: R): Promise<OnlineAnswer<R>>
+  /** The collections the account belongs to, personal one first, and the invites waiting for it. */
+  collections(): Promise<{ collections: CollectionSummary[]; invites: ReceivedInvite[] }>
+  make(name: string): Promise<CollectionSummary>
+}
+
+export const OFFLINE = 'The server could not be reached. Try again when you are online.'
+export const MIXED = 'A list cannot mix changes to the collection’s contents with changes made online: send them as two lists.'
+export const DISCARD_BEFORE = 'Say before when to discard history, as milliseconds since 1970 began in UTC.'
+export { LAST_EDITOR_LEAVING }
+
+const ALONE: Partial<Record<OnlineOp, string>> = {
+  delete_collection: 'Deleting a collection',
+  join: 'Joining a collection',
+  decline: 'Declining an invite',
+}
+
+/**
+ * Why an online change has to be sent in a list of its own, or null where it
+ * can share one: what follows it would act on a collection it has just
+ * deleted, left or not yet joined. `self` is the account making the list.
+ */
+export function madeAlone(change: Record<string, unknown>, self: string): string | null {
+  const what = change.op === 'remove_member' && change.member === self ? 'Leaving a collection' : ALONE[change.op as OnlineOp]
+  return what === undefined ? null : `${what} is sent on its own, in a list with nothing else.`
+}
+
+/** Which kind a list's changes are, or `mixed` where it holds both. A change that names no known operation is taken as a contents one, which says so when made. */
+export function kindOf(changes: unknown[]): 'contents' | 'online' | 'mixed' {
+  const online = changes.map((change) => isOnlineOp(typeof change === 'object' && change !== null ? (change as { op?: unknown }).op : undefined))
+  if (online.every(Boolean)) return 'online'
+  return online.some(Boolean) ? 'mixed' : 'contents'
+}
+
+/** What a move to another collection takes from the list it leaves: a document, or a folder with every folder and document under it, each folder after the one it is in. */
+export interface Moving {
+  folders: Folder[]
+  documents: ListedDocument[]
+}
+
+/** Read what a move takes from the list it leaves, refusing one the list does not hold. */
+export function movingOut(list: Y.Doc, which: { document: string } | { folder: string }): Moving {
+  if ('document' in which) {
+    const listed = getListed(list, which.document)
+    if (!listed) throw new OperationError(`There is no document ${which.document} in this collection.`)
+    return { folders: [], documents: [listed] }
+  }
+  if (!listFolders(list).some((folder) => folder.id === which.folder)) throw new OperationError(`There is no folder ${which.folder} in this collection.`)
+  return folderContents(list, which.folder)
+}
+
+/**
+ * List what a move brings into the collection it goes to: its folders made
+ * again, the first last at the top, and each document where it stood among
+ * them, or last at the top when it moves alone. Answers the documents as
+ * listed here.
+ */
+export function takeIn(list: Y.Doc, moving: Moving): ListedDocument[] {
+  let arrived: ListedDocument[] = []
+  list.transact(() => {
+    const ids = plantFolders(list, moving.folders)
+    arrived = moving.documents.map((listed) => {
+      const folder = listed.folder === null ? undefined : ids.get(listed.folder)
+      const place = folder === undefined ? undefined : { folder, order: listed.order }
+      adoptListed(list, listed, place)
+      return getListed(list, listed.id)!
+    })
+  })
+  return arrived
+}
+
+/** Unlist what a move took from the collection it left, the deepest folder first, so none is lifted out of one about to go. */
+export function letGo(list: Y.Doc, moving: { folders: string[]; documents: string[] }): void {
+  list.transact(() => {
+    for (const id of moving.documents) deleteListed(list, id)
+    for (const id of [...moving.folders].reverse()) deleteFolder(list, id)
+  })
+}

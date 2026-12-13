@@ -31,9 +31,9 @@ export function useDocumentActions(selfId: string) {
 
   return {
     open,
-    move: (listed: ListedDocument, fromList: Y.Doc, target: Collection) =>
+    move: (listed: ListedDocument, fromCollectionId: string, target: Collection) =>
       reporting(async () => {
-        await moveDocument(listed, fromList, target.id)
+        await moveDocument(listed, fromCollectionId, target.id)
         // Its address names the collection it has just left.
         if (route.id === listed.id) open(target.id, listed)
       }),
@@ -126,7 +126,7 @@ function DocumentActions({ listed, collection, collections, listDoc, selfId, onR
         collection={collection}
         collections={collections}
         close={close}
-        onMove={(target) => void actions.move(listed, listDoc, target)}
+        onMove={(target) => void actions.move(listed, collection.id, target)}
         onCopy={(target) => void actions.copy(listed, collection.id, target)}
       />
       <button

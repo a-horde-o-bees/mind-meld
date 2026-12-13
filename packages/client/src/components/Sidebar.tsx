@@ -6,21 +6,17 @@ import { useContents, useContentsValue } from '../collab/contents'
 import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
 import { useDoc } from '../collab/hooks'
 import { createDocument } from '../collab/transfer'
+import { onlineOf, refusalSaid, serverOnline } from '../collab/online'
 import { NewDocumentItems } from './NewDocumentMenu'
 import { useReadOnlyGuard } from '../collab/read-only'
 import { signOut } from '../lib/auth-client'
 import {
   canWrite,
-  createCollection,
-  declineInvite,
-  deleteCollection,
   deletionQuestion,
   groupCollections,
   inviteText,
-  joinCollection,
   orderCollections,
   ordersForMove,
-  renameCollection,
   type Collection,
   type ReceivedInvite,
 } from '../lib/collections'
@@ -66,7 +62,7 @@ export function Sidebar({
     if (!dropping) return
     const { drag, target } = dropping
     if (drag.entry.kind === 'folder') void actions.transferFolder(kind, drag.entry.folder, drag.list, drag.collectionId, target)
-    else if (kind === 'move') void actions.move(drag.entry.listed, drag.list, target)
+    else if (kind === 'move') void actions.move(drag.entry.listed, drag.collectionId, target)
     else void actions.copy(drag.entry.listed, drag.collectionId, target)
     setDropping(null)
   }
@@ -120,7 +116,7 @@ export function Sidebar({
     const name = window.prompt('Name the new collection')
     if (!name?.trim()) return
     void reporting(async () => {
-      await createCollection(name)
+      await serverOnline.make(name)
       await onChanged()
     })
   }
@@ -247,15 +243,15 @@ function InviteDialog({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
-  const answer = async (action: (id: string) => Promise<void>) => {
+  const answer = async (op: 'join' | 'decline') => {
     setBusy(true)
     setError(null)
     try {
-      await action(invite.collectionId)
+      await onlineOf(invite.collectionId).change([{ op }])
       onClose()
       await onChanged()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'That did not work.')
+      setError(refusalSaid(err))
       setBusy(false)
     }
   }
@@ -277,10 +273,10 @@ function InviteDialog({
           <button type="button" className="button" onClick={onClose}>
             Not now
           </button>
-          <button type="button" className="button" disabled={busy} onClick={() => void answer(declineInvite)}>
+          <button type="button" className="button" disabled={busy} onClick={() => void answer('decline')}>
             Decline
           </button>
-          <button type="button" className="button button--primary" disabled={busy} onClick={() => void answer(joinCollection)}>
+          <button type="button" className="button button--primary" disabled={busy} onClick={() => void answer('join')}>
             Join
           </button>
         </div>
@@ -442,7 +438,11 @@ function CollectionSection({
   }
 
   const rename = async (name: string) => {
-    await renameCollection(collection.id, name)
+    try {
+      await onlineOf(collection.id).change([{ op: 'rename_collection', name }])
+    } catch (err) {
+      throw new Error(refusalSaid(err))
+    }
     await onChanged()
   }
 
@@ -456,8 +456,9 @@ function CollectionSection({
 
   const removeCollection = () => {
     if (!window.confirm(deletionQuestion(collection, documents.length))) return
+    // The question asked is what deleting it takes, so it is accepted with it.
     void reporting(async () => {
-      await deleteCollection(collection.id)
+      await onlineOf(collection.id).change([{ op: 'delete_collection' }], { confirm: true })
       await forgetCollection()
     })
   }

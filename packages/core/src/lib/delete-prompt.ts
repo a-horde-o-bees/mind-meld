@@ -28,6 +28,29 @@ function stopped(loss: Loss): string[] {
   return [loss.stopped.length === 1 ? `The calculated field ${names} reads from it and stops working.` : `The calculated fields ${names} read from it and stop working.`]
 }
 
+/** The last editor leaving a collection deletes it: what they are told, and asked to accept. */
+export const LAST_EDITOR_LEAVING =
+  'You are the last editor. Leaving deletes this collection and its documents for all its members. Make another member an editor first, or leave and delete it.'
+
+const days = (n: number) => count(n, 'day')
+
+/** What an online change does beyond what it names, or null for any other change. */
+function onlineSaid(said: Consequence): string | null {
+  const name = `“${said.of.name || 'Untitled'}”`
+  switch (said.op) {
+    case 'delete_collection':
+      return `deleting the collection ${name}: ${count(said.documents ?? 0, 'document')} deleted with it for all its members, for good`
+    case 'remove_member':
+      return LAST_EDITOR_LEAVING
+    case 'discard_history':
+      return `discarding the history of ${name} made before ${new Date(said.before ?? 0).toISOString()}: it cannot be brought back`
+    case 'keep_history':
+      return `keeping history for ${days(said.keeps?.days ?? 0)} instead of ${days(said.keeps?.was ?? 0)}: what is older is discarded for good, for every document in ${name}`
+    default:
+      return null
+  }
+}
+
 /**
  * What to ask before a record is deleted, or null when nothing else that
  * anyone filled in goes with it.
@@ -134,6 +157,8 @@ export function question(consequences: Consequence[]): string {
 
 /** What one change does beyond itself, in a line for an agent. */
 export function consequenceSaid(said: Consequence): string {
+  const online = onlineSaid(said)
+  if (online !== null) return online
   const name = `“${said.of.name || 'Untitled'}”`
   const lead =
     said.op === 'place_block'

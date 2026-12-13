@@ -1,17 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { onCollectionsChanged } from '../collab/notices'
+import { serverOnline } from '../collab/online'
 import { keyBetween, keysBetween } from '@mind-meld/core/lib/fractional'
+import type { CollectionSummary, Invite, Member, ReceivedInvite, Role } from '@mind-meld/core/collab/online'
 
-export type Role = 'editor' | 'reader'
+export type { Invite, Member, ReceivedInvite, Role }
 
-export interface Collection {
-  id: string
-  name: string
-  role: Role
-  personal: boolean
-  /** This account's own sidebar position for the collection; null until placed. */
-  order: string | null
-}
+export type Collection = CollectionSummary
 
 export function canWrite(collection: Collection): boolean {
   return collection.role !== 'reader'
@@ -31,15 +26,6 @@ export function groupCollections<C extends Collection>(collections: readonly C[]
   }
 }
 
-/** A collection this account is invited to and has neither joined nor declined. */
-export interface ReceivedInvite {
-  collectionId: string
-  name: string
-  role: Role
-  /** Who invited the account, first inviter first; empty for an invite older than the record of who made it. */
-  invitedBy: string[]
-}
-
 function listOfNames(names: readonly string[]): string {
   if (names.length <= 1) return names.join('')
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
@@ -51,14 +37,6 @@ export function inviteText(invite: Pick<ReceivedInvite, 'name' | 'role' | 'invit
   return invite.invitedBy.length > 0
     ? `${listOfNames(invite.invitedBy)} invited you to ${what}.`
     : `You are invited to ${what}.`
-}
-
-export async function joinCollection(id: string): Promise<void> {
-  await request(`${pathOf(id)}/join`, 'POST')
-}
-
-export async function declineInvite(id: string): Promise<void> {
-  await request(`${pathOf(id)}/decline`, 'POST')
 }
 
 const cacheKey = (userId: string) => `mind-meld:collections:${userId}`
@@ -83,17 +61,6 @@ export async function request(path: string, method: string, body?: unknown): Pro
   return payload
 }
 
-const pathOf = (id: string) => `/api/collections/${encodeURIComponent(id)}`
-
-export async function createCollection(name: string): Promise<Collection> {
-  const payload = (await request('/api/collections', 'POST', { name })) as { collection: Collection }
-  return payload.collection
-}
-
-export async function renameCollection(id: string, name: string): Promise<void> {
-  await request(pathOf(id), 'PATCH', { name })
-}
-
 /**
  * The order keys to store when the collection at `from` in `listed` is moved
  * to `to`. One key when its new neighbours are placed; otherwise every
@@ -114,27 +81,9 @@ export function ordersForMove(listed: readonly Collection[], from: number, to: n
   return Object.fromEntries(next.map((collection, index) => [collection.id, keys[index]!]))
 }
 
+/** Where this account keeps its collections in its own sidebar: an account setting, not a change to any collection. */
 export async function orderCollections(order: Record<string, string>): Promise<void> {
   await request('/api/collections', 'PATCH', { order })
-}
-
-export async function deleteCollection(id: string): Promise<void> {
-  await request(pathOf(id), 'DELETE')
-}
-
-export interface Member {
-  userId: string
-  name: string
-  email: string
-  image: string | null
-  role: Role
-}
-
-export interface Invite {
-  email: string
-  role: Role
-  /** Whether a confirmed account has the address, so the person can join now. */
-  hasAccount: boolean
 }
 
 /** How an invite waiting in the members table is described. */
@@ -150,25 +99,6 @@ export function invitedNotice(added: { email: string; hasAccount: boolean }): st
 }
 
 export const ROLE_LABELS: Record<Role, string> = { editor: 'Editor', reader: 'Reader' }
-
-const memberPath = (id: string, userId: string) => `${pathOf(id)}/members/${encodeURIComponent(userId)}`
-
-export async function listMembers(id: string): Promise<{ members: Member[]; invites: Invite[] }> {
-  return (await request(`${pathOf(id)}/members`, 'GET')) as { members: Member[]; invites: Invite[] }
-}
-
-export async function addPerson(id: string, email: string, role: Role): Promise<{ email: string; hasAccount: boolean }> {
-  return (await request(`${pathOf(id)}/members`, 'POST', { email, role })) as { email: string; hasAccount: boolean }
-}
-
-export async function setRole(id: string, userId: string, role: Role): Promise<void> {
-  await request(memberPath(id, userId), 'PATCH', { role })
-}
-
-/** `deleteIfLast` says the person was shown that leaving as the last editor deletes the collection, and accepted. */
-export async function removeMember(id: string, userId: string, deleteIfLast = false): Promise<void> {
-  await request(memberPath(id, userId), 'DELETE', deleteIfLast ? { deleteIfLast } : undefined)
-}
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
@@ -200,10 +130,6 @@ export function removalQuestion(
   }
 }
 
-export async function cancelInvite(id: string, email: string): Promise<void> {
-  await request(`${pathOf(id)}/invites/${encodeURIComponent(email)}`, 'DELETE')
-}
-
 /**
  * The collections this account belongs to, and those it is invited to.
  *
@@ -224,7 +150,7 @@ export function useCollections(userId: string): {
 
   const refresh = useCallback(async () => {
     try {
-      const payload = (await request('/api/collections', 'GET')) as { collections: Collection[]; invites: ReceivedInvite[] }
+      const payload = await serverOnline.collections()
       localStorage.setItem(cacheKey(userId), JSON.stringify(payload.collections))
       setCollections(payload.collections)
       setInvites(payload.invites)

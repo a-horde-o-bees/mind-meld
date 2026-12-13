@@ -139,12 +139,19 @@ describe('a collection’s limits', () => {
 
 describe('a collection’s number over HTTP', () => {
   const env = () => ({ DB: db, APP_URL: 'https://planner.example.com' }) as unknown as Env
-  const ask = (method: string, body?: unknown) =>
-    worker.fetch(
-      new Request(`https://planner.example.com/api/collections/${shared}/history`, { method, body: body ? JSON.stringify(body) : undefined }),
-      env(),
-      { waitUntil: () => {} } as unknown as ExecutionContext,
-    )
+  // Read and set through the collection's channel: a read, or a change accepted as the settings dialog accepts it, answered as the one change of its list did it.
+  const ask = async (method: string, body?: unknown) => {
+    const [path, init] =
+      method === 'GET'
+        ? ['reads?of=history_days', { method }]
+        : method === 'PUT'
+          ? ['changes', { method: 'POST', body: JSON.stringify({ changes: [{ op: 'keep_history', ...(body as object) }], confirm: true }) }]
+          : ['changes', { method }]
+    const response = await worker.fetch(new Request(`https://planner.example.com/api/collections/${shared}/${path}`, init), env(), { waitUntil: () => {} } as unknown as ExecutionContext)
+    if (method !== 'PUT' || !response.ok) return response
+    const { change: _change, op: _op, ...did } = ((await response.json()) as { done: { change: number; op: string }[] }).done[0]!
+    return Response.json(did)
+  }
 
   it('is read and set, and cannot be cleared', async () => {
     signedIn.id = ana

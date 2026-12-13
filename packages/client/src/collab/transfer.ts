@@ -1,14 +1,13 @@
 import * as Y from 'yjs'
 import type { ListedDocument } from '@mind-meld/core/lib/types'
 import type { Base } from '@mind-meld/core/lib/types'
-// Moving to another collection changes who can reach a document, which is not a change to either collection's contents.
-import { adoptListed, deleteFolder, deleteListed, folderContents, plantFolders } from '@mind-meld/core/collab/collection-list'
 import { copyTitle } from '@mind-meld/core/collab/contents'
 import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/core/collab/templates'
 import { Refused } from '../lib/saving'
 import { acquireDoc, forgetDoc, listRoomFor, releaseDoc, roomFor, type DocHandle } from './docs'
+import { onlineOf, serverOnline } from './online'
 
 const SYNC_WAIT_MS = 10_000
 
@@ -107,12 +106,13 @@ export interface Changing {
   copiedFrom?: string
 }
 
-/** The channel onto a collection's list this device holds. */
+/** The channel onto a collection: its list this device holds, and its online side on the server. */
 export function contentsOf(list: Y.Doc, changing: Changing): LocalCollection {
   return localCollection(list, {
     role: changing.role ?? 'editor',
     writer: changing.writer ?? '',
     beyond: { ...deviceBeyond(changing.id, changing.copiedFrom), ...changing.beyond },
+    online: { reach: serverOnline, collection: changing.id },
   })
 }
 
@@ -121,43 +121,21 @@ export function seedCopy(contents: Uint8Array, target: Y.Doc): void {
   Y.applyUpdate(target, contents)
 }
 
-/** Have the server hand a document to another collection. Until it has, that collection's members cannot open it. */
-async function repoint(listed: ListedDocument, targetCollectionId: string): Promise<void> {
-  const response = await fetch(`/api/rooms/${encodeURIComponent(roomFor(listed.type, listed.id))}`, {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ collectionId: targetCollectionId }),
-  })
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => ({}))) as { error?: string }
-    throw new Error(payload.error ?? 'The server refused that.')
-  }
-}
-
 /**
- * Move a document to another collection. The server repoints it first, and the
- * two sidebar lists follow as two writes: a failure between them leaves the
- * document listed twice, never unlisted.
+ * Move a document to another collection, as one online change: the server
+ * moves it, lists it there and unlists it here. Answers it as listed there.
  */
-export async function moveDocument(listed: ListedDocument, fromList: Y.Doc, targetCollectionId: string): Promise<void> {
-  await repoint(listed, targetCollectionId)
-  const room = listRoomFor(targetCollectionId)
-  const target = acquireDoc(room, targetCollectionId)
-  try {
-    await synced(target)
-    adoptListed(target.doc, listed)
-    deleteListed(fromList, listed.id)
-  } finally {
-    releaseDoc(room)
-  }
+export async function moveDocument(listed: ListedDocument, fromCollectionId: string, targetCollectionId: string): Promise<ListedDocument> {
+  const [done] = await onlineOf(fromCollectionId).change([{ op: 'move_document_to', document: listed.id, collection: targetCollectionId }])
+  return done && 'documents' in done ? (done.documents[0] ?? listed) : listed
 }
 
 /**
  * Move or copy a folder to another collection with every folder and document
- * under it. The folders are made there first and the documents follow one at a
- * time, so a failure part-way leaves what has not gone yet where it was. A
- * moved folder is removed from its old collection only once it is empty.
- * Returns the documents as they are listed in the target.
+ * under it. A move is one online change, made by the server. A copy makes
+ * the folders there first and the documents follow one at a time, so a
+ * failure part-way leaves what has not gone yet uncopied. Returns the
+ * documents as they are listed in the target.
  */
 export async function transferFolder(
   kind: 'move' | 'copy',
@@ -167,24 +145,15 @@ export async function transferFolder(
   targetCollectionId: string,
   writerId: string,
 ): Promise<ListedDocument[]> {
+  if (kind === 'move') {
+    const [done] = await onlineOf(fromCollectionId).change([{ op: 'move_folder_to', folder: folderId, collection: targetCollectionId }])
+    return done && 'documents' in done ? done.documents : []
+  }
   const room = listRoomFor(targetCollectionId)
   const target = acquireDoc(room, targetCollectionId)
   try {
     await synced(target)
-    if (kind === 'copy') return await copyFolder(folderId, fromList, fromCollectionId, target.doc, targetCollectionId, writerId)
-    const { folders, documents } = folderContents(fromList, folderId)
-    const ids = plantFolders(target.doc, folders)
-    const arrived: ListedDocument[] = []
-    for (const listed of documents) {
-      const place = { folder: ids.get(listed.folder!)!, order: listed.order }
-      await repoint(listed, targetCollectionId)
-      adoptListed(target.doc, listed, place)
-      deleteListed(fromList, listed.id)
-      arrived.push({ ...listed, ...place })
-    }
-    // Deepest first, so no folder is lifted out of one that is about to go.
-    for (const folder of [...folders].reverse()) deleteFolder(fromList, folder.id)
-    return arrived
+    return await copyFolder(folderId, fromList, fromCollectionId, target.doc, targetCollectionId, writerId)
   } finally {
     releaseDoc(room)
   }

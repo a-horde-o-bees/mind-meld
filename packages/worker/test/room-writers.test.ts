@@ -4,7 +4,7 @@ import { setValue } from '@mind-meld/core/collab/records'
 import { addField, addRecord, listRecords } from '@mind-meld/core/collab/things'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import type { History } from '../src/history'
-import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
+import { ACCESS_HEADERS, AGENT_PATH, AS_PERSON_HEADER, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
 import { addMember, addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
@@ -57,8 +57,14 @@ async function scene() {
     return copy
   }
 
-  const agent = (user: string, name: string) =>
-    room.fetch(new Request(`https://room.internal${AGENT_PATH}`, { method: 'POST', body: JSON.stringify({ call: 'change', changes: [{ op: 'add_table', name }], people: {} }), headers: { [USER_HEADERS.id]: user } }))
+  const agent = (user: string, name: string, asPerson = false) =>
+    room.fetch(
+      new Request(`https://room.internal${AGENT_PATH}`, {
+        method: 'POST',
+        body: JSON.stringify({ call: 'change', changes: [{ op: 'add_table', name }], people: {} }),
+        headers: { [USER_HEADERS.id]: user, ...(asPerson ? { [AS_PERSON_HEADER]: '1' } : {}) },
+      }),
+    )
 
   const history = (room as unknown as { history: History }).history
   /** Who the history says first sent a change under each number whose clock `work` moves, leaving out the copies' own. */
@@ -123,6 +129,9 @@ describe('the numbers a room writes under itself', () => {
     expect([...anas.values()]).toEqual(['agent:ana'])
     const bens = await writersOf(() => agent('ben', 'Shopping'))
     expect([...bens.values()]).toEqual(['agent:ben'])
+    // A change the person made in the app, which the Worker carries to the room for them, such as a move to another collection.
+    const persons = await writersOf(() => agent('cy', 'Moved', true))
+    expect([...persons.values()]).toEqual(['cy'])
 
     let field = ''
     let record = ''

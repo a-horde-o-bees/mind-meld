@@ -1,4 +1,4 @@
-import { canWrite, CollectionError, membership } from './collections'
+import { canWrite, carryOut, CollectionError, membership, plan, type Plan } from './collections'
 import { DEFAULT_HISTORY_DAYS, RETENTION_MOST_DAYS } from './history'
 import { collectionOfListRoom } from './routing'
 
@@ -68,10 +68,17 @@ export async function readCollectionRetention(db: D1Database, userId: string, co
  * brought back.
  */
 export async function setCollectionRetention(db: D1Database, userId: string, collectionId: string, input: { days?: unknown }): Promise<number> {
+  const keep = await keeping(db, userId, collectionId, input)
+  await carryOut(db, [keep])
+  return keep.days
+}
+
+/** A new number of days checked and ready to set, with the number it replaces. */
+export async function keeping(db: D1Database, userId: string, collectionId: string, input: { days?: unknown }): Promise<Plan & { days: number; was: number }> {
   const member = await membership(db, userId, collectionId)
   if (!member) throw new CollectionError(404, 'No such collection.')
   if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can change how long history is kept.')
   const days = clean(input)
-  await db.prepare(`update "collection" set "historyDays" = ? where "id" = ?`).bind(days, collectionId).run()
-  return days
+  const was = (await db.prepare(OF_COLLECTION).bind(collectionId).first<{ days: number }>())!.days
+  return { ...plan([db.prepare(`update "collection" set "historyDays" = ? where "id" = ?`).bind(days, collectionId)]), days, was }
 }

@@ -19,6 +19,7 @@ import {
   cutLabel,
   cutOf,
   discardHistory,
+  documentOf,
   DROP_ALL,
   fullness,
   hasOwnCut,
@@ -27,8 +28,6 @@ import {
   measure,
   NO_CHOICES,
   positionOf,
-  readCollectionStorage,
-  readHistorySizes,
   rejoined,
   rowFigure,
   totals,
@@ -46,8 +45,9 @@ import {
   type Row,
 } from '../lib/free-storage'
 import { formatBytes } from '../lib/usage'
+import { onlineOf, refusalSaid } from '../collab/online'
 
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'That did not work.')
+const messageOf = refusalSaid
 
 /** A document as listed here: what the server counts it as storing, and what the collection's list calls it. */
 export interface Listed extends Row {
@@ -72,7 +72,7 @@ const ASK_AGAIN_MS = 1000
  * largest first, and asked again while the room says its answer is not yet
  * whole.
  */
-function useSizes(rank: (room: string) => number) {
+function useSizes(collectionId: string, rank: (room: string) => number) {
   const [loaded, setLoaded] = useState<ReadonlyMap<string, Loaded>>(new Map())
   const asked = useRef(new Set<string>())
   const queue = useRef<string[]>([])
@@ -99,7 +99,7 @@ function useSizes(rank: (room: string) => number) {
       void (async () => {
         try {
           for (;;) {
-            const sizes = await readHistorySizes(room)
+            const sizes = await onlineOf(collectionId).read({ of: 'history_sizes', document: documentOf(room) })
             if (!live.current || !asked.current.has(room)) return
             settle(room, { sizes, error: null })
             if (sizes.complete) return
@@ -114,7 +114,7 @@ function useSizes(rank: (room: string) => number) {
         }
       })()
     }
-  }, [settle])
+  }, [settle, collectionId])
 
   const want = useCallback(
     (room: string) => {
@@ -179,7 +179,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
 
   const loadStorage = useCallback(async () => {
     try {
-      const answer = await readCollectionStorage(collection.id)
+      const answer = await onlineOf(collection.id).read({ of: 'storage' })
       setStorage(answer)
       setStorageError(null)
       return answer
@@ -194,7 +194,7 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
   }, [loadStorage])
 
   const rankOf = useMemo(() => new Map((storage?.documents ?? []).map((each, index) => [each.room, index])), [storage])
-  const sizes = useSizes((room) => rankOf.get(room) ?? Number.MAX_SAFE_INTEGER)
+  const sizes = useSizes(collection.id, (room) => rankOf.get(room) ?? Number.MAX_SAFE_INTEGER)
 
   const rows = useMemo<Listed[]>(() => {
     if (!storage) return []
@@ -267,7 +267,8 @@ export function FreeStorage({ collection, onClose }: { collection: Collection; o
           if (contents && row.listedId && contents.document(row.listedId)) await contents.change([{ op: 'delete_document', document: row.listedId }], { confirm: true })
           else await forgetDoc(row.room).catch(() => {})
         } else {
-          if ((await discardHistory(row.room, beforeOf(cutFor(row.measured, cutOf(choices, row.room)), Date.now()))).underway) unfinished.push(row.title)
+          // Chosen and accepted on this screen, so the discard is sent accepted.
+          if ((await discardHistory(onlineOf(collection.id), documentOf(row.room), beforeOf(cutFor(row.measured, cutOf(choices, row.room)), Date.now()))).underway) unfinished.push(row.title)
         }
         done.push(row.room)
       } catch (err) {

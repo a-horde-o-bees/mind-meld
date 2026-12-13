@@ -20,16 +20,43 @@ let env: Env
 const personalRoom = async (userId: string) =>
   `collection_${(await listCollections(db, userId)).find((collection) => collection.personal)!.id}`
 
+/**
+ * What a request to a collection's own route before its channel is made as
+ * now: one change sent to the channel's route, and answered as that change
+ * did it. Deleting a collection is accepted as the app accepts its question.
+ */
+function throughChannel(path: string, method: string, body?: unknown): { path: string; method: string; body?: unknown; one?: true } {
+  const found = /^\/api\/collections\/([^/]+)(?:\/(members|invites|join|decline)(?:\/([^/]+))?)?$/.exec(path)
+  if (!found) return { path, method, body }
+  const [, id, resource, target] = found
+  const given = (body ?? {}) as { name?: string; email?: string; role?: string; deleteIfLast?: boolean }
+  let change: Record<string, unknown>
+  let confirm = false
+  if (resource === undefined) {
+    change = method === 'PATCH' ? { op: 'rename_collection', name: given.name } : { op: 'delete_collection' }
+    confirm = method === 'DELETE'
+  } else if (resource === 'members' && target === undefined) change = { op: 'invite', email: given.email, role: given.role }
+  else if (resource === 'members') {
+    change = method === 'PATCH' ? { op: 'change_role', member: target, role: given.role } : { op: 'remove_member', member: target }
+    confirm = given.deleteIfLast === true
+  } else if (resource === 'invites') change = { op: 'cancel_invite', email: decodeURIComponent(target!) }
+  else change = { op: resource }
+  return { path: `/api/collections/${id}/changes`, method: 'POST', body: { changes: [change], ...(confirm ? { confirm } : {}) }, one: true }
+}
+
 /** Make a request as ana and wait for everything it left running. */
 async function asAna(path: string, method: string, body?: unknown): Promise<Response> {
+  const sent = throughChannel(path, method, body)
   const background: Promise<unknown>[] = []
   const response = await worker.fetch(
-    new Request(`https://planner.example.com${path}`, { method, body: body ? JSON.stringify(body) : undefined }),
+    new Request(`https://planner.example.com${sent.path}`, { method: sent.method, body: sent.body ? JSON.stringify(sent.body) : undefined }),
     env,
     { waitUntil: (work: Promise<unknown>) => void background.push(work) } as unknown as ExecutionContext,
   )
   await Promise.all(background)
-  return response
+  if (!sent.one || !response.ok) return response
+  const { change: _change, op: _op, ...did } = ((await response.json()) as { done: { change: number; op: string }[] }).done[0]!
+  return Response.json(did, { status: response.status })
 }
 
 beforeEach(async () => {
@@ -63,7 +90,7 @@ describe('an open app hearing that its collections changed', () => {
     const bens = await personalRoom('ben')
     const anas = await personalRoom('ana')
     const response = await asAna(`/api/collections/${household}/members`, 'POST', { email: 'ben@example.com', role: 'editor' })
-    expect(response.status).toBe(201)
+    expect(response.status).toBe(200)
     expect(told.sort()).toEqual([anas, bens].sort())
 
     told = []
@@ -160,7 +187,7 @@ describe('the last editor leaving', () => {
     const bens = await personalRoom('ben')
     const response = await asAna(`/api/collections/${household}/members/ana`, 'DELETE', { deleteIfLast: true })
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ ok: true, deleted: true })
+    expect(await response.json()).toEqual({ deleted: true })
     expect(wiped.sort()).toEqual(['document_a', `collection_${household}`].sort())
     expect(told).toContain(bens)
     expect((await listCollections(db, 'ben')).map((each) => each.id)).not.toContain(household)
@@ -169,7 +196,7 @@ describe('the last editor leaving', () => {
   it('only leaves when another editor stays, even when deleting was asked for', async () => {
     await addMember(db, household, 'cy', 'editor')
     const response = await asAna(`/api/collections/${household}/members/ana`, 'DELETE', { deleteIfLast: true })
-    expect(await response.json()).toEqual({ ok: true })
+    expect(await response.json()).toEqual({})
     expect(wiped).toEqual([])
     expect((await listCollections(db, 'cy')).map((each) => each.id)).toContain(household)
   })

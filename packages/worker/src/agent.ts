@@ -22,6 +22,7 @@ import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/
 import { getBlock } from '@mind-meld/core/collab/blocks'
 import { RefusedChange } from '@mind-meld/core/collab/records'
 import { TEMPLATES } from '@mind-meld/core/collab/templates'
+import { letGo, movingOut, takeIn, type Moving } from '@mind-meld/core/collab/online'
 import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 
 /**
@@ -49,13 +50,19 @@ export type RoomCall =
   /** A collection's contents: its documents with its folders or one document, its saved templates, or its saved blocks, all in brief or one whole. */
   | { call: 'read_contents'; of: 'documents' | 'templates' | 'saved'; id?: string }
   | { call: 'touch_listed'; id: string }
+  /** What a move to another collection takes from this list: a document, or a folder with everything under it. */
+  | { call: 'read_moving'; document?: string; folder?: string }
+  /** List here what a move brings from another collection, answering the documents as listed. */
+  | ({ call: 'take_moved' } & Moving)
+  /** Unlist what a move took to another collection. */
+  | { call: 'let_go'; folders: string[]; documents: string[] }
   /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
   /** The writers the document's history and conflict entries name, which only the room itself keeps a record of. */
   | { call: 'writers' }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'change_contents', 'touch_listed', 'adopt']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'change_contents', 'touch_listed', 'adopt', 'take_moved', 'let_go']
 
 export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call) && !(call.call === 'change_contents' && call.what_if === true)
@@ -158,6 +165,13 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return readContents(doc, call)
     case 'touch_listed':
       touchListed(doc, call.id)
+      return null
+    case 'read_moving':
+      return movingOut(doc, call.document !== undefined ? { document: call.document } : { folder: call.folder ?? '' })
+    case 'take_moved':
+      return takeIn(doc, { folders: call.folders, documents: call.documents })
+    case 'let_go':
+      letGo(doc, call)
       return null
     case 'lift':
       return withRefusal(() => {
