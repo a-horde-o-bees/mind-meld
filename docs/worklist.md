@@ -93,4 +93,4 @@ Nothing here waits on anything above.
 
 ## Before the next release
 
-Merging `dev` into `main` deletes every document on the live site and cannot be rolled back: the release carries the migration that replaces the `DocRoom` storage with `Room` and the one that empties the `document` table. The live site had no users when this was decided. Check that still holds, and list its documents, before the merge.
+Merging `dev` into `main` deletes every document on the live site and cannot be rolled back: the release carries the Durable Object migration that replaces the `DocRoom` storage with `Room`, and prod's database is emptied before it (README, "Setting up an environment"). The live site had no users when this was decided. Check that still holds, and list its documents, before the merge.

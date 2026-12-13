@@ -33,7 +33,7 @@ npm run build                                           # build the client
 npm run dev                                             # http://localhost:8787
 ```
 
-In a Claude Code cloud session, the SessionStart hook in [`.claude/hooks/session-start.sh`](.claude/hooks/session-start.sh) does the first three steps when the session starts, generating the `.env` secret itself, so only `npm run build` and `npm run dev` remain. It reinstalls or re-migrates only when the lockfile, a `package.json` or the migrations have changed.
+In a Claude Code cloud session, the SessionStart hook in [`.claude/hooks/session-start.sh`](.claude/hooks/session-start.sh) does the first three steps when the session starts, generating the `.env` secret itself, so only `npm run build` and `npm run dev` remain. It reinstalls or applies the schema again only when the lockfile, a `package.json` or a file in `packages/worker/migrations/` has changed.
 
 `npm run dev` runs the real Worker locally via `wrangler dev --env dev`, serving the built client, the auth endpoints and the sync sockets from one origin, with `.env` supplying the secrets a deployed Worker gets from `wrangler secret put`. With no `RESEND_API_KEY` set, verification and password-reset emails are printed to the console instead of sent — which is usually what you want locally.
 
@@ -95,7 +95,7 @@ The commands use `dev`; `prod` is the same with `prod` and `main` in place of `d
 
 4. Create a Turnstile widget for the environment: Cloudflare dashboard, **Turnstile**, **Add widget**, with the Worker's hostnames (the host of `APP_URL` and the workers.dev one) and the **Managed** mode. It shows a site key and a secret key, used in the next step. Each environment has its own widget.
 
-5. Migrate, set secrets and deploy, from the repo root.
+5. Create the tables, set secrets and deploy, from the repo root.
 
    ```bash
    npm install
@@ -107,6 +107,8 @@ The commands use `dev`; `prod` is the same with `prod` and `main` in place of `d
    cd ../..
    npm run deploy:dev
    ```
+
+The database's schema is one file, `packages/worker/migrations/0001_schema.sql`, the only one in that directory, applied by `wrangler d1 migrations apply`, which records each file it has applied by name in the database's `d1_migrations` table. Every statement in it creates only what is missing. A database set up from the 21 files the directory held before it, as `mind-meld-dev`'s and every local one made then were, already has the same schema, so it takes this file once as new and is left unchanged by it. `mind-meld-prod`'s database was set up from the first eight of them, the ones `main` carries, and has an older schema, which this file would leave as it is, so it is to be emptied before prod is next released: drop every table in it, `d1_migrations` included, or create the database afresh with `npx wrangler d1 create mind-meld-prod` and put its new `database_id` in `env.prod.d1_databases`. That has not been done yet.
 
 ### Deployment
 
@@ -129,7 +131,7 @@ Connecting a Worker to the repository requires the Cloudflare Workers and Pages 
 
 Each document is a room named `document_<id>`, and each collection's list of its documents a room named `collection_<id>`. Every room is a Durable Object of the class `Room`, bound as `Room` in each `env.<name>` block and reached at `/parties/room/<room>`. The class is declared in the `migrations` array of `wrangler.jsonc`, which only `wrangler deploy` applies.
 
-Migration `v2` deletes the class `DocRoom` that held every room before it, with all they stored, and starts `Room` empty; the D1 migration `0016_clean_slate.sql` drops the `document` rows that pointed at those rooms. The deploy that first carries them leaves an environment with its accounts, collections, members, invites and settings, and no documents. No deploy can be rolled back past `v2`. Running it has been observed on a local Worker only.
+Migration `v2` deletes the class `DocRoom` that held every room before it, with all they stored, and starts `Room` empty. The deploy that first carries it leaves an environment with no documents; prod's database is emptied before that deploy (see the end of "Setting up an environment"), so prod then has no accounts either. No deploy can be rolled back past `v2`. Running it has been observed on a local Worker only.
 
 ### Releases
 

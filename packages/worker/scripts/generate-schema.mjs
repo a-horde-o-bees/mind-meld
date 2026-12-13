@@ -7,7 +7,7 @@
  * against a database with every existing migration applied, so the output is
  * only what an upgrade or a new plugin added.
  *
- * Run with: npm run db:generate -w @mind-meld/worker -- 0005_what_changed
+ * Run with: npm run db:generate -w @mind-meld/worker -- 0002_what_changed
  */
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -23,7 +23,7 @@ const migrations = join(here, '..', 'migrations')
 
 const name = process.argv[2]
 if (!name || !/^\d{4}_[a-z0-9_]+$/.test(name)) {
-  console.error('name the migration, numbered after the last one: npm run db:generate -- 0005_what_changed')
+  console.error('name the migration, numbered after the last one: npm run db:generate -- 0002_what_changed')
   process.exit(1)
 }
 const output = join(migrations, `${name}.sql`)
