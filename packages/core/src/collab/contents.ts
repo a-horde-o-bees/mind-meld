@@ -21,8 +21,8 @@ import type { PlaceConflict } from './place-conflicts'
 
 /** A change to a collection's contents. `in` is a folder, null for the top of the collection; without `index` a thing goes last there. */
 export type CollectionChange =
-  /** At most one of `template` (the key of one of the system's templates), `saved_template`, `structure` (a template's structure as JSON) and `copy_of` (a document id) says what it starts as; with none it starts empty. */
-  | { op: 'add_document'; title?: string; icon?: string; base?: Base; in?: string | null; index?: number; template?: string; saved_template?: string; structure?: string; copy_of?: string; as?: string }
+  /** At most one of `template` (the key of one of the system's templates, or the id of a custom template saved to the collection), `structure` (a template's structure as JSON) and `copy_of` (a document id) says what it starts as; with none it starts empty. */
+  | { op: 'add_document'; title?: string; icon?: string; base?: Base; in?: string | null; index?: number; template?: string; structure?: string; copy_of?: string; as?: string }
   | { op: 'change_document'; document: string; title?: string; icon?: string; base?: Base }
   /** Without `in` it stays in the folder it is in. */
   | { op: 'move_document'; document: string; in?: string | null; index?: number }
@@ -75,9 +75,9 @@ export const TITLE_MOST = 200
 export const READ_ONLY_COLLECTION = 'This account can only read that collection.'
 const MOST_CHANGES = 500
 const TITLE_RULE = `A title is 1 to ${TITLE_MOST} characters.`
-const STARTS = ['template', 'saved_template', 'structure', 'copy_of'] as const
+const STARTS = ['template', 'structure', 'copy_of'] as const
 // The fields that name something, where `@name` stands for what an earlier change of the list created.
-const NAMING = ['document', 'folder', 'in', 'template', 'saved_template', 'copy_of', 'saved'] as const
+const NAMING = ['document', 'folder', 'in', 'template', 'copy_of', 'saved'] as const
 
 type Args = Record<string, unknown>
 
@@ -156,6 +156,7 @@ function savedBlock(args: Args): saving.SavedBlock {
 type Start = { title: string; icon: string; base?: Base }
 
 function startOf(doc: Y.Doc, args: Args): Start {
+  if (args.saved_template !== undefined) throw new OperationError('"saved_template" is not taken: give a custom template’s id as "template".')
   const given = STARTS.filter((key) => args[key] !== undefined)
   if (given.length > 1) throw new OperationError(`Give at most one of ${STARTS.join(', ')}.`)
   const plain = { title: 'Untitled', icon: list.DEFAULT_ICONS.document }
@@ -165,14 +166,8 @@ function startOf(doc: Y.Doc, args: Args): Start {
       return plain
     case 'template': {
       const key = text(args, 'template')
-      const template = TEMPLATES.find((each) => each.key === key)
-      if (!template) throw new OperationError(`There is no template ${key}: give one of ${TEMPLATES.map((each) => each.key).join(', ')}.`)
-      return { title: template.title, icon: template.icon, base: template.base }
-    }
-    case 'saved_template': {
-      const id = text(args, 'saved_template')
-      const template = list.listTemplates(doc).find((each) => each.id === id)
-      if (!template) throw new OperationError(`There is no saved template ${id} in this collection.`)
+      const template = TEMPLATES.find((each) => each.key === key) ?? list.listTemplates(doc).find((each) => each.id === key)
+      if (!template) throw new OperationError(`There is no template ${key} in this collection: give one of ${TEMPLATES.map((each) => each.key).join(', ')}, or the id of a custom template saved to it.`)
       return { title: template.title, icon: template.icon, base: template.base }
     }
     case 'structure': {

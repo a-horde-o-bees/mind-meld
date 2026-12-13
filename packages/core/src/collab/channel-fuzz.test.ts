@@ -9,7 +9,7 @@ import { listBlocks } from './blocks'
 import { liftBlock, originOf } from './saved-blocks'
 import { isText } from './restore'
 import { attempt } from './rollback'
-import { TEMPLATES } from './templates'
+import { applyTemplate, TEMPLATES } from './templates'
 
 /*
  * Random lists of every kind of change the channel takes, each made by the
@@ -130,7 +130,7 @@ function world(seed: number) {
   const doc = new Y.Doc()
   doc.clientID = 1000 + seed
   ids.from(seed * 1_000_000)
-  applyChanges(doc, [{ op: 'apply_template', template: 'tasks' }])
+  applyTemplate(doc, TEMPLATES.find((each) => each.key === 'tasks')!)
   applyChanges(
     doc,
     [
@@ -317,8 +317,6 @@ function lister(doc: Y.Doc, r: ReturnType<typeof random>, versions: Map<number, 
         return { op: 'place_block', saved: saved(), replace: maybe(placed, block()), from: { collection: 'c1', block: 'k1', version: `v${r.int(1, 3)}` } }
       case 36:
         return { op: 'set_origin', block: block(), origin: r.chance(0.8) ? { collection: 'c1', block: 'k1', version: 'v1', filling: {}, pieces: [block()] } : { nonsense: true } }
-      case 37:
-        return { op: 'apply_template', template: r.pick(TEMPLATES).key }
       case 38:
         return { op: 'restore_version', version: version() }
       case 39:
@@ -499,29 +497,11 @@ describe('the channel, against the copy-based way it made lists', () => {
     for (const seed of [4, 5]) for (const op of fuzz(seed, 60).ops) ops.add(op)
     expect([...ops].sort()).toEqual(
       [
-        'add_block', 'add_choice', 'add_field', 'add_link', 'add_record', 'add_table', 'apply_template', 'change_block', 'change_field', 'change_table',
+        'add_block', 'add_choice', 'add_field', 'add_link', 'add_record', 'add_table', 'change_block', 'change_field', 'change_table',
         'clear_outcome', 'count', 'delete_block', 'delete_choice', 'delete_field', 'delete_record', 'delete_table', 'duplicate_block', 'edit_text',
         'move_block', 'move_link', 'move_record', 'name_records_by', 'place_block', 'remove_link', 'rename_choice', 'restore_field', 'restore_record',
         'restore_removed_field', 'restore_version', 'set_origin', 'set_outcome', 'set_values', 'settle_conflict', 'unknown_op', 'write_text',
       ].sort(),
     )
-  })
-
-  it('applies each template to an empty document as it did', () => {
-    for (const template of TEMPLATES) {
-      const list = [{ op: 'apply_template', template: template.key }]
-      const doc = new Y.Doc()
-      ids.from(1)
-      const expected = oracle.whatIf(doc, list, {})
-      ids.from(1)
-      expect(whatIf(doc, list, {})).toEqual(expected)
-      expect(doc.store.clients.size).toBe(0)
-      const copy = copyOf(doc)
-      ids.from(1)
-      const wanted = outcome(() => oracle.applyChanges(copy, list, {}, false, () => ids.from(1)))
-      ids.from(1)
-      expect(outcome(() => applyChanges(doc, list))).toEqual(wanted)
-      expect(contentsOf(doc)).toEqual(contentsOf(copy))
-    }
   })
 })

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addBlock, blockText, blocksIn, changeBlock, getBlock, hasStructure, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
 import { addField, addRecord, addTable, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText, setValue } from './records'
-import { BASIC, TEMPLATES, applyTemplateStructure, applyTemplate, groupTemplates, iconAfter, inferBase, readTemplateStructure, seedCopy } from './templates'
+import { BASIC, TEMPLATES, applyTemplateStructure, applyTemplate, groupTemplates, inferBase, readTemplateStructure, seedCopy } from './templates'
 import * as things from './things'
 import { fragmentText } from './rich-text'
-import { DEFAULT_ICONS, type SavedTemplate } from './collection-list'
+import type { SavedTemplate } from './collection-list'
 
 describe('templates', () => {
   it('gives every template its own icon and a name for the new document', () => {
@@ -159,13 +159,6 @@ describe('templates', () => {
     const plain = new Y.Doc()
     applyTemplate(plain, TEMPLATES.find((each) => each.key === 'table')!)
     expect(openingOn(plain, null)).toMatchObject({ of: 'b-rows', fields: 'all' })
-  })
-
-  it('gives a document its template\'s icon unless someone picked one by hand', () => {
-    const restaurants = TEMPLATES.find((template) => template.key === 'restaurants')!
-    expect(iconAfter(DEFAULT_ICONS.document, restaurants)).toBe(restaurants.icon)
-    expect(iconAfter(TEMPLATES[0]!.icon, restaurants)).toBe(restaurants.icon)
-    expect(iconAfter('🦆', restaurants)).toBe('🦆')
   })
 
   it('offers five plain kinds to start from: plain text, markdown, checklist, outline and table', () => {

@@ -6,7 +6,7 @@ import { missingBlocks } from './blocks'
 import { channelOf, type Change } from './channel'
 import { addPlaceConflict } from './place-conflicts'
 import { addField, addTable, addConflict, listConflicts, setValue } from './records'
-import { applyTemplate, readTemplateStructure, TEMPLATES, type Template } from './templates'
+import { applyTemplate, TEMPLATES, type Template } from './templates'
 import { RESTORES, restoreField, restoreInto, restoreRecord, restoreRemovedField } from './restore'
 
 const T = 't-tasks'
@@ -771,47 +771,6 @@ const refusal = (run: () => unknown): { message: string; reason: string } => {
   }
   throw new Error('not refused')
 }
-
-describe('applying a template through a change', () => {
-  it.each(TEMPLATES)('gives a document what applying $label straight to it gives', (template) => {
-    const direct = new Y.Doc()
-    applyTemplate(direct, template)
-    const changed = new Y.Doc()
-    expect(applyChanges(changed, [{ op: 'apply_template', template: template.key }])).toEqual([])
-    expect(readTemplateStructure(changed)).toEqual(readTemplateStructure(direct))
-  })
-
-  it('refuses a key that names no template', () => {
-    const doc = new Y.Doc()
-    expect(refusal(() => applyChanges(doc, [{ op: 'apply_template', template: 'nope' }]))).toEqual({ message: 'change 0 (apply_template): no template "nope"', reason: 'no template "nope"' })
-    expect(readTemplateStructure(doc)).toEqual(readTemplateStructure(new Y.Doc()))
-  })
-
-  it('refuses a document that already has a structure, changing nothing', () => {
-    for (const structured of [tasks(), (() => {
-      const doc = new Y.Doc()
-      applyChanges(doc, [{ op: 'add_block', block: { kind: 'text' } }])
-      return doc
-    })()]) {
-      const before = Y.encodeStateAsUpdate(structured)
-      expect(refusal(() => applyChanges(structured, [{ op: 'apply_template', template: 'tasks' }])).reason).toBe('a template is applied only to a document that has no tables, fields or blocks yet')
-      expect(Y.encodeStateAsUpdate(structured)).toEqual(before)
-    }
-  })
-
-  it('combines into one structure when two copies of one document each take the same template', () => {
-    const a = new Y.Doc()
-    const b = new Y.Doc()
-    applyChanges(a, [{ op: 'apply_template', template: 'tasks' }])
-    applyChanges(b, [{ op: 'apply_template', template: 'tasks' }])
-    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
-    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
-    const one = new Y.Doc()
-    applyTemplate(one, TEMPLATES.find((each) => each.key === 'tasks')!)
-    expect(readStructure(a)).toEqual(readStructure(one))
-    expect(readStructure(b)).toEqual(readStructure(one))
-  })
-})
 
 describe('restoring from history through changes', () => {
 

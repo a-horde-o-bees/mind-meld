@@ -15,7 +15,7 @@ const writes = (names: string[]) => names.filter((name) => /^(add|set|change|del
 // A collection's list changes through its own channel, but for the system's own note of when a document last changed.
 const LIST_WRITES = ['touchListed']
 // A new document's starting contents, written straight into it as it is made.
-const FILLS = ['applyTemplateStructure']
+const FILLS = ['applyTemplate', 'applyTemplateStructure']
 
 describe('the calls an agent makes of a room', () => {
   it('change a document only through the channel, but for filling a new one: they take nothing else from the typed layer that writes one', () => {
@@ -40,9 +40,9 @@ const fromFills = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
   })
 
 describe('filling a document directly, which is done only as it is made', () => {
-  it('is reached in the Worker only by the calls a room answers, which fill a new document with a structure or a copy and nothing else', () => {
+  it('is reached in the Worker only by the calls a room answers, which fill a new document with a system template, a structure or a copy and nothing else', () => {
     // Proof the scan finds what the Worker takes from templates, so an empty answer is not a pass.
     expect(fromFills).toContain('agent.ts: TEMPLATES')
-    expect(fromFills.filter((taken) => ['*', 'applyTemplate', 'applyTemplateStructure', 'seedCopy'].includes(taken.split(': ')[1]!)).sort()).toEqual(['agent.ts: applyTemplateStructure', 'agent.ts: seedCopy'])
+    expect(fromFills.filter((taken) => ['*', 'applyTemplate', 'applyTemplateStructure', 'seedCopy'].includes(taken.split(': ')[1]!)).sort()).toEqual(['agent.ts: applyTemplate', 'agent.ts: applyTemplateStructure', 'agent.ts: seedCopy'])
   })
 })
