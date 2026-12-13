@@ -291,9 +291,12 @@ function make(doc: Y.Doc, op: string, args: Args, step: Readied, writer: string,
       list.moveFolder(doc, folder.id, parent, index(args) ?? Number.MAX_SAFE_INTEGER)
       return null
     }
-    case 'delete_folder':
-      list.deleteFolder(doc, folderHere(doc, text(args, 'folder')).id)
+    case 'delete_folder': {
+      const folder = folderHere(doc, text(args, 'folder')).id
+      refuseUnsettledIn(doc, folder, 'delete')
+      list.deleteFolder(doc, folder)
       return null
+    }
     case 'save_custom_template': {
       const listed = readDocument(doc, listedHere(doc, text(args, 'document')).id)!
       const named = title(optionalText(args, 'title') ?? shownTitle(listed))
@@ -553,6 +556,74 @@ export function readTemplates(doc: Y.Doc): ReadTemplate[] {
 export function readCustomBlocks(doc: Y.Doc): ReadCustomBlock[] {
   const parts = unsettledParts(doc)
   return saving.listCustomBlocks(doc).map(({ customBlock: { name, ...held }, ...each }) => unsettle({ ...each, name, customBlock: held }, parts.get(`blocks|${each.id}`)))
+}
+
+type Inside = 'yes' | 'no' | 'unsettled'
+
+/**
+ * The things whose being inside a folder, or a folder under it, turns on a
+ * conflict over where they sit: each has such a conflict of its own, and its
+ * candidates do not all put it inside, or all outside. A folder whose
+ * candidates disagree leaves what is in it unsettled too, but only the folder
+ * is named, since settling it settles them. Folders come first, each list in
+ * the order the collection shows it.
+ */
+export function unsettledIn(doc: Y.Doc, root: string): (ReadFolder | ReadDocument)[] {
+  const conflicts = contentsConflicts(doc)
+  const candidatesAt = (map: string, id: string, key: string) => conflicts.find((each) => each.map === map && each.id === id && each.key === key)?.candidates.map((each) => each.value)
+  const folders = readFolders(doc)
+  const parentOf = new Map(list.listFolders(doc).map((folder) => [folder.id, folder.parent]))
+  const known = new Map<string, Inside>()
+  const visiting = new Set<string>()
+
+  // `looped` says the answer met a folder still being worked out, so it holds only from where the walk started and is not kept.
+  const folderInside = (id: string): { inside: Inside; looped: boolean } => {
+    if (id === root) return { inside: 'yes', looped: false }
+    const found = known.get(id)
+    if (found) return { inside: found, looped: false }
+    // A folder met again on the way up is in a loop, which leaves it at the top.
+    if (visiting.has(id)) return { inside: 'no', looped: true }
+    visiting.add(id)
+    const answer = agreed(candidatesAt('folders', id, 'parent') ?? [parentOf.get(id) ?? null])
+    visiting.delete(id)
+    if (!answer.looped) known.set(id, answer.inside)
+    return answer
+  }
+  // A folder that is not there leaves what names it at the top.
+  const valueInside = (value: unknown) => (typeof value === 'string' && parentOf.has(value) ? folderInside(value) : { inside: 'no' as const, looped: false })
+  function agreed(values: unknown[]): { inside: Inside; looped: boolean } {
+    const each = values.map(valueInside)
+    const kinds = new Set(each.map((one) => one.inside))
+    return { inside: kinds.size === 1 ? [...kinds][0]! : 'unsettled', looped: each.some((one) => one.looped) }
+  }
+
+  const named: (ReadFolder | ReadDocument)[] = []
+  for (const folder of folders) {
+    const values = folder.id === root ? undefined : candidatesAt('folders', folder.id, 'parent')
+    if (values && agreed(values).inside === 'unsettled') named.push(folder)
+  }
+  for (const listed of readDocuments(doc)) {
+    const values = candidatesAt('documents', listed.id, 'folder')
+    if (values && agreed(values).inside === 'unsettled') named.push(listed)
+  }
+  return named
+}
+
+const quoted = (thing: { title?: string }) => `“${shownTitle(thing)}”`
+
+/** Refuse what would be done to a folder while it is unsettled whether something is inside it, naming up to three such things and how many more. */
+export function refuseUnsettledIn(doc: Y.Doc, folder: string, verb: 'move' | 'copy' | 'delete'): void {
+  const named = unsettledIn(doc, folder)
+  if (named.length === 0) return
+  const shown = named.slice(0, 3).map(quoted)
+  const more = named.length - shown.length
+  const who = named.length === 1 ? shown[0]! : more > 0 ? `${shown.join(', ')} and ${more} more` : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)!}`
+  const of = quoted(readFolders(doc).find((each) => each.id === folder) ?? {})
+  throw new OperationError(
+    named.length === 1
+      ? `${who} is in conflict over whether it is in ${of}. Settle where it sits, then ${verb} the folder.`
+      : `${who} are in conflict over whether they are in ${of}. Settle where each sits, then ${verb} the folder.`,
+  )
 }
 
 /** Every place of the contents that people set without seeing each other's change, with every candidate. */

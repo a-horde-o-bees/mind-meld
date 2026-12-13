@@ -4,7 +4,7 @@ import { LAST_EDITOR_LEAVING } from '../lib/delete-prompt'
 import { makeId } from '../lib/id'
 import { adoptListed, deleteFolder, deleteListed, folderContents, getListed, listFolders, PLACE_KEYS, plantFolders, type Folder } from './collection-list'
 import { conflictsHeld, dropConflicts, type CarriedConflict } from './contents-conflicts'
-import { readDocument, type ContentsWhatIf, type ReadDocument } from './contents'
+import { readDocument, refuseUnsettledIn, type ContentsWhatIf, type ReadDocument } from './contents'
 import type { CollectionHistoryPage } from './collection-history'
 import { OperationError, type Accepting } from './operations'
 
@@ -93,6 +93,8 @@ export type OnlineRead =
   | { of: 'history_sizes'; document: string }
   /** The collection's history, every change to its contents and every change made online, newest first, a page at a time: `cursor` is the `next` the page before answered. */
   | { of: 'history'; cursor?: string; limit?: number }
+  /** What a copy of a folder takes, as the collection's list on the server holds it, by id: refused while it is unsettled whether something is inside the folder. */
+  | { of: 'folder_copy'; folder: string }
 
 export interface Member {
   userId: string
@@ -173,7 +175,9 @@ export type OnlineAnswer<R extends OnlineRead> = R extends { of: 'members' }
       ? CollectionStorage
       : R extends { of: 'history' }
         ? CollectionHistoryPage
-        : HistorySizes
+        : R extends { of: 'folder_copy' }
+          ? { folders: string[]; documents: string[] }
+          : HistorySizes
 
 export interface CollectionSummary {
   id: string
@@ -254,7 +258,7 @@ export interface Moving {
 const carriedParts = (moved: string) => ({ map, id, key }: { map: string; id: string; key: string }) =>
   map === 'documents' ? ['title', 'icon', ...(id === moved ? [] : PLACE_KEYS.documents)].includes(key) : map === 'folders' && ['title', ...(id === moved ? [] : PLACE_KEYS.folders)].includes(key)
 
-/** Read what a move takes from the list it leaves, refusing one the list does not hold. */
+/** Read what a move takes from the list it leaves, refusing one the list does not hold, and a folder while it is unsettled whether something is inside it. */
 export function movingOut(list: Y.Doc, which: { document: string } | { folder: string }): Moving {
   let moving: Moving
   if ('document' in which) {
@@ -263,6 +267,7 @@ export function movingOut(list: Y.Doc, which: { document: string } | { folder: s
     moving = { folders: [], documents: [listed] }
   } else {
     if (!listFolders(list).some((folder) => folder.id === which.folder)) throw new OperationError(`There is no folder ${which.folder} in this collection.`)
+    refuseUnsettledIn(list, which.folder, 'move')
     moving = folderContents(list, which.folder)
   }
   const ids = { documents: moving.documents.map((listed) => listed.id), folders: moving.folders.map((folder) => folder.id) }
@@ -270,17 +275,28 @@ export function movingOut(list: Y.Doc, which: { document: string } | { folder: s
 }
 
 /**
+ * What a copy of a folder takes from the list it is copied from: the folder
+ * and every folder and document under it, by id. Refused, as a move is, while
+ * it is unsettled whether something is inside it.
+ */
+export function copyingOut(list: Y.Doc, folder: string): { folders: string[]; documents: string[] } {
+  if (!listFolders(list).some((each) => each.id === folder)) throw new OperationError(`There is no folder ${folder} in this collection.`)
+  refuseUnsettledIn(list, folder, 'copy')
+  const taken = folderContents(list, folder)
+  return { folders: taken.folders.map((each) => each.id), documents: taken.documents.map((listed) => listed.id) }
+}
+
+/**
  * Where what a move brings sits in the collection it goes to: the id each of
  * its folders is made again under, by the id it had, and its conflicts kept
  * there. A document keeps its id. A value in conflict over where a thing sits
- * names a folder that came with it by the id that folder has here, and one
- * that did not come, or the top of the collection it left, as the top here.
+ * names a folder that came with it, by the id that folder has here.
  */
 export function arriving(moving: Moving): { folders: Map<string, string>; conflicts: CarriedConflict[] } {
   const folders = new Map(moving.folders.map((folder) => [folder.id, makeId()]))
   const conflicts = (moving.conflicts ?? []).map((each) => {
     const id = each.map === 'folders' ? (folders.get(each.id) ?? each.id) : each.id
-    const value = each.key === 'folder' || each.key === 'parent' ? (typeof each.value === 'string' ? (folders.get(each.value) ?? null) : null) : each.value
+    const value = (each.key === 'folder' || each.key === 'parent') && typeof each.value === 'string' ? (folders.get(each.value) ?? each.value) : each.value
     return { ...each, id, value }
   })
   return { folders, conflicts }

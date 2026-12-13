@@ -498,6 +498,11 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
             return (await storageOfDocuments(db, userId, collection)) as never
           case 'history':
             return (await readCollectionHistory(db, userId, collection, read, runtime.rooms)) as never
+          case 'folder_copy': {
+            if (!(await membership(db, userId, collection))) throw new CollectionError(404, 'No such collection.')
+            if (typeof read.folder !== 'string') throw new CollectionError(400, 'Name the folder to copy.')
+            return (await runtime.rooms(listRoomOf(collection), { call: 'read_copying', folder: read.folder })) as never
+          }
           case 'history_sizes': {
             const room = documentRoom(read.document)
             if (!isValidRoom(room) || (await locateDocument(db, userId, room)) !== collection) throw new CollectionError(404, 'unknown room')

@@ -32,7 +32,15 @@ vi.mock('./docs', async (importActual) => ({
 let answer: (copying?: Copying) => Promise<Response>
 const registering: string[] = []
 const copying: Copying[] = []
-vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+// What the server answers a read of what a folder's copy takes; `copyRead` lists the reads asked.
+let folderCopy: () => Response
+const copyRead: string[] = []
+vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+  if (url.includes('/reads?')) {
+    copyRead.push(decodeURIComponent(url))
+    return folderCopy()
+  }
+  if (!init) throw new Error(`unexpected request ${url}`)
   const body = JSON.parse(init.body as string) as { collectionId: string; copying?: Copying }
   registering.push(`${decodeURIComponent(url.slice('/api/rooms/'.length))} ${body.collectionId}`)
   if (body.copying) copying.push(body.copying)
@@ -44,7 +52,9 @@ beforeEach(() => {
   made.length = 0
   registering.length = 0
   copying.length = 0
+  copyRead.length = 0
   answer = async () => Response.json({ collectionId: 'c1' })
+  folderCopy = () => Response.json({ folders: [], documents: [] })
 })
 
 const FULL = 'This collection has no room for another document: it has used the 100 MB a collection can store. Free some of its storage to make one.'
@@ -123,6 +133,18 @@ describe('a copy made in another collection', () => {
     const [copied] = await transferFolder('copy', folder.id, from, 'c1', 'c2', 'u1')
     expect(copying).toEqual([{ source: packing.id, title: 'same', icon: true }])
     expect(copied).toMatchObject({ title: 'Packing', icon: '🧳' })
+  })
+
+  it('asks the server whether a folder can be copied before anything is made, and makes nothing where it refuses, saying why', async () => {
+    const from = new Y.Doc()
+    const folder = createFolder(from, 'Work')
+    listDocument(from, 'document', 'Notes', 'u1', folder.id)
+    const reason = '“Notes” is in conflict over whether it is in “Work”. Settle where it sits, then copy the folder.'
+    folderCopy = () => Response.json({ error: reason }, { status: 400 })
+    await expect(transferFolder('copy', folder.id, from, 'c1', 'c2', 'u1')).rejects.toMatchObject({ reason })
+    expect(copyRead).toEqual([`/api/collections/c1/reads?of=folder_copy&folder=${folder.id}`])
+    expect(registering).toEqual([])
+    expect(made).toEqual([])
   })
 
   it('is refused offline, listing nothing, since only the server can give it what it carries', async () => {
