@@ -5,7 +5,7 @@ import { localCollection } from '@mind-meld/core/collab/collection-channel'
 import { createFolder, listDocument, moveListed, updateListed } from '@mind-meld/core/collab/collection-list'
 import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
 import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
-import { saveBlock, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
+import { heldOf, saveBlock, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import { learn, nameWriter } from '../lib/writer-names'
 import { conflictedIds } from '../collab/contents'
 import { ConflictMark, conflictedThings, ContentsConflictsDialog } from './ContentsConflicts'
@@ -15,7 +15,7 @@ const learned = learn({}, [{ userId: 'u-ana', name: 'Ana' }, { userId: 'u-ben', 
 const nameOf = (writer: string) => nameWriter(writer, learned)
 const block = (name: string, words: string): CustomBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as CustomBlock['blocks'][number]['block'], text: words }], slots: [] })
 
-/** A collection's list where Ana and Ben renamed a document, moved it into two folders, and saved a block over two ways. */
+/** A collection's list where Ana and Ben renamed a document, moved it into two folders, and renamed a custom block and saved it over two ways. */
 function argued() {
   const doc = new Y.Doc()
   const trips = createFolder(doc, 'Trips')
@@ -26,7 +26,8 @@ function argued() {
   addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }], CONTENTS_PLACES)
   addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ana' }, { value: work.id, by: 'u-ben' }, { value: 'gone', by: 'agent:u-ben' }], CONTENTS_PLACES)
   addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'order' }, [{ value: 'Zz', by: 'u-ana' }], CONTENTS_PLACES)
-  addPlaceConflict(doc, { map: 'blocks', id: customBlock.id, key: 'saved' }, [{ value: JSON.stringify(block('Kanban', 'From Ana')), by: 'u-ana' }], CONTENTS_PLACES)
+  addPlaceConflict(doc, { map: 'blocks', id: customBlock.id, key: 'name' }, [{ value: 'Kanban', by: 'u-ana' }], CONTENTS_PLACES)
+  addPlaceConflict(doc, { map: 'blocks', id: customBlock.id, key: 'block' }, [{ value: heldOf(block('Board', 'From Ana')), by: 'u-ana' }], CONTENTS_PLACES)
   return { doc, trips, work, plan, customBlock }
 }
 
@@ -40,7 +41,9 @@ describe('the conflicts of a collection’s contents', () => {
     const { doc } = argued()
     const shown = dialog(doc, false)
     expect(shown).toContain('Document “Plan B” · title')
-    for (const line of ['Plan A Ana Keep', 'Plan B Ben · showing now Keep', 'In “Trips” Ana Keep', 'In “Work” Ben · showing now Keep', 'In a folder that is gone Agent of Ben Keep', '“Kanban” Ana Keep', '“Board” Unknown · showing now Keep']) expect(shown).toContain(line)
+    for (const line of ['Plan A Ana Keep', 'Plan B Ben · showing now Keep', 'In “Trips” Ana Keep', 'In “Work” Ben · showing now Keep', 'In a folder that is gone Agent of Ben Keep']) expect(shown).toContain(line)
+    expect(shown).toContain('Custom block “Board” · name\n Kanban Ana Keep\n Board Unknown · showing now Keep')
+    expect(shown).toContain('Custom block “Board” · what it holds\n As Ana saved it Ana Keep\n As it is now Unknown · showing now Keep')
     // Where it sits among a folder's documents goes with which folder it is in.
     expect(shown).not.toContain('position')
     expect(shown).not.toContain('@')
@@ -62,7 +65,7 @@ describe('the conflicts of a collection’s contents', () => {
     const place = conflictedThings(contents, contents.conflicts(), nameOf)[0]!.parts.find((part) => part.key === 'folder')!
     await place.candidates.find((each) => each.label === 'In “Trips”')!.keep()
     expect(contents.document(plan.id)).toMatchObject({ title: 'Plan A', folder: trips.id })
-    expect(contents.conflicts().map((each) => each.map)).toEqual(['blocks'])
+    expect(contents.conflicts().map((each) => each.map)).toEqual(['blocks', 'blocks'])
   })
 
   it('says a position is where its writer put it, where no folder is in conflict', () => {

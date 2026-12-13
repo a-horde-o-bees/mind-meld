@@ -6,7 +6,7 @@ import { contentsConflicts, CONTENTS_PLACES, settleContentsConflict } from './co
 import { contentsWhatIf, makeContents } from './contents'
 import { localCollection } from './collection-channel'
 import { addPlaceConflict, DOCUMENT_PLACES, type Place } from './place-conflicts'
-import { listCustomBlocks, saveBlock, saveOver, type CustomBlock } from './custom-blocks'
+import { heldOf, listCustomBlocks, saveBlock, saveOver, type CustomBlock } from './custom-blocks'
 
 const block = (name: string, text = 'Hello'): CustomBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as CustomBlock['blocks'][number]['block'], text }], slots: [] })
 
@@ -52,13 +52,15 @@ describe('what a collection’s list keeps in conflict', () => {
       { map: 'templates', id: 't1', key: 'title' },
       { map: 'templates', id: 't1', key: 'icon' },
       { map: 'templates', id: 't1', key: 'structure' },
-      { map: 'blocks', id: customBlock.id, key: 'saved' },
+      { map: 'blocks', id: customBlock.id, key: 'name' },
+      { map: 'blocks', id: customBlock.id, key: 'block' },
     ]) expect(addPlaceConflict(doc, place, two, CONTENTS_PLACES), `${place.map}|${place.key}`).toBe(true)
     for (const place of [
       { map: 'documents', id: plan.id, key: 'updatedAt' },
       { map: 'documents', id: plan.id, key: 'base' },
       { map: 'blocks', id: customBlock.id, key: 'version' },
       { map: 'blocks', id: customBlock.id, key: 'saver' },
+      { map: 'blocks', id: customBlock.id, key: 'saved' },
       { map: 'fields', id: plan.id, key: 'name' },
     ]) expect(addPlaceConflict(doc, place, two, CONTENTS_PLACES), `${place.map}|${place.key}`).toBe(false)
   })
@@ -187,18 +189,54 @@ describe('settling a conflict in a collection’s contents', () => {
     expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual([trips.id, work.id, null])
   })
 
-  it('saves a custom block kept over again, and settles a conflict on one by saving over it', () => {
+  it('saves what a custom block holds, kept, over again under the name it has, and settles a conflict on it by saving over it', () => {
     const doc = new Y.Doc()
     const customBlock = saveBlock(doc, block('Board', 'From Ben'))
-    const place = { map: 'blocks', id: customBlock.id, key: 'saved' }
-    addPlaceConflict(doc, place, [{ value: JSON.stringify(block('Board', 'From Ana')), by: 'u-ana' }, { value: JSON.stringify(block('Board', 'From Ben')), by: 'u-ben' }], CONTENTS_PLACES)
-    makeContents(doc, [{ op: 'settle_conflict', ...place, value: JSON.stringify(block('Board', 'From Ana')) }])
-    expect(listCustomBlocks(doc)[0]!.customBlock.blocks[0]!.text).toBe('From Ana')
+    const place = { map: 'blocks', id: customBlock.id, key: 'block' }
+    addPlaceConflict(doc, place, [{ value: heldOf(block('Board', 'From Ana')), by: 'u-ana' }, { value: heldOf(block('Board', 'From Ben')), by: 'u-ben' }], CONTENTS_PLACES)
+    makeContents(doc, [{ op: 'settle_conflict', ...place, value: heldOf(block('Board', 'From Ana')) }])
+    expect(listCustomBlocks(doc)[0]!.customBlock).toEqual(block('Board', 'From Ana'))
     expect(listCustomBlocks(doc)[0]!.version).not.toBe(customBlock.version)
     expect(contentsConflicts(doc)).toEqual([])
-    addPlaceConflict(doc, place, [{ value: JSON.stringify(block('Board', 'Other')), by: 'u-ben' }], CONTENTS_PLACES)
+    addPlaceConflict(doc, place, [{ value: heldOf(block('Board', 'Other')), by: 'u-ben' }], CONTENTS_PLACES)
     saveOver(doc, customBlock.id, block('Board', 'Again'))
     expect(contentsConflicts(doc)).toEqual([])
+  })
+
+  it('renames a custom block to the name kept, keeping its version, and settles a conflict on its name by renaming it', () => {
+    const doc = new Y.Doc()
+    const customBlock = saveBlock(doc, block('Kanban'))
+    const place = { map: 'blocks', id: customBlock.id, key: 'name' }
+    addPlaceConflict(doc, place, [{ value: 'Kanban', by: 'u-ana' }, { value: 'Tasks', by: 'u-ben' }], CONTENTS_PLACES)
+    makeContents(doc, [{ op: 'settle_conflict', ...place, value: 'Tasks' }])
+    expect(listCustomBlocks(doc)[0]).toMatchObject({ version: customBlock.version, customBlock: { name: 'Tasks' } })
+    expect(contentsConflicts(doc)).toEqual([])
+    addPlaceConflict(doc, place, [{ value: 'Board', by: 'u-ana' }], CONTENTS_PLACES)
+    makeContents(doc, [{ op: 'change_custom_block', custom_block: customBlock.id, name: 'Tasks' }])
+    expect(contentsConflicts(doc)).toEqual([])
+    addPlaceConflict(doc, place, [{ value: 'Board', by: 'u-ana' }], CONTENTS_PLACES)
+    // Saving over under the name that stands leaves a conflict on the name as it is; under another name it settles it.
+    saveOver(doc, customBlock.id, block('Tasks', 'Again'))
+    expect(contentsConflicts(doc).map((each) => each.key)).toEqual(['name'])
+    saveOver(doc, customBlock.id, block('Board', 'Again'))
+    expect(contentsConflicts(doc)).toEqual([])
+  })
+
+  it('reads a conflict kept under saved, where a custom block held its name inside, as one on what it holds, and settles it so', () => {
+    const doc = new Y.Doc()
+    const entry = doc.getMap<Y.Map<unknown>>('blocks').set('old', new Y.Map<unknown>())
+    entry.set('version', 'v1')
+    entry.set('order', 'a0')
+    entry.set('saved', JSON.stringify(block('Board', 'From Ben')))
+    // Stored as the room kept it, which `addPlaceConflict` no longer writes.
+    conflictsMap(doc).set('blocks|old|saved|1', { value: JSON.stringify(block('Board', 'From Ana')), writer: 'u-ana' })
+    conflictsMap(doc).set('blocks|old|saved|2', { value: JSON.stringify(block('Board', 'From Ben')), writer: 'u-ben' })
+    const [conflict] = contentsConflicts(doc)
+    expect(conflict).toEqual({ map: 'blocks', id: 'old', key: 'block', standing: heldOf(block('Board', 'From Ben')), candidates: [{ value: heldOf(block('Board', 'From Ana')), by: 'u-ana' }, { value: heldOf(block('Board', 'From Ben')), by: 'u-ben' }] })
+    makeContents(doc, [{ op: 'settle_conflict', map: 'blocks', id: 'old', key: 'block', value: conflict!.candidates[0]!.value }])
+    expect(listCustomBlocks(doc)[0]!.customBlock).toEqual(block('Board', 'From Ana'))
+    expect(conflictsMap(doc).size).toBe(0)
+    expect(entry.has('saved')).toBe(false)
   })
 
   it('lets a reader see the conflicts and refuses their settling', async () => {

@@ -6,7 +6,7 @@ import { channelOf } from '@mind-meld/core/collab/channel'
 import { readingOf } from '@mind-meld/core/collab/reading'
 import { saveBlock, liftBlock, listCustomBlocks, originOf, placeBlock, recordSavers, setOrigin, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import { learn, nameWriter } from '../lib/writer-names'
-import { CodeNotice, codeSaid, ReachableCustomBlocks, type CollectionCustomBlocks } from './CustomBlocks'
+import { CodeNotice, codeSaid, CustomBlockActions, ReachableCustomBlocks, savedOver, type CollectionCustomBlocks } from './CustomBlocks'
 
 const learned = learn({}, [
   { userId: 'u-ana', name: 'Ana' },
@@ -91,5 +91,33 @@ describe('who saved a block with code', () => {
     expect(codeSaid(collectionCustomBlocksWith('u-ana'), 'u-ana')).toBe('Contains code, saved to Household by you. It runs apart from the app and reaches only the tables it is wired to.')
     expect(codeSaid(collectionCustomBlocksWith('u-ben'), 'u-ben')).toContain('by Ben.')
     expect(codeSaid(collectionCustomBlocksWith(null), undefined)).toContain('by Unknown.')
+  })
+})
+
+describe('renaming a custom block where it is offered', () => {
+  const actions = (canSave: boolean) => {
+    const collectionCustomBlocks = { ...collectionCustomBlocksWith('u-ana'), canSave }
+    return renderToStaticMarkup(<CustomBlockActions collectionCustomBlocks={collectionCustomBlocks} entry={collectionCustomBlocks.entries[0]!} onRename={() => {}} />)
+  }
+
+  it('is offered, beside deleting it, to someone who can change the collection it is saved to', () => {
+    expect(actions(true)).toContain('aria-label="Rename the custom block Tally"')
+    expect(actions(true)).toContain('title="Rename this custom block"')
+    expect(actions(true)).toContain('aria-label="Delete the custom block Tally"')
+  })
+
+  it('is not offered to someone who can only read that collection', () => {
+    expect(actions(false)).toBe('')
+  })
+})
+
+describe('saving a block over a custom block', () => {
+  it('keeps what the custom block is called, whatever the block saved over it is called', () => {
+    const collectionCustomBlocks = collectionCustomBlocksWith('u-ana')
+    const doc = new Y.Doc()
+    const lifted = liftBlock(doc, addBlock(doc, { kind: 'code', name: 'Counter', script: 'render(1)' }).id).customBlock
+    expect(savedOver(lifted, collectionCustomBlocks.entries[0]!, 'Counter')).toMatchObject({ name: 'Tally', blocks: [{ block: { name: 'Counter' } }] })
+    const unnamed = liftBlock(doc, addBlock(doc, { kind: 'code', script: 'render(2)' }).id).customBlock
+    expect(savedOver(unnamed, collectionCustomBlocks.entries[0]!, 'Code')).toMatchObject({ name: 'Tally', blocks: [{ block: { name: 'Tally' } }] })
   })
 })

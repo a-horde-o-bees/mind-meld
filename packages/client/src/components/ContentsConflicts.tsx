@@ -27,15 +27,6 @@ export const thingOf = ({ map, id }: Pick<PlaceConflict, 'map' | 'id'>) => `${ma
 
 const PLACE = ['folder', 'parent']
 
-function customBlockName(stored: unknown): string | undefined {
-  try {
-    const saved = JSON.parse(String(stored)) as { name?: unknown }
-    return typeof saved.name === 'string' ? saved.name : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * Everything in conflict in a collection's contents, thing by thing, in words:
  * each candidate with who wrote it, named by `nameOf`, and what keeping it
@@ -61,11 +52,10 @@ export function conflictedThings(contents: LocalCollection, conflicts: readonly 
       return folder ? `In ${quoted(folder.title)}` : 'In a folder that is gone'
     }
     if (conflict.key === 'order') return by !== UNKNOWN_NAME ? `Where ${by} put it` : standing ? 'Where it is now' : 'Somewhere else'
-    if (conflict.map === 'blocks') return quoted(customBlockName(value))
-    if (conflict.key === 'structure') return by !== UNKNOWN_NAME ? `As ${by} saved it` : standing ? 'As it is now' : 'Another version'
+    if (conflict.key === 'structure' || (conflict.map === 'blocks' && conflict.key === 'block')) return by !== UNKNOWN_NAME ? `As ${by} saved it` : standing ? 'As it is now' : 'Another version'
     return value === null || value === '' ? 'Empty' : String(value)
   }
-  const aspectOf = ({ key }: PlaceConflict): string => (key === 'title' ? 'title' : key === 'icon' ? 'icon' : PLACE.includes(key) ? 'folder' : key === 'order' ? 'position' : 'what it holds')
+  const aspectOf = ({ key }: PlaceConflict): string => (key === 'title' ? 'title' : key === 'name' ? 'name' : key === 'icon' ? 'icon' : PLACE.includes(key) ? 'folder' : key === 'order' ? 'position' : 'what it holds')
 
   const things = new Map<string, ConflictedThing>()
   const placed = new Set(conflicts.filter((each) => PLACE.includes(each.key)).map(thingOf))
