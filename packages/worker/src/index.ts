@@ -4,16 +4,16 @@ import { routePartykitRequest } from 'partyserver'
 import { accountFootprint, agentApproved, deleteAccount, hasName, listAgentApps, NEEDS_NAME, revokeAgentApp } from './account'
 import type { RoomCall } from './agent'
 import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
-import { CollectionError, listCollections, orderCollections, registerDocument, resolveRoomAccess, locateDocument, unregisterDocument } from './collections'
+import { CollectionError, listCollections, orderCollections, registerDocument, resolveRoomAccess, locateDocument } from './collections'
 import { listVar, type Env } from './env'
 import { readAccountRetention, setAccountRetention } from './retention'
-import { CAPS, collectionStoresTooMuch, storageOfCollections } from './limits'
+import { CAPS, storageOfCollections } from './limits'
 import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
 import { accountOf } from '@mind-meld/core/lib/writers'
 import { inviteEmail, sendMail } from './mailer'
 import { roomsOf } from './members'
-import { online, Refusal, type Runtime } from './online'
+import { online, Refusal, removeDocument, type Runtime } from './online'
 import { NeedsAccepting, OperationError } from '@mind-meld/core/collab/operations'
 import type { OnlineRead } from '@mind-meld/core/collab/online'
 import { agentServer, ToolError } from './mcp'
@@ -44,7 +44,7 @@ export default {
     }
 
     if (url.pathname === '/mcp') {
-      return serveAgents(request, env)
+      return serveAgents(request, env, ctx)
     }
 
     // Which optional sign-in methods are live, so the client only renders
@@ -136,7 +136,7 @@ const OAUTH_DISCOVERY = /^\/\.well-known\/(?:oauth-authorization-server|oauth-pr
  * issued for this address, after a person signed in and approved the agent;
  * without one it is told where to send the person to do that.
  */
-function serveAgents(request: Request, env: Env): Promise<Response> {
+function serveAgents(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const protect = requireMcpAuth(
     getAuth(env),
     async (authorised, claims) => {
@@ -146,7 +146,8 @@ function serveAgents(request: Request, env: Env): Promise<Response> {
         return json({ error: 'this app is no longer approved for the account' }, 401)
       }
       if (!(await hasName(env.DB, userId))) return json({ error: NEEDS_NAME }, 403)
-      const access = { db: env.DB, userId, origin: env.APP_URL, rooms: (room: string, call: RoomCall) => askRoom(env, room, call, userId) }
+      const runtime = runtimeOf(env, ctx, agentOf(env, userId))
+      const access = { db: env.DB, userId, origin: env.APP_URL, rooms: runtime.rooms, runtime }
       // Nothing is kept between requests, so there is nothing to stream:
       // every answer is one JSON body.
       return createMcpHandler(() => agentServer(access), { responseMode: 'json' }).fetch(authorised)
@@ -365,12 +366,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
     return json({ collectionId })
   }
 
-  const collectionId = await locateDocument(env.DB, user.id, name)
-  const full = collectionId !== null && (await collectionStoresTooMuch(env.DB, collectionId))
-  await unregisterDocument(env.DB, user.id, name)
-  await wipeRoom(env, name)
-  // As after a discard: the rooms of a collection that was full are told to look again once it is not.
-  if (full && !(await collectionStoresTooMuch(env.DB, collectionId))) ctx.waitUntil(roomsOf(env.DB, collectionId).then((rooms) => recheck(env, rooms)))
+  await removeDocument(env.DB, user.id, name, runtimeOf(env, ctx, personOf(user)))
   return json({ ok: true })
 }
 
@@ -412,20 +408,33 @@ async function tellCollectionsChanged(env: Env, rooms: Promise<string[]> | strin
   }
 }
 
+/** Who a collection's channel is used by: an account, in the app as the person or through their agent. */
+interface Acting {
+  userId: string
+  asPerson: boolean
+  /** What an invite they send calls them, read only when one is sent. */
+  name(): Promise<string>
+}
+
+const personOf = (user: SessionUser): Acting => ({ userId: user.id, asPerson: true, name: async () => user.name })
+
+const agentOf = (env: Env, userId: string): Acting => ({ userId, asPerson: false, name: async () => (await namesOf(env.DB, [userId]))[userId] ?? 'Someone' })
+
 /**
  * What the Worker's runtime gives the online kind of a collection's channel,
- * for one signed-in person making it in the app.
+ * for one account, in the app or through their agent, whose changes to rooms
+ * are recorded as theirs or their agent's.
  */
-function runtimeOf(env: Env, ctx: ExecutionContext, user: SessionUser): Runtime {
+function runtimeOf(env: Env, ctx: ExecutionContext, acting: Acting): Runtime {
   return {
-    rooms: (room, call) => askRoom(env, room, call, user.id, true),
+    rooms: (room, call) => askRoom(env, room, call, acting.userId, acting.asPerson),
     discard: async (room, before) =>
       (await (await roomAt(env, room).fetch(new Request(`https://room.internal${DISCARD_PATH}`, { method: 'POST', body: JSON.stringify({ before }) }))).json()) as DiscardAnswer,
     sizes: async (room) => (await roomAt(env, room).fetch(new Request(`https://room.internal${SIZES_PATH}`))).json(),
     wipe: (room) => wipeRoom(env, room),
     recheck: (rooms) => recheck(env, rooms),
     tell: (rooms) => tellCollectionsChanged(env, rooms),
-    announce: (_collectionId, collectionName, added) => announce(env, user, collectionName, added),
+    announce: (_collectionId, collectionName, added) => announce(env, acting, collectionName, added),
     later: (work) => ctx.waitUntil(work),
   }
 }
@@ -452,7 +461,7 @@ async function handleCollectionRequest(
     .map(decodeURIComponent)
   const body = async () => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>
   const notAllowed = () => json({ error: 'method not allowed' }, 405)
-  const reach = online(env.DB, user.id, runtimeOf(env, ctx, user))
+  const reach = online(env.DB, user.id, runtimeOf(env, ctx, personOf(user)))
 
   if (id === '') {
     if (request.method === 'GET') return json(await reach.collections())
@@ -483,14 +492,14 @@ async function handleCollectionRequest(
 
 async function announce(
   env: Env,
-  inviter: SessionUser,
+  inviter: Acting,
   collectionName: string,
   added: { email: string; role: 'editor' | 'reader'; hasAccount: boolean },
 ): Promise<void> {
   try {
     await sendMail(env, {
       to: added.email,
-      ...inviteEmail(inviter.name, collectionName, added.role, env.APP_URL, added.hasAccount),
+      ...inviteEmail(await inviter.name(), collectionName, added.role, env.APP_URL, added.hasAccount),
     })
   } catch (err) {
     // The person is already invited; a failed notice must not undo or hide that.

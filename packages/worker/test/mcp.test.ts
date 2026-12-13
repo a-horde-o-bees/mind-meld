@@ -1,7 +1,12 @@
 import { createFolder, moveListed } from '@mind-meld/core/collab/collection-list'
+import { makeContents, READ_ONLY_COLLECTION, readDocuments, readTemplates } from '@mind-meld/core/collab/contents'
+import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
+import { readRecords, readStructure } from '@mind-meld/core/collab/operations'
 import { conflictsMap, writerOf } from '@mind-meld/core/collab/conflict-entries'
 import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
-import { addConflict } from '@mind-meld/core/collab/records'
+import { addConflict, addField, addRecord, addTable, inTable } from '@mind-meld/core/collab/records'
+import { addBlock } from '@mind-meld/core/collab/blocks'
+import { applyTemplate, TEMPLATES } from '@mind-meld/core/collab/templates'
 import { originOf, recordSavers } from '@mind-meld/core/collab/saved-blocks'
 import { openWalk, type Download } from '@mind-meld/core/collab/history-walk'
 import { FRAME_EVENTS } from '@mind-meld/core/lib/coded-markup'
@@ -9,14 +14,15 @@ import { createMcpHandler } from '@modelcontextprotocol/server'
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { answerRoomCall, NeedsAccepting, OperationError, writes, type RoomCall } from '../src/agent'
+import { answerRoomCall, fromBase64, NeedsAccepting, OperationError, versionsRead, writes, type RoomCall } from '../src/agent'
 import { createCollection } from '../src/collections'
 import { History, HistoryError } from '../src/history'
 import { memoryStorage } from './history-storage'
 import { CAPS } from '../src/limits'
 import { addPerson } from '../src/members'
+import type { Runtime } from '../src/online'
 import { listRoomOf } from '../src/routing'
-import { agentServer, CHANGE_GROUPS, ToolError, TOOLS } from '../src/mcp'
+import { agentServer, CHANGE_GROUPS, contentsOf, ToolError, TOOLS } from '../src/mcp'
 import { addMember, addUser, migratedDatabase } from './d1'
 
 /** Rooms as plain documents, answering as a room does. Every change is recorded as `writer`'s. */
@@ -44,7 +50,21 @@ function rooms() {
       throw err
     }
   }
-  return { docs, ask, said }
+  // What the online kind reaches beyond the database: a room's storage goes with the plain document standing for it.
+  const runtime: Runtime = {
+    rooms: ask,
+    discard: () => Promise.reject(new Error('no history is discarded here')),
+    sizes: () => Promise.reject(new Error('no history is measured here')),
+    wipe: async (room) => {
+      docs.delete(room)
+      histories.delete(room)
+    },
+    recheck: async () => {},
+    tell: async () => {},
+    announce: async () => {},
+    later: () => {},
+  }
+  return { docs, ask, said, runtime }
 }
 
 let db: D1Database
@@ -53,7 +73,7 @@ let shared: string
 
 /** Call a tool the way an agent does: as JSON-RPC over HTTP, through the MCP server. */
 async function call(userId: string, name: string, args: Record<string, unknown> = {}) {
-  const handler = createMcpHandler(() => agentServer({ db, userId, rooms: world.ask }))
+  const handler = createMcpHandler(() => agentServer({ db, userId, rooms: world.ask, runtime: world.runtime }))
   const response = await handler.fetch(
     new Request('https://planner.example.com/mcp', {
       method: 'POST',
@@ -84,7 +104,7 @@ async function newTasks(): Promise<string> {
 
 describe('the tools an agent has', () => {
   it('describes each one to the agent, marking those that only read', async () => {
-    const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask }))
+    const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask, runtime: world.runtime }))
     const response = await handler.fetch(
       new Request('https://planner.example.com/mcp', {
         method: 'POST',
@@ -112,7 +132,7 @@ describe('the tools an agent has', () => {
     const operations = [...readFileSync(new URL('../../core/src/collab/operations.ts', import.meta.url), 'utf8').split('function make(')[1]!.matchAll(/^ {4}case '([a-z_]+)':/gm)].map((found) => found[1]!)
     const reference = async (group: string) => ((await call('ana', 'describe_changes', { group })).result as unknown as { operations: string }).operations
     const listed = async () => {
-      const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask }))
+      const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', rooms: world.ask, runtime: world.runtime }))
       const response = await handler.fetch(
         new Request('https://planner.example.com/mcp', {
           method: 'POST',
@@ -216,7 +236,7 @@ describe('the tools an agent has', () => {
   })
 
   it('returns a link a person can open to the document it creates', async () => {
-    const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', origin: 'https://planner.example.com', rooms: world.ask }))
+    const handler = createMcpHandler(() => agentServer({ db, userId: 'ana', origin: 'https://planner.example.com', rooms: world.ask, runtime: world.runtime }))
     const response = await handler.fetch(
       new Request('https://planner.example.com/mcp', {
         method: 'POST',
@@ -816,5 +836,163 @@ describe('blocks saved to place again', () => {
     expect((await call('cy', 'saved_blocks', { collection: shared })).error).toContain('No such collection')
     expect((await call('ben', 'saved_blocks', { collection: shared })).result).toHaveLength(1)
     expect((await call('ana', 'saved_blocks', { collection: shared, delete: saved.id })).result).toEqual([])
+  })
+})
+
+describe('the channel onto a collection an agent changes through', () => {
+  const access = (userId: string) => ({ db, userId, rooms: world.ask, runtime: world.runtime })
+  const channel = (userId: string, collection: string, role: 'editor' | 'reader' = 'editor') => contentsOf(access(userId), collection, role)
+  const listed = (collection: string) => (world.docs.get(listRoomOf(collection)) ? readDocuments(world.docs.get(listRoomOf(collection))!).map((each) => each.id) : [])
+  const registered = async (id: string) => (await db.prepare(`select "collectionId" from "document" where "room" = ?`).bind(`document_${id}`).first<{ collectionId: string }>())?.collectionId ?? null
+  const records = (id: string) => readRecords(world.docs.get(`document_${id}`)!, { table: 't-tasks' }).map((record) => record.values['t-title'])
+
+  async function chores(): Promise<string> {
+    const id = await newTasks()
+    await call('ana', 'change_document', { document: id, changes: [{ op: 'add_record', table: 't-tasks', values: { 't-title': 'Sweep' } }] })
+    return id
+  }
+
+  it('makes a copy of a document holding everything it holds, registered in its collection', async () => {
+    const source = await chores()
+    const [made] = await channel('ana', shared).change([{ op: 'add_document', title: 'Chores again', copy_of: source }])
+    expect(listed(shared)).toContain(made!.id)
+    expect(await registered(made!.id)).toBe(shared)
+    expect(records(made!.id)).toEqual(['Sweep'])
+    expect(readStructure(world.docs.get(`document_${made!.id}`)!)).toEqual(readStructure(world.docs.get(`document_${source}`)!))
+  })
+
+  it('copies a document the account can only read into a collection it edits, and refuses a reader any change to the contents', async () => {
+    const source = await chores()
+    const own = (await createCollection(db, 'ben', 'Ben’s')).id
+    const [made] = await channel('ben', own).change([{ op: 'add_document', title: 'Borrowed', copy_of: source }])
+    expect(records(made!.id)).toEqual(['Sweep'])
+    await expect(channel('ben', shared, 'reader').change([{ op: 'add_document', title: 'Mine', copy_of: source }])).rejects.toThrow(READ_ONLY_COLLECTION)
+    expect(listed(shared)).toEqual([source])
+  })
+
+  it('answers a copy of a document in a collection the account is not in as if there were no such document, leaving nothing made', async () => {
+    const theirs = (await createCollection(db, 'cy', 'Cy’s')).id
+    const [elsewhere] = await channel('cy', theirs).change([{ op: 'add_document', title: 'Secret', template: 'tasks' }])
+    await expect(channel('ana', shared).change([{ op: 'add_document', title: 'Peek', copy_of: elsewhere!.id }])).rejects.toThrow('No such document.')
+    await expect(channel('ana', shared).change([{ op: 'add_document', title: 'Peek', copy_of: 'never-made' }])).rejects.toThrow('No such document.')
+    expect(listed(shared)).toEqual([])
+    expect((await db.prepare(`select count(*) as "n" from "document" where "collectionId" = ?`).bind(shared).first<{ n: number }>())!.n).toBe(0)
+  })
+
+  it('refuses a copy into a collection with no room for it whole, leaving nothing listed or registered', async () => {
+    const source = await chores()
+    await db.prepare(`update "document" set "bytes" = ? where "room" = ?`).bind(CAPS.storageBytesPerCollection, `document_${source}`).run()
+    await expect(channel('ana', shared).change([{ op: 'add_document', title: 'One more', copy_of: source }])).rejects.toThrow(
+      'This collection has no room for another document: it has used the 100 MB a collection can store. Free some of its storage to make one.',
+    )
+    expect(listed(shared)).toEqual([source])
+    expect((await db.prepare(`select count(*) as "n" from "document" where "collectionId" = ?`).bind(shared).first<{ n: number }>())!.n).toBe(1)
+  })
+
+  it('saves a document as a template with its structure and blocks and none of its records, and starts a new document from it', async () => {
+    const source = await chores()
+    const [template] = await channel('ana', shared).change([{ op: 'save_template', document: source }])
+    const saved = readTemplates(world.docs.get(listRoomOf(shared))!).find((each) => each.id === template!.id)!
+    expect(saved).toMatchObject({ title: 'Chores', base: 'tree' })
+    expect(saved.structure).not.toContain('Sweep')
+    const [made] = await channel('ana', shared).change([{ op: 'add_document', title: 'Next week', saved_template: template!.id }])
+    expect(await registered(made!.id)).toBe(shared)
+    const started = world.docs.get(`document_${made!.id}`)!
+    expect(readStructure(started)).toEqual(readStructure(world.docs.get(`document_${source}`)!))
+    expect(records(made!.id)).toEqual([])
+  })
+
+  it('saves no template of a document in a collection the account is not in', async () => {
+    const theirs = (await createCollection(db, 'cy', 'Cy’s')).id
+    const [elsewhere] = await channel('cy', theirs).change([{ op: 'add_document', title: 'Secret', template: 'tasks' }])
+    expect((await channel('ana', shared).whatIf([{ op: 'save_template', document: elsewhere!.id }])).would).toBe('refuse')
+    await expect(channel('ana', shared).change([{ op: 'save_template', document: elsewhere!.id }])).rejects.toThrow(OperationError)
+    expect(readTemplates(world.docs.get(listRoomOf(shared))!)).toEqual([])
+  })
+
+  it('deletes a document only once accepted, taking its registration and its storage as the app does', async () => {
+    const id = await chores()
+    await expect(channel('ana', shared).change([{ op: 'delete_document', document: id }])).rejects.toThrow(NeedsAccepting)
+    expect(listed(shared)).toEqual([id])
+    await channel('ana', shared).change([{ op: 'delete_document', document: id }], { confirm: true })
+    expect(listed(shared)).toEqual([])
+    expect(await registered(id)).toBeNull()
+    expect(world.docs.has(`document_${id}`)).toBe(false)
+  })
+
+  it('unlists a document a device listed that never reached the server, with nothing to remove', async () => {
+    await world.ask(listRoomOf(shared), { call: 'read_contents', of: 'documents' })
+    const list = world.docs.get(listRoomOf(shared))!
+    const [made] = makeContents(list, [{ op: 'add_document', title: 'Offline' }], { writer: 'ana', steps: [{}] })
+    await channel('ana', shared).change([{ op: 'delete_document', document: made!.id }], { confirm: true })
+    expect(listed(shared)).toEqual([])
+  })
+
+  it('refuses a reader a delete, leaving the document where it was', async () => {
+    const id = await chores()
+    await expect(channel('ben', shared, 'reader').change([{ op: 'delete_document', document: id }], { confirm: true })).rejects.toThrow(READ_ONLY_COLLECTION)
+    expect(await registered(id)).toBe(shared)
+    expect(world.docs.has(`document_${id}`)).toBe(true)
+  })
+})
+
+describe('what a room is asked for to start a document', () => {
+  const history = async () => {
+    const kept = new History(memoryStorage())
+    await kept.open(null, Date.now())
+    return kept
+  }
+
+  it('writes only the starting contents, and reads only to copy or make a template', () => {
+    expect(writes({ call: 'fill_structure', structure: '{}' })).toBe(true)
+    expect(writes({ call: 'fill_contents', contents: '' })).toBe(true)
+    expect(writes({ call: 'copy' })).toBe(false)
+    expect(writes({ call: 'as_template' })).toBe(false)
+    for (const call of [{ call: 'copy' }, { call: 'as_template' }, { call: 'fill_structure', structure: '{}' }, { call: 'fill_contents', contents: '' }] as RoomCall[]) expect(versionsRead(call)).toEqual([])
+  })
+
+  it('carries a copy across in base64, byte for byte', async () => {
+    const source = new Y.Doc()
+    source.getText('words').insert(0, 'every byte \u{1F600}')
+    const copied = (await answerRoomCall(source, { call: 'copy' }, await history())) as string
+    expect(fromBase64(copied)).toEqual(Y.encodeStateAsUpdate(source))
+    const target = new Y.Doc()
+    await answerRoomCall(target, { call: 'fill_contents', contents: copied }, await history())
+    expect(target.getText('words').toString()).toBe('every byte \u{1F600}')
+  })
+
+  it('fills only a document that holds nothing, refusing one with a table, field, record or block and leaving it as it was', async () => {
+    const source = new Y.Doc()
+    applyTemplate(source, TEMPLATES.find((template) => template.key === 'tasks')!)
+    const copied = (await answerRoomCall(source, { call: 'copy' }, await history())) as string
+    const { structure } = (await answerRoomCall(source, { call: 'as_template' }, await history())) as { structure: string }
+    const holding: Record<string, (doc: Y.Doc) => void> = {
+      table: (doc) => void addTable(doc, 'Things'),
+      field: (doc) => void addField(doc, { name: 'Loose', kind: 'text', parent: addTable(doc, 'Things').id }),
+      record: (doc) => void addRecord(doc, { parent: inTable(addTable(doc, 'Things').id), values: {} }),
+      block: (doc) => void addBlock(doc, { kind: 'text', name: 'Words' }),
+    }
+    for (const [what, put] of Object.entries(holding)) {
+      for (const fill of [{ call: 'fill_structure', structure }, { call: 'fill_contents', contents: copied }] as RoomCall[]) {
+        const doc = new Y.Doc()
+        put(doc)
+        const before = Y.encodeStateVector(doc)
+        await expect(answerRoomCall(doc, fill as Exclude<RoomCall, { call: 'writers' }>, await history()), `${fill.call} into a document holding a ${what}`).rejects.toThrow(
+          new OperationError('starting contents go only into a new document, and this one already holds tables, fields or blocks'),
+        )
+        expect(Y.encodeStateVector(doc)).toEqual(before)
+      }
+    }
+    for (const fill of [{ call: 'fill_structure', structure }, { call: 'fill_contents', contents: copied }] as RoomCall[]) {
+      const doc = new Y.Doc()
+      await answerRoomCall(doc, fill as Exclude<RoomCall, { call: 'writers' }>, await history())
+      expect(readStructure(doc)).toEqual(readStructure(source))
+    }
+  })
+
+  it('refuses to copy a document past the most one can hold', async () => {
+    const source = new Y.Doc()
+    source.getText('words').insert(0, 'x'.repeat(DOCUMENT_LIMIT + 1))
+    await expect(answerRoomCall(source, { call: 'copy' }, await history())).rejects.toThrow(COPY_TOO_LARGE)
   })
 })

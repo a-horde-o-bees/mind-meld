@@ -1,12 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { NeedsAccepting, OperationError, TEMPLATE_KEYS, type RoomCall } from './agent'
+import { fromBase64, NeedsAccepting, OperationError, TEMPLATE_KEYS, toBase64, type RoomCall } from './agent'
 import { canWrite, CollectionError, membership, registerDocument, resolveRoomAccess, type Role, type RoomAccess } from './collections'
 import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsCreated, type ContentsWhatIf, type Folder, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { Base, ListedDocument } from '@mind-meld/core/lib/types'
 import type { SavedBlock } from '@mind-meld/core/collab/saved-blocks'
 import type { OnlineAnswer, OnlineRead } from '@mind-meld/core/collab/online'
-import { online, Refusal, type Runtime } from './online'
+import { online, Refusal, removeDocument, type Runtime } from './online'
 import { listRoomOf, isValidRoom } from './routing'
 import { DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
 import { writerName } from '@mind-meld/core/lib/writers'
@@ -27,32 +27,26 @@ export interface AgentAccess {
   /** The address people open the app at, for links to what a tool made. */
   origin?: string
   rooms: (room: string, call: RoomCall) => Promise<unknown>
-}
-
-// The online kind's reads that the tools make reach only the database.
-const UNREACHED: Runtime = {
-  rooms: () => Promise.reject(new Error('not offered to an agent yet')),
-  discard: () => Promise.reject(new Error('not offered to an agent yet')),
-  sizes: () => Promise.reject(new Error('not offered to an agent yet')),
-  wipe: () => Promise.reject(new Error('not offered to an agent yet')),
-  recheck: async () => {},
-  tell: async () => {},
-  announce: async () => {},
-  later: () => {},
+  /** What the online kind of a collection's channel reaches, for the account's agent. */
+  runtime: Runtime
 }
 
 /** What the online kind reads of a collection, as the account reads it, its refusals said in words. */
 async function readOnline<R extends OnlineRead>(access: AgentAccess, collectionId: string, read: R): Promise<OnlineAnswer<R>> {
   try {
-    return await online(access.db, access.userId, UNREACHED).read(collectionId, read)
+    return await online(access.db, access.userId, access.runtime).read(collectionId, read)
   } catch (err) {
     if (err instanceof Refusal) throw new ToolError(err.reason)
     throw err
   }
 }
 
-/** A refusal the agent is told about in words, so it can correct itself, with what the changes would do where that is why. */
-export class ToolError extends Error {
+/**
+ * A refusal the agent is told about in words, so it can correct itself, with
+ * what the changes would do where that is why. A room's refusal reaches the
+ * online kind as one, which it takes as any refusal.
+ */
+export class ToolError extends OperationError {
   constructor(
     message: string,
     readonly consequences?: unknown[],
@@ -112,9 +106,11 @@ async function collectionRole(access: AgentAccess, id: string, write: boolean): 
 /**
  * The channel onto a collection's contents, as the account changes them: its
  * list is a room, a new document is registered against the collection before
- * it is listed, and its starting contents are written in its own room.
+ * it is listed, its starting contents are written in its own room, and what
+ * it starts from is read in the rooms of documents the account may read. A
+ * deleted document goes as it does from the app.
  */
-function contentsOf(access: AgentAccess, collectionId: string, role: Role): CollectionChannel {
+export function contentsOf(access: AgentAccess, collectionId: string, role: Role): CollectionChannel {
   const room = listRoomOf(collectionId)
   return collectionChannel(
     {
@@ -129,10 +125,26 @@ function contentsOf(access: AgentAccess, collectionId: string, role: Role): Coll
         register: async (id) => {
           await registerDocument(access.db, access.userId, documentRoom(id), collectionId)
         },
+        copy: async (source) => fromBase64((await access.rooms((await documentAccess(access, source, false)).room, { call: 'copy' })) as string),
+        template: async (source) => (await access.rooms((await documentAccess(access, source, false)).room, { call: 'as_template' })) as { structure: string; base: Base },
         fill: {
           template: async (id, key) => {
             await access.rooms(documentRoom(id), { call: 'template', key })
           },
+          structure: async (id, structure) => {
+            await access.rooms(documentRoom(id), { call: 'fill_structure', structure })
+          },
+          contents: async (id, contents) => {
+            await access.rooms(documentRoom(id), { call: 'fill_contents', contents: toBase64(contents) })
+          },
+        },
+        remove: async (id) => {
+          try {
+            await removeDocument(access.db, access.userId, documentRoom(id), access.runtime)
+          } catch (err) {
+            // A document listed before it ever reached the server has no registration or storage to remove, as the app finds too.
+            if (!(err instanceof CollectionError && err.status === 404)) throw err
+          }
         },
       },
     },
@@ -145,6 +157,7 @@ async function changeContents(access: AgentAccess, collectionId: string, role: R
     return await contentsOf(access, collectionId, role).change([change], { confirm })
   } catch (err) {
     if (err instanceof NeedsAccepting) throw new ToolError(err.message, err.consequences)
+    if (err instanceof ToolError) throw err
     if (err instanceof OperationError) throw new ToolError(err.reason)
     throw err
   }
@@ -250,7 +263,7 @@ export const TOOLS = [
     description: 'The collections this account belongs to, with its role in each: an editor can change documents, a reader can only read them.',
     input: z.object({}),
     readOnly: true,
-    run: async (access) => (await online(access.db, access.userId, UNREACHED).collections()).collections,
+    run: async (access) => (await online(access.db, access.userId, access.runtime).collections()).collections,
   }),
   tool({
     name: 'list_members',

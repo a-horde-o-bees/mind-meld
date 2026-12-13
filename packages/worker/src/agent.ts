@@ -1,4 +1,4 @@
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
 // When a document last changed is the system's own note, not a change to the collection's contents.
 import { touchListed } from '@mind-meld/core/collab/collection-list'
@@ -17,11 +17,11 @@ import {
   type PageQuery,
   type Past,
 } from '@mind-meld/core/collab/operations'
-import { sizeOf } from '@mind-meld/core/collab/fullness'
+import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/core/collab/saved-blocks'
-import { getBlock } from '@mind-meld/core/collab/blocks'
+import { getBlock, hasStructure } from '@mind-meld/core/collab/blocks'
 import { RefusedChange } from '@mind-meld/core/collab/records'
-import { TEMPLATES } from '@mind-meld/core/collab/templates'
+import { applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type TemplateStructure } from '@mind-meld/core/collab/templates'
 import { letGo, movingOut, takeIn, type Moving } from '@mind-meld/core/collab/online'
 import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 
@@ -45,6 +45,14 @@ export type RoomCall =
   /** What the same `change` would do, with nothing made. */
   | { call: 'what_if'; changes: unknown; people: Record<string, string> }
   | { call: 'template'; key: string }
+  /** Everything the document holds now, for a copy of it, in base64. */
+  | { call: 'copy' }
+  /** The document's structure and blocks as a template's structure, as JSON, with the plain kind it comes closest to. */
+  | { call: 'as_template' }
+  /** Give a new document a template's structure, as JSON. */
+  | { call: 'fill_structure'; structure: string }
+  /** Give a new document everything a copied one held, as `copy` answered it. */
+  | { call: 'fill_contents'; contents: string }
   /** A list of changes to a collection's contents, made in its list as its channel readied it (`collection-channel.ts`), or with `what_if` only tried. */
   | { call: 'change_contents'; changes: unknown; prepared: Prepared; confirm?: boolean; what_if?: boolean }
   /** A collection's contents: its documents with its folders or one document, its saved templates, or its saved blocks, all in brief or one whole. */
@@ -62,7 +70,7 @@ export type RoomCall =
   /** The writers the document's history and conflict entries name, which only the room itself keeps a record of. */
   | { call: 'writers' }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'change_contents', 'touch_listed', 'adopt', 'take_moved', 'let_go']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'fill_structure', 'fill_contents', 'change_contents', 'touch_listed', 'adopt', 'take_moved', 'let_go']
 
 export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call) && !(call.call === 'change_contents' && call.what_if === true)
@@ -139,6 +147,22 @@ export async function answerRoomCall(
   }
 }
 
+/**
+ * A document is filled directly only as it is made, so a fill refuses one that
+ * holds anything. A record always sits in a table, so one that holds a record
+ * holds a table.
+ */
+function startingEmpty(doc: Y.Doc): void {
+  if (hasStructure(doc)) throw new OperationError('starting contents go only into a new document, and this one already holds tables, fields or blocks')
+}
+
+export function fromBase64(text: string): Uint8Array {
+  const binary = atob(text)
+  const bytes = new Uint8Array(binary.length)
+  for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at)
+  return bytes
+}
+
 /** Binary carried in a JSON answer. Built in slices: spreading a large array into one call overflows the stack. */
 export function toBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -158,6 +182,19 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return whatIf(doc, call.changes, { people: call.people, ...context })
     case 'template':
       applyOne(doc, { op: 'apply_template', template: call.key })
+      return null
+    case 'copy':
+      if (sizeOf(doc).wouldPass(0, DOCUMENT_LIMIT)) throw new OperationError(COPY_TOO_LARGE)
+      return toBase64(Y.encodeStateAsUpdate(doc))
+    case 'as_template':
+      return { structure: JSON.stringify(readTemplateStructure(doc)), base: inferBase(doc) }
+    case 'fill_structure':
+      startingEmpty(doc)
+      applyTemplateStructure(doc, JSON.parse(call.structure) as TemplateStructure)
+      return null
+    case 'fill_contents':
+      startingEmpty(doc)
+      seedCopy(fromBase64(call.contents), doc)
       return null
     case 'change_contents':
       return call.what_if ? contentsWhatIf(doc, call.changes, call.prepared) : makeContents(doc, call.changes, call.prepared, { confirm: call.confirm === true })

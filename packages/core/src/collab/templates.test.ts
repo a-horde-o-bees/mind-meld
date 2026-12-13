@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { blockText, blocksIn, changeBlock, getBlock, hasStructure, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
-import { addField, addRecord, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields } from './records'
-import { BASIC, TEMPLATES, applyTemplateStructure, applyTemplate, groupTemplates, iconAfter, inferBase, readTemplateStructure } from './templates'
+import { addBlock, blockText, blocksIn, changeBlock, getBlock, hasStructure, listBlocks, missingBlocks, openingBlocks, openingName, openingOn } from './blocks'
+import { addField, addRecord, addTable, getField, inTable, listChoices, listFields, listRecords, listTables, nameField, referringFields, richText, setValue } from './records'
+import { BASIC, TEMPLATES, applyTemplateStructure, applyTemplate, groupTemplates, iconAfter, inferBase, readTemplateStructure, seedCopy } from './templates'
+import * as things from './things'
+import { fragmentText } from './rich-text'
 import { DEFAULT_ICONS, type SavedTemplate } from './collection-list'
 
 describe('templates', () => {
@@ -265,5 +267,28 @@ describe('templates', () => {
     applyTemplate(doc, TEMPLATES.find((each) => each.key === 'restaurants')!)
     expect(getBlock(doc, 'restaurants')).toMatchObject({ sort: [{ field: 'r-name', descending: false }] })
     expect(getBlock(doc, 'orders-for-person')).toMatchObject({ sort: [{ field: 'o-what', descending: false }] })
+  })
+})
+
+describe('copying a document', () => {
+  it('carries fields, records, blocks and text, and then goes its own way', () => {
+    const source = new Y.Doc()
+    const name = things.addField(source, { name: 'Name', kind: 'text' })
+    const notes = things.addField(source, { name: 'Notes', kind: 'richtext' })
+    const record = things.addRecord(source, { values: { [name.id]: 'Milk' } })
+    addBlock(source, { kind: 'table', name: 'Mine', of: addTable(source, 'Things').id })
+    const paragraph = new Y.XmlElement('paragraph')
+    paragraph.insert(0, [new Y.XmlText('two litres')])
+    richText(source, record.id, notes.id).insert(0, [paragraph])
+
+    const copy = new Y.Doc()
+    seedCopy(Y.encodeStateAsUpdate(source), copy)
+    expect(things.listFields(copy).map((field) => field.name)).toEqual(['Name', 'Notes'])
+    expect(things.listRecords(copy)[0]!.values[name.id]).toBe('Milk')
+    expect(listBlocks(copy).map((block) => block.name)).toEqual(['Mine'])
+    expect(fragmentText(richText(copy, record.id, notes.id))).toContain('two litres')
+
+    setValue(copy, record.id, name.id, 'Oat milk')
+    expect(things.listRecords(source)[0]!.values[name.id]).toBe('Milk')
   })
 })
