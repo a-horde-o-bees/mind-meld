@@ -5,6 +5,7 @@ import type { DocHandle } from './docs'
 import type { Colours } from './colours'
 import { NO_WATCH } from './fullness'
 import type { Glow } from './highlights'
+import { createLastChange } from './last-edit'
 
 /**
  * A handle on a copy of a document that stands at one version: no connection,
@@ -40,6 +41,7 @@ export function standingHandle(room: string, doc: Y.Doc, colours: Colours): { ha
     showing() {},
     saving: createSavingState(),
     fullness: NO_WATCH,
+    lastChange: createLastChange(),
     // A document's screens read neither its connection nor its cache: only the
     // status line and the last-edit time do, and a version shows neither.
   } as Omit<DocHandle, 'provider' | 'persistence'> as DocHandle

@@ -1,8 +1,6 @@
 import * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
 import type { ContentsBefore, ContentsHistory } from './collection-history'
-// When a document last changed is the system's own note, not a change to the collection's contents.
-import { touchListed } from '@mind-meld/core/collab/collection-list'
 import { contentsWhatIf, makeContents, readDocument, readConflicts, readDocuments, readFolders, readCustomBlocks, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
 import {
   applyChanges,
@@ -43,6 +41,8 @@ export type RoomCall =
   | { call: 'search'; query: RecordSearch; people: Record<string, string> }
   | { call: 'history_page'; before?: number; limit?: number }
   | { call: 'lost'; cursor?: string; limit?: number }
+  /** When the document last changed, from its history: see `History.changedAt`. */
+  | { call: 'last_changed' }
   /** A page of the history for a device to download: see `History.stepsPage`. */
   | { call: 'history_steps'; after?: number; mark?: HistoryMark }
   /** `confirm` accepts everything the changes do beyond what they name. */
@@ -63,7 +63,6 @@ export type RoomCall =
   | { call: 'change_contents'; changes: unknown; prepared: Prepared; confirm?: boolean; what_if?: boolean }
   /** A collection's contents: its documents with its folders and what is in conflict, or one document, its custom templates, or its custom blocks, all in brief or one whole. */
   | { call: 'read_contents'; of: 'documents' | 'templates' | 'custom_blocks'; id?: string }
-  | { call: 'touch_listed'; id: string }
   /** What a move to another collection takes from this list: a document, or a folder with everything under it. */
   | { call: 'read_moving'; document?: string; folder?: string }
   /** List here what a move brings from another collection, answering the documents as listed. */
@@ -78,7 +77,7 @@ export type RoomCall =
   /** A collection's list alone: its part of a page of the collection's history (`collection-history.ts`). */
   | { call: 'contents_history'; since: number; limit: number; before?: ContentsBefore; mark?: string; titled?: string[] }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'fill_structure', 'fill_contents', 'change_contents', 'touch_listed', 'adopt', 'take_moved', 'let_go']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'fill_structure', 'fill_contents', 'change_contents', 'adopt', 'take_moved', 'let_go']
 
 export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call) && !(call.call === 'change_contents' && call.what_if === true)
@@ -139,6 +138,8 @@ export async function answerRoomCall(
       return history.versions(call)
     case 'lost':
       return history.lost(call)
+    case 'last_changed':
+      return history.changedAt()
     case 'history_steps': {
       const page = await history.stepsPage(call)
       if ('changed' in page) return page
@@ -185,7 +186,7 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'history_steps' | 'contents_history' }>, context: ChangeContext = {}): unknown {
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'last_changed' | 'history_steps' | 'contents_history' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
     case 'structure':
       return call.full ? readStructure(doc) : readDocumentSummary(doc)
@@ -215,9 +216,6 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return call.what_if ? contentsWhatIf(doc, call.changes, call.prepared) : makeContents(doc, call.changes, call.prepared, { confirm: call.confirm === true })
     case 'read_contents':
       return readContents(doc, call)
-    case 'touch_listed':
-      touchListed(doc, call.id)
-      return null
     case 'read_moving':
       return movingOut(doc, call.document !== undefined ? { document: call.document } : { folder: call.folder ?? '' })
     case 'take_moved':

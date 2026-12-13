@@ -775,10 +775,7 @@ export const TOOLS = [
       if ('document' in target) {
         const { room, collectionId: collection } = await documentAccess(access, target.document, true)
         const { changes, people } = await prepared(access, collection, args.changes)
-        const result = await access.rooms(room, { call: 'change', changes, people, ...(args.confirm ? { confirm: true } : {}) })
-        // The collection's list is where the app reads when a document last changed.
-        await access.rooms(listRoomOf(collection), { call: 'touch_listed', id: target.document })
-        return result
+        return access.rooms(room, { call: 'change', changes, people, ...(args.confirm ? { confirm: true } : {}) })
       }
       const { channel, changes, lifted } = await collectionList(access, target.collection, args.changes)
       let done: { change: number; id?: string; version?: string }[]

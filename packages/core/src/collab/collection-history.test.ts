@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { ContentsReplay, type CollectionHistoryDifference } from './collection-history'
-import { createFolder, listDocument, touchListed } from './collection-list'
+import { createFolder, listDocument } from './collection-list'
 import { makeContents } from './contents'
 import { CONTENTS_PLACES, settleContentsConflict } from './contents-conflicts'
 import { addPlaceConflict } from './place-conflicts'
@@ -66,10 +66,10 @@ describe('a step of a collection’s list, read as the differences it made', () 
     expect(make([{ op: 'delete_custom_block', custom_block: id }])).toEqual([{ thing: 'block', id, name: 'Big board', change: 'deleted', before: { name: 'Big board' } }])
   })
 
-  it('reads nothing for what nobody would call a change: when a document last changed, and who the room recorded saving a block', () => {
+  it('reads nothing for what nobody would call a change: a time a document last changed, as lists once stored on its entry, and who the room recorded saving a block', () => {
     const { doc, step, make } = list()
     make([{ op: 'add_document', title: 'Plan' }, { op: 'save_custom_block', block: block('Board') }])
-    expect(step(() => touchListed(doc, idOf(doc, 'documents', 'Plan'), Date.now() + 120_000))).toEqual([])
+    expect(step(() => doc.getMap<Y.Map<unknown>>('documents').get(idOf(doc, 'documents', 'Plan'))!.set('updatedAt', Date.now() + 120_000))).toEqual([])
     expect(step(() => recordSavers(doc, () => 'ana'))).toEqual([])
   })
 

@@ -12,8 +12,6 @@ const taken = (file: string): string[] => {
 
 const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|save|clear|settle|apply|restore|adopt|touch|update)[A-Z]/.test(name))
 
-// A collection's list changes through its own channel, but for the system's own note of when a document last changed.
-const LIST_WRITES = ['touchListed']
 // A new document's starting contents, written straight into it as it is made.
 const FILLS = ['applyTemplate', 'applyTemplateStructure']
 
@@ -22,7 +20,7 @@ describe('the calls an agent makes of a room', () => {
     const names = taken('../src/agent.ts')
     // Proof the import was found, so an empty answer is not a pass.
     expect(names).toContain('applyChanges')
-    expect(writes(names).filter((name) => name !== 'applyChanges').sort()).toEqual([...FILLS, ...LIST_WRITES].sort())
+    expect(writes(names).filter((name) => name !== 'applyChanges').sort()).toEqual([...FILLS].sort())
   })
 })
 

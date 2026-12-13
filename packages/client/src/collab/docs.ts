@@ -15,6 +15,7 @@ import { createHighlights, type Highlights } from './highlights'
 import { hearRoomMessage } from './notices'
 import { watchRoom, type RoomWatch } from './fullness'
 import { createOutbox, readCopies, type Outbox } from './outbox'
+import { createLastChange, watchEdits, type LastChange } from './last-edit'
 
 /**
  * Document manager.
@@ -59,6 +60,8 @@ export interface DocHandle {
   saving: SavingState
   /** How much room the document has, as this device knows. */
   fullness: RoomWatch
+  /** When the document last changed, as its room said on joining and as changes were seen since. */
+  lastChange: LastChange
   /** Say what of the document is on screen here, or with null that none of it is. The room is told before the next change made here, and keeps it with that change. */
   showing(seen: Seen | null): void
 }
@@ -120,6 +123,13 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
   const highlights = createHighlights(doc, (origin) => origin === provider && provider.synced, Date.now, createColours(), (writer) => nameWriter(writer, (learned ??= readLearned())))
   provider.on('custom-message', highlights.hearWriters)
 
+  const lastChange = createLastChange()
+  provider.on('custom-message', lastChange.hear)
+  // A change made here is taken by the view it is made in, which knows whether it is kept.
+  watchEdits(doc, (origin) => origin === provider && provider.synced, (local) => {
+    if (!local) lastChange.saw(Date.now())
+  })
+
   const sending = paceSending(provider, doc)
   const saving = createSavingState()
   savings.set(doc, saving)
@@ -135,6 +145,7 @@ export function acquireDoc(room: string, collectionId: string): DocHandle {
     highlights,
     saving,
     fullness: watchRoom(doc, saving, collectionId),
+    lastChange,
     showing: sending.show,
     whenLocalReady: new Promise<void>((resolve) => {
       persistence.once('synced', () => resolve())

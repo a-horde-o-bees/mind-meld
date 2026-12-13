@@ -46,7 +46,6 @@ function toListed(doc: Y.Doc, entry: Y.Map<unknown>): ListedDocument | null {
     folder: typeof folder === 'string' && foldersMap(doc).has(folder) ? folder : null,
     createdAt: (entry.get('createdAt') as number) ?? 0,
     createdBy: (entry.get('createdBy') as string) ?? '',
-    updatedAt: (entry.get('updatedAt') as number) ?? 0,
     ...(base ? { base } : {}),
   }
 }
@@ -88,7 +87,6 @@ export function listDocument(
     folder,
     createdAt: now,
     createdBy: writerId,
-    updatedAt: now,
     ...(base ? { base } : {}),
   }
 
@@ -127,24 +125,7 @@ export function updateListed(doc: Y.Doc, id: string, patch: Partial<ListedDocume
       entry.set(key, value)
       settles(doc, 'documents', id, key)
     }
-    entry.set('updatedAt', Date.now())
   })
-}
-
-/** How often, at most, a listed document is told it changed: the time is shown to the minute. */
-export const TOUCH_EVERY_MS = 60_000
-
-/**
- * Record that a listed document changed at `now`. The document and the list
- * that names it are separate rooms, so whoever changes the one says so in the
- * other, and not for every keystroke. Returns whether anything was written.
- */
-export function touchListed(doc: Y.Doc, id: string, now = Date.now()): boolean {
-  const entry = listedMap(doc).get(id)
-  const last = entry?.get('updatedAt')
-  if (!entry || (typeof last === 'number' && now - last < TOUCH_EVERY_MS)) return false
-  entry.set('updatedAt', now)
-  return true
 }
 
 export function deleteListed(doc: Y.Doc, id: string): void {

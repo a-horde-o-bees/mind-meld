@@ -22,7 +22,7 @@ import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT, removesOnly, sizeOf, type DocumentSi
 import { slim } from '@mind-meld/core/collab/slim'
 import { readSeenMessage, type Seen } from '@mind-meld/core/lib/seen'
 import { SYSTEM_WRITER } from '@mind-meld/core/lib/writers'
-import { writersMessage, COLLECTIONS_MESSAGE, copiesMessage, LOOK_AGAIN_MESSAGE, recheckDue, savingMessage, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
+import { changedMessage, writersMessage, COLLECTIONS_MESSAGE, copiesMessage, LOOK_AGAIN_MESSAGE, recheckDue, savingMessage, type Ledger, LEDGER_KEY, NEW_LEDGER } from './room-ledger'
 
 export const USER_HEADERS = {
   id: 'x-tp-user-id',
@@ -657,6 +657,18 @@ export class Room extends YServer<Env> {
     this.askAgainIfTaking(connection)
     await super.onConnect(connection, ctx)
     this.announceCopies()
+    await this.tellChanged(connection)
+  }
+
+  /** Tell a copy of a document as it joins when the document last changed, which its copy, offline or never opened here, cannot know. */
+  private async tellChanged(connection: Connection<ConnState>): Promise<void> {
+    if (collectionOfListRoom(this.name) !== null) return
+    try {
+      this.sendCustomMessage(connection, changedMessage(await this.history.changedAt()))
+    } catch (err) {
+      // A copy that is not told shows no time until it sees a change.
+      console.error(`[room ${this.name}] not told when it last changed:`, err)
+    }
   }
 
   /** A copy says what it has on screen, for the history to keep with the changes it makes there. */

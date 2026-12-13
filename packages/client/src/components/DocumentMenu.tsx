@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type * as Y from 'yjs'
 import type { Folder, LocalCollection } from '@mind-meld/core/collab/collection-channel'
 import { deleteDocument } from '../collab/deleting'
+import { roomFor } from '../collab/docs'
+import { askChangedAt } from '../collab/last-edit'
 import { OperationError } from '@mind-meld/core/collab/operations'
 import { useContents } from '../collab/contents'
 import { copyDocument, moveDocument, saveAsTemplate, transferFolder } from '../collab/transfer'
@@ -55,6 +57,26 @@ export function useDocumentActions(selfId: string) {
   }
 }
 
+/** When a document last changed, asked of its room once as its menu opens: null until answered, and where it cannot be. */
+function useChangedAt(room: string): number | null {
+  const [answered, setAnswered] = useState<{ room: string; at: number | null } | null>(null)
+  useEffect(() => {
+    let current = true
+    void askChangedAt(room).then((at) => {
+      if (current) setAnswered({ room, at })
+    })
+    return () => {
+      current = false
+    }
+  }, [room])
+  return answered?.room === room ? answered.at : null
+}
+
+/** The menu's line saying when the document last changed, absent while that is not known. */
+export function Updated({ at }: { at: number | null }) {
+  return at === null ? null : <div className="menu__hint">Updated {relativeTime(at)}</div>
+}
+
 interface Props {
   listed: ListedDocument
   collection: Collection
@@ -79,9 +101,10 @@ export function DocumentMenu(props: Props) {
 function DocumentActions({ listed, collection, collections, listDoc, selfId, onRename, close }: Props & { close: () => void }) {
   const actions = useDocumentActions(selfId)
   const contents = useContents(listDoc, { id: collection.id, role: collection.role, writer: selfId })!
+  const changedAt = useChangedAt(roomFor(listed.type, listed.id))
   return (
     <>
-      <div className="menu__hint">Updated {relativeTime(listed.updatedAt) || 'just now'}</div>
+      <Updated at={changedAt} />
       <button
         type="button"
         onClick={() => {
