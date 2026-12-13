@@ -87,6 +87,8 @@ export default {
       return answering(() => handleCollectionRequest(request, env, url, ctx))
     }
 
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return noRoute()
+
     const synced = await routePartykitRequest(request, env, {
       // A room takes plain requests only from this Worker, which asks it to
       // wipe itself or re-check its sockets. Passed through from outside, the
@@ -207,9 +209,14 @@ async function answering(handle: () => Promise<Response>): Promise<Response> {
   }
 }
 
-/** What a copy of the app that asks a route this Worker no longer has is answered, which it shows as it is. */
-const OUT_OF_DATE = 'This copy of the app is out of date. Reload the page to carry on.'
-const outOfDate = () => json({ error: OUT_OF_DATE }, 410)
+/**
+ * The one answer to a request under `/api/` that no route takes, by its path or
+ * by its method, which the app shows as it is: most often it comes from a copy
+ * of the app older than the Worker.
+ */
+const UNANSWERED = 'This is not something the server answers. This copy of the app may be out of date: reload the page and try again.'
+const noRoute = () => json({ error: UNANSWERED }, 404)
+const notAllowed = () => json({ error: UNANSWERED }, 405)
 
 async function wipeRoom(env: Env, name: string): Promise<void> {
   const stub = env.Room.get(env.Room.idFromName(name))
@@ -232,22 +239,22 @@ async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: E
       await revokeAgentApp(env.DB, user.id, (await body()).clientId)
       return json({ ok: true })
     }
-    return json({ error: 'method not allowed' }, 405)
+    return notAllowed()
   }
 
   if (url.pathname === '/api/account/history') {
     if (request.method === 'GET') return json(await readAccountRetention(env.DB, user.id))
     if (request.method === 'PUT') return json(await setAccountRetention(env.DB, user.id, await body()))
-    return json({ error: 'method not allowed' }, 405)
+    return notAllowed()
   }
 
   if (url.pathname === '/api/account/appearance') {
     if (request.method === 'GET') return json(await readAppearance(env.DB, user.id))
     if (request.method === 'PUT') return json(await setAppearance(env.DB, user.id, await body()))
-    return json({ error: 'method not allowed' }, 405)
+    return notAllowed()
   }
 
-  if (request.method !== 'DELETE') return json({ error: 'method not allowed' }, 405)
+  if (request.method !== 'DELETE') return notAllowed()
   const { email } = await body()
   // Checked here as well as in the delete, so a wrong address wipes nothing.
   if (typeof email !== 'string' || email.trim().toLowerCase() !== user.email.toLowerCase()) {
@@ -286,9 +293,6 @@ async function forgetGoogleGrant(token: string): Promise<void> {
   })
 }
 
-const HISTORY = '/history'
-const DISCARD = '/history/discard'
-const SIZES = '/history/sizes'
 const STEPS = '/history/steps'
 const BYTES = '/history/bytes'
 const WRITERS = '/writers'
@@ -296,25 +300,18 @@ const CHANGED = '/changed'
 
 async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const path = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
-  const suffix = [DISCARD, SIZES, STEPS, BYTES, HISTORY, WRITERS, CHANGED].find((each) => path.endsWith(each)) ?? ''
-  const name = path.slice(0, path.length - suffix.length)
+  const slash = path.indexOf('/')
+  const name = slash === -1 ? path : path.slice(0, slash)
+  const suffix = slash === -1 ? '' : path.slice(slash)
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
   }
-  // Only a copy of the app older than the collection's channel, which moves a document, discards its history and reads what it adds each day, comes here.
-  if (suffix === DISCARD || suffix === SIZES || (suffix === '' && request.method === 'PATCH')) return outOfDate()
+  if (!['', STEPS, BYTES, WRITERS, CHANGED].includes(suffix)) return noRoute()
   const methods = suffix === '' ? ['DELETE', 'GET', 'PUT'] : ['GET']
-  if (!methods.includes(request.method)) {
-    return json({ error: 'method not allowed' }, 405)
-  }
+  if (!methods.includes(request.method)) return notAllowed()
   const user = await signedIn(env, request)
   if (user === null) return json({ error: 'sign in required' }, 401)
   if (user instanceof Response) return user
-
-  if (suffix === HISTORY) {
-    // Only a copy of the app that asks for the whole history in one answer comes here, and it shows the error as it is.
-    return json({ error: 'This copy of the app is out of date. Reload the page to open the history.' }, 410)
-  }
 
   if (suffix === STEPS) {
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
@@ -467,7 +464,6 @@ async function handleCollectionRequest(
     .filter(Boolean)
     .map(decodeURIComponent)
   const body = async () => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>
-  const notAllowed = () => json({ error: 'method not allowed' }, 405)
   const reach = online(env.DB, user.id, runtimeOf(env, ctx, personOf(user)))
 
   if (id === '') {
@@ -495,8 +491,7 @@ async function handleCollectionRequest(
     return json(await reach.read(id, read as OnlineRead))
   }
 
-  // Only a copy of the app older than the channel, which gave each change and read a route of its own, comes here.
-  return outOfDate()
+  return noRoute()
 }
 
 async function announce(

@@ -32,7 +32,7 @@ const ask = async (path: string, method = 'GET', body?: unknown) => {
   return { status: response.status, body: (await response.json()) as unknown }
 }
 
-const OUT_OF_DATE = { status: 410, body: { error: 'This copy of the app is out of date. Reload the page to carry on.' } }
+const UNANSWERED = 'This is not something the server answers. This copy of the app may be out of date: reload the page and try again.'
 
 describe("a collection's channel over HTTP", () => {
   it('takes a list of changes, or answers what it would do', async () => {
@@ -62,28 +62,47 @@ describe("a collection's channel over HTTP", () => {
     expect((await ask(`/api/collections/${household}/reads?of=history&limit=1&cursor=${encodeURIComponent(first.next)}`)).body).toMatchObject({ entries: [{ kind: 'online', writer: 'ana', op: 'make_collection' }] })
   })
 
-  it('tells a copy of the app that asks a route it replaced to reload', async () => {
-    for (const [path, method] of [
-      [`/api/collections/${household}`, 'PATCH'],
-      [`/api/collections/${household}`, 'DELETE'],
-      [`/api/collections/${household}/members`, 'GET'],
-      [`/api/collections/${household}/members`, 'POST'],
-      [`/api/collections/${household}/members/ben`, 'DELETE'],
-      [`/api/collections/${household}/invites/ben@example.com`, 'DELETE'],
-      [`/api/collections/${household}/join`, 'POST'],
-      [`/api/collections/${household}/decline`, 'POST'],
-      [`/api/collections/${household}/storage`, 'GET'],
-      [`/api/collections/${household}/history`, 'PUT'],
-      ['/api/rooms/document_bills', 'PATCH'],
-      ['/api/rooms/document_bills/history/discard', 'POST'],
-      ['/api/rooms/document_bills/history/sizes', 'GET'],
-    ]) {
-      expect(await ask(path!, method)).toEqual(OUT_OF_DATE)
-    }
-  })
-
   it('keeps the routes the contents and the account use', async () => {
     expect(await ask('/api/rooms/document_bills')).toEqual({ status: 200, body: { collectionId: household } })
     expect(await ask('/api/collections', 'PATCH', { order: { [household]: 'a0' } })).toEqual({ status: 200, body: { ok: true } })
+  })
+})
+
+describe('a request under /api/ that no route takes', () => {
+  it('is answered 404 in the one wording where no route has its path', async () => {
+    for (const path of ['/api', '/api/nothing', '/api/account/nothing', `/api/collections/${household}`, `/api/collections/${household}/members`, `/api/collections/${household}/changes/more`, '/api/rooms/document_bills/nothing']) {
+      expect(await ask(path), path).toEqual({ status: 404, body: { error: UNANSWERED } })
+    }
+  })
+
+  it('is answered 405 in the same wording where a route does not take its method', async () => {
+    for (const [path, method] of [
+      ['/api/collections', 'DELETE'],
+      [`/api/collections/${household}/changes`, 'GET'],
+      [`/api/collections/${household}/reads`, 'POST'],
+      ['/api/account', 'GET'],
+      ['/api/account/agents', 'PUT'],
+      ['/api/account/history', 'DELETE'],
+      ['/api/account/appearance', 'POST'],
+      ['/api/rooms/document_bills', 'POST'],
+      ['/api/rooms/document_bills/history/steps', 'POST'],
+      ['/api/rooms/document_bills/changed', 'DELETE'],
+    ]) {
+      expect(await ask(path!, method), `${method} ${path}`).toEqual({ status: 405, body: { error: UNANSWERED } })
+    }
+  })
+
+  it('answers so the addresses this Worker no longer has', async () => {
+    expect(await ask('/api/rooms/document_bills', 'PATCH')).toEqual({ status: 405, body: { error: UNANSWERED } })
+    expect(await ask('/api/rooms/document_bills/history/discard', 'POST')).toEqual({ status: 404, body: { error: UNANSWERED } })
+    expect(await ask('/api/rooms/document_bills/history/sizes')).toEqual({ status: 404, body: { error: UNANSWERED } })
+    expect(await ask('/api/rooms/document_bills/history')).toEqual({ status: 404, body: { error: UNANSWERED } })
+    expect(await ask(`/api/collections/${household}/storage`)).toEqual({ status: 404, body: { error: UNANSWERED } })
+  })
+
+  it('leaves an answer about data as it was', async () => {
+    expect(await ask('/api/rooms/document_nobody')).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(await ask('/api/rooms/nothing/history/steps')).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(await ask('/api/collections/nobody/reads?of=history_days')).toEqual({ status: 404, body: { error: 'No such collection.' } })
   })
 })
