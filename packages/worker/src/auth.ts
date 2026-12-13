@@ -3,7 +3,7 @@ import { mcp } from '@better-auth/mcp'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
-import { cleanAccountName, NAME_MAX } from './account'
+import { cleanAccountName, NAME_RULE } from './account'
 import { listVar, type Env } from './env'
 import { actionEmail, sendMail } from './mailer'
 import { assertSignupOpen, guardAuthAttempt, GuardError, TURNSTILE_HEADER, turnstileConfigured } from './signup-guard'
@@ -188,6 +188,9 @@ function build(env: Env) {
 
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/sign-up/email' && cleanAccountName((ctx.body as { name?: unknown } | undefined)?.name) === null) {
+          throw new APIError('BAD_REQUEST', { message: NAME_RULE })
+        }
         const headers = ctx.headers ?? ctx.request?.headers
         await guarded(() =>
           guardAuthAttempt(env, {
@@ -204,17 +207,18 @@ function build(env: Env) {
       user: {
         create: {
           // The only gate on the Google path, which never passes through the
-          // sign-up endpoint the hook above guards.
+          // sign-up endpoint the hook above guards. A name Google does not
+          // supply is left empty, and the app asks the person for one first.
           before: async (user) => {
             await guarded(async () => assertSignupOpen(env))
-            return { data: user }
+            return { data: { ...user, name: cleanAccountName(user.name) ?? '' } }
           },
         },
         update: {
           before: async (user) => {
             if (!('name' in user)) return { data: user }
             const name = cleanAccountName(user.name)
-            if (!name) throw new APIError('BAD_REQUEST', { message: `A name is 1 to ${NAME_MAX} characters.` })
+            if (!name) throw new APIError('BAD_REQUEST', { message: NAME_RULE })
             return { data: { ...user, name } }
           },
         },
@@ -238,7 +242,7 @@ export async function getSessionUser(env: Env, request: Request): Promise<Sessio
   if (!session?.user) return null
   return {
     id: session.user.id,
-    name: session.user.name || session.user.email,
+    name: session.user.name,
     email: session.user.email,
     image: session.user.image ?? null,
   }

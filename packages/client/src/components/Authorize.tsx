@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { needsName } from '../lib/account'
 import { authClient, signOut, useSession } from '../lib/auth-client'
 import { AuthScreens } from './AuthScreens'
+import { ChooseName } from './ChooseName'
 
 /**
  * Where a person lands when an agent app asks to connect to their account.
@@ -14,6 +16,7 @@ export function Authorize() {
   // Signing in from here carries the request along, and the server answers
   // with where to go next.
   if (!session?.user) return <AuthScreens />
+  if (needsName(session.user)) return <ChooseName email={session.user.email} />
   return <Approve email={session.user.email} />
 }
 

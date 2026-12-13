@@ -7,6 +7,7 @@ import {
   hasPassword,
   listAgentApps,
   NAME_MAX,
+  NAME_RULE,
   PASSWORD_MIN,
   renameAccount,
   revokeAgentApp,
@@ -93,7 +94,7 @@ export function ProfileFields({ name, email, onRename }: { name: string; email: 
           value={name}
           editable
           parse={cleanName}
-          invalid={`A name is 1 to ${NAME_MAX} characters.`}
+          invalid={NAME_RULE}
           input={{ maxLength: NAME_MAX, autoComplete: 'name', className: 'field__text' }}
           onSave={onRename}
         />

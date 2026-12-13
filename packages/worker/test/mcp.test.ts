@@ -439,7 +439,7 @@ describe('reading the past', () => {
     const read = (await call('ben', 'read_history', { document: id })).result as unknown as { sessions: { by: string[] }[]; names: Record<string, string> }
     expect(read.sessions.flatMap((session) => session.by)).toContain('dee')
     expect(read.names).toEqual({
-      'agent:ana': 'Agent of ana@example.com',
+      'agent:ana': 'An agent',
       dee: 'dee',
       'agent:dee': 'Agent of dee',
       gone: 'Deleted account',
@@ -728,12 +728,12 @@ describe('blocks saved to place again', () => {
     expect(listed[0]!.saver).toEqual({ by: 'unknown', name: 'Unknown' })
   })
 
-  it('names who saved a block by their address when they have no name, never by a blank', async () => {
+  it('names who saved a block, when they have no name, as nobody can be named, never by their address or a blank', async () => {
     await db.prepare(`update "user" set "name" = '' where "id" = 'ana'`).run()
     const chores = await newTasks()
     const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render('0')" }
     const [{ id: made }] = (await call('ana', 'change_document', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
-    expect(((await save('ana', { document: chores, block: made })) as unknown as { saver?: { name: string } }).saver?.name).toBe('Agent of ana@example.com')
+    expect(((await save('ana', { document: chores, block: made })) as unknown as { saver?: { name: string } }).saver?.name).toBe('An agent')
   })
 
   it('places a saved block lacking what the document has none of when asked to, says what each block lacks, and wires it when it is placed again', async () => {

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthScreens } from './components/AuthScreens'
+import { ChooseName } from './components/ChooseName'
 import { DefunctOrigin, useOriginStatus } from './components/DefunctOrigin'
 import { FreeStorage } from './components/FreeStorage'
 import { RefusalNotice } from './components/RefusalNotice'
 import { Settings } from './components/Settings'
 import { Sidebar } from './components/Sidebar'
 import { Workbench } from './components/Workbench'
+import { needsName } from './lib/account'
 import { applyKeptAppearance, readAppearance } from './lib/appearance'
 import { useSession } from './lib/auth-client'
 import { canWrite, useCollections, type Collection } from './lib/collections'
@@ -34,10 +36,11 @@ export function App() {
   }
 
   if (!session?.user) return <AuthScreens />
+  if (needsName(session.user)) return <ChooseName email={session.user.email} />
 
   const self: Person = {
     id: session.user.id,
-    name: session.user.name || session.user.email,
+    name: session.user.name,
     email: session.user.email,
     image: session.user.image ?? null,
   }

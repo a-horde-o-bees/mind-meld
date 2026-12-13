@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { cleanName, NAME_RULE } from '../lib/account'
 import { authClient, signIn, signInWithGoogle, signUp } from '../lib/auth-client'
 import { probeServer, signInElsewhere } from '../lib/server-config'
+import { NameInput } from './ChooseName'
 import { Turnstile, TURNSTILE_HEADER } from './Turnstile'
 
 type Mode = 'sign-in' | 'sign-up' | 'forgot'
@@ -52,7 +54,9 @@ export function AuthScreens() {
     const checked = turnstileToken ? { headers: { [TURNSTILE_HEADER]: turnstileToken } } : undefined
     try {
       if (mode === 'sign-up') {
-        const { error: signUpError } = await signUp.email({ email, password, name: name || email }, checked)
+        const chosen = cleanName(name)
+        if (chosen === null) throw new Error(NAME_RULE)
+        const { error: signUpError } = await signUp.email({ email, password, name: chosen }, checked)
         if (signUpError) throw new Error(signUpError.message ?? 'Could not create that account')
         setNotice('Check your email to confirm your address, then sign in.')
         setMode('sign-in')
@@ -107,17 +111,7 @@ export function AuthScreens() {
         )}
 
         <form className="auth__form" onSubmit={submit}>
-          {mode === 'sign-up' && (
-            <label>
-              Name
-              <input
-                value={name}
-                autoComplete="name"
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Ana Lee"
-              />
-            </label>
-          )}
+          {mode === 'sign-up' && <NameInput value={name} onChange={setName} />}
 
           <label>
             Email

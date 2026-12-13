@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { UNKNOWN_NAME, writerName } from '@mind-meld/core/lib/writers'
 import { namesOf } from '../src/history-names'
 import { addUser, migratedDatabase } from './d1'
 
@@ -12,11 +13,14 @@ describe('naming the writers of a history', () => {
     expect(names[ana]).toBe('ana')
   })
 
-  it('names an account that shares no collection with anyone, and one with no name by its address', async () => {
+  it('names an account that shares no collection with anyone, and never an account with no name by its address', async () => {
     const db = migratedDatabase()
     const ana = await addUser(db, 'ana')
     const blank = await addUser(db, 'blank')
     await db.prepare(`update "user" set "name" = '' where "id" = ?`).bind(blank).run()
-    expect(await namesOf(db, [ana, blank])).toEqual({ [ana]: 'ana', [blank]: 'blank@example.com' })
+    const names = await namesOf(db, [ana, blank])
+    expect(names).toEqual({ [ana]: 'ana', [blank]: '' })
+    expect(writerName(blank, names)).toBe(UNKNOWN_NAME)
+    expect(writerName(`agent:${blank}`, names)).toBe('An agent')
   })
 })
