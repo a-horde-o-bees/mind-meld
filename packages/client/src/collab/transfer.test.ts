@@ -7,6 +7,7 @@ import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
 import { addField, addRecord, listRecords } from '@mind-meld/core/collab/things'
 import { applyTemplate, readTemplateStructure, TEMPLATES } from '@mind-meld/core/collab/templates'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
+import type { Copying } from '@mind-meld/core/collab/collection-channel'
 import { Refused } from '../lib/saving'
 import { copyDocument, createDocument, starterOf, starterOfCustom, transferFolder } from './transfer'
 import { roomFor } from './docs'
@@ -27,17 +28,22 @@ vi.mock('./docs', async (importActual) => ({
 }))
 
 // What the server answers a new document's registration; `registering` lists the rooms it was asked to register, with their collection.
-let answer: () => Promise<Response>
+// `copying` lists what each copy registered was said to take from the document it copies.
+let answer: (copying?: Copying) => Promise<Response>
 const registering: string[] = []
+const copying: Copying[] = []
 vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-  registering.push(`${decodeURIComponent(url.slice('/api/rooms/'.length))} ${(JSON.parse(init.body as string) as { collectionId: string }).collectionId}`)
-  return answer()
+  const body = JSON.parse(init.body as string) as { collectionId: string; copying?: Copying }
+  registering.push(`${decodeURIComponent(url.slice('/api/rooms/'.length))} ${body.collectionId}`)
+  if (body.copying) copying.push(body.copying)
+  return answer(body.copying)
 })
 
 beforeEach(() => {
   rooms.clear()
   made.length = 0
   registering.length = 0
+  copying.length = 0
   answer = async () => Response.json({ collectionId: 'c1' })
 })
 
@@ -97,6 +103,33 @@ describe('making a document with its starting contents', () => {
     expect(made).not.toContain(sourceRoom)
     expect(listRecords(rooms.get(copyRoom)!)[0]!.values[name.id]).toBe('Milk')
     expect(Y.encodeStateVector(source)).toEqual(before)
+  })
+})
+
+describe('a copy made in another collection', () => {
+  it('asks the server for its title, with the copy ending, and its icon, each with any conflict over it, and is listed as the server answers', async () => {
+    const listed = listDocument(new Y.Doc(), 'document', 'Plan', 'u1')
+    answer = async () => Response.json({ collectionId: 'c2', start: { title: 'Plan B copy', icon: '📝' } })
+    const copied = await copyDocument(listed, 'c1', 'c2', 'u1')
+    expect(copying).toEqual([{ source: listed.id, title: 'copy', icon: true }])
+    expect(copied).toMatchObject({ title: 'Plan B copy', icon: '📝' })
+  })
+
+  it('keeps each document’s title as it is where a folder is copied with what is under it', async () => {
+    const from = new Y.Doc()
+    const folder = createFolder(from, 'Trips')
+    const packing = listDocument(from, 'document', 'Packing', 'u1', folder.id)
+    answer = async () => Response.json({ collectionId: 'c2', start: { title: 'Packing', icon: '🧳' } })
+    const [copied] = await transferFolder('copy', folder.id, from, 'c1', 'c2', 'u1')
+    expect(copying).toEqual([{ source: packing.id, title: 'same', icon: true }])
+    expect(copied).toMatchObject({ title: 'Packing', icon: '🧳' })
+  })
+
+  it('is refused offline, listing nothing, since only the server can give it what it carries', async () => {
+    const listed = listDocument(new Y.Doc(), 'document', 'Plan', 'u1')
+    answer = () => Promise.reject(new TypeError('Failed to fetch'))
+    await expect(copyDocument(listed, 'c1', 'c2', 'u1')).rejects.toThrow('The server could not be reached. Try again when you are online.')
+    expect(listedDocuments(rooms.get('collection_c2')!)).toEqual([])
   })
 })
 

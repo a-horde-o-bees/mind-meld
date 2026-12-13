@@ -22,6 +22,8 @@ import {
   type ContentsConflict,
   type ContentsCreated,
   type ContentsWhatIf,
+  type Copying,
+  type CopyStart,
   type Prepared,
   type Readied,
   type ReadChild,
@@ -48,8 +50,14 @@ import {
 
 /** What lies outside the list, as whoever builds the channel reaches it. A change that needs a part that is not given is refused. */
 export interface Beyond {
-  /** Count a document about to be listed against its collection, throwing the refusal when the collection has no room for it. */
-  register?(document: string): Promise<void>
+  /**
+   * Count a document about to be listed against its collection, throwing the
+   * refusal when the collection has no room for it. A copy, with `copying`,
+   * is also given the conflicts it carries, which only the list's room may
+   * write, and is answered with what it starts as, read where the document it
+   * copies is listed.
+   */
+  register?(document: string, copying?: Copying): Promise<CopyStart | void>
   /** Everything a document holds now, for a copy of it; throws where it cannot be copied. */
   copy?(source: string): Promise<Uint8Array>
   /** A document's structure and blocks as a template, with the plain kind it comes closest to. */
@@ -133,6 +141,12 @@ const CONTENTS_UNOFFERED = 'Changing a collection’s contents is not offered he
 const STARTING = 'Making a document with starting contents is not offered here.'
 
 const isSystemTemplate = (key: unknown): key is string => TEMPLATES.some((each) => each.key === key)
+
+/** What a new document takes from the one it copies, where it is a copy: each of its title and icon it is not given. */
+function copyingOf(args: Args): Copying | null {
+  if (typeof args.copy_of !== 'string') return null
+  return { source: args.copy_of, title: args.title === undefined ? 'copy' : null, icon: args.icon === undefined }
+}
 
 /** Why a change cannot be made with what is given beyond the list, or null where it can. */
 function lacking(args: Args, beyond: Beyond): string | null {
@@ -229,9 +243,12 @@ export function collectionChannel(list: ListAt | null, { role = 'editor', writer
       let created: ContentsCreated[]
       try {
         for (const [index, step] of steps.entries()) {
-          if (named[index]!.op !== 'add_document' || !beyond.register) continue
-          await beyond.register(step.id!)
+          const args = named[index]!
+          if (args.op !== 'add_document' || !beyond.register) continue
+          const copying = copyingOf(args)
+          const start = await beyond.register(step.id!, ...(copying ? [copying] : []))
           registered.push(step.id!)
+          if (copying && start) steps[index] = { ...step, start }
         }
         created = await at.make(all, prepared, accepting)
       } catch (err) {
@@ -327,5 +344,5 @@ export async function changeAsking(channel: CollectionChannel, changes: Collecti
   }
 }
 
-export type { CollectionChange, ContentsConflict, ContentsCreated, ContentsWhatIf, ReadChild, ReadCustomBlock, ReadDocument, ReadFolder, ReadTemplate }
+export type { CollectionChange, Copying, CopyStart, ContentsConflict, ContentsCreated, ContentsWhatIf, ReadChild, ReadCustomBlock, ReadDocument, ReadFolder, ReadTemplate }
 export type { Online, OnlineChange, OnlineDone, OnlineRead, OnlineAnswer }

@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { makeContents, readDocuments, readFolders } from '@mind-meld/core/collab/contents'
+import { makeContents, readConflicts, readDocument, readDocuments, readFolders } from '@mind-meld/core/collab/contents'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
+import { conflictsMap } from '@mind-meld/core/collab/conflict-entries'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import { addConflict, addField, addRecord, addTable, inTable } from '@mind-meld/core/collab/records'
 import { NeedsAccepting, OperationError } from '@mind-meld/core/collab/operations'
 import { LAST_EDITOR_LEAVING, MIXED, type OnlineChange } from '@mind-meld/core/collab/online'
 import { answerRoomCall, type RoomCall } from '../src/agent'
@@ -521,6 +525,69 @@ describe('moving to another collection', () => {
     failing = (_room, call) => call.call === 'take_moved'
     await expect(as('ana').change(household, [{ op: 'move_document_to', document: bills, collection: garden }], {})).rejects.toThrow()
     expect(readDocuments(roomOf(listRoomOf(household))).map((each) => each.id)).toEqual([bills])
+  })
+
+  /** Bills, called Bills or Invoices as ben and ana set it apart, stored as Bills, in the household. */
+  async function inConflict(): Promise<string> {
+    const bills = await listed(household, 'Bills')
+    addPlaceConflict(roomOf(listRoomOf(household)), { map: 'documents', id: bills, key: 'title' }, [{ value: 'Invoices', by: 'ben' }, { value: 'Bills', by: 'ana' }], CONTENTS_PLACES)
+    return bills
+  }
+
+  it('takes a title in conflict where the document goes, reading there as it read here, and keeps nothing of it here', async () => {
+    const bills = await inConflict()
+    const read = readDocument(roomOf(listRoomOf(household)), bills)
+    const conflicts = readConflicts(roomOf(listRoomOf(household)))
+    const [done] = await as('ana').change(household, [{ op: 'move_document_to', document: bills, collection: garden }], {})
+    expect(done).toMatchObject({ documents: [{ id: bills, unsettled: ['title'] }] })
+    expect(readConflicts(roomOf(listRoomOf(garden)))).toEqual(conflicts)
+    expect({ ...readDocument(roomOf(listRoomOf(garden)), bills), order: '' }).toEqual({ ...read, order: '' })
+    expect(conflictsMap(roomOf(listRoomOf(household))).size).toBe(0)
+  })
+
+  it('leaves what is in conflict inside the document as it is: its room is not changed by the move', async () => {
+    const bills = await listed(household, 'Bills')
+    const inside = roomOf(`document_${bills}`)
+    const table = addTable(inside, 'Bills').id
+    const field = addField(inside, { name: 'Name', kind: 'text', parent: table }).id
+    const record = addRecord(inside, { parent: inTable(table), values: { [field]: 'gas' } }).id
+    addConflict(inside, record, field, [{ value: 'water', by: 'ben' }])
+    const before = Y.encodeStateAsUpdate(inside)
+    await as('ana').change(household, [{ op: 'move_document_to', document: bills, collection: garden }], {})
+    expect(asked.filter((each) => each.includes(`document_${bills}`))).toEqual([`recheck document_${bills}`])
+    expect(Y.encodeStateAsUpdate(inside)).toEqual(before)
+    expect([...conflictsMap(inside).keys()].every((key) => key.startsWith(`records|${record}|${field}|`))).toBe(true)
+    expect(conflictsMap(inside).size).toBe(1)
+  })
+
+  it('keeps a title in conflict wherever the document is listed when unlisting it fails, and letting it go again takes both away here', async () => {
+    const bills = await inConflict()
+    const conflicts = readConflicts(roomOf(listRoomOf(household)))
+    failing = (_room, call) => call.call === 'let_go'
+    await expect(as('ana').change(household, [{ op: 'move_document_to', document: bills, collection: garden }], {})).rejects.toThrow()
+    expect(readConflicts(roomOf(listRoomOf(household)))).toEqual(conflicts)
+    expect(readConflicts(roomOf(listRoomOf(garden)))).toEqual(conflicts)
+    await answerRoomCall(roomOf(listRoomOf(household)), { call: 'let_go', folders: [], documents: [bills] }, undefined as unknown as History)
+    expect(readDocuments(roomOf(listRoomOf(household)))).toEqual([])
+    expect(conflictsMap(roomOf(listRoomOf(household))).size).toBe(0)
+    expect(readConflicts(roomOf(listRoomOf(garden)))).toEqual(conflicts)
+  })
+
+  it('keeps a title in conflict where it was, and none where it was going, when listing it there fails', async () => {
+    const bills = await inConflict()
+    const conflicts = readConflicts(roomOf(listRoomOf(household)))
+    failing = (_room, call) => call.call === 'take_moved'
+    await expect(as('ana').change(household, [{ op: 'move_document_to', document: bills, collection: garden }], {})).rejects.toThrow()
+    expect(readConflicts(roomOf(listRoomOf(household)))).toEqual(conflicts)
+    expect(conflictsMap(roomOf(listRoomOf(garden))).size).toBe(0)
+  })
+
+  it('keeps a title in conflict once where a move is listed again', async () => {
+    const bills = await inConflict()
+    const taken = await answerRoomCall(roomOf(listRoomOf(household)), { call: 'read_moving', document: bills }, undefined as unknown as History)
+    for (let time = 0; time < 2; time += 1) await answerRoomCall(roomOf(listRoomOf(garden)), { call: 'take_moved', ...(taken as object) } as RoomCall as never, undefined as unknown as History)
+    expect(conflictsMap(roomOf(listRoomOf(garden))).size).toBe(conflictsMap(roomOf(listRoomOf(household))).size)
+    expect(readConflicts(roomOf(listRoomOf(garden)))).toEqual(readConflicts(roomOf(listRoomOf(household))))
   })
 
   it('refuses a collection with no room for it, in the words it always gave, moving and listing nothing', async () => {

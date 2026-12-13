@@ -1,5 +1,6 @@
 import type * as Y from 'yjs'
-import { entryAt, plain } from './conflict-entries'
+import { makeId } from '../lib/id'
+import { conflictEntry, conflictsMap, entryAt, placeOfEntry, plain, prefixOf, writerOf } from './conflict-entries'
 import { PLACE_KEYS, settles, updateListed } from './collection-list'
 import { listPlaceConflicts, type ConflictingPlaces, type Place, type PlaceConflict } from './place-conflicts'
 import type { Held } from './conflict-entries'
@@ -114,4 +115,50 @@ function readCustomBlockText(text: string, name: string) {
   } catch {
     return null
   }
+}
+
+/** One value kept in conflict in a collection's list, as stored, under the place it is kept for and the writer recorded setting it: what a move or a copy carries to another list. */
+export interface CarriedConflict extends Place {
+  value: unknown
+  writer: string
+}
+
+/** Every value kept in conflict at the parts `keys` names, by map, of the things `ids` names, by map, as stored. */
+export function conflictsHeld(list: Y.Doc, ids: Record<string, readonly string[]>, keys: (place: Place) => boolean): CarriedConflict[] {
+  const found: CarriedConflict[] = []
+  if (conflictsMap(list).size === 0) return found
+  for (const [entryKey, held] of conflictsMap(list)) {
+    const place = placeOfEntry(entryKey)
+    if (!place || !ids[place.map]?.includes(place.id) || !keys(place) || typeof held !== 'object' || held === null) continue
+    found.push({ ...place, value: plain((held as { value?: unknown }).value), writer: writerOf(held) })
+  }
+  return found
+}
+
+/**
+ * Keep in `list` the values another list kept in conflict, each under the
+ * writer recorded for it there, in place of any this list keeps at the same
+ * places. A list's room writes these itself: no copy of a list may write one.
+ * One kept for a thing not listed yet waits for it, as a read finds nothing in
+ * conflict at a thing that is not there.
+ */
+export function carryConflicts(list: Y.Doc, carried: readonly CarriedConflict[]): void {
+  if (carried.length === 0) return
+  const map = conflictsMap(list)
+  list.transact(() => {
+    const places = new Set(carried.map(prefixOf))
+    for (const key of [...map.keys()]) if ([...places].some((prefix) => key.startsWith(prefix))) map.delete(key)
+    for (const each of carried) map.set(`${prefixOf(each)}${makeId()}`, conflictEntry(each.value, each.writer))
+  })
+}
+
+/** End every conflict kept for the things `ids` names, by map, as a move does for what leaves the list. */
+export function dropConflicts(list: Y.Doc, ids: Record<string, readonly string[]>): void {
+  const map = conflictsMap(list)
+  if (map.size === 0) return
+  const prefixes = Object.entries(ids).flatMap(([of, each]) => each.map((id) => `${of}|${id}|`))
+  if (prefixes.length === 0) return
+  list.transact(() => {
+    for (const key of [...map.keys()]) if (prefixes.some((prefix) => key.startsWith(prefix))) map.delete(key)
+  })
 }

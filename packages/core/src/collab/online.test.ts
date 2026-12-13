@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { localCollection, onlineCollection, type CollectionChannel } from './collection-channel'
-import { listFolders, listedDocuments } from './collection-list'
-import { makeContents } from './contents'
+import { createFolder, getListed, listDocument, listFolders, listedDocuments, updateListed } from './collection-list'
+import { conflictsMap } from './conflict-entries'
+import { carryConflicts, CONTENTS_PLACES } from './contents-conflicts'
+import { makeContents, readConflicts, readDocument, readDocuments, readFolders } from './contents'
+import { addPlaceConflict } from './place-conflicts'
 import { NeedsAccepting, OperationError } from './operations'
-import { kindOf, letGo, MIXED, movingOut, takeIn, type Online, type OnlineChange } from './online'
+import { arriving, kindOf, letGo, MIXED, movingOut, takeIn, type Moving, type Online, type OnlineChange } from './online'
 
 /** An online side that records what it is sent, and answers each change as done. */
 function recording() {
@@ -109,5 +112,108 @@ describe('what a move to another collection does to the two lists', () => {
     expect(() => movingOut(new Y.Doc(), { folder: 'f1' })).toThrow('There is no folder f1 in this collection.')
   })
 
-  it.todo('decides what moving a thing with a part in conflict to another collection does')
+})
+
+describe('what a move to another collection does with what is in conflict', () => {
+  const conflict = (list: Y.Doc, map: string, id: string, key: string, ...candidates: [unknown, string][]) =>
+    addPlaceConflict(list, { map, id, key }, candidates.map(([value, by]) => ({ value, by })), CONTENTS_PLACES)
+  /** Move as the server does: what is moved read from the list it leaves, its conflicts kept where it goes before it is listed there, then let go of. */
+  const move = (from: Y.Doc, to: Y.Doc, which: { document: string } | { folder: string }) => {
+    const moving = movingOut(from, which)
+    const { folders, conflicts } = arriving(moving)
+    carryConflicts(to, conflicts)
+    const arrived = takeIn(to, moving, folders)
+    letGo(from, { folders: moving.folders.map((folder) => folder.id), documents: moving.documents.map((listed) => listed.id) })
+    return { moving, arrived, folders }
+  }
+  const without = <T extends object>(thing: T | null, ...keys: string[]) => Object.fromEntries(Object.entries(thing ?? {}).filter(([key]) => !keys.includes(key)))
+
+  it('takes a document’s title and icon in conflict where it goes, each candidate with its writer and the value stored beneath, and leaves none where it was', () => {
+    const from = new Y.Doc()
+    const plan = listDocument(from, 'document', 'Plan', 'ana')
+    updateListed(from, plan.id, { title: 'Plan B', icon: '🅱️' })
+    conflict(from, 'documents', plan.id, 'title', ['Plan A', 'u-ana'], ['Plan B', 'u-ben'])
+    conflict(from, 'documents', plan.id, 'icon', ['🅰️', 'u-ana'])
+    const read = readDocument(from, plan.id)
+    const conflicts = readConflicts(from)
+    expect(read).toMatchObject({ unsettled: ['title', 'icon'] })
+    expect(read).not.toHaveProperty('title')
+
+    const to = new Y.Doc()
+    move(from, to, { document: plan.id })
+    expect(readConflicts(to)).toEqual(conflicts)
+    expect(conflicts.flatMap((each) => each.candidates)).toContainEqual({ value: '🅱️', by: 'unknown' })
+    expect(without(readDocument(to, plan.id), 'order')).toEqual(without(read, 'order'))
+    expect([getListed(to, plan.id)!.title, getListed(to, plan.id)!.icon]).toEqual(['Plan B', '🅱️'])
+    expect(readConflicts(from)).toEqual([])
+    expect(conflictsMap(from).size).toBe(0)
+  })
+
+  it('gives what moves a place where it goes, which settles where it sat: it is not unsettled there, and no conflict over it is kept in either list', () => {
+    const from = new Y.Doc()
+    const work = createFolder(from, 'Work')
+    const plan = listDocument(from, 'document', 'Plan', 'ana', work.id)
+    const trips = createFolder(from, 'Trips')
+    conflict(from, 'documents', plan.id, 'folder', [null, 'u-ana'])
+    conflict(from, 'documents', plan.id, 'order', ['a5', 'u-ana'])
+    conflict(from, 'folders', trips.id, 'parent', [work.id, 'u-ben'])
+    expect(readDocument(from, plan.id)!.unsettled).toEqual(['folder', 'order'])
+
+    const to = new Y.Doc()
+    move(from, to, { document: plan.id })
+    move(from, to, { folder: trips.id })
+    expect(readDocument(to, plan.id)).not.toHaveProperty('unsettled')
+    expect(readDocument(to, plan.id)!.folder).toBeNull()
+    expect(readFolders(to).map((each) => [each.title, each.parent, each.unsettled])).toEqual([['Trips', null, undefined]])
+    expect(conflictsMap(to).size).toBe(0)
+    expect(conflictsMap(from).size).toBe(0)
+  })
+
+  it('takes every conflict under a folder with it: names, titles, icons, and where each thing sits among what came with it', () => {
+    const from = new Y.Doc()
+    const stays = createFolder(from, 'Stays')
+    const home = createFolder(from, 'Home')
+    const bills = createFolder(from, 'Bills', home.id)
+    const rent = listDocument(from, 'document', 'Rent', 'ana', home.id)
+    const water = listDocument(from, 'document', 'Water', 'ana', bills.id)
+    conflict(from, 'folders', home.id, 'title', ['House', 'u-ana'])
+    conflict(from, 'folders', bills.id, 'title', ['Payments', 'u-ben'])
+    conflict(from, 'folders', bills.id, 'parent', [null, 'u-ben'])
+    conflict(from, 'documents', rent.id, 'icon', ['🏠', 'u-ana'])
+    conflict(from, 'documents', water.id, 'title', ['Water bill', 'u-ben'])
+    conflict(from, 'documents', water.id, 'folder', [home.id, 'u-ana'], [stays.id, 'u-ben'])
+    conflict(from, 'documents', water.id, 'order', ['a9', 'u-ana'])
+
+    const to = new Y.Doc()
+    const { folders } = move(from, to, { folder: home.id })
+    const [home2, bills2] = [folders.get(home.id)!, folders.get(bills.id)!]
+    const of = (map: string, id: string, key: string) => readConflicts(to).find((each) => each.map === map && each.id === id && each.key === key)?.candidates
+    expect(of('folders', home2, 'title')).toEqual([{ value: 'House', by: 'u-ana' }, { value: 'Home', by: 'unknown' }])
+    expect(of('folders', bills2, 'title')).toEqual([{ value: 'Payments', by: 'u-ben' }, { value: 'Bills', by: 'unknown' }])
+    expect(of('folders', bills2, 'parent')).toEqual([{ value: null, by: 'u-ben' }, { value: home2, by: 'unknown' }])
+    expect(of('documents', rent.id, 'icon')).toEqual([{ value: '🏠', by: 'u-ana' }, { value: '🗂️', by: 'unknown' }])
+    expect(of('documents', water.id, 'title')).toEqual([{ value: 'Water bill', by: 'u-ben' }, { value: 'Water', by: 'unknown' }])
+    // A folder that stayed behind, like the top of the collection it left, is the top where it goes.
+    expect(of('documents', water.id, 'folder')).toEqual([{ value: home2, by: 'u-ana' }, { value: null, by: 'u-ben' }, { value: bills2, by: 'unknown' }])
+    expect(of('documents', water.id, 'order')).toEqual([{ value: 'a9', by: 'u-ana' }, { value: getListed(to, water.id)!.order, by: 'unknown' }])
+    expect(readFolders(to).map((each) => [each.id, each.unsettled])).toEqual(expect.arrayContaining([[home2, ['title']], [bills2, ['title', 'parent', 'order']]]))
+    expect(readDocuments(to).map((each) => [each.id, each.unsettled])).toEqual(expect.arrayContaining([[rent.id, ['icon']], [water.id, ['title', 'folder', 'order']]]))
+    expect(conflictsMap(from).size).toBe(0)
+    expect(readFolders(from).map((each) => each.title)).toEqual(['Stays'])
+  })
+
+  it('keeps the conflicts once where the same move is listed again, as when it is tried again after failing part-way', () => {
+    const from = new Y.Doc()
+    const plan = listDocument(from, 'document', 'Plan', 'ana')
+    conflict(from, 'documents', plan.id, 'title', ['Plan A', 'u-ana'])
+    const to = new Y.Doc()
+    const moving: Moving = movingOut(from, { document: plan.id })
+    for (let time = 0; time < 2; time += 1) {
+      const { folders, conflicts } = arriving(moving)
+      carryConflicts(to, conflicts)
+      takeIn(to, moving, folders)
+    }
+    expect(conflictsMap(to).size).toBe(1)
+    expect(readConflicts(to)).toEqual(readConflicts(from))
+  })
 })

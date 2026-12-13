@@ -5,6 +5,14 @@ import worker from '../src/index'
 import { CAPS, recordDocumentBytes } from '../src/limits'
 import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
+import * as Y from 'yjs'
+import { listDocument, updateListed } from '@mind-meld/core/collab/collection-list'
+import { readConflicts, readDocuments } from '@mind-meld/core/collab/contents'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import { answerRoomCall, type RoomCall } from '../src/agent'
+import type { History } from '../src/history'
+import { AGENT_PATH } from '../src/room'
 
 const signedIn = vi.hoisted(() => ({ id: 'ana' }))
 
@@ -88,6 +96,54 @@ describe('registering a new document before it is listed', () => {
     expect((await register(listRoomOf(household))).status).toBe(404)
     expect((await register('document_new', null)).status).toBe(400)
     expect(await registered('document_new')).toBe(0)
+  })
+})
+
+describe('registering a copy', () => {
+  /** Each list as its room holds it, answering what the Worker asks of it as a room does. */
+  let lists: Map<string, Y.Doc>
+  const listOf = (room: string) => {
+    if (!lists.has(room)) lists.set(room, new Y.Doc())
+    return lists.get(room)!
+  }
+  beforeEach(() => {
+    lists = new Map()
+    env.Room.get = ((name: string) => ({
+      fetch: async (request: Request) => {
+        asked.push(`${name} ${request.method} ${new URL(request.url).pathname}`)
+        if (new URL(request.url).pathname !== AGENT_PATH) return new Response(null, { status: 204 })
+        const call = (await request.json()) as RoomCall
+        asked.push(`${name} ${call.call}`)
+        return Response.json({ result: await answerRoomCall(listOf(name), call as never, undefined as unknown as History) })
+      },
+    })) as never
+  })
+  const copying = (room: string, collectionId: string, copy: unknown) => ask(room, { method: 'PUT', body: JSON.stringify({ collectionId, copying: copy }) })
+
+  it('keeps the title and icon in conflict of the document it copies where the copy is made, and answers what the copy starts as', async () => {
+    const source = listDocument(listOf(listRoomOf(household)), 'document', 'Plan', 'ana', null, '📝', undefined, 'first')
+    updateListed(listOf(listRoomOf(household)), source.id, { title: 'Plan B' })
+    addPlaceConflict(listOf(listRoomOf(household)), { map: 'documents', id: source.id, key: 'title' }, [{ value: 'Plan A', by: 'cy' }], CONTENTS_PLACES)
+    const garden = (await createCollection(db, 'ana', 'Garden')).id
+    expect(await copying('document_copy', garden, { source: 'first', title: 'copy', icon: true })).toEqual({ status: 200, body: { collectionId: garden, start: { title: 'Plan B copy', icon: '📝' } } })
+    expect(asked.filter((each) => !each.includes(' POST /'))).toEqual([`${listRoomOf(household)} read_copied`, `${listRoomOf(garden)} carry`])
+    listDocument(listOf(listRoomOf(garden)), 'document', 'Plan B copy', 'ana', null, '📝', undefined, 'copy')
+    expect(readDocuments(listOf(listRoomOf(garden)))[0]!.unsettled).toEqual(['title'])
+    expect(readConflicts(listOf(listRoomOf(garden)))[0]!.candidates).toEqual([{ value: 'Plan A copy', by: 'cy' }, { value: 'Plan B copy', by: 'unknown' }])
+  })
+
+  it('asks no list to carry anything where nothing is in conflict', async () => {
+    listDocument(listOf(listRoomOf(household)), 'document', 'Plan', 'ana', null, '📝', undefined, 'first')
+    expect((await copying('document_copy', household, { source: 'first', title: 'same', icon: false })).body).toEqual({ collectionId: household, start: { title: 'Plan', icon: '📝' } })
+    expect(asked.filter((each) => !each.includes(' POST /'))).toEqual([`${listRoomOf(household)} read_copied`])
+  })
+
+  it('refuses a copy of a document the account cannot read, and one that does not say what it takes', async () => {
+    const theirs = (await createCollection(db, 'cy', 'Cy’s')).id
+    await resolveRoomAccess(db, 'cy', 'document_secret', theirs)
+    expect(await copying('document_copy', household, { source: 'secret', title: 'copy', icon: true })).toEqual({ status: 404, body: { error: 'No such document.' } })
+    expect((await copying('document_other', household, { source: 'first', title: 'twice' })).status).toBe(400)
+    expect(await registered('document_other')).toBe(0)
   })
 })
 

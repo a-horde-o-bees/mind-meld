@@ -1,7 +1,8 @@
 import * as Y from 'yjs'
-import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
+import type { Copying, CopyStart, ReadDocument } from '@mind-meld/core/collab/collection-channel'
+import { OFFLINE } from '@mind-meld/core/collab/online'
 import type { Base } from '@mind-meld/core/lib/types'
-import { copyTitle, DEFAULT_ICONS, shownTitle } from '@mind-meld/core/collab/contents'
+import { DEFAULT_ICONS, shownTitle } from '@mind-meld/core/collab/contents'
 import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type ReadTemplate } from '@mind-meld/core/collab/collection-channel'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/core/collab/templates'
@@ -28,20 +29,22 @@ async function synced(handle: DocHandle): Promise<void> {
  * Register a new document in its collection before anything lists it, so a
  * collection that has no room for it refuses it, saying why, and nothing is
  * left looking made. Offline, it is made all the same, and its room registers
- * it on first connecting.
+ * it on first connecting. A copy is made only online: the server gives it the
+ * conflicts it carries, and answers what it starts as.
  */
-async function register(room: string, collectionId: string): Promise<void> {
+async function register(room: string, collectionId: string, copying?: Copying): Promise<CopyStart | void> {
   let response: Response
   try {
     response = await fetch(`/api/rooms/${encodeURIComponent(room)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ collectionId }),
+      body: JSON.stringify({ collectionId, ...(copying ? { copying } : {}) }),
     })
   } catch {
+    if (copying) throw new Error(OFFLINE)
     return
   }
-  if (response.ok) return
+  if (response.ok) return copying ? ((await response.json()) as { start: CopyStart }).start : undefined
   const payload = (await response.json().catch(() => ({}))) as { error?: string }
   if (response.status === 409 && payload.error) throw new Refused(payload.error, collectionId)
   throw new Error(payload.error ?? 'The server refused that.')
@@ -72,9 +75,9 @@ function filling(id: string, collectionId: string, fill: (doc: Y.Doc) => void): 
  * one, and the documents themselves, read and written as this device holds
  * them. `copiedFrom` is the collection a copied document is in.
  */
-export function deviceBeyond(collectionId: string, copiedFrom = collectionId): Beyond {
+export function deviceBeyond(collectionId: string, copiedFrom = collectionId, copiedTitles: 'copy' | 'same' = 'copy'): Beyond {
   return {
-    register: (id) => register(roomFor('document', id), collectionId),
+    register: (id, copying) => register(roomFor('document', id), collectionId, copying && copying.title !== null ? { ...copying, title: copiedTitles } : copying),
     copy: (source) =>
       reading(source, copiedFrom, (doc) => {
         if (sizeOf(doc).wouldPass(0, DOCUMENT_LIMIT)) throw new Error(COPY_TOO_LARGE)
@@ -104,6 +107,8 @@ export interface Changing {
   /** What to reach beyond the list in place of what `deviceBeyond` reaches. */
   beyond?: Partial<Beyond>
   copiedFrom?: string
+  /** What a copy made here without a title is called: its source's title with the copy ending, or as it is, as where a folder is copied with what is under it. */
+  copiedTitles?: 'copy' | 'same'
 }
 
 /** The channel onto a collection: its list this device holds, and its online side on the server. */
@@ -111,7 +116,7 @@ export function contentsOf(list: Y.Doc, changing: Changing): LocalCollection {
   return localCollection(list, {
     role: changing.role ?? 'editor',
     writer: changing.writer ?? '',
-    beyond: { ...deviceBeyond(changing.id, changing.copiedFrom), ...changing.beyond },
+    beyond: { ...deviceBeyond(changing.id, changing.copiedFrom, changing.copiedTitles), ...changing.beyond },
     online: { reach: serverOnline, collection: changing.id },
   })
 }
@@ -157,7 +162,7 @@ export async function transferFolder(
 /** Copy a folder with what is under it, each folder and document where it stands among the others there. */
 async function copyFolder(folderId: string, fromList: Y.Doc, fromCollectionId: string, targetList: Y.Doc, targetCollectionId: string, writerId: string): Promise<ReadDocument[]> {
   const from = contentsOf(fromList, { id: fromCollectionId })
-  const into = contentsOf(targetList, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId })
+  const into = contentsOf(targetList, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId, copiedTitles: 'same' })
   const root = from.folders().find((folder) => folder.id === folderId)
   if (!root) return []
   // Each folder after the one it is in, each named for the folder it copies.
@@ -174,7 +179,7 @@ async function copyFolder(folderId: string, fromList: Y.Doc, fromCollectionId: s
   const arrived: ReadDocument[] = []
   for (const { listed, folder, index } of documents) {
     try {
-      arrived.push(await copyInto(into, listed, shownTitle(listed), planted.get(folder)!, index))
+      arrived.push(await copyInto(into, listed, planted.get(folder)!, index))
     } catch (err) {
       // A copy refused before any of its documents arrived leaves no empty folders looking copied.
       if (err instanceof Refused && arrived.length === 0) await into.change([...planted.values()].reverse().map((id) => ({ op: 'delete_folder', folder: id })))
@@ -184,11 +189,9 @@ async function copyFolder(folderId: string, fromList: Y.Doc, fromCollectionId: s
   return arrived
 }
 
-/** List a new document through `into` that starts as a copy of what `listed` holds now. */
-async function copyInto(into: LocalCollection, listed: ReadDocument, title: string, folder: string | null = null, index?: number): Promise<ReadDocument> {
-  const [created] = await into.change([
-    { op: 'add_document', title, icon: listed.icon, ...(listed.base ? { base: listed.base } : {}), copy_of: listed.id, in: folder, ...(index === undefined ? {} : { index }) },
-  ])
+/** List a new document through `into` that starts as a copy of what `listed` holds now, called and shown as where it is listed, with any conflict over either. */
+async function copyInto(into: LocalCollection, listed: ReadDocument, folder: string | null = null, index?: number): Promise<ReadDocument> {
+  const [created] = await into.change([{ op: 'add_document', ...(listed.base ? { base: listed.base } : {}), copy_of: listed.id, in: folder, ...(index === undefined ? {} : { index }) }])
   return into.document(created!.id)!
 }
 
@@ -203,7 +206,7 @@ export async function copyDocument(
   const list = acquireDoc(listRoom, targetCollectionId)
   try {
     await synced(list)
-    return await copyInto(contentsOf(list.doc, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId }), listed, copyTitle(shownTitle(listed)))
+    return await copyInto(contentsOf(list.doc, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId }), listed)
   } finally {
     releaseDoc(listRoom)
   }

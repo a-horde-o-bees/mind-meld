@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { createFolder, deleteFolder, getListed, listChildren, listDocument, listFolders, listedDocuments, moveFolder, moveListed, updateListed } from './collection-list'
 import { conflictsMap } from './conflict-entries'
-import { contentsConflicts, CONTENTS_PLACES, settleContentsConflict } from './contents-conflicts'
-import { contentsWhatIf, customBlockName, makeContents, placeable, readChildren, readCustomBlocks, readDocument, readDocuments, readFolders, readTemplates, UNSETTLED_TEMPLATE } from './contents'
-import { localCollection } from './collection-channel'
+import { carryConflicts, contentsConflicts, CONTENTS_PLACES, settleContentsConflict } from './contents-conflicts'
+import { contentsWhatIf, copiedFrom, customBlockName, makeContents, placeable, readChildren, readCustomBlocks, readDocument, readDocuments, readFolders, readTemplates, UNSETTLED_TEMPLATE } from './contents'
+import { localCollection, type Copying } from './collection-channel'
 import { addPlaceConflict, DOCUMENT_PLACES, type Place } from './place-conflicts'
 import { heldOf, listCustomBlocks, saveBlock, saveOver, type CustomBlock } from './custom-blocks'
 
@@ -198,6 +198,103 @@ describe('a part of the contents in conflict, as it reads', () => {
     expect(readDocuments(doc).map((each) => each.title)).toEqual([undefined, 'Unsettled copy'])
     expect(readTemplates(doc)[0]!.title).toBe('Unsettled')
     expect(contentsWhatIf(doc, [{ op: 'delete_document', document: plan.id }])).toMatchObject({ would: 'need_accepting', consequences: [{ of: { kind: 'document', id: plan.id, name: 'Unsettled' } }] })
+  })
+})
+
+describe('a copy of a document whose title or icon is in conflict', () => {
+  /** A list whose Plan is called Plan A or Plan B, stored as Plan B, and shown as ✏️ or 📝, stored as 📝. */
+  function inConflict() {
+    const at = list()
+    updateListed(at.doc, at.plan.id, { title: 'Plan B', icon: '📝' })
+    addPlaceConflict(at.doc, { map: 'documents', id: at.plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }], CONTENTS_PLACES)
+    addPlaceConflict(at.doc, { map: 'documents', id: at.plan.id, key: 'icon' }, [{ value: '✏️', by: 'u-ana' }], CONTENTS_PLACES)
+    return at
+  }
+
+  /** A channel onto `doc` whose server gives a copy what it takes from where its source is listed, `from`, as the Worker does. */
+  function copying(doc: Y.Doc, from: Y.Doc = doc) {
+    const asked: Copying[] = []
+    const channel = localCollection(doc, {
+      beyond: {
+        register: async (id, copy) => {
+          if (!copy) return
+          asked.push(copy)
+          const { start, conflicts } = copiedFrom(from, id, copy)
+          carryConflicts(doc, conflicts)
+          return start
+        },
+        copy: async () => new Uint8Array(),
+        fill: { contents: async () => {} },
+      },
+    })
+    return { channel, asked }
+  }
+
+  it('carries both within its collection, each title given the copy ending a copy is given, the one stored beneath too, and the icon as it is', async () => {
+    const { doc, plan } = inConflict()
+    const before = contentsConflicts(doc)
+    const { channel } = copying(doc)
+    const [copy] = await channel.change([{ op: 'add_document', copy_of: plan.id }])
+    const of = (id: string) => contentsConflicts(doc).filter((each) => each.id === id).map(({ key, candidates }) => ({ key, candidates }))
+    expect(of(copy!.id)).toEqual([
+      { key: 'title', candidates: [{ value: 'Plan A copy', by: 'u-ana' }, { value: 'Plan B copy', by: 'u-ben' }] },
+      { key: 'icon', candidates: [{ value: '✏️', by: 'u-ana' }, { value: '📝', by: 'unknown' }] },
+    ])
+    expect([getListed(doc, copy!.id)!.title, getListed(doc, copy!.id)!.icon]).toEqual(['Plan B copy', '📝'])
+    expect(readDocument(doc, copy!.id)!.unsettled).toEqual(['title', 'icon'])
+    expect(readDocument(doc, copy!.id)).not.toHaveProperty('title')
+    expect(contentsConflicts(doc).filter((each) => each.id === plan.id)).toEqual(before)
+  })
+
+  it('gives the copy its own place, with nothing over where its source sits carried', async () => {
+    const { doc, plan, trips } = inConflict()
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ana' }], CONTENTS_PLACES)
+    const [copy] = await copying(doc).channel.change([{ op: 'add_document', copy_of: plan.id }])
+    expect(readDocument(doc, copy!.id)!.unsettled).toEqual(['title', 'icon'])
+    expect(readChildren(doc, null).some((child) => child.id === copy!.id)).toBe(true)
+  })
+
+  it('carries nothing over a title or icon the copy is given', async () => {
+    const { doc, plan } = inConflict()
+    const { channel, asked } = copying(doc)
+    const [copy] = await channel.change([{ op: 'add_document', copy_of: plan.id, title: 'Mine', icon: '🧾' }])
+    expect(asked).toEqual([{ source: plan.id, title: null, icon: false }])
+    expect(readDocument(doc, copy!.id)).toMatchObject({ title: 'Mine', icon: '🧾' })
+    expect(readDocument(doc, copy!.id)).not.toHaveProperty('unsettled')
+  })
+
+  it('carries both into another collection, the titles given what a copy there is called, the source keeping its own', async () => {
+    const { doc: from, plan } = inConflict()
+    const before = Y.encodeStateAsUpdate(from)
+    const to = new Y.Doc()
+    const [copy] = await copying(to, from).channel.change([{ op: 'add_document', copy_of: plan.id }])
+    expect(contentsConflicts(to).map(({ key, candidates }) => ({ key, values: candidates.map((each) => each.value) }))).toEqual([
+      { key: 'title', values: ['Plan A copy', 'Plan B copy'] },
+      { key: 'icon', values: ['✏️', '📝'] },
+    ])
+    expect(readDocument(to, copy!.id)!.unsettled).toEqual(['title', 'icon'])
+    expect(Y.encodeStateAsUpdate(from)).toEqual(before)
+  })
+
+  it('reads a title as it is where a copy keeps its source’s title, as where a folder is copied with what is under it', () => {
+    const { doc, plan } = inConflict()
+    const { start, conflicts } = copiedFrom(doc, 'c1', { source: plan.id, title: 'same', icon: true })
+    expect(start).toEqual({ title: 'Plan B', icon: '📝' })
+    expect(conflicts.map(({ id, key, value, writer }) => [id, key, value, writer])).toEqual(
+      expect.arrayContaining([
+        ['c1', 'title', 'Plan A', 'u-ana'],
+        ['c1', 'title', 'Plan B', 'u-ben'],
+        ['c1', 'icon', '✏️', 'u-ana'],
+      ]),
+    )
+    expect(() => copiedFrom(doc, 'c1', { source: 'nowhere', title: 'copy', icon: true })).toThrow('There is no document nowhere in this collection.')
+  })
+
+  it('copies a document with nothing in conflict as it always has', async () => {
+    const { doc, plan } = list()
+    const [copy] = await copying(doc).channel.change([{ op: 'add_document', copy_of: plan.id }])
+    expect(readDocument(doc, copy!.id)).toMatchObject({ title: 'Plan copy', icon: '🗂️' })
+    expect(contentsConflicts(doc)).toEqual([])
   })
 })
 

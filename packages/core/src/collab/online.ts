@@ -1,8 +1,10 @@
 import type * as Y from 'yjs'
 import type { ListedDocument } from '../lib/types'
 import { LAST_EDITOR_LEAVING } from '../lib/delete-prompt'
-import { adoptListed, deleteFolder, deleteListed, folderContents, getListed, listFolders, plantFolders, type Folder } from './collection-list'
-import type { ContentsWhatIf } from './contents'
+import { makeId } from '../lib/id'
+import { adoptListed, deleteFolder, deleteListed, folderContents, getListed, listFolders, PLACE_KEYS, plantFolders, type Folder } from './collection-list'
+import { conflictsHeld, dropConflicts, type CarriedConflict } from './contents-conflicts'
+import { readDocument, type ContentsWhatIf, type ReadDocument } from './contents'
 import type { CollectionHistoryPage } from './collection-history'
 import { OperationError, type Accepting } from './operations'
 
@@ -76,7 +78,7 @@ export type OnlineDone =
   /** `deleted` when it was the last editor leaving, and the collection went with them. */
   | { change: number; op: 'remove_member'; deleted?: true }
   /** The documents as they are now listed in the collection they went to. */
-  | { change: number; op: 'move_document_to' | 'move_folder_to'; documents: ListedDocument[] }
+  | { change: number; op: 'move_document_to' | 'move_folder_to'; documents: ReadDocument[] }
   /** `underway` while part of the discard is still to be carried out: the same change made again carries out more. */
   | { change: number; op: 'discard_history'; storedBefore: number; storedAfter: number; underway?: true }
   | { change: number; op: Exclude<OnlineOp, 'keep_history' | 'remove_member' | 'move_document_to' | 'move_folder_to' | 'discard_history'> }
@@ -235,47 +237,80 @@ export function kindOf(changes: unknown[]): 'contents' | 'online' | 'mixed' {
   return online.some(Boolean) ? 'mixed' : 'contents'
 }
 
-/** What a move to another collection takes from the list it leaves: a document, or a folder with every folder and document under it, each folder after the one it is in. */
+/**
+ * What a move to another collection takes from the list it leaves: a
+ * document, or a folder with every folder and document under it, each folder
+ * after the one it is in, and what is kept in conflict over each, as it is
+ * stored. Where the document or folder moved sits is not among it: the move
+ * gives it a place, which settles that.
+ */
 export interface Moving {
   folders: Folder[]
   documents: ListedDocument[]
+  conflicts?: CarriedConflict[]
 }
+
+/** The parts of a thing a move carries the conflicts of: everything but where the thing moved itself sits. */
+const carriedParts = (moved: string) => ({ map, id, key }: { map: string; id: string; key: string }) =>
+  map === 'documents' ? ['title', 'icon', ...(id === moved ? [] : PLACE_KEYS.documents)].includes(key) : map === 'folders' && ['title', ...(id === moved ? [] : PLACE_KEYS.folders)].includes(key)
 
 /** Read what a move takes from the list it leaves, refusing one the list does not hold. */
 export function movingOut(list: Y.Doc, which: { document: string } | { folder: string }): Moving {
+  let moving: Moving
   if ('document' in which) {
     const listed = getListed(list, which.document)
     if (!listed) throw new OperationError(`There is no document ${which.document} in this collection.`)
-    return { folders: [], documents: [listed] }
+    moving = { folders: [], documents: [listed] }
+  } else {
+    if (!listFolders(list).some((folder) => folder.id === which.folder)) throw new OperationError(`There is no folder ${which.folder} in this collection.`)
+    moving = folderContents(list, which.folder)
   }
-  if (!listFolders(list).some((folder) => folder.id === which.folder)) throw new OperationError(`There is no folder ${which.folder} in this collection.`)
-  return folderContents(list, which.folder)
+  const ids = { documents: moving.documents.map((listed) => listed.id), folders: moving.folders.map((folder) => folder.id) }
+  return { ...moving, conflicts: conflictsHeld(list, ids, carriedParts('document' in which ? which.document : which.folder)) }
+}
+
+/**
+ * Where what a move brings sits in the collection it goes to: the id each of
+ * its folders is made again under, by the id it had, and its conflicts kept
+ * there. A document keeps its id. A value in conflict over where a thing sits
+ * names a folder that came with it by the id that folder has here, and one
+ * that did not come, or the top of the collection it left, as the top here.
+ */
+export function arriving(moving: Moving): { folders: Map<string, string>; conflicts: CarriedConflict[] } {
+  const folders = new Map(moving.folders.map((folder) => [folder.id, makeId()]))
+  const conflicts = (moving.conflicts ?? []).map((each) => {
+    const id = each.map === 'folders' ? (folders.get(each.id) ?? each.id) : each.id
+    const value = each.key === 'folder' || each.key === 'parent' ? (typeof each.value === 'string' ? (folders.get(each.value) ?? null) : null) : each.value
+    return { ...each, id, value }
+  })
+  return { folders, conflicts }
 }
 
 /**
  * List what a move brings into the collection it goes to: its folders made
- * again, the first last at the top, and each document where it stood among
- * them, or last at the top when it moves alone. Answers the documents as
- * listed here.
+ * again, the first last at the top, each under the id `folders` gives it, and
+ * each document where it stood among them, or last at the top when it moves
+ * alone. Answers the documents as they read here.
  */
-export function takeIn(list: Y.Doc, moving: Moving): ListedDocument[] {
-  let arrived: ListedDocument[] = []
+export function takeIn(list: Y.Doc, moving: Moving, folders: ReadonlyMap<string, string> = new Map()): ReadDocument[] {
+  let arrived: string[] = []
   list.transact(() => {
-    const ids = plantFolders(list, moving.folders)
+    const ids = plantFolders(list, moving.folders, folders)
     arrived = moving.documents.map((listed) => {
       const folder = listed.folder === null ? undefined : ids.get(listed.folder)
       const place = folder === undefined ? undefined : { folder, order: listed.order }
       adoptListed(list, listed, place)
-      return getListed(list, listed.id)!
+      return listed.id
     })
   })
-  return arrived
+  return arrived.map((id) => readDocument(list, id)!)
 }
 
-/** Unlist what a move took from the collection it left, the deepest folder first, so none is lifted out of one about to go. */
+/** Unlist what a move took from the collection it left, with what was kept in conflict over it, the deepest folder first, so none is lifted out of one about to go. */
 export function letGo(list: Y.Doc, moving: { folders: string[]; documents: string[] }): void {
   list.transact(() => {
     for (const id of moving.documents) deleteListed(list, id)
     for (const id of [...moving.folders].reverse()) deleteFolder(list, id)
+    dropConflicts(list, { documents: moving.documents, folders: moving.folders })
   })
 }

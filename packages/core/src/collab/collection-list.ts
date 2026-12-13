@@ -245,10 +245,10 @@ export function listFolders(doc: Y.Doc): Folder[] {
   return folders.sort(byOrder)
 }
 
-export function createFolder(doc: Y.Doc, title: string, parent: string | null = null): Folder {
+export function createFolder(doc: Y.Doc, title: string, parent: string | null = null, id: string = makeId()): Folder {
   if (parent !== null && !foldersMap(doc).has(parent)) parent = null
   const last = listChildren(doc, parent).at(-1)?.order ?? null
-  const folder: Folder = { id: makeId(), title, order: keyBetween(last, null), parent, unplaced: null }
+  const folder: Folder = { id, title, order: keyBetween(last, null), parent, unplaced: null }
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     entry.set('title', title)
@@ -321,18 +321,19 @@ export function folderContents(doc: Y.Doc, id: string): { folders: Folder[]; doc
 /**
  * Recreate folders taken from another collection, as `folderContents` lists
  * them: the first goes last at the top, and the rest keep their names, nesting
- * and order beneath it. Returns the id each one has here, by the id it had there.
+ * and order beneath it. Each takes the id `ids` gives it here, by the id it had
+ * there, or a new one. Returns the id each one has here.
  */
-export function plantFolders(doc: Y.Doc, folders: Folder[]): Map<string, string> {
+export function plantFolders(doc: Y.Doc, folders: Folder[], given: ReadonlyMap<string, string> = new Map()): Map<string, string> {
   const ids = new Map<string, string>()
   const [root, ...rest] = folders
   if (!root) return ids
-  ids.set(root.id, createFolder(doc, root.title).id)
+  ids.set(root.id, createFolder(doc, root.title, null, given.get(root.id)).id)
   doc.transact(() => {
     for (const folder of rest) {
       const parent = folder.parent === null ? undefined : ids.get(folder.parent)
       if (!parent) continue
-      const id = makeId()
+      const id = given.get(folder.id) ?? makeId()
       const entry = new Y.Map<unknown>()
       entry.set('title', folder.title)
       entry.set('order', folder.order)

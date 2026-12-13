@@ -4,6 +4,7 @@ import { routePartykitRequest } from 'partyserver'
 import { accountFootprint, agentApproved, deleteAccount, hasName, listAgentApps, NEEDS_NAME, revokeAgentApp } from './account'
 import type { RoomCall } from './agent'
 import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
+import { carryCopy, isCopying } from './copying'
 import { CollectionError, listCollections, orderCollections, registerDocument, resolveRoomAccess, locateDocument } from './collections'
 import { listVar, type Env } from './env'
 import { readAccountRetention, setAccountRetention } from './retention'
@@ -363,10 +364,13 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
   }
 
   if (request.method === 'PUT') {
-    const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown }
+    const body = (await request.json().catch(() => ({}))) as { collectionId?: unknown; copying?: unknown }
     if (typeof body.collectionId !== 'string') return json({ error: 'Say which collection the document is made in.' }, 400)
-    const { collectionId } = await registerDocument(env.DB, user.id, name, body.collectionId)
-    return json({ collectionId })
+    if (body.copying !== undefined && !isCopying(body.copying)) return json({ error: 'Say what the copy takes as { source, title, icon }.' }, 400)
+    const registered = await registerDocument(env.DB, user.id, name, body.collectionId)
+    if (!body.copying) return json({ collectionId: registered.collectionId })
+    const start = await carryCopy(env.DB, user.id, (room, call) => askRoom(env, room, call, user.id, true), name.slice('document_'.length), registered, body.copying)
+    return json({ collectionId: registered.collectionId, start })
   }
 
   await removeDocument(env.DB, user.id, name, runtimeOf(env, ctx, personOf(user)))

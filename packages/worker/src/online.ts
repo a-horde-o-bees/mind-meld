@@ -15,6 +15,7 @@ import {
   type OnlineRead,
 } from '@mind-meld/core/collab/online'
 import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { ReadDocument } from '@mind-meld/core/collab/contents'
 import type { RoomCall } from './agent'
 import {
   canWrite,
@@ -214,7 +215,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
       plan: movingAll(db, taken.documents.map((listed) => documentRoom(listed.id)), collection, to),
       recorded: [recorded(collection, entry(db, collection, writing, op, { held: { ...went, to } })), recorded(to, entry(db, to, writing, op, { held: { ...went, from: collection } }))],
       made: async () => {
-        const documents = (await runtime.rooms(listRoomOf(to), { call: 'take_moved', ...taken })) as ListedDocument[]
+        const documents = (await runtime.rooms(listRoomOf(to), { call: 'take_moved', ...taken })) as ReadDocument[]
         await runtime.rooms(listRoomOf(collection), { call: 'let_go', folders: taken.folders.map((folder) => folder.id), documents: taken.documents.map((listed) => listed.id) })
         // Whoever has a document open is checked against the collection it is in now.
         await runtime.recheck(taken.documents.map((listed) => documentRoom(listed.id)))
