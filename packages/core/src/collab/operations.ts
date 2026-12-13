@@ -80,18 +80,26 @@ interface Naming {
   unsettled?: records.TableConfigPart[]
 }
 
+export interface TableStructure extends Naming {
+  id: string
+  name: string
+  fields: FieldStructure[]
+}
+
+export type BlockStructure = BlockConfig & {
+  id: string
+  in: string | null
+  /** On a block wired to a table or field the document does not hold: what it lacks, in words. */
+  lacks?: string[]
+  /** On a block whose rows open a block the document does not hold, as combining people's changes can leave it. */
+  opensMissing?: true
+}
+
 export interface DocumentStructure {
   /** The tables the document keeps its records in, each with the text field its records are named by. */
-  tables: ({ id: string; name: string; fields: FieldStructure[] } & Naming)[]
+  tables: TableStructure[]
   /** The document's blocks, which are everything it shows, each straight before what it holds and the blocks in one holder in their order. */
-  blocks: (BlockConfig & {
-    id: string
-    in: string | null
-    /** On a block wired to a table or field the document does not hold: what it lacks, in words. */
-    lacks?: string[]
-    /** On a block whose rows open a block the document does not hold, as combining people's changes can leave it. */
-    opensMissing?: true
-  })[]
+  blocks: BlockStructure[]
   /** Names, configuration and places that people set without seeing each other's change. Configuration in conflict takes no effect until it is settled; at a name, a kind or a place `standing` is what holds meanwhile. */
   conflicts?: PlaceConflict[]
 }
@@ -135,7 +143,7 @@ export function readStructure(doc: Y.Doc): DocumentStructure {
   const held = new Set(blocks.listBlocks(doc).map((block) => block.id))
   return {
     tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...namedBy(doc, id), fields: fieldStructures(doc, id) })),
-    blocks: blocks.outlineBlocks(doc).map(({ order: _order, ...block }) => {
+    blocks: blocks.blocksTopToBottom(doc).map(({ order: _order, ...block }) => {
       const lacking = saving.lackingOf(doc, block.id)
       return {
         ...block,
@@ -147,7 +155,7 @@ export function readStructure(doc: Y.Doc): DocumentStructure {
   }
 }
 
-export interface OutlineField {
+export interface FieldSummary {
   id: string
   name: string
   kind: FieldKind
@@ -159,18 +167,18 @@ export interface OutlineField {
   unsettled?: records.FieldConfigPart[]
 }
 
-export interface OutlineTable extends Naming {
+export interface TableSummary extends Naming {
   id: string
   name: string
-  fields: OutlineField[]
+  fields: FieldSummary[]
 }
 
-export interface StructureSummary {
-  tables: OutlineTable[]
+export interface DocumentSummary {
+  tables: TableSummary[]
   conflicts?: PlaceConflict[]
 }
 
-function outlineOf(doc: Y.Doc, table: string): Omit<OutlineTable, 'id' | 'name'> {
+function tableSummaryOf(doc: Y.Doc, table: string): Omit<TableSummary, 'id' | 'name'> {
   const fields = records.listFields(doc, table, { includeHidden: true })
   return {
     ...namedBy(doc, table),
@@ -191,8 +199,8 @@ function outlineOf(doc: Y.Doc, table: string): Omit<OutlineTable, 'id' | 'name'>
  * and the field its records are named by. Enough to find one's way around;
  * choices, blocks and the rest come with `readStructure`.
  */
-export function readStructureSummary(doc: Y.Doc): StructureSummary {
-  return { tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...outlineOf(doc, id) })), ...conflictsOf(doc) }
+export function readDocumentSummary(doc: Y.Doc): DocumentSummary {
+  return { tables: records.listTables(doc).map(({ id, name }) => ({ id, name, ...tableSummaryOf(doc, id) })), ...conflictsOf(doc) }
 }
 
 export type ReadValue = Value | string[] | Schedule

@@ -4,7 +4,7 @@ import { changeAsking } from '@mind-meld/core/collab/channel'
 import type { DocHandle } from '../collab/docs'
 import { useRefusing } from '../collab/fullness'
 import { NoRoom, OperationError } from '@mind-meld/core/collab/operations'
-import { KIND_NAMES, blocksIn, called, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, outlineBlocks, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type Outline } from '@mind-meld/core/collab/outline'
+import { KIND_NAMES, blocksIn, called, fitsIn, handedIn, holdersFor, many, offers, openingBlocks, openingName, blocksTopToBottom, opensTargets, recordBlockOf, rewiring, throughFields, type Offer, type StructureSource } from '@mind-meld/core/collab/structure-source'
 import type { Reading } from '@mind-meld/core/collab/reading'
 import { blockKey } from '@mind-meld/core/collab/structure-diff'
 import { RefusedChange, nests, type Field } from '@mind-meld/core/collab/records'
@@ -196,7 +196,7 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
   const groupable = (field: Field) => GROUPABLE.includes(field.kind) && !field.several && !groups.includes(field.id)
   const sortable = (field: Field) => SORTABLE.includes(field.kind) && !sorts.some((sort) => sort.field === field.id)
   const filterable = (field: Field) => FILTERABLE.includes(field.kind) && TESTS[field.kind] !== undefined
-  const flag = (key: 'readOnly' | 'search', label: string, hint: string) => (
+  const checkbox = (key: 'readOnly' | 'search', label: string, hint: string) => (
     <label className="structure__check">
       <input type="checkbox" checked={(key === 'readOnly' ? rows?.readOnly : over?.search) === true} onChange={(event) => set({ [key]: event.target.checked ? true : undefined })} />
       <span>
@@ -236,8 +236,8 @@ function BlockConfiguration({ shown, block, set }: { shown: Reading; block: Excl
         {() => (
           <div className="level structure__config-panel blocks__config-panel">
             {!rows && <p className="structure__hint">These reach every table and list inside this block. Each can add its own, which apply within these.</p>}
-            {rows && flag('readOnly', 'Read only', over ? 'Nothing in this block can be changed, and no record added.' : 'Nothing can be marked done from this block.')}
-            {over && flag('search', 'Search box', 'A box above the records narrows them to what is typed.')}
+            {rows && checkbox('readOnly', 'Read only', over ? 'Nothing in this block can be changed, and no record added.' : 'Nothing can be marked done from this block.')}
+            {over && checkbox('search', 'Search box', 'A box above the records narrows them to what is typed.')}
             {block.kind !== 'upcoming' && (
               <Ordered<string>
                 bare
@@ -632,7 +632,7 @@ export function BlockSetup({ reach, handle, block }: { reach: Reach; handle?: Do
  * the document.
  */
 export function AllBlocks({ reach, onOpen }: { reach: Reach; onOpen: (block: string) => void }) {
-  const all = outlineBlocks(reach.shown)
+  const all = blocksTopToBottom(reach.shown)
   const byId = new Map(all.map((block) => [block.id, block]))
   const depth = (block: Block): number => (block.in !== null && byId.has(block.in) ? 1 + depth(byId.get(block.in)!) : 0)
   const standing = standings(reach.shown)

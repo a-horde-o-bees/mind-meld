@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, lacks, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
+import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, fitsIn, getBlock, handedIn, lacks, listBlocks, missingBlocks, moveBlock, countInside, holdersFor, offers, openingBlocks, openingName, openingOn, opensTargets, blocksTopToBottom, recordBlockOf, rewiring, throughFields } from './blocks'
 import { addField, addTable, setFieldTarget, RefusedChange } from './records'
 
 // Restaurants and their orders, the structure Food orders has.
@@ -410,7 +410,7 @@ describe('what a document opens on', () => {
     addBlock(doc, { kind: 'text', name: 'After' })
     addBlock(doc, { kind: 'table', name: 'Inside', of: 'orders', fields: 'all' }, { in: tabs.id })
     addBlock(doc, { kind: 'text', name: 'Before' }, { index: 0 })
-    expect(outlineBlocks(doc).map((block) => block.name)).toEqual(['Before', 'Tabs', 'Inside', 'After'])
+    expect(blocksTopToBottom(doc).map((block) => block.name)).toEqual(['Before', 'Tabs', 'Inside', 'After'])
   })
 })
 

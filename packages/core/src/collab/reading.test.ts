@@ -6,9 +6,9 @@ import { readingOf } from './reading'
 import { addConflict, getField, getRecord, inTable, listChoices, listConflicts, listFields, listOutcomes, listRecords, listTables, lossOf, nameField, valuesOf, type RecordItem } from './records'
 import { frameOf, recordName, recordTitle } from './rows'
 import { UNSETTLED, isUnsettled, type Unsettled } from '../lib/unsettled'
-import { addBlock, blocksIn, countInside, fitsIn, getBlock, handedIn, holdersFor, lacks, listBlocks, offers, openingBlocks, openingOn, opensTargets, outlineBlocks, recordBlockOf, rewiring, throughFields } from './blocks'
+import { addBlock, blocksIn, countInside, fitsIn, getBlock, handedIn, holdersFor, lacks, listBlocks, offers, openingBlocks, openingOn, opensTargets, blocksTopToBottom, recordBlockOf, rewiring, throughFields } from './blocks'
 import { addPlaceConflict, listPlaceConflicts } from './place-conflicts'
-import * as outline from './outline'
+import * as source from './structure-source'
 import { lackingOf } from './saved-blocks'
 import { parseSchedule } from '../lib/schedule'
 
@@ -189,7 +189,7 @@ describe('what the structure panel reads through the channel', () => {
       { op: 'add_field', table: places, name: 'Orders too', kind: 'reference', target: orders },
     ])
     const reading = readingOf(channelOf(doc))
-    const names = (table: string) => outline.calculationSources(reading, table).map((field) => field.name)
+    const names = (table: string) => source.calculationSources(reading, table).map((field) => field.name)
     expect(names(places)).toEqual(['Restaurant', 'Also from', 'Secret place'])
     expect(names(orders)).toEqual(['Orders too'])
     expect(names('nothing')).toEqual([])
@@ -326,7 +326,7 @@ describe('what a view reads of the blocks through the channel', () => {
     expect(listBlocks(doc).length).toBeGreaterThanOrEqual(10)
     expect(byId(unordered(reading.blocks()))).toEqual(byId(unordered(listBlocks(doc))))
     for (const block of listBlocks(doc)) expect(unordered([reading.block(block.id)!])).toEqual(unordered([getBlock(doc, block.id)!]))
-    for (const holder of [null, ...listBlocks(doc).map((block) => block.id)]) expect(outline.blocksIn(reading, holder).map((block) => block.id)).toEqual(blocksIn(doc, holder).map((block) => block.id))
+    for (const holder of [null, ...listBlocks(doc).map((block) => block.id)]) expect(source.blocksIn(reading, holder).map((block) => block.id)).toEqual(blocksIn(doc, holder).map((block) => block.id))
     expect(reading.block('nothing')).toBeNull()
   })
 
@@ -334,27 +334,27 @@ describe('what a view reads of the blocks through the channel', () => {
     const doc = laidOut()
     const reading = readingOf(channelOf(doc))
     const ids = (blocks: { id: string }[]) => blocks.map((block) => block.id)
-    expect(ids(outline.openingBlocks(reading))).toEqual(ids(openingBlocks(doc)))
-    expect(outline.openingOn(reading, 'second')?.id).toBe(openingOn(doc, 'second')?.id)
-    expect(ids(outline.outlineBlocks(reading))).toEqual(ids(outlineBlocks(doc)))
-    expect(outline.recordBlockOf(reading, tableNamed(doc, 'Restaurants'))?.id).toBe(recordBlockOf(doc, tableNamed(doc, 'Restaurants'))?.id)
+    expect(ids(source.openingBlocks(reading))).toEqual(ids(openingBlocks(doc)))
+    expect(source.openingOn(reading, 'second')?.id).toBe(openingOn(doc, 'second')?.id)
+    expect(ids(source.blocksTopToBottom(reading))).toEqual(ids(blocksTopToBottom(doc)))
+    expect(source.recordBlockOf(reading, tableNamed(doc, 'Restaurants'))?.id).toBe(recordBlockOf(doc, tableNamed(doc, 'Restaurants'))?.id)
     for (const holder of [null, ...listBlocks(doc).map((block) => block.id)]) {
-      expect(outline.handedIn(reading, holder)).toBe(handedIn(doc, holder))
-      expect(outline.offers(reading, holder)).toEqual(offers(doc, holder))
+      expect(source.handedIn(reading, holder)).toBe(handedIn(doc, holder))
+      expect(source.offers(reading, holder)).toEqual(offers(doc, holder))
     }
     for (const block of listBlocks(doc)) {
       const { id, in: _in, order: _order, ...config } = block
-      expect(outline.lacks(reading, config)).toEqual(lacks(doc, config))
-      expect(outline.fitsIn(reading, config, null)).toBe(fitsIn(doc, config, null))
-      expect(ids(outline.holdersFor(reading, id))).toEqual(ids(holdersFor(doc, id)))
-      expect(ids(outline.opensTargets(reading, id))).toEqual(ids(opensTargets(doc, id)))
-      expect(outline.throughFields(reading, id)).toEqual(throughFields(doc, id))
-      expect(outline.countInside(reading, id)).toBe(countInside(doc, id))
+      expect(source.lacks(reading, config)).toEqual(lacks(doc, config))
+      expect(source.fitsIn(reading, config, null)).toBe(fitsIn(doc, config, null))
+      expect(ids(source.holdersFor(reading, id))).toEqual(ids(holdersFor(doc, id)))
+      expect(ids(source.opensTargets(reading, id))).toEqual(ids(opensTargets(doc, id)))
+      expect(source.throughFields(reading, id)).toEqual(throughFields(doc, id))
+      expect(source.countInside(reading, id)).toBe(countInside(doc, id))
     }
-    expect(outline.rewiring(reading, 'second', tableNamed(doc, 'Restaurants'))).toEqual(rewiring(doc, 'second', tableNamed(doc, 'Restaurants')))
+    expect(source.rewiring(reading, 'second', tableNamed(doc, 'Restaurants'))).toEqual(rewiring(doc, 'second', tableNamed(doc, 'Restaurants')))
     // The fixture is only worth comparing while it offers blocks narrowed to a record, and one row opens another block.
-    expect(outline.offers(reading, 'beside').some((offer) => 'through' in offer.block)).toBe(true)
-    expect(ids(outline.opensTargets(reading, 'all-places'))).toEqual(['page', 'place'])
+    expect(source.offers(reading, 'beside').some((offer) => 'through' in offer.block)).toBe(true)
+    expect(ids(source.opensTargets(reading, 'all-places'))).toEqual(['page', 'place'])
   })
 
   it('says what a block lacks, in words, as storage does', () => {

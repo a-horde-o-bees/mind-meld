@@ -6,7 +6,7 @@ import type { RowFrame } from '@mind-meld/core/collab/rows'
 import { question } from '@mind-meld/core/lib/delete-prompt'
 import { below, level, nest, outline, type OutlineRow } from '@mind-meld/core/lib/nest'
 import { blockText, hasStructure, type Block } from '@mind-meld/core/collab/blocks'
-import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '@mind-meld/core/collab/outline'
+import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '@mind-meld/core/collab/structure-source'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '@mind-meld/core/lib/block'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/core/collab/channel'
 import { OperationError, type ReadRecord } from '@mind-meld/core/collab/operations'
@@ -333,13 +333,13 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
   return (
     <Reads handle={handle} data={data} shown={shown} asked={members}>
       <div className="doc">
-        <div className="doc__body doc__body--table">
+        <div className="document__body document__body--table">
           <DocMeta editedAt={editedAt} handle={handle} collection={{ id: collectionId, name: collectionName }}>
             <ConflictsBadge data={data} shown={shown} readOnly={readOnly} open={conflicts} onOpen={setConflicts} />
             {canEdit && (
               <button
                 type="button"
-                className={editing ? 'doc__edit is-active' : 'doc__edit'}
+                className={editing ? 'document__edit is-active' : 'document__edit'}
                 aria-pressed={editing}
                 title={editing ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
                 onClick={() => {
@@ -1636,7 +1636,7 @@ function BlockContent({
         {coded}
       </section>
     ) : (
-      <div className="doc__coded">{coded}</div>
+      <div className="document__coded">{coded}</div>
     )
   }
 
@@ -1659,7 +1659,7 @@ function BlockContent({
     const words = blockText(doc, id)
     // Fixed wording nobody has written yet leaves no gap where it will stand.
     if (!block.editable && words.length === 0) return editing ? <p className="records__empty">Fixed wording, not written yet. Open this block to write it.</p> : null
-    const frame = `${headed ? 'blocks__text' : 'doc__text'}${block.editable ? '' : ' blocks__text--fixed'}`
+    const frame = `${headed ? 'blocks__text' : 'document__text'}${block.editable ? '' : ' blocks__text--fixed'}`
     // At a version, words the changeset changed are shown as what went and what came.
     const before = version && was?.block(id)?.kind === 'text' ? fragmentText(blockText(version.before, id)) : null
     if (before !== null && before !== fragmentText(words)) {

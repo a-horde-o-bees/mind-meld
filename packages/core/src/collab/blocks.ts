@@ -2,8 +2,8 @@ import * as Y from 'yjs'
 import { BLOCK_CONFIG, HOLDERS, parseBlock, settle, type Block, type BlockKind, type BlockConfig } from '../lib/block'
 import { orderForIndex } from '../lib/fractional'
 import { makeId } from '../lib/id'
-import * as outline from './outline'
-import { a, checkBlock, checkHolder, inside, many, type Lack, type Offer, type Outline } from './outline'
+import * as source from './structure-source'
+import { a, checkBlock, checkHolder, inside, many, type Lack, type Offer, type StructureSource } from './structure-source'
 import { getField, listChoices, listFields, listTables, nameField, RefusedChange } from './records'
 
 /**
@@ -60,8 +60,8 @@ export function getBlock(doc: Y.Doc, id: string): Block | null {
   return listBlocks(doc).find((block) => block.id === id) ?? null
 }
 
-/** The document's tables, fields and blocks as storage holds them now, for what `outline.ts` works out from them. */
-export function outlineOf(doc: Y.Doc): Outline {
+/** The document's tables, fields and blocks as storage holds them now, for what `structure-source.ts` works out from them. */
+export function structureSourceOf(doc: Y.Doc): StructureSource {
   return {
     tables: () => listTables(doc),
     fields: (table, options) => listFields(doc, table, options),
@@ -73,20 +73,20 @@ export function outlineOf(doc: Y.Doc): Outline {
   }
 }
 
-export const blocksIn = (doc: Y.Doc, holder: string | null): Block[] => outline.blocksIn(outlineOf(doc), holder)
-export const openingBlocks = (doc: Y.Doc): Block[] => outline.openingBlocks(outlineOf(doc))
-export const openingOn = (doc: Y.Doc, chosen: string | null): Block | null => outline.openingOn(outlineOf(doc), chosen)
-export const recordBlockOf = (doc: Y.Doc, table: string): Block | null => outline.recordBlockOf(outlineOf(doc), table)
-export const outlineBlocks = (doc: Y.Doc): Block[] => outline.outlineBlocks(outlineOf(doc))
-export const handedIn = (doc: Y.Doc, holder: string | null): string | null => outline.handedIn(outlineOf(doc), holder)
-export const lacks = (doc: Y.Doc, block: BlockConfig): Lack[] => outline.lacks(outlineOf(doc), block)
-export const fitsIn = (doc: Y.Doc, block: BlockConfig, holder: string | null): boolean => outline.fitsIn(outlineOf(doc), block, holder)
-export const offers = (doc: Y.Doc, holder: string | null): Offer[] => outline.offers(outlineOf(doc), holder)
-export const opensTargets = (doc: Y.Doc, id: string): Block[] => outline.opensTargets(outlineOf(doc), id)
-export const throughFields = (doc: Y.Doc, id: string): string[] => outline.throughFields(outlineOf(doc), id)
-export const holdersFor = (doc: Y.Doc, id: string): Block[] => outline.holdersFor(outlineOf(doc), id)
-export const countInside = (doc: Y.Doc, id: string): number => outline.countInside(outlineOf(doc), id)
-export const rewiring = (doc: Y.Doc, id: string, of: string): Record<string, unknown> | null => outline.rewiring(outlineOf(doc), id, of)
+export const blocksIn = (doc: Y.Doc, holder: string | null): Block[] => source.blocksIn(structureSourceOf(doc), holder)
+export const openingBlocks = (doc: Y.Doc): Block[] => source.openingBlocks(structureSourceOf(doc))
+export const openingOn = (doc: Y.Doc, chosen: string | null): Block | null => source.openingOn(structureSourceOf(doc), chosen)
+export const recordBlockOf = (doc: Y.Doc, table: string): Block | null => source.recordBlockOf(structureSourceOf(doc), table)
+export const blocksTopToBottom = (doc: Y.Doc): Block[] => source.blocksTopToBottom(structureSourceOf(doc))
+export const handedIn = (doc: Y.Doc, holder: string | null): string | null => source.handedIn(structureSourceOf(doc), holder)
+export const lacks = (doc: Y.Doc, block: BlockConfig): Lack[] => source.lacks(structureSourceOf(doc), block)
+export const fitsIn = (doc: Y.Doc, block: BlockConfig, holder: string | null): boolean => source.fitsIn(structureSourceOf(doc), block, holder)
+export const offers = (doc: Y.Doc, holder: string | null): Offer[] => source.offers(structureSourceOf(doc), holder)
+export const opensTargets = (doc: Y.Doc, id: string): Block[] => source.opensTargets(structureSourceOf(doc), id)
+export const throughFields = (doc: Y.Doc, id: string): string[] => source.throughFields(structureSourceOf(doc), id)
+export const holdersFor = (doc: Y.Doc, id: string): Block[] => source.holdersFor(structureSourceOf(doc), id)
+export const countInside = (doc: Y.Doc, id: string): number => source.countInside(structureSourceOf(doc), id)
+export const rewiring = (doc: Y.Doc, id: string, of: string): Record<string, unknown> | null => source.rewiring(structureSourceOf(doc), id, of)
 
 /** The blocks that name one a row opens that is not there, as "block → missing". */
 export function missingBlocks(doc: Y.Doc): string[] {
@@ -94,8 +94,8 @@ export function missingBlocks(doc: Y.Doc): string[] {
   return all.flatMap((block) => (many(block) && block.opens && !all.some((each) => each.id === block.opens) ? [`${block.id} → ${block.opens}`] : []))
 }
 
-const check = (doc: Y.Doc, block: BlockConfig, holder: string | null) => checkBlock(outlineOf(doc), block, holder)
-const requireHolder = (doc: Y.Doc, holder: string | null) => checkHolder(outlineOf(doc), holder)
+const check = (doc: Y.Doc, block: BlockConfig, holder: string | null) => checkBlock(structureSourceOf(doc), block, holder)
+const requireHolder = (doc: Y.Doc, holder: string | null) => checkHolder(structureSourceOf(doc), holder)
 
 // A block that already lacked something may be changed while it lacks no more than it did: it cannot be held to rules it could not meet before the change.
 function stillLacking(doc: Y.Doc, was: BlockConfig, next: BlockConfig): boolean {
@@ -231,5 +231,5 @@ export function blockText(doc: Y.Doc, id: string): Y.XmlFragment {
   return doc.getXmlFragment(`${TEXT_PREFIX}${id}`)
 }
 
-export { many, openingName, type Lack, type Offer } from './outline'
+export { many, openingName, type Lack, type Offer } from './structure-source'
 export type { Block, BlockKind, BlockConfig }

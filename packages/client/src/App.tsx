@@ -42,10 +42,10 @@ export function App() {
     image: session.user.image ?? null,
   }
 
-  return <Workspace self={self} />
+  return <SignedIn self={self} />
 }
 
-function Workspace({ self }: { self: Person }) {
+function SignedIn({ self }: { self: Person }) {
   const [route, navigate] = useRoute()
   useEffect(() => {
     applyKeptAppearance()

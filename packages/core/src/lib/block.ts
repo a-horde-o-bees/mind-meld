@@ -242,7 +242,7 @@ const MOST_DAYS = 3660
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (raw: unknown): string | undefined => (typeof raw === 'string' && raw !== '' ? raw : undefined)
 const texts = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((each): each is string => typeof each === 'string' && each !== ''))] : [])
-const flag = <K extends string>(raw: Record<string, unknown>, key: K): { [P in K]?: true } => (raw[key] === true ? ({ [key]: true } as { [P in K]?: true }) : {})
+const checked = <K extends string>(raw: Record<string, unknown>, key: K): { [P in K]?: true } => (raw[key] === true ? ({ [key]: true } as { [P in K]?: true }) : {})
 const named = <K extends string>(raw: Record<string, unknown>, key: K): { [P in K]?: string } => (text(raw[key]) ? ({ [key]: text(raw[key]) } as { [P in K]?: string }) : {})
 
 // The tables a coded block is wired to, with every entry that cannot be read left out.
@@ -274,15 +274,15 @@ export function parseBlock(raw: unknown): BlockConfig | null {
   if (!isObject(raw) || !BLOCK_KINDS.includes(raw.kind as BlockKind)) return null
   const name = typeof raw.name === 'string' ? { name: raw.name } : {}
   const kind = raw.kind as BlockKind
-  if (kind === 'text') return { kind, ...name, ...flag(raw, 'editable'), ...flag(raw, 'plain') }
+  if (kind === 'text') return { kind, ...name, ...checked(raw, 'editable'), ...checked(raw, 'plain') }
   if (kind === 'code') {
     const uses = wires(raw.uses)
-    return { kind, ...name, ...(Object.keys(uses).length > 0 ? { uses } : {}), ...named(raw, 'html'), ...named(raw, 'script'), ...flag(raw, 'readOnly') }
+    return { kind, ...name, ...(Object.keys(uses).length > 0 ? { uses } : {}), ...named(raw, 'html'), ...named(raw, 'script'), ...checked(raw, 'readOnly') }
   }
   if (kind === 'stack' || kind === 'tabs' || kind === 'columns') return { kind, ...name, ...named(raw, 'heading'), ...passed(raw) }
   if (kind === 'field') {
     const field = text(raw.field)
-    return field ? { kind, ...name, field, ...flag(raw, 'readOnly') } : null
+    return field ? { kind, ...name, field, ...checked(raw, 'readOnly') } : null
   }
   const of = text(raw.of)
   if (!of) return null
@@ -291,7 +291,7 @@ export function parseBlock(raw: unknown): BlockConfig | null {
     const field = text(raw.field)
     const filters = parseFilters(raw.filters)
     const days = typeof raw.days === 'number' && Number.isInteger(raw.days) && raw.days > 0 && raw.days <= MOST_DAYS ? { days: raw.days } : {}
-    return field ? { kind, ...name, of, field, ...named(raw, 'through'), ...days, ...(filters.length > 0 ? { filters } : {}), ...flag(raw, 'readOnly'), ...named(raw, 'opens') } : null
+    return field ? { kind, ...name, of, field, ...named(raw, 'through'), ...days, ...(filters.length > 0 ? { filters } : {}), ...checked(raw, 'readOnly'), ...named(raw, 'opens') } : null
   }
   const over = {
     ...name,
@@ -299,8 +299,8 @@ export function parseBlock(raw: unknown): BlockConfig | null {
     ...named(raw, 'through'),
     fields: raw.fields === 'all' ? ('all' as const) : texts(raw.fields),
     ...passed(raw),
-    ...flag(raw, 'search'),
-    ...flag(raw, 'readOnly'),
+    ...checked(raw, 'search'),
+    ...checked(raw, 'readOnly'),
     ...named(raw, 'opens'),
     ...named(raw, 'nestBy'),
   }
