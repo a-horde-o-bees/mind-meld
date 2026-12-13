@@ -10,7 +10,7 @@ import { Conflict } from './ConflictsPanel'
 import { reporting } from './DocumentMenu'
 
 /** What a mark of something in a collection's contents in conflict says. */
-export const CONTENTS_CONFLICT_NOTE = 'Changed at the same time by different users, each without seeing the other. What shows now stands until one is kept.'
+export const CONTENTS_CONFLICT_NOTE = 'Changed at the same time, each without seeing the other. What shows now stands until one is kept.'
 
 const quoted = (name: string | undefined) => `“${name || 'Untitled'}”`
 
@@ -153,7 +153,7 @@ export function ContentsConflictsDialog({ things, readOnly, pointed, onClose }: 
     <div className="modal" role="dialog" aria-modal="true" aria-label="Conflicts">
       <div className="modal__panel conflicts__list">
         <h2>Conflicts</h2>
-        <p className="conflicts__note">These were changed by different users at the same time, each without seeing the other. What shows now stands until one is kept. {readOnly ? '' : 'Keep the one that should stand.'}</p>
+        <p className="conflicts__note">These were changed at the same time, each without seeing the other. What shows now stands until one is kept. {readOnly ? '' : 'Keep the one that should stand.'}</p>
         {things.flatMap((thing) =>
           thing.parts.map((part, index) => (
             <Conflict

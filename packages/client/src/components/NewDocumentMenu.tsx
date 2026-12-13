@@ -9,7 +9,7 @@ import { starterOf, starterOfSaved, type Starter } from '../collab/transfer'
 
 const NO_TEMPLATES: SavedTemplate[] = []
 
-const UNSETTLED_TEMPLATE = 'Changed at the same time by different users, each without seeing the other. What shows now stands until one is kept, from the collection’s conflicts in the sidebar.'
+const UNSETTLED_TEMPLATE = 'Changed at the same time, each without seeing the other. What shows now stands until one is kept, from the collection’s conflicts in the sidebar.'
 
 /**
  * What a new document can start as: the plain kinds, each just that one thing,

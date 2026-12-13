@@ -72,7 +72,7 @@ function useUnsettledSaved(contents: LocalCollection | null): ReadonlySet<string
 }
 
 /** What the mark of a saved block in conflict says, and where it is settled. */
-export const unsettledSavedSaid = (label: string) => `Saved over at the same time by different users, each without seeing the other. What shows now stands until one is kept, from the conflicts of ${label} in the sidebar.`
+export const unsettledSavedSaid = (label: string) => `Saved over at the same time, each without seeing the other. What shows now stands until one is kept, from the conflicts of ${label} in the sidebar.`
 
 /** The channel onto the collection blocks are saved to, as whoever is looking may change it. */
 const contentsFor = (collectionSaved: CollectionSavedBlocksSource): LocalCollection => contentsOf(collectionSaved.list, { id: collectionSaved.collection, role: collectionSaved.canSave ? 'editor' : 'reader' })

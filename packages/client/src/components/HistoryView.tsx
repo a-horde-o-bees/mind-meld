@@ -434,7 +434,7 @@ export function HistoryView({
           )}
           {walk.sessions.some((each) => each.conflicts > 0) && (
             <span>
-              <ConflictMark /> Conflict: changed by different users at the same time
+              <ConflictMark /> Conflict: changed at the same time
             </span>
           )}
         </div>

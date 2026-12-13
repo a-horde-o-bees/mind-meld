@@ -122,7 +122,7 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
       </button>
       {open && (
         <div className="conflicts__panel" role="dialog" aria-label="Conflicts">
-          <p className="conflicts__note">These were changed by different users at the same time, each without seeing the other. {readOnly ? '' : 'Keep the one that should stand.'}</p>
+          <p className="conflicts__note">These were changed at the same time, each without seeing the other. {readOnly ? '' : 'Keep the one that should stand.'}</p>
           {cells.map(({ record, field, candidates }, at) => (
             <Conflict
               key={`${field.id}|${record.id}`}
