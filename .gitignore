@@ -17,5 +17,8 @@ coverage/
 packaging/android-twa/*.keystore
 packaging/android-twa/android/
 
+# Stores, bundles and results of the room memory measurement; stores are megabytes each.
+packages/worker/measure/out/
+
 # Playwright MCP snapshots written during browser-driven verification.
 .playwright-mcp/

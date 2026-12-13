@@ -12,6 +12,7 @@
     "db:migrate:local": "wrangler d1 migrations apply mind-meld-dev --local --env dev",
     "db:migrate:dev": "wrangler d1 migrations apply mind-meld-dev --remote --env dev",
     "db:migrate:prod": "wrangler d1 migrations apply mind-meld-prod --remote --env prod",
+    "measure": "node measure/start.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
