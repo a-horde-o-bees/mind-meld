@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { changeAsking, channelOf, type Change, type Channel } from './channel'
 import { NeedsAccepting, OperationError, type WhatIf } from './operations'
 import { addField, addTable, setFieldOwned, setFieldTarget } from './records'
-import { liftBlock } from './saved-blocks'
+import { liftBlock } from './custom-blocks'
 
 function tasks(): Y.Doc {
   const doc = new Y.Doc()
@@ -327,13 +327,13 @@ describe('what a change does beyond what it names, answered before it is made', 
     const doc = new Y.Doc()
     const copyOf = channelOf(doc)
     copyOf.change([{ op: 'add_table', name: 'Restaurants', as: 't' }, { op: 'add_field', table: '@t', name: 'Name', kind: 'text' }, { op: 'add_block', id: 'b', block: { kind: 'list', name: 'Places', of: '@t', fields: 'all' } }])
-    const { saved } = liftBlock(doc, 'b')
+    const { customBlock } = liftBlock(doc, 'b')
     const from = { collection: 'c', block: 'k', version: 'v1' }
-    const [placed] = data.change([{ op: 'place_block', saved, from }])
-    expect(refusedBy(data, [{ op: 'place_block', saved, from: { ...from, version: 'v2' }, replace: placed!.id }]).consequences).toEqual([
+    const [placed] = data.change([{ op: 'place_block', custom_block: customBlock, from }])
+    expect(refusedBy(data, [{ op: 'place_block', custom_block: customBlock, from: { ...from, version: 'v2' }, replace: placed!.id }]).consequences).toEqual([
       { change: 0, op: 'place_block', of: { kind: 'block', id: placed!.id, name: 'Places' }, replaced: 'newer' },
     ])
-    expect(refusedBy(data, [{ op: 'place_block', saved, from, replace: placed!.id }]).consequences).toMatchObject([{ replaced: 'again' }])
+    expect(refusedBy(data, [{ op: 'place_block', custom_block: customBlock, from, replace: placed!.id }]).consequences).toMatchObject([{ replaced: 'again' }])
   })
 
   it('answers every consequence of a list at once, each with the place of its change, and makes none of it', () => {

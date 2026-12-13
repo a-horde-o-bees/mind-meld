@@ -2,7 +2,7 @@ import * as Y from 'yjs'
 import type { ListedDocument } from '@mind-meld/core/lib/types'
 import type { Base } from '@mind-meld/core/lib/types'
 import { copyTitle } from '@mind-meld/core/collab/contents'
-import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
+import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type CustomTemplate } from '@mind-meld/core/collab/collection-channel'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/core/collab/templates'
 import { Refused } from '../lib/saving'
@@ -216,7 +216,7 @@ export function starterOf(template: Template): Starter {
   return { title: template.title, icon: template.icon, base: template.base, from: { template } }
 }
 
-export function starterOfSaved(template: SavedTemplate): Starter {
+export function starterOfCustom(template: CustomTemplate): Starter {
   return { title: template.title, icon: template.icon, base: template.base, from: { structure: template.structure } }
 }
 
@@ -238,8 +238,8 @@ export async function createDocument(
 }
 
 /** Offer a document's structure and blocks, without its data, as a template to everyone in its collection. */
-export async function saveAsTemplate(listed: ListedDocument, collectionId: string, list: Y.Doc): Promise<SavedTemplate> {
+export async function saveAsTemplate(listed: ListedDocument, collectionId: string, list: Y.Doc): Promise<CustomTemplate> {
   const contents = contentsOf(list, { id: collectionId })
-  const [created] = await contents.change([{ op: 'save_template', document: listed.id }])
+  const [created] = await contents.change([{ op: 'save_custom_template', document: listed.id }])
   return contents.templates().find((template) => template.id === created!.id)!
 }

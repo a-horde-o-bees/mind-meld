@@ -164,7 +164,7 @@ export function consequenceSaid(said: Consequence): string {
     said.op === 'place_block'
       ? said.replaced === 'again'
         ? `placing the copy ${name} again`
-        : `replacing the copy ${name} with the newer version of its saved block`
+        : `replacing the copy ${name} with the newer version of its custom block`
       : said.op === 'change_field'
         ? `changing the field ${name}`
         : `deleting the ${said.of.kind} ${name}`
@@ -184,8 +184,8 @@ export function consequenceSaid(said: Consequence): string {
     ...(said.openedBy?.length ? [`rows of ${said.openedBy.join(', ')}, which open it, left opening nothing`] : []),
     ...(said.replaced ? ['what was changed in the copy since it was placed is lost'] : []),
     ...(said.op === 'delete_document' ? ['everything in it is deleted with it, for good'] : []),
-    ...(said.op === 'delete_template' ? ['documents made from it stay'] : []),
-    ...(said.op === 'delete_saved' ? ['copies already placed stay'] : []),
+    ...(said.op === 'delete_custom_template' ? ['documents made from it stay'] : []),
+    ...(said.op === 'delete_custom_block' ? ['copies already placed stay'] : []),
   ]
   return `${lead}: ${parts.length > 0 ? parts.join('; ') : 'nothing anyone filled in is lost'}`
 }

@@ -5,7 +5,7 @@ import { localCollection } from '@mind-meld/core/collab/collection-channel'
 import { createFolder, listDocument, moveListed, updateListed } from '@mind-meld/core/collab/collection-list'
 import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
 import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
-import { saveBlock, type SavedBlock } from '@mind-meld/core/collab/saved-blocks'
+import { saveBlock, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import { learn, nameWriter } from '../lib/writer-names'
 import { conflictedIds } from '../collab/contents'
 import { ConflictMark, conflictedThings, ContentsConflictsDialog } from './ContentsConflicts'
@@ -13,7 +13,7 @@ import { ConflictMark, conflictedThings, ContentsConflictsDialog } from './Conte
 const text = (markup: string) => markup.replace(/<\/(div|section|h3|p)>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/ \n/g, '\n').trim()
 const learned = learn({}, [{ userId: 'u-ana', name: 'Ana' }, { userId: 'u-ben', name: 'Ben' }])
 const nameOf = (writer: string) => nameWriter(writer, learned)
-const block = (name: string, words: string): SavedBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as SavedBlock['blocks'][number]['block'], text: words }], slots: [] })
+const block = (name: string, words: string): CustomBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as CustomBlock['blocks'][number]['block'], text: words }], slots: [] })
 
 /** A collection's list where Ana and Ben renamed a document, moved it into two folders, and saved a block over two ways. */
 function argued() {
@@ -22,12 +22,12 @@ function argued() {
   const work = createFolder(doc, 'Work')
   const plan = listDocument(doc, 'document', 'Plan B', 'u-ana')
   moveListed(doc, plan.id, 0, work.id)
-  const saved = saveBlock(doc, block('Board', 'From Ben'))
+  const customBlock = saveBlock(doc, block('Board', 'From Ben'))
   addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }], CONTENTS_PLACES)
   addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ana' }, { value: work.id, by: 'u-ben' }, { value: 'gone', by: 'agent:u-ben' }], CONTENTS_PLACES)
   addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'order' }, [{ value: 'Zz', by: 'u-ana' }], CONTENTS_PLACES)
-  addPlaceConflict(doc, { map: 'blocks', id: saved.id, key: 'saved' }, [{ value: JSON.stringify(block('Kanban', 'From Ana')), by: 'u-ana' }], CONTENTS_PLACES)
-  return { doc, trips, work, plan, saved }
+  addPlaceConflict(doc, { map: 'blocks', id: customBlock.id, key: 'saved' }, [{ value: JSON.stringify(block('Kanban', 'From Ana')), by: 'u-ana' }], CONTENTS_PLACES)
+  return { doc, trips, work, plan, customBlock }
 }
 
 const dialog = (doc: Y.Doc, readOnly: boolean) => {
@@ -87,5 +87,5 @@ describe('the conflicts of a collection’s contents', () => {
     expect(mark).toContain('records__unsettled')
   })
 
-  it.todo('marks a saved block and a saved template in conflict where each is listed, in the add menu’s saved blocks and the template picker')
+  it.todo('marks a custom block and a custom template in conflict where each is listed, in the add menu’s custom blocks and the template picker')
 })

@@ -4,7 +4,7 @@ import { createFolder, deleteFolder, deleteListed, listDocument, listFolders, li
 import { contentsConflicts, CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
 import { makeContents } from '@mind-meld/core/collab/contents'
 import { conflictsMap } from '@mind-meld/core/collab/conflict-entries'
-import { listSaved, saveBlock, saveOver, type SavedBlock } from '@mind-meld/core/collab/saved-blocks'
+import { listCustomBlocks, saveBlock, saveOver, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import type { PlaceConflict } from '@mind-meld/core/collab/place-conflicts'
 import { addConflicts } from '../src/conflicts'
 import { ConflictGuard } from '../src/conflict-guard'
@@ -62,8 +62,8 @@ async function listRoom() {
 
 type Room = Awaited<ReturnType<typeof listRoom>>
 
-function block(name: string, text = 'Hello'): SavedBlock {
-  return { name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as SavedBlock['blocks'][number]['block'], text }], slots: [] }
+function block(name: string, text = 'Hello'): CustomBlock {
+  return { name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as CustomBlock['blocks'][number]['block'], text }], slots: [] }
 }
 
 /** Ana's and Ben's changes, made apart, sent in the order given, and heard by both. */
@@ -85,7 +85,7 @@ function view(doc: Y.Doc) {
     documents: listedDocuments(doc),
     folders: listFolders(doc),
     templates: listTemplates(doc),
-    saved: listSaved(doc).map(({ by: _by, ...rest }) => rest),
+    customBlocks: listCustomBlocks(doc).map(({ by: _by, ...rest }) => rest),
     conflicts: contentsConflicts(doc)
       .map((each) => ({ ...each, candidates: sorted(each.candidates) }))
       .sort((a, b) => `${a.map}|${a.id}|${a.key}`.localeCompare(`${b.map}|${b.id}|${b.key}`)),
@@ -167,24 +167,24 @@ describe('every conflict in a collection’s contents is kept, with each candida
         converged(at)
       })
 
-      it('keeps a saved block saved over two ways, as one conflict on what it holds', async () => {
+      it('keeps a custom block saved over two ways, as one conflict on what it holds', async () => {
         const at = await listRoom()
         await apart(at, (doc) => saveOver(doc, at.board.id, block('Board', 'From Ana')), (doc) => saveOver(doc, at.board.id, block('Board', 'From Ben')), order)
         const held = conflictAt(at.server, 'blocks', 'saved')!
         expect(held.candidates.map((each) => [JSON.parse(String(each.value)).blocks[0].text, each.by]).sort()).toEqual([['From Ana', 'ana'], ['From Ben', 'ben']])
-        expect(listSaved(at.server)[0]!.saved).toEqual(JSON.parse(String(held.standing)))
+        expect(listCustomBlocks(at.server)[0]!.customBlock).toEqual(JSON.parse(String(held.standing)))
         expect(placesOf(at.server)).toEqual(['blocks|saved'])
         converged(at)
       })
 
-      it('keeps a saved block renamed two ways, its name being part of what it holds', async () => {
+      it('keeps a custom block renamed two ways, its name being part of what it holds', async () => {
         const at = await listRoom()
         await apart(at, (doc) => saveOver(doc, at.board.id, block('Kanban')), (doc) => saveOver(doc, at.board.id, block('Tasks')), order)
         expect(conflictAt(at.server, 'blocks', 'saved')!.candidates.map((each) => JSON.parse(String(each.value)).name).sort()).toEqual(['Kanban', 'Tasks'])
         converged(at)
       })
 
-      it('keeps a saved template’s title or what it holds written two ways', async () => {
+      it('keeps a custom template’s title or what it holds written two ways', async () => {
         const at = await listRoom()
         const entry = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('templates').get(at.template.id)!
         await apart(
@@ -353,16 +353,16 @@ describe('settling a conflict in a collection’s contents', () => {
     converged(at)
   })
 
-  it('saves a kept saved block over again, so every copy placed from it is offered the one kept', async () => {
+  it('saves a kept custom block over again, so every copy placed from it is offered the one kept', async () => {
     const at = await listRoom()
     await apart(at, (doc) => saveOver(doc, at.board.id, block('Board', 'From Ana')), (doc) => saveOver(doc, at.board.id, block('Board', 'From Ben')), 'ana first')
-    const before = listSaved(at.server)[0]!.version
+    const before = listCustomBlocks(at.server)[0]!.version
     const kept = conflictAt(at.ana, 'blocks', 'saved')!.candidates.find((each) => String(each.value).includes('From Ana'))!
     makeContents(at.ana, [{ op: 'settle_conflict', map: 'blocks', id: at.board.id, key: 'saved', value: kept.value }])
     await at.send(at.ana, 'ana')
     expect(contentsConflicts(at.server)).toEqual([])
-    expect(listSaved(at.server)[0]!.saved.blocks[0]!.text).toBe('From Ana')
-    expect(listSaved(at.server)[0]!.version).not.toBe(before)
+    expect(listCustomBlocks(at.server)[0]!.customBlock.blocks[0]!.text).toBe('From Ana')
+    expect(listCustomBlocks(at.server)[0]!.version).not.toBe(before)
   })
 
   for (const order of ORDERS) {

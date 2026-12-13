@@ -43,7 +43,7 @@ export function withPage(read: HistoryRead, page: CollectionHistoryPage): Histor
   return { entries: [...read.entries, ...page.entries], names: { ...read.names, ...page.names }, ...(page.next === undefined ? {} : { next: page.next }) }
 }
 
-const THINGS: Record<ContentsThing, string> = { document: 'document', folder: 'folder', template: 'saved template', block: 'saved block' }
+const THINGS: Record<ContentsThing, string> = { document: 'document', folder: 'folder', template: 'custom template', block: 'custom block' }
 const PARTS: Record<CollectionHistoryPart, string> = { name: 'name', icon: 'icon', place: 'place', order: 'place among the others', saved: 'contents', structure: 'structure' }
 const ROLES: Record<Role, string> = { editor: 'Editor', reader: 'Reader' }
 

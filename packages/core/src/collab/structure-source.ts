@@ -2,12 +2,12 @@ import { BLOCK_CONFIG, CODE_MOST, HOLDERS, fieldsNamedBy, type Block, type Block
 import { byOrder } from '../lib/fractional'
 import { isUnsettled, type Unsettled } from '../lib/unsettled'
 import { nests, RefusedChange, type Choice, type Field, type Table } from './records'
-import type { FieldSlot, Filling, SavedBlock, TableSlot } from './saved-blocks'
+import type { FieldSlot, Filling, CustomBlock, TableSlot } from './custom-blocks'
 
 /**
  * A document's tables, fields and blocks as something answers for them, and
  * what follows from them: where a block can go, what it can be wired to, and
- * what fills a saved block's slots. A view answers from what it read through
+ * what fills a custom block's slots. A view answers from what it read through
  * the channel, and storage from the document itself, so both are held to the
  * same rules. Nothing here reaches a document.
  */
@@ -346,15 +346,15 @@ export function matchFields(at: StructureSource, slot: TableSlot, table: string)
 }
 
 /**
- * What a document can fill a saved block's slots with unasked: for each table
+ * What a document can fill a custom block's slots with unasked: for each table
  * slot the table of the same name, or failing that the only table that has
  * every field the slot needs, and in it the fields of the same name and
  * kind. A slot left out is one to ask about.
  */
-export function matchSlots(at: StructureSource, saved: SavedBlock): Filling {
+export function matchSlots(at: StructureSource, customBlock: CustomBlock): Filling {
   const tables = at.tables()
   let filling: Filling = {}
-  for (const slot of saved.slots) {
+  for (const slot of customBlock.slots) {
     const whole = tables.filter((table) => slot.fields.length > 0 && Object.keys(matchFields(at, slot, table.id)).length === slot.fields.length)
     const table = tables.find((each) => same(each.name, slot.name)) ?? (whole.length === 1 ? whole[0] : undefined)
     if (table) filling = { ...filling, [slot.id]: table.id, ...matchFields(at, slot, table.id) }
@@ -362,16 +362,16 @@ export function matchSlots(at: StructureSource, saved: SavedBlock): Filling {
   return filling
 }
 
-/** A slot a filling leaves a saved block without, and why, in words. */
+/** A slot a filling leaves a custom block without, and why, in words. */
 export interface Fault {
   slot: string
   says: string
 }
 
-export function faults(at: StructureSource, saved: SavedBlock, filling: Filling): Fault[] {
+export function faults(at: StructureSource, customBlock: CustomBlock, filling: Filling): Fault[] {
   const tables = new Set(at.tables().map((table) => table.id))
   const found: Fault[] = []
-  for (const slot of saved.slots) {
+  for (const slot of customBlock.slots) {
     const table = filling[slot.id]
     if (table === undefined || !tables.has(table)) {
       found.push({ slot: slot.id, says: `${slot.name || 'A table'} needs a table` })
@@ -381,15 +381,15 @@ export function faults(at: StructureSource, saved: SavedBlock, filling: Filling)
       const field = filling[needed.id] === undefined ? null : at.field(filling[needed.id]!)
       if (!field || field.parent !== table) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a field of the table that fills ${slot.name || 'its table'}` })
       else if (!fills(field, needed)) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a field of the same kind` })
-      else if (needed.target !== undefined && field.target?.level !== filling[needed.target]) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a reference to the table that fills ${saved.slots.find((each) => each.id === needed.target)?.name || 'its target'}` })
+      else if (needed.target !== undefined && field.target?.level !== filling[needed.target]) found.push({ slot: needed.id, says: `${needed.name || 'A field'} needs a reference to the table that fills ${customBlock.slots.find((each) => each.id === needed.target)?.name || 'its target'}` })
     }
   }
   return found
 }
 
-/** What keeps a saved block from being placed with a filling, in words, one line for each slot at fault. None means it can be placed wired. */
-export function unfilled(at: StructureSource, saved: SavedBlock, filling: Filling): string[] {
-  return faults(at, saved, filling).map((fault) => fault.says)
+/** What keeps a custom block from being placed with a filling, in words, one line for each slot at fault. None means it can be placed wired. */
+export function unfilled(at: StructureSource, customBlock: CustomBlock, filling: Filling): string[] {
+  return faults(at, customBlock, filling).map((fault) => fault.says)
 }
 
 export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns', code: 'Coded' }

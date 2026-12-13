@@ -44,5 +44,5 @@ export const useContentsConflicts = (contents: LocalCollection | null): PlaceCon
 /** The ids of the documents and folders with something in conflict. */
 export const conflictedIds = (conflicts: readonly PlaceConflict[]): Set<string> => new Set(conflicts.filter((each) => each.map === 'documents' || each.map === 'folders').map((each) => each.id))
 
-/** The ids of the saved blocks, or of the saved templates, in conflict. */
+/** The ids of the custom blocks, or of the custom templates, in conflict. */
 export const conflictedIn = (conflicts: readonly PlaceConflict[], map: 'blocks' | 'templates'): Set<string> => new Set(conflicts.filter((each) => each.map === map).map((each) => each.id))

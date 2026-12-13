@@ -3,7 +3,7 @@ import type { History, HistoryMark } from './history'
 import type { ContentsBefore, ContentsHistory } from './collection-history'
 // When a document last changed is the system's own note, not a change to the collection's contents.
 import { touchListed } from '@mind-meld/core/collab/collection-list'
-import { contentsWhatIf, makeContents, readDocument, readConflicts, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
+import { contentsWhatIf, makeContents, readDocument, readConflicts, readDocuments, readFolders, readCustomBlocks, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
 import {
   applyChanges,
   NeedsAccepting,
@@ -21,7 +21,7 @@ import {
   type RecordSearch,
 } from '@mind-meld/core/collab/operations'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
-import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/core/collab/saved-blocks'
+import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/core/collab/custom-blocks'
 import { getBlock, hasStructure } from '@mind-meld/core/collab/blocks'
 import { RefusedChange } from '@mind-meld/core/collab/records'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type TemplateStructure } from '@mind-meld/core/collab/templates'
@@ -61,8 +61,8 @@ export type RoomCall =
   | { call: 'fill_contents'; contents: string }
   /** A list of changes to a collection's contents, made in its list as its channel readied it (`collection-channel.ts`), or with `what_if` only tried. */
   | { call: 'change_contents'; changes: unknown; prepared: Prepared; confirm?: boolean; what_if?: boolean }
-  /** A collection's contents: its documents with its folders and what is in conflict, or one document, its saved templates, or its saved blocks, all in brief or one whole. */
-  | { call: 'read_contents'; of: 'documents' | 'templates' | 'saved'; id?: string }
+  /** A collection's contents: its documents with its folders and what is in conflict, or one document, its custom templates, or its custom blocks, all in brief or one whole. */
+  | { call: 'read_contents'; of: 'documents' | 'templates' | 'custom_blocks'; id?: string }
   | { call: 'touch_listed'; id: string }
   /** What a move to another collection takes from this list: a document, or a folder with everything under it. */
   | { call: 'read_moving'; document?: string; folder?: string }
@@ -70,7 +70,7 @@ export type RoomCall =
   | ({ call: 'take_moved' } & Moving)
   /** Unlist what a move took to another collection. */
   | { call: 'let_go'; folders: string[]; documents: string[] }
-  /** A block of a document as it is saved, with what filled its slots. `over` is the saved block it is to be saved over. */
+  /** A block of a document as it is saved, with what filled its slots. `over` is the custom block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
   /** The writers the document's history and conflict entries name, which only the room itself keeps a record of. */
@@ -229,8 +229,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return withRefusal(() => {
         const origin = originOf(doc, call.block)
         const same = origin !== null && call.over !== undefined && origin.collection === call.over.collection && origin.block === call.over.block
-        const { saved, wired, pieces } = liftBlock(doc, call.block, same ? origin.filling : {})
-        return { saved: calledAs(saved, call.name || getBlock(doc, call.block)?.name || 'Saved block'), wired, pieces }
+        const { customBlock, wired, pieces } = liftBlock(doc, call.block, same ? origin.filling : {})
+        return { customBlock: calledAs(customBlock, call.name || getBlock(doc, call.block)?.name || 'Custom block'), wired, pieces }
       })
     case 'adopt':
       applyOne(doc, { op: 'set_origin', block: call.block, origin: call.origin })
@@ -238,7 +238,7 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
   }
 }
 
-/** What a `read_contents` call answers. Who saved a saved block is the writer the room recorded, for the Worker to name. */
+/** What a `read_contents` call answers. Who saved a custom block is the writer the room recorded, for the Worker to name. */
 function readContents(doc: Y.Doc, call: Extract<RoomCall, { call: 'read_contents' }>): unknown {
   switch (call.of) {
     case 'documents':
@@ -246,11 +246,11 @@ function readContents(doc: Y.Doc, call: Extract<RoomCall, { call: 'read_contents
       return { documents: readDocuments(doc), folders: readFolders(doc), conflicts: readConflicts(doc) }
     case 'templates':
       return readTemplates(doc)
-    case 'saved': {
-      const entries = readSaved(doc)
-      if (call.id === undefined) return entries.map(({ id, version, saved, by }) => ({ id, version, name: saved.name, needs: saved.slots, ...(hasCode(saved) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
+    case 'custom_blocks': {
+      const entries = readCustomBlocks(doc)
+      if (call.id === undefined) return entries.map(({ id, version, customBlock, by }) => ({ id, version, name: customBlock.name, needs: customBlock.slots, ...(hasCode(customBlock) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
       const one = entries.find((each) => each.id === call.id)
-      if (!one) throw new OperationError(`no saved block ${call.id} in that collection`)
+      if (!one) throw new OperationError(`no custom block ${call.id} in that collection`)
       return one
     }
   }

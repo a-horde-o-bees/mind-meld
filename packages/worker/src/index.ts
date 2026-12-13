@@ -340,7 +340,7 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
   }
 
   if (suffix === WRITERS) {
-    // A collection's list records who saved each of its saved blocks, which its members name.
+    // A collection's list records who saved each of its custom blocks, which its members name.
     const open = collectionOfListRoom(name) === null ? await locateDocument(env.DB, user.id, name) : await resolveRoomAccess(env.DB, user.id, name, null)
     if (!open) return json({ error: 'unknown room' }, 404)
     // Only the accounts the document records writing it, so a reader learns no name the document does not already point at.

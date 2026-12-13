@@ -85,7 +85,7 @@ describe('consequenceSaid, a line for an agent', () => {
     expect(consequenceSaid(said('change_field', 'field', 'Code', { unfit: 1, flagged: { unique: 2, required: 1, limits: 3 } }))).toBe(
       'changing the field “Code”: 1 value no longer fitting its kind, kept and flagged; 1 record flagged for having nothing in it; 2 records flagged for sharing a value with another; 3 values flagged for breaking its limits',
     )
-    expect(consequenceSaid(said('place_block', 'block', 'Board', { replaced: 'newer' }))).toBe('replacing the copy “Board” with the newer version of its saved block: what was changed in the copy since it was placed is lost')
+    expect(consequenceSaid(said('place_block', 'block', 'Board', { replaced: 'newer' }))).toBe('replacing the copy “Board” with the newer version of its custom block: what was changed in the copy since it was placed is lost')
   })
 })
 

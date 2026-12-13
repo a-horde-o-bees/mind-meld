@@ -120,7 +120,7 @@ function DocumentActions({ listed, collection, collections, listDoc, selfId, onR
           close()
         }}
       >
-        Save as template
+        Save as custom template
       </button>
       <Destinations
         collection={collection}

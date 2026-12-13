@@ -1,12 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { liftBlock } from '@mind-meld/core/collab/saved-blocks'
+import { liftBlock } from '@mind-meld/core/collab/custom-blocks'
 import { addBlock } from '@mind-meld/core/collab/blocks'
 import { contentsOf } from './contents'
-import { deleteDocument, deleteSavedBlock, deleteTemplate } from './deleting'
+import { deleteDocument, deleteCustomBlock, deleteTemplate } from './deleting'
 
-/** A collection's list with one document, a template saved from it and a saved block, and what was removed beyond the list. */
+/** A collection's list with one document, a template saved from it and a custom block, and what was removed beyond the list. */
 async function household() {
   const removed: string[] = []
   const contents = contentsOf(new Y.Doc(), {
@@ -23,10 +23,10 @@ async function household() {
   const [listed] = await contents.change([{ op: 'add_document', title: 'Groceries' }])
   const block = new Y.Doc()
   await contents.change([
-    { op: 'save_template', document: listed!.id, title: 'Shopping' },
-    { op: 'save_block', block: liftBlock(block, addBlock(block, { kind: 'text', name: 'Notes' }).id).saved },
+    { op: 'save_custom_template', document: listed!.id, title: 'Shopping' },
+    { op: 'save_custom_block', block: liftBlock(block, addBlock(block, { kind: 'text', name: 'Notes' }).id).customBlock },
   ])
-  return { contents, removed, listed: contents.document(listed!.id)!, template: contents.templates()[0]!, entry: contents.saved()[0]! }
+  return { contents, removed, listed: contents.document(listed!.id)!, template: contents.templates()[0]!, entry: contents.customBlocks()[0]! }
 }
 
 describe('deleting from a collection in the app', () => {
@@ -39,13 +39,13 @@ describe('deleting from a collection in the app', () => {
     }
     expect(await deleteDocument(contents, listed, decline)).toBe(false)
     expect(await deleteTemplate(contents, template, decline)).toBe(false)
-    expect(await deleteSavedBlock(contents, entry, 'Household', decline)).toBe(false)
+    expect(await deleteCustomBlock(contents, entry, 'Household', decline)).toBe(false)
     expect(asked).toEqual([
       'Delete “Groceries”? This cannot be undone.',
       'Delete the template “Shopping”? Documents made from it stay.',
-      'Delete the saved block “Notes” from Household? Copies already placed stay.',
+      'Delete the custom block “Notes” from Household? Copies already placed stay.',
     ])
-    expect([contents.documents().length, contents.templates().length, contents.saved().length]).toEqual([1, 1, 1])
+    expect([contents.documents().length, contents.templates().length, contents.customBlocks().length]).toEqual([1, 1, 1])
     expect(removed).toEqual([])
   })
 
@@ -54,8 +54,8 @@ describe('deleting from a collection in the app', () => {
     const agree = () => true
     expect(await deleteDocument(contents, listed, agree)).toBe(true)
     expect(await deleteTemplate(contents, template, agree)).toBe(true)
-    expect(await deleteSavedBlock(contents, entry, 'Household', agree)).toBe(true)
-    expect([contents.documents().length, contents.templates().length, contents.saved().length]).toEqual([0, 0, 0])
+    expect(await deleteCustomBlock(contents, entry, 'Household', agree)).toBe(true)
+    expect([contents.documents().length, contents.templates().length, contents.customBlocks().length]).toEqual([0, 0, 0])
     expect(removed).toEqual([listed.id])
   })
 
@@ -71,17 +71,17 @@ const modules = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
   .map((file) => ({ file, source: readFileSync(new URL(file, SRC), 'utf8') }))
 
 const DOCUMENT = new URL('../../../core/src/collab/', import.meta.url)
-// What reads or writes a collection's list: every function of the list's own module, and those of the saved blocks' that take the list.
+// What reads or writes a collection's list: every function of the list's own module, and those of the custom blocks' that take the list.
 const LIST_FUNCTIONS = {
   'collection-list': [...readFileSync(new URL('collection-list.ts', DOCUMENT), 'utf8').matchAll(/^export function (\w+)\(/gm)].map((found) => found[1]!),
-  'saved-blocks': [...readFileSync(new URL('saved-blocks.ts', DOCUMENT), 'utf8').matchAll(/^export function (\w+)\(list: Y\.Doc/gm)].map((found) => found[1]!),
+  'custom-blocks': [...readFileSync(new URL('custom-blocks.ts', DOCUMENT), 'utf8').matchAll(/^export function (\w+)\(list: Y\.Doc/gm)].map((found) => found[1]!),
 }
 
 /** Each module that takes a function reading or writing the list, with the names it takes. */
 function listTakers(): Record<string, string[]> {
   const found: Record<string, string[]> = {}
   for (const { file, source } of modules) {
-    for (const [, clause, from] of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*'@mind-meld\/core\/collab\/(collection-list|saved-blocks)'/g)) {
+    for (const [, clause, from] of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*'@mind-meld\/core\/collab\/(collection-list|custom-blocks)'/g)) {
       const names = clause!
         .split(',')
         .map((name) => name.trim())
@@ -99,7 +99,7 @@ describe("a collection's list in the app", () => {
   it('is read and changed only through its channel, but for the note of when a document last changed', () => {
     // Proof the reading finds the list's functions and the modules that take them, so an empty answer is not a pass.
     expect(LIST_FUNCTIONS['collection-list']).toContain('updateListed')
-    expect(LIST_FUNCTIONS['saved-blocks']).toEqual(expect.arrayContaining(['listSaved', 'saveBlock', 'saveOver', 'deleteSaved']))
+    expect(LIST_FUNCTIONS['custom-blocks']).toEqual(expect.arrayContaining(['listCustomBlocks', 'saveBlock', 'saveOver', 'deleteCustomBlock']))
     expect(listTakers()).toEqual({
       // The system's own note of when a document last changed, not something a user does.
       'collab/last-edit.ts': ['touchListed'],

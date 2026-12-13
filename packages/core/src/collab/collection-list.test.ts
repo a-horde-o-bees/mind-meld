@@ -228,7 +228,7 @@ describe('when a document last changed', () => {
   })
 })
 
-describe('saved templates', () => {
+describe('custom templates', () => {
   it('lists what each of two people saved while apart, and drops one that is deleted', () => {
     const [a, b] = pair(() => {})
     const packing = saveTemplate(a, { title: 'Packing', icon: '🧳', base: 'list', structure: '{}' })

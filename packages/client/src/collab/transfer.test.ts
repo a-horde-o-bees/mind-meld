@@ -5,7 +5,7 @@ import { addField, addRecord, listRecords } from '@mind-meld/core/collab/things'
 import { applyTemplate, readTemplateStructure, TEMPLATES } from '@mind-meld/core/collab/templates'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
 import { Refused } from '../lib/saving'
-import { copyDocument, createDocument, starterOf, starterOfSaved, transferFolder } from './transfer'
+import { copyDocument, createDocument, starterOf, starterOfCustom, transferFolder } from './transfer'
 import { roomFor } from './docs'
 
 // Each room is a document in memory that the server has already synced. `made` lists the rooms in the order they were first opened.
@@ -61,7 +61,7 @@ describe('making a document with its starting contents', () => {
 
   it('fills only the document the call makes, from a template saved in the collection', async () => {
     const structure = structured((doc) => applyTemplate(doc, TASKS))
-    const created = await createDocument(new Y.Doc(), 'c1', starterOfSaved({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, structure: JSON.stringify(structure), order: 'a0' }), 'u1')
+    const created = await createDocument(new Y.Doc(), 'c1', starterOfCustom({ id: 's1', title: 'Chores', icon: TASKS.icon, base: TASKS.base, structure: JSON.stringify(structure), order: 'a0' }), 'u1')
     const room = roomFor('document', created.id)
     expect(made).toEqual([room])
     expect(readTemplateStructure(rooms.get(room)!)).toEqual(structure)

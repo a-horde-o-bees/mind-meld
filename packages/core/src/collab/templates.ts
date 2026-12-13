@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { BASES, type Base } from '../lib/types'
-import type { SavedTemplate } from './collection-list'
+import type { CustomTemplate } from './collection-list'
 import type { BlockConfig } from '../lib/block'
 import { addBlock, openingOn } from './blocks'
 import { addChoice, addField, addTable, setFieldListed, setFieldOwned, setFieldTarget, setNameField, type FieldKind } from './records'
@@ -214,9 +214,9 @@ const STRUCTURE_ENTRIES = ['fields', 'choices', 'tables', 'blocks'] as const
 const STRUCTURE_VALUES = ['own'] as const
 
 /** Every customized template, the app's and those saved in a collection, under the plain kind it is a version of. A kind with none is left out. */
-export function groupTemplates(saved: SavedTemplate[]): { base: Base; label: string; built: Template[]; saved: SavedTemplate[] }[] {
-  return BASES.map((base) => ({ base, label: BASE_LABELS[base], built: SPECIAL.filter((each) => each.base === base), saved: saved.filter((each) => each.base === base) })).filter(
-    (group) => group.built.length + group.saved.length > 0,
+export function groupTemplates(customTemplates: CustomTemplate[]): { base: Base; label: string; built: Template[]; custom: CustomTemplate[] }[] {
+  return BASES.map((base) => ({ base, label: BASE_LABELS[base], built: SPECIAL.filter((each) => each.base === base), custom: customTemplates.filter((each) => each.base === base) })).filter(
+    (group) => group.built.length + group.custom.length > 0,
   )
 }
 

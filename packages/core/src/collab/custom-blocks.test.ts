@@ -4,7 +4,7 @@ import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, lack
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, deleteTable, getField, listChoices, listFields, listTables, setFieldTarget, RefusedChange } from './records'
 import { applyChanges } from './operations'
-import { calledAs, canMake, codeSavedBy, copyOf, deleteSaved, exactFilling, fieldsFor, hasCode, saveBlock, saveOver, lackingOf, liftBlock, listSaved, matchSlots, newerFor, originOf, placeBlock, readSaved, recordSavers, replaceCopy, saverOf, unfilled, type Filling } from './saved-blocks'
+import { calledAs, canMake, codeSavedBy, copyOf, deleteCustomBlock, exactFilling, fieldsFor, hasCode, saveBlock, saveOver, lackingOf, liftBlock, listCustomBlocks, matchSlots, newerFor, originOf, placeBlock, readCustomBlock, recordSavers, replaceCopy, saverOf, unfilled, type Filling } from './custom-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -61,26 +61,26 @@ const laidOut = (doc: Y.Doc, ids: string[]): Record<string, unknown>[] =>
 describe('lifting a block out of its document', () => {
   it('takes the block, what is inside it and what its rows open, and names nothing of the document', () => {
     const doc = eatery('a')
-    const { saved, wired } = liftBlock(doc, screens(doc, 'a'))
+    const { customBlock, wired } = liftBlock(doc, screens(doc, 'a'))
 
-    expect(saved.name).toBe('Restaurants')
-    expect(saved.blocks.map((piece) => [piece.id, piece.in, piece.block.kind])).toEqual([
+    expect(customBlock.name).toBe('Restaurants')
+    expect(customBlock.blocks.map((piece) => [piece.id, piece.in, piece.block.kind])).toEqual([
       ['b1', null, 'table'],
       ['b2', null, 'record'],
       ['b3', 'b2', 'field'],
       ['b4', 'b2', 'text'],
       ['b5', 'b2', 'list'],
     ])
-    expect(saved.blocks[0]!.block).toMatchObject({ of: 't1', fields: ['t1.f1'], opens: 'b2' })
-    expect(saved.blocks[3]!.text).toBe('Call **before noon**.')
-    expect(JSON.stringify(saved)).not.toMatch(/a-(restaurants|orders|name|at|who|order|active|state|page)\b/)
+    expect(customBlock.blocks[0]!.block).toMatchObject({ of: 't1', fields: ['t1.f1'], opens: 'b2' })
+    expect(customBlock.blocks[3]!.text).toBe('Call **before noon**.')
+    expect(JSON.stringify(customBlock)).not.toMatch(/a-(restaurants|orders|name|at|who|order|active|state|page)\b/)
     expect(wired).toMatchObject({ t1: 'a-restaurants', 't1.f1': 'a-name', t2: 'a-orders' })
   })
 
   it('makes a slot of each table and field it names, saying the kind it needs and what a reference points at', () => {
     const doc = eatery('a')
-    const { saved } = liftBlock(doc, screens(doc, 'a'))
-    expect(saved.slots).toEqual([
+    const { customBlock } = liftBlock(doc, screens(doc, 'a'))
+    expect(customBlock.slots).toEqual([
       { id: 't1', name: 'Restaurants', fields: [{ id: 't1.f1', name: 'Restaurant', kind: 'text' }] },
       {
         id: 't2',
@@ -98,8 +98,8 @@ describe('lifting a block out of its document', () => {
 
   it('leaves behind a filter that names a person, a record or a document, and keeps the rest', () => {
     const doc = eatery('a')
-    const { saved } = liftBlock(doc, screens(doc, 'a'))
-    const list = saved.blocks[4]!.block
+    const { customBlock } = liftBlock(doc, screens(doc, 'a'))
+    const list = customBlock.blocks[4]!.block
     expect(list.kind === 'list' && list.filters).toEqual([
       { field: 't2.f2', test: 'is', value: true },
       { field: 't2.f5', test: 'is', value: 'a-waiting' },
@@ -110,20 +110,20 @@ describe('lifting a block out of its document', () => {
     const doc = eatery('a')
     screens(doc, 'a')
     const list = listBlocks(doc).find((block) => block.kind === 'list')!
-    const { saved } = liftBlock(doc, list.id)
-    expect(saved.blocks.map((piece) => [piece.in, piece.block.kind])).toEqual([[null, 'list']])
-    expect(saved.slots.map((slot) => slot.name)).toEqual(['Orders'])
-    expect(saved.slots[0]!.fields[0]).toEqual({ id: 't1.f1', name: 'Restaurant', kind: 'reference' })
+    const { customBlock } = liftBlock(doc, list.id)
+    expect(customBlock.blocks.map((piece) => [piece.in, piece.block.kind])).toEqual([[null, 'list']])
+    expect(customBlock.slots.map((slot) => slot.name)).toEqual(['Orders'])
+    expect(customBlock.slots[0]!.fields[0]).toEqual({ id: 't1.f1', name: 'Restaurant', kind: 'reference' })
   })
 
   it('is saved under what it was called where it had no name, and its copies are called that too', () => {
     const doc = eatery('a')
     const unnamed = addBlock(doc, { kind: 'list', of: 'a-orders', fields: ['a-order'] })
-    const saved = calledAs(liftBlock(doc, unnamed.id).saved, 'List of Orders')
-    expect(saved.name).toBe('List of Orders')
-    expect(getBlock(doc, placeBlock(doc, saved, { t1: 'a-orders', 't1.f1': 'a-order' })[0]!)).toMatchObject({ name: 'List of Orders' })
+    const customBlock = calledAs(liftBlock(doc, unnamed.id).customBlock, 'List of Orders')
+    expect(customBlock.name).toBe('List of Orders')
+    expect(getBlock(doc, placeBlock(doc, customBlock, { t1: 'a-orders', 't1.f1': 'a-order' })[0]!)).toMatchObject({ name: 'List of Orders' })
 
-    const named = calledAs(liftBlock(doc, screens(doc, 'a')).saved, 'Something else')
+    const named = calledAs(liftBlock(doc, screens(doc, 'a')).customBlock, 'Something else')
     expect([named.name, named.blocks[0]!.block.name]).toEqual(['Restaurants', 'Restaurants'])
   })
 
@@ -132,64 +132,64 @@ describe('lifting a block out of its document', () => {
   })
 })
 
-describe('filling the slots of a saved block', () => {
+describe('filling the slots of a custom block', () => {
   it('fills every slot unasked in a document whose tables and fields have the same names and kinds', () => {
     const from = eatery('a')
-    const { saved } = liftBlock(from, screens(from, 'a'))
-    expect(matchSlots(eatery('b'), saved)).toEqual({ t1: 'b-restaurants', 't1.f1': 'b-name', t2: 'b-orders', 't2.f1': 'b-at', 't2.f2': 'b-active', 't2.f3': 'b-order', 't2.f4': 'b-who', 't2.f5': 'b-state' })
+    const { customBlock } = liftBlock(from, screens(from, 'a'))
+    expect(matchSlots(eatery('b'), customBlock)).toEqual({ t1: 'b-restaurants', 't1.f1': 'b-name', t2: 'b-orders', 't2.f1': 'b-at', 't2.f2': 'b-active', 't2.f3': 'b-order', 't2.f4': 'b-who', 't2.f5': 'b-state' })
   })
 
   it('takes a table under another name when it is the only one with every field the slot needs', () => {
     const from = eatery('a')
-    const { saved } = liftBlock(from, screens(from, 'a'))
+    const { customBlock } = liftBlock(from, screens(from, 'a'))
     const into = new Y.Doc()
     addTable(into, 'Places', 'places')
     addField(into, { id: 'p-name', name: 'Restaurant', kind: 'text', parent: 'places' })
     addTable(into, 'People', 'people')
     addField(into, { id: 'pe-name', name: 'Name', kind: 'text', parent: 'people' })
-    expect(matchSlots(into, saved)).toEqual({ t1: 'places', 't1.f1': 'p-name' })
+    expect(matchSlots(into, customBlock)).toEqual({ t1: 'places', 't1.f1': 'p-name' })
 
     addTable(into, 'Cafes', 'cafes')
     addField(into, { id: 'c-name', name: 'Restaurant', kind: 'text', parent: 'cafes' })
-    expect(matchSlots(into, saved)).toEqual({})
+    expect(matchSlots(into, customBlock)).toEqual({})
   })
 
   it('leaves a field of the same name and another kind to be asked about, and offers the fields of the kind needed', () => {
     const from = eatery('a')
-    const { saved } = liftBlock(from, screens(from, 'a'))
+    const { customBlock } = liftBlock(from, screens(from, 'a'))
     const into = new Y.Doc()
     addTable(into, 'Restaurants', 'r')
     addField(into, { id: 'r-name', name: 'Restaurant', kind: 'number', parent: 'r' })
     addField(into, { id: 'r-called', name: 'Called', kind: 'text', parent: 'r' })
-    expect(matchSlots(into, saved)).toEqual({ t1: 'r' })
-    expect(fieldsFor(into, saved.slots[0]!.fields[0]!, 'r').map((field) => field.id)).toEqual(['r-called'])
+    expect(matchSlots(into, customBlock)).toEqual({ t1: 'r' })
+    expect(fieldsFor(into, customBlock.slots[0]!.fields[0]!, 'r').map((field) => field.id)).toEqual(['r-called'])
   })
 
   it('says what is left to fill, and what a field cannot fill', () => {
     const from = eatery('a')
-    const { saved } = liftBlock(from, screens(from, 'a'))
+    const { customBlock } = liftBlock(from, screens(from, 'a'))
     const into = eatery('b')
-    const whole = matchSlots(into, saved)
-    expect(unfilled(into, saved, whole)).toEqual([])
+    const whole = matchSlots(into, customBlock)
+    expect(unfilled(into, customBlock, whole)).toEqual([])
 
     const { t2: _orders, ...withoutOrders } = whole
-    expect(unfilled(into, saved, withoutOrders)).toEqual(['Orders needs a table'])
-    expect(unfilled(into, saved, { ...whole, 't2.f3': 'b-active' })).toEqual(['Order needs a field of the same kind'])
-    expect(unfilled(into, saved, { ...whole, 't2.f3': 'b-name' })).toEqual(['Order needs a field of the table that fills Orders'])
+    expect(unfilled(into, customBlock, withoutOrders)).toEqual(['Orders needs a table'])
+    expect(unfilled(into, customBlock, { ...whole, 't2.f3': 'b-active' })).toEqual(['Order needs a field of the same kind'])
+    expect(unfilled(into, customBlock, { ...whole, 't2.f3': 'b-name' })).toEqual(['Order needs a field of the table that fills Orders'])
 
     addField(into, { id: 'b-also', name: 'Also at', kind: 'reference', parent: 'b-orders' })
     setFieldTarget(into, 'b-also', 'b-orders')
-    expect(unfilled(into, saved, { ...whole, 't2.f1': 'b-also' })).toEqual(['Restaurant needs a reference to the table that fills Restaurants'])
+    expect(unfilled(into, customBlock, { ...whole, 't2.f1': 'b-also' })).toEqual(['Restaurant needs a reference to the table that fills Restaurants'])
   })
 })
 
-describe('placing a saved block', () => {
+describe('placing a custom block', () => {
   it('copies it into another document wired to what fills its slots, with the words of its text', () => {
     const from = eatery('a')
     const top = screens(from, 'a')
-    const { saved } = liftBlock(from, top)
+    const { customBlock } = liftBlock(from, top)
     const into = eatery('b')
-    const ids = placeBlock(into, saved, matchSlots(into, saved))
+    const ids = placeBlock(into, customBlock, matchSlots(into, customBlock))
 
     expect(ids).toHaveLength(5)
     const [table, page, , note, list] = ids.map((id) => getBlock(into, id)!)
@@ -212,9 +212,9 @@ describe('placing a saved block', () => {
 
   it('drops a filter on a choice the field that fills its slot does not have', () => {
     const from = eatery('a')
-    const { saved } = liftBlock(from, screens(from, 'a'))
+    const { customBlock } = liftBlock(from, screens(from, 'a'))
     const into = eatery('b', ['Ready'])
-    const ids = placeBlock(into, saved, matchSlots(into, saved))
+    const ids = placeBlock(into, customBlock, matchSlots(into, customBlock))
     expect(getBlock(into, ids[4]!)).toMatchObject({ filters: [{ field: 'b-active', test: 'is', value: true }] })
   })
 
@@ -222,8 +222,8 @@ describe('placing a saved block', () => {
     const doc = eatery('a')
     const top = screens(doc, 'a')
     const before = listBlocks(doc).length
-    const { saved, wired } = liftBlock(doc, top)
-    const ids = placeBlock(doc, saved, wired)
+    const { customBlock, wired } = liftBlock(doc, top)
+    const ids = placeBlock(doc, customBlock, wired)
 
     expect(listBlocks(doc)).toHaveLength(before * 2)
     const original = [top, 'a-page', ...blocksIn(doc, 'a-page').map((block) => block.id)]
@@ -236,27 +236,27 @@ describe('placing a saved block', () => {
     const doc = eatery('a')
     screens(doc, 'a')
     const list = listBlocks(doc).find((block) => block.kind === 'list')!
-    const { saved, wired } = liftBlock(doc, list.id)
+    const { customBlock, wired } = liftBlock(doc, list.id)
 
     const other = addBlock(doc, { kind: 'record', name: 'Other page', of: 'a-restaurants' })
-    const [placed] = placeBlock(doc, saved, wired, { in: other.id })
+    const [placed] = placeBlock(doc, customBlock, wired, { in: other.id })
     expect(getBlock(doc, placed!)).toMatchObject({ kind: 'list', in: other.id, through: 'a-at' })
 
     const count = listBlocks(doc).length
-    expect(() => placeBlock(doc, saved, wired)).toThrow('does not fit')
+    expect(() => placeBlock(doc, customBlock, wired)).toThrow('does not fit')
     expect(listBlocks(doc)).toHaveLength(count)
   })
 
   it('places nothing while a slot is unfilled', () => {
     const from = eatery('a')
-    const { saved } = liftBlock(from, screens(from, 'a'))
+    const { customBlock } = liftBlock(from, screens(from, 'a'))
     const into = eatery('b')
-    expect(() => placeBlock(into, saved, { t1: 'b-restaurants', 't1.f1': 'b-name' })).toThrow('Orders needs a table')
+    expect(() => placeBlock(into, customBlock, { t1: 'b-restaurants', 't1.f1': 'b-name' })).toThrow('Orders needs a table')
     expect(listBlocks(into)).toEqual([])
   })
 })
 
-describe('a saved block placed without everything it needs', () => {
+describe('a custom block placed without everything it needs', () => {
   const from = { collection: 'c1', block: 'k1', version: 'v1' }
   // A document with restaurants and nothing of orders.
   const bare = () => {
@@ -267,19 +267,19 @@ describe('a saved block placed without everything it needs', () => {
   }
   const lifted = () => {
     const source = eatery('a')
-    return liftBlock(source, screens(source, 'a')).saved
+    return liftBlock(source, screens(source, 'a')).customBlock
   }
   const placed = () => {
-    const saved = lifted()
+    const customBlock = lifted()
     const doc = bare()
-    const ids = placeBlock(doc, saved, matchSlots(doc, saved), { from, unwired: true })
-    return { doc, saved, ids }
+    const ids = placeBlock(doc, customBlock, matchSlots(doc, customBlock), { from, unwired: true })
+    return { doc, customBlock, ids }
   }
   const named = (doc: Y.Doc, ids: string[], name: string) => ids.find((id) => getBlock(doc, id)!.name === name)!
 
   it('is placed whole when asked to be, every block of it, with nothing made', () => {
-    const { doc, saved, ids } = placed()
-    expect(ids).toHaveLength(saved.blocks.length)
+    const { doc, customBlock, ids } = placed()
+    expect(ids).toHaveLength(customBlock.blocks.length)
     expect(listBlocks(doc).map((block) => block.id).sort()).toEqual([...ids].sort())
     expect(listTables(doc).map((table) => table.name)).toEqual(['Restaurants'])
   })
@@ -303,9 +303,9 @@ describe('a saved block placed without everything it needs', () => {
   })
 
   it('says which field it lacks in a table that is there', () => {
-    const saved = lifted()
+    const customBlock = lifted()
     const doc = eatery('b')
-    const ids = placeBlock(doc, saved, { ...matchSlots(doc, saved), 't2.f2': 'nothing' }, { from, unwired: true })
+    const ids = placeBlock(doc, customBlock, { ...matchSlots(doc, customBlock), 't2.f2': 'nothing' }, { from, unwired: true })
     const lacking = ids.flatMap((id) => lackingOf(doc, id))
     expect(lacking).toHaveLength(1)
     expect(lacking[0]).toMatch(/^a field for \w+ in Orders$/)
@@ -313,15 +313,15 @@ describe('a saved block placed without everything it needs', () => {
 
   it('still places nothing when it was not asked to place it so', () => {
     const doc = bare()
-    const saved = lifted()
-    expect(() => placeBlock(doc, saved, matchSlots(doc, saved), { from })).toThrow('Orders needs a table')
+    const customBlock = lifted()
+    expect(() => placeBlock(doc, customBlock, matchSlots(doc, customBlock), { from })).toThrow('Orders needs a table')
     expect(listBlocks(doc)).toEqual([])
   })
 
   it('lacks nothing, and says so, when everything was filled after all', () => {
-    const saved = lifted()
+    const customBlock = lifted()
     const doc = eatery('b')
-    const ids = placeBlock(doc, saved, matchSlots(doc, saved), { from, unwired: true })
+    const ids = placeBlock(doc, customBlock, matchSlots(doc, customBlock), { from, unwired: true })
     expect(originOf(doc, ids[0]!)).not.toHaveProperty('lacking')
     expect(ids.flatMap((id) => lackingOf(doc, id))).toEqual([])
   })
@@ -337,9 +337,9 @@ describe('a saved block placed without everything it needs', () => {
   })
 
   it('is wired by placing it again over itself once the document has what it needs', () => {
-    const { doc, saved, ids } = placed()
+    const { doc, customBlock, ids } = placed()
     const was = originOf(doc, ids[0]!)!
-    const again = replaceCopy(doc, ids[0]!, saved, was.filling, from, ['t2'])
+    const again = replaceCopy(doc, ids[0]!, customBlock, was.filling, from, ['t2'])
     expect(ids.every((id) => getBlock(doc, id) === null)).toBe(true)
     expect(again.flatMap((id) => lackingOf(doc, id))).toEqual([])
     expect(originOf(doc, again[0]!)).not.toHaveProperty('lacking')
@@ -350,15 +350,15 @@ describe('a saved block placed without everything it needs', () => {
   })
 
   it('is placed by place_block with an exact filling just as it is placed with that filling, leaving a slot the document would fill by name unfilled', () => {
-    const saved = lifted()
+    const customBlock = lifted()
     const direct = eatery('b')
     const changed = eatery('b')
     // Orders, and every field of it, left with nothing, as a person who unpicked the table the document matched.
-    const orders = saved.slots.find((slot) => slot.name === 'Orders')!
+    const orders = customBlock.slots.find((slot) => slot.name === 'Orders')!
     const left = new Set([orders.id, ...orders.fields.map((field) => field.id)])
-    const filling: Filling = Object.fromEntries(Object.entries(matchSlots(direct, saved)).filter(([slot]) => !left.has(slot)))
-    const ids = placeBlock(direct, saved, filling, { from, unwired: true })
-    applyChanges(changed, [{ op: 'place_block', saved, filling: exactFilling(saved, filling), from, unwired: true }])
+    const filling: Filling = Object.fromEntries(Object.entries(matchSlots(direct, customBlock)).filter(([slot]) => !left.has(slot)))
+    const ids = placeBlock(direct, customBlock, filling, { from, unwired: true })
+    applyChanges(changed, [{ op: 'place_block', custom_block: customBlock, filling: exactFilling(customBlock, filling), from, unwired: true }])
     const [copy] = listBlocks(changed).filter((block) => block.in === null)
     const lacked = (doc: Y.Doc, id: string) => Object.values(originOf(doc, id)!.lacking ?? {}).map((each) => `${each.table}/${each.field ?? ''}`).sort()
     expect(originOf(changed, copy!.id)!.filling).toEqual(originOf(direct, ids[0]!)!.filling)
@@ -379,16 +379,16 @@ describe('a saved block placed without everything it needs', () => {
   })
 })
 
-describe('making what a document lacks for a saved block', () => {
+describe('making what a document lacks for a custom block', () => {
   const lifted = () => {
     const doc = eatery('a')
-    return liftBlock(doc, screens(doc, 'a')).saved
+    return liftBlock(doc, screens(doc, 'a')).customBlock
   }
 
   it('makes a table for a slot with every field the block needs of it, wired as the slots say', () => {
-    const saved = lifted()
+    const customBlock = lifted()
     const into = new Y.Doc()
-    const ids = placeBlock(into, saved, {}, { make: ['t1', 't2'] })
+    const ids = placeBlock(into, customBlock, {}, { make: ['t1', 't2'] })
 
     const [restaurants, orders] = listTables(into)
     expect([restaurants!.name, orders!.name]).toEqual(['Restaurants', 'Orders'])
@@ -408,10 +408,10 @@ describe('making what a document lacks for a saved block', () => {
   })
 
   it('makes one field in a table that is there, and fills the rest as given', () => {
-    const saved = lifted()
+    const customBlock = lifted()
     const into = eatery('b')
-    const { 't2.f3': _order, ...rest } = matchSlots(into, saved)
-    const ids = placeBlock(into, saved, rest, { make: ['t2.f3'], from: { collection: 'c1', block: 'k1', version: 'v1' } })
+    const { 't2.f3': _order, ...rest } = matchSlots(into, customBlock)
+    const ids = placeBlock(into, customBlock, rest, { make: ['t2.f3'], from: { collection: 'c1', block: 'k1', version: 'v1' } })
     const made = listFields(into, 'b-orders').at(-1)!
     expect(made).toMatchObject({ name: 'Order', kind: 'text' })
     expect(getBlock(into, ids[4]!)).toMatchObject({ fields: [made.id, 'b-who'] })
@@ -421,7 +421,7 @@ describe('making what a document lacks for a saved block', () => {
   it('makes nothing when the block cannot then be placed, and no reference to a table the block does not say', () => {
     const source = eatery('a')
     screens(source, 'a')
-    const list = liftBlock(source, listBlocks(source).find((block) => block.kind === 'list')!.id).saved
+    const list = liftBlock(source, listBlocks(source).find((block) => block.kind === 'list')!.id).customBlock
     expect(canMake(list.slots[0]!.fields[0]!)).toBe(false)
     expect(canMake(list.slots[0]!.fields[1]!)).toBe(true)
 
@@ -431,25 +431,25 @@ describe('making what a document lacks for a saved block', () => {
   })
 })
 
-describe('keeping saved blocks in a collection', () => {
+describe('keeping custom blocks in a collection', () => {
   const lifted = () => {
     const doc = eatery('a')
-    return liftBlock(doc, screens(doc, 'a')).saved
+    return liftBlock(doc, screens(doc, 'a')).customBlock
   }
 
   it('lists what was saved in the order it was saved, each readable as it was given', () => {
     const list = new Y.Doc()
-    const saved = lifted()
-    const first = saveBlock(list, saved)
-    const second = saveBlock(list, { ...saved, name: 'Second' })
-    expect(listSaved(list).map((added) => [added.id, added.saved.name])).toEqual([
+    const customBlock = lifted()
+    const first = saveBlock(list, customBlock)
+    const second = saveBlock(list, { ...customBlock, name: 'Second' })
+    expect(listCustomBlocks(list).map((added) => [added.id, added.customBlock.name])).toEqual([
       [first.id, 'Restaurants'],
       [second.id, 'Second'],
     ])
-    expect(listSaved(list)[0]!.saved).toEqual(saved)
+    expect(listCustomBlocks(list)[0]!.customBlock).toEqual(customBlock)
 
-    deleteSaved(list, first.id)
-    expect(listSaved(list).map((added) => added.id)).toEqual([second.id])
+    deleteCustomBlock(list, first.id)
+    expect(listCustomBlocks(list).map((added) => added.id)).toEqual([second.id])
   })
 
   it('gives a block saved over another a new version under the same id', () => {
@@ -458,59 +458,59 @@ describe('keeping saved blocks in a collection', () => {
     const over = saveOver(list, added.id, { ...lifted(), name: 'Renamed' })
     expect(over.id).toBe(added.id)
     expect(over.version).not.toBe(added.version)
-    expect(listSaved(list)).toEqual([over])
+    expect(listCustomBlocks(list)).toEqual([over])
     expect(() => saveOver(list, 'gone', lifted())).toThrow('gone')
   })
 
-  it('leaves out what cannot be read as a saved block', () => {
+  it('leaves out what cannot be read as a custom block', () => {
     const list = new Y.Doc()
     saveBlock(list, lifted())
     const broken = list.getMap<Y.Map<unknown>>('blocks').set('broken', new Y.Map<unknown>())
     broken.set('version', 'v')
     broken.set('order', 'a0')
     broken.set('saved', '{"name":"Broken","blocks":[{"id":"b1","in":null,"block":{"kind":"nonsense"}}],"slots":[]}')
-    expect(listSaved(list).map((added) => added.saved.name)).toEqual(['Restaurants'])
+    expect(listCustomBlocks(list).map((added) => added.customBlock.name)).toEqual(['Restaurants'])
   })
 
-  it('reads a saved block only when every piece stands in one before it and every slot says its kind', () => {
-    const saved = lifted()
-    expect(readSaved(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
-    expect(readSaved({ ...saved, blocks: [] })).toBeNull()
-    expect(readSaved({ ...saved, blocks: [saved.blocks[0], { ...saved.blocks[2], in: 'b9' }] })).toBeNull()
-    expect(readSaved({ ...saved, slots: [{ id: 't1', name: 'Restaurants', fields: [{ id: 't1.f1', name: 'Restaurant', kind: 'essay' }] }] })).toBeNull()
-    expect(readSaved('nonsense')).toBeNull()
+  it('reads a custom block only when every piece stands in one before it and every slot says its kind', () => {
+    const customBlock = lifted()
+    expect(readCustomBlock(JSON.parse(JSON.stringify(customBlock)))).toEqual(customBlock)
+    expect(readCustomBlock({ ...customBlock, blocks: [] })).toBeNull()
+    expect(readCustomBlock({ ...customBlock, blocks: [customBlock.blocks[0], { ...customBlock.blocks[2], in: 'b9' }] })).toBeNull()
+    expect(readCustomBlock({ ...customBlock, slots: [{ id: 't1', name: 'Restaurants', fields: [{ id: 't1.f1', name: 'Restaurant', kind: 'essay' }] }] })).toBeNull()
+    expect(readCustomBlock('nonsense')).toBeNull()
   })
 })
 
-describe('a copy placed from a saved block', () => {
+describe('a copy placed from a custom block', () => {
   const from = { collection: 'c1', block: 'k1', version: 'v1' }
   const placed = () => {
     const source = eatery('a')
-    const { saved } = liftBlock(source, screens(source, 'a'))
+    const { customBlock } = liftBlock(source, screens(source, 'a'))
     const doc = eatery('b')
-    const filling = matchSlots(doc, saved)
-    const ids = placeBlock(doc, saved, filling, { from })
-    return { doc, saved, filling, ids }
+    const filling = matchSlots(doc, customBlock)
+    const ids = placeBlock(doc, customBlock, filling, { from })
+    return { doc, customBlock, filling, ids }
   }
 
-  it('remembers the saved block and version it came from, what filled its slots and which blocks were placed', () => {
+  it('remembers the custom block and version it came from, what filled its slots and which blocks were placed', () => {
     const { doc, filling, ids } = placed()
     expect(originOf(doc, ids[0]!)).toEqual({ ...from, filling, pieces: ids })
     expect(originOf(doc, ids[1]!)).toBeNull()
   })
 
   it('has no origin when it was not placed from somewhere, and none once its block is gone', () => {
-    const { doc, saved, filling, ids } = placed()
-    const [plain] = placeBlock(doc, saved, filling)
+    const { doc, customBlock, filling, ids } = placed()
+    const [plain] = placeBlock(doc, customBlock, filling)
     expect(originOf(doc, plain!)).toBeNull()
     deleteBlock(doc, ids[0]!)
     expect(originOf(doc, ids[0]!)).toBeNull()
   })
 
-  it('has a newer version once the saved block it came from is saved over, in the collection it came from', () => {
-    const { doc, saved, ids } = placed()
+  it('has a newer version once the custom block it came from is saved over, in the collection it came from', () => {
+    const { doc, customBlock, ids } = placed()
     const origin = originOf(doc, ids[0]!)
-    const entries = [{ id: 'k1', version: 'v1', order: 'a0', saved }]
+    const entries = [{ id: 'k1', version: 'v1', order: 'a0', customBlock }]
     expect(newerFor(origin, 'c1', entries)).toBeNull()
     const newer = [{ ...entries[0]!, version: 'v2' }]
     expect(newerFor(origin, 'c1', newer)).toEqual(newer[0])
@@ -523,7 +523,7 @@ describe('a copy placed from a saved block', () => {
     const { doc: theirs, ids: their } = placed()
     addField(theirs, { id: 'b-extra', name: 'Extra', kind: 'number', parent: 'b-orders' })
     changeBlock(theirs, their[4]!, { fields: ['b-extra', 'b-order'] })
-    const resaved = liftBlock(theirs, their[0]!, originOf(theirs, their[0]!)!.filling).saved
+    const resaved = liftBlock(theirs, their[0]!, originOf(theirs, their[0]!)!.filling).customBlock
     expect(resaved.slots[1]!.fields.map((field) => [field.id, field.name])).toEqual([
       ['t2.f1', 'Restaurant'],
       ['t2.f2', 'Active'],
@@ -536,7 +536,7 @@ describe('a copy placed from a saved block', () => {
     const mine = eatery('c')
     addField(mine, { id: 'c-extra', name: 'Extra', kind: 'number', parent: 'c-orders' })
     const source = eatery('a')
-    const first = liftBlock(source, screens(source, 'a')).saved
+    const first = liftBlock(source, screens(source, 'a')).customBlock
     const old = placeBlock(mine, first, matchSlots(mine, first), { from })
     const origin = originOf(mine, old[0]!)!
     const filling = { ...matchSlots(mine, resaved), ...origin.filling }
@@ -549,10 +549,10 @@ describe('a copy placed from a saved block', () => {
   })
 
   it('takes the place of the copy it replaces, and leaves a page a row outside the copy opens too', () => {
-    const { doc, saved, filling, ids } = placed()
+    const { doc, customBlock, filling, ids } = placed()
     const before = addBlock(doc, { kind: 'text', name: 'Before' }, { index: 0 })
     const other = addBlock(doc, { kind: 'list', name: 'Elsewhere', of: 'b-restaurants', fields: ['b-name'], opens: ids[1]! })
-    const next = replaceCopy(doc, ids[0]!, saved, filling, { ...from, version: 'v2' })
+    const next = replaceCopy(doc, ids[0]!, customBlock, filling, { ...from, version: 'v2' })
 
     expect(blocksIn(doc, null).map((block) => block.id).slice(0, 2)).toEqual([before.id, next[0]])
     expect(getBlock(doc, ids[1]!)).not.toBeNull()
@@ -561,11 +561,11 @@ describe('a copy placed from a saved block', () => {
   })
 
   it('is not replaced when the newer one cannot be placed', () => {
-    const { doc, saved, ids } = placed()
-    expect(() => replaceCopy(doc, ids[0]!, saved, { t1: 'b-restaurants' }, { ...from, version: 'v2' })).toThrow(RefusedChange)
+    const { doc, customBlock, ids } = placed()
+    expect(() => replaceCopy(doc, ids[0]!, customBlock, { t1: 'b-restaurants' }, { ...from, version: 'v2' })).toThrow(RefusedChange)
     expect(ids.every((id) => getBlock(doc, id) !== null)).toBe(true)
     expect(originOf(doc, ids[0]!)).toMatchObject({ version: 'v1' })
-    expect(() => replaceCopy(doc, ids[1]!, saved, {}, from)).toThrow('was not placed')
+    expect(() => replaceCopy(doc, ids[1]!, customBlock, {}, from)).toThrow('was not placed')
   })
 })
 
@@ -593,7 +593,7 @@ describe('saying where a block came from, as a change', () => {
   })
 })
 
-describe('a saved block that holds a coded block', () => {
+describe('a custom block that holds a coded block', () => {
   const from = { collection: 'c1', block: 'k1', version: 'v1' }
   const ada = { id: 'u-ada', name: 'Ada' }
   // A tally of orders by state, written against the names "orders", "who" and "state".
@@ -602,27 +602,27 @@ describe('a saved block that holds a coded block', () => {
 
   it('is lifted with its markup and script, each table and field its script reaches a slot under the name the script calls it', () => {
     const doc = eatery('a')
-    const { saved, wired } = liftBlock(doc, tally(doc, 'a'))
-    expect(hasCode(saved)).toBe(true)
-    expect(saved.blocks[0]!.block).toMatchObject({ kind: 'code', uses: { orders: { table: 't1', fields: { who: 't1.f1', state: 't1.f2' } } }, html: '<ul id="tally"></ul>' })
-    expect(saved.slots.map((slot) => [slot.name, slot.fields.map((field) => `${field.name}:${field.kind}`)])).toEqual([['Orders', ['Who:person', 'State:choice']]])
+    const { customBlock, wired } = liftBlock(doc, tally(doc, 'a'))
+    expect(hasCode(customBlock)).toBe(true)
+    expect(customBlock.blocks[0]!.block).toMatchObject({ kind: 'code', uses: { orders: { table: 't1', fields: { who: 't1.f1', state: 't1.f2' } } }, html: '<ul id="tally"></ul>' })
+    expect(customBlock.slots.map((slot) => [slot.name, slot.fields.map((field) => `${field.name}:${field.kind}`)])).toEqual([['Orders', ['Who:person', 'State:choice']]])
     expect(wired).toEqual({ t1: 'a-orders', 't1.f1': 'a-who', 't1.f2': 'a-state' })
   })
 
   it('is placed in another document with the same names wired to that document’s table and fields', () => {
     const source = eatery('a')
-    const { saved } = liftBlock(source, tally(source, 'a'))
+    const { customBlock } = liftBlock(source, tally(source, 'a'))
     const doc = eatery('b')
-    const [copy] = placeBlock(doc, saved, matchSlots(doc, saved))
+    const [copy] = placeBlock(doc, customBlock, matchSlots(doc, customBlock))
     expect(getBlock(doc, copy!)).toMatchObject({ kind: 'code', name: 'Tally', uses: { orders: { table: 'b-orders', fields: { who: 'b-who', state: 'b-state' } } }, script: "render(String((await data.read('orders')).length), '#tally')" })
   })
 
   it('says of a block of blocks whether any of them is coded', () => {
     const doc = eatery('a')
-    expect(hasCode(liftBlock(doc, screens(doc, 'a')).saved)).toBe(false)
+    expect(hasCode(liftBlock(doc, screens(doc, 'a')).customBlock)).toBe(false)
     const stack = addBlock(doc, { kind: 'stack', name: 'Both' })
     addBlock(doc, { kind: 'code', script: 'render(1)' }, { in: stack.id })
-    expect(hasCode(liftBlock(doc, stack.id).saved)).toBe(true)
+    expect(hasCode(liftBlock(doc, stack.id).customBlock)).toBe(true)
   })
 
   /** Who sent what was written under each number, as a room records it. */
@@ -635,70 +635,70 @@ describe('a saved block that holds a coded block', () => {
 
   it('names as its saver who the room recorded sending it, whatever the app wrote', () => {
     const doc = eatery('a')
-    const { saved } = liftBlock(doc, tally(doc, 'a'))
+    const { customBlock } = liftBlock(doc, tally(doc, 'a'))
     const list = new Y.Doc()
-    const added = under(list, 2, () => saveBlock(list, saved))
+    const added = under(list, 2, () => saveBlock(list, customBlock))
     // Ben's app says Ada saved it, as an app before the room recorded savers wrote it, and as the room writes it.
     under(list, 2, () => {
       const entry = list.getMap<Y.Map<unknown>>('blocks').get(added.id)!
       entry.set('by', JSON.stringify(ada))
       entry.set('saver', JSON.stringify({ version: added.version, by: ada.id }))
     })
-    expect(listSaved(list)[0]!.by).toBe(ada.id)
+    expect(listCustomBlocks(list)[0]!.by).toBe(ada.id)
     recordSavers(list, writersAt({ 2: 'u-ben' }))
-    expect(listSaved(list)[0]!.by).toBe('u-ben')
+    expect(listCustomBlocks(list)[0]!.by).toBe('u-ben')
     expect(list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.has('by')).toBe(false)
   })
 
   it('names nobody until the room has recorded who saved it, and nobody for one saved before it did', () => {
     const doc = eatery('a')
-    const { saved } = liftBlock(doc, tally(doc, 'a'))
+    const { customBlock } = liftBlock(doc, tally(doc, 'a'))
     const list = new Y.Doc()
-    const added = saveBlock(list, saved)
-    expect(listSaved(list)[0]).not.toHaveProperty('by')
+    const added = saveBlock(list, customBlock)
+    expect(listCustomBlocks(list)[0]).not.toHaveProperty('by')
     // Saved by an app that said who it was.
     list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.set('by', JSON.stringify(ada))
-    expect(listSaved(list)[0]).not.toHaveProperty('by')
-    expect(listSaved(list)[0]).toMatchObject({ id: added.id, version: added.version })
+    expect(listCustomBlocks(list)[0]).not.toHaveProperty('by')
+    expect(listCustomBlocks(list)[0]).toMatchObject({ id: added.id, version: added.version })
   })
 
   it('records who saved it over, and nobody where what it holds and its version were sent by different writers', () => {
     const doc = eatery('a')
-    const { saved } = liftBlock(doc, tally(doc, 'a'))
+    const { customBlock } = liftBlock(doc, tally(doc, 'a'))
     const list = new Y.Doc()
     const record = recordSavers.bind(null, list, writersAt({ 1: 'u-ada', 2: 'agent:u-ben', 3: 'u-cleo' }))
-    const added = under(list, 1, () => saveBlock(list, saved))
+    const added = under(list, 1, () => saveBlock(list, customBlock))
     record()
-    expect(listSaved(list)[0]!.by).toBe('u-ada')
-    const over = under(list, 2, () => saveOver(list, added.id, saved))
+    expect(listCustomBlocks(list)[0]!.by).toBe('u-ada')
+    const over = under(list, 2, () => saveOver(list, added.id, customBlock))
     // Until the room records it, the newer version is nobody's it could name.
-    expect(listSaved(list)[0]).not.toHaveProperty('by')
+    expect(listCustomBlocks(list)[0]).not.toHaveProperty('by')
     record()
-    expect(listSaved(list)[0]).toMatchObject({ version: over.version, by: 'agent:u-ben' })
+    expect(listCustomBlocks(list)[0]).toMatchObject({ version: over.version, by: 'agent:u-ben' })
     // Cleo writes what it holds and leaves its version.
-    under(list, 3, () => list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.set('saved', JSON.stringify(saved)))
+    under(list, 3, () => list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.set('saved', JSON.stringify(customBlock)))
     record()
-    expect(listSaved(list)[0]!.by).toBe('unknown')
+    expect(listCustomBlocks(list)[0]!.by).toBe('unknown')
   })
 
-  it('records only the saved blocks named, and lets a saved block taken away go', () => {
+  it('records only the custom blocks named, and lets a custom block taken away go', () => {
     const doc = eatery('a')
-    const { saved } = liftBlock(doc, tally(doc, 'a'))
+    const { customBlock } = liftBlock(doc, tally(doc, 'a'))
     const list = new Y.Doc()
-    const first = under(list, 1, () => saveBlock(list, saved))
-    const second = under(list, 1, () => saveBlock(list, saved))
+    const first = under(list, 1, () => saveBlock(list, customBlock))
+    const second = under(list, 1, () => saveBlock(list, customBlock))
     recordSavers(list, writersAt({ 1: 'u-ada' }), [second.id])
-    expect(listSaved(list).map((each) => each.by)).toEqual([undefined, 'u-ada'])
-    deleteSaved(list, first.id)
+    expect(listCustomBlocks(list).map((each) => each.by)).toEqual([undefined, 'u-ada'])
+    deleteCustomBlock(list, first.id)
     recordSavers(list, writersAt({ 1: 'u-ada' }), [first.id])
-    expect(listSaved(list).map((each) => each.id)).toEqual([second.id])
+    expect(listCustomBlocks(list).map((each) => each.id)).toEqual([second.id])
   })
 
   it('places a copy that says where it came from and not who saved it, whatever the change says', () => {
     const source = eatery('a')
-    const coded = liftBlock(source, tally(source, 'a')).saved
+    const coded = liftBlock(source, tally(source, 'a')).customBlock
     const doc = eatery('b')
-    const copy = applyChanges(doc, [{ op: 'place_block', saved: coded, from: { ...from, by: ada } }])[0]!.id
+    const copy = applyChanges(doc, [{ op: 'place_block', custom_block: coded, from: { ...from, by: ada } }])[0]!.id
     expect(originOf(doc, copy)).toMatchObject(from)
     expect(originOf(doc, copy)).not.toHaveProperty('by')
     // A copy placed before carries who its app said saved it, which is not read.
@@ -708,59 +708,59 @@ describe('a saved block that holds a coded block', () => {
 
   it('reads who saved a copy’s block from what the collection recorded, for the version it was placed from', () => {
     const source = eatery('a')
-    const coded = liftBlock(source, tally(source, 'a')).saved
+    const coded = liftBlock(source, tally(source, 'a')).customBlock
     const list = new Y.Doc()
     const added = under(list, 1, () => saveBlock(list, coded))
     recordSavers(list, writersAt({ 1: 'u-ben' }))
     const doc = eatery('b')
     const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: added.id, version: added.version } })
     const origin = originOf(doc, copy!)!
-    expect(saverOf(origin, listSaved(list))).toBe('u-ben')
+    expect(saverOf(origin, listCustomBlocks(list))).toBe('u-ben')
     under(list, 1, () => saveOver(list, added.id, coded))
     recordSavers(list, writersAt({ 1: 'u-ben' }))
     // Saved over since, the version it came from is no longer recorded.
-    expect(saverOf(origin, listSaved(list))).toBeUndefined()
-    deleteSaved(list, added.id)
-    expect(saverOf(origin, listSaved(list))).toBeUndefined()
+    expect(saverOf(origin, listCustomBlocks(list))).toBeUndefined()
+    deleteCustomBlock(list, added.id)
+    expect(saverOf(origin, listCustomBlocks(list))).toBeUndefined()
   })
 
   it('takes a copy’s code as saved by the person looking only where it was recorded so and its code is as saved', () => {
     const source = eatery('a')
-    const coded = liftBlock(source, tally(source, 'a')).saved
+    const coded = liftBlock(source, tally(source, 'a')).customBlock
     const list = new Y.Doc()
     const added = under(list, 1, () => saveBlock(list, coded))
     const doc = eatery('b')
     const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: added.id, version: added.version } })
     const origin = originOf(doc, copy!)!
     // Not yet recorded.
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ada')).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listCustomBlocks(list), 'u-ada')).toBe(false)
     recordSavers(list, writersAt({ 1: 'u-ada' }))
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ada')).toBe(true)
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ben')).toBe(false)
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), undefined)).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listCustomBlocks(list), 'u-ada')).toBe(true)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listCustomBlocks(list), 'u-ben')).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listCustomBlocks(list), undefined)).toBe(false)
     // Someone's script put where Ada's was, under the origin her copy has.
     changeBlock(doc, copy!, { script: 'render(1)' })
-    expect(codeSavedBy((id) => getBlock(doc, id), origin, listSaved(list), 'u-ada')).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), origin, listCustomBlocks(list), 'u-ada')).toBe(false)
   })
 
-  it.todo('names who saved the version a copy was placed from once its saved block is saved over or deleted, which reads Unknown today')
+  it.todo('names who saved the version a copy was placed from once its custom block is saved over or deleted, which reads Unknown today')
 
   it('does not take a block her agent saved as saved by the person herself', () => {
     const source = eatery('a')
-    const coded = liftBlock(source, tally(source, 'a')).saved
+    const coded = liftBlock(source, tally(source, 'a')).customBlock
     const list = new Y.Doc()
     const added = under(list, 1, () => saveBlock(list, coded))
     recordSavers(list, writersAt({ 1: 'agent:u-ada' }))
     const doc = eatery('b')
     const [copy] = placeBlock(doc, coded, matchSlots(doc, coded), { from: { collection: 'c1', block: added.id, version: added.version } })
-    expect(codeSavedBy((id) => getBlock(doc, id), originOf(doc, copy!)!, listSaved(list), 'u-ada')).toBe(false)
+    expect(codeSavedBy((id) => getBlock(doc, id), originOf(doc, copy!)!, listCustomBlocks(list), 'u-ada')).toBe(false)
   })
 
   it('placed before the document has its table, lacks it as any block would', () => {
     const source = eatery('a')
-    const { saved } = liftBlock(source, tally(source, 'a'))
+    const { customBlock } = liftBlock(source, tally(source, 'a'))
     const doc = new Y.Doc()
-    const [copy] = placeBlock(doc, saved, {}, { from, unwired: true })
+    const [copy] = placeBlock(doc, customBlock, {}, { from, unwired: true })
     expect(lackingOf(doc, copy!)).toEqual(['a table for Orders'])
   })
 })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addBlock } from '@mind-meld/core/collab/blocks'
-import { saveBlock, saveOver, liftBlock, listSaved, type SavedBlock } from '@mind-meld/core/collab/saved-blocks'
+import { saveBlock, saveOver, liftBlock, listCustomBlocks, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
@@ -11,9 +11,9 @@ import { memoryStorage } from './history-storage'
 import { FakeSocket, readSync, STEP_1, STEP_2, syncMessage, UPDATE } from './room-harness'
 
 /** A block with code, saved without data. */
-function coded(script = "render('0')"): SavedBlock {
+function coded(script = "render('0')"): CustomBlock {
   const doc = new Y.Doc()
-  return liftBlock(doc, addBlock(doc, { kind: 'code', name: 'Tally', script }).id).saved
+  return liftBlock(doc, addBlock(doc, { kind: 'code', name: 'Tally', script }).id).customBlock
 }
 
 const entry = (doc: Y.Doc, id: string) => doc.getMap<Y.Map<unknown>>('blocks').get(id)!
@@ -94,7 +94,7 @@ async function scene() {
   }
 }
 
-describe('who saved a saved block', () => {
+describe('who saved a custom block', () => {
   it('is who the room saw send it, whatever the saver’s app wrote', async () => {
     const { ana, ben, open } = await scene()
     const anas = await open(ana)
@@ -106,7 +106,7 @@ describe('who saved a saved block', () => {
       return made
     })
     await anas.answer()
-    expect(listSaved(anas.doc)).toMatchObject([{ id: added.id, by: ben }])
+    expect(listCustomBlocks(anas.doc)).toMatchObject([{ id: added.id, by: ben }])
     expect(entry(anas.doc, added.id).has('by')).toBe(false)
   })
 
@@ -120,8 +120,8 @@ describe('who saved a saved block', () => {
     await bens.write((doc) => entry(doc, added.id).set('saver', JSON.stringify({ version: added.version, by: ana })))
     await anas.answer()
     await bens.answer()
-    expect(listSaved(anas.doc)[0]!.by).toBe(ben)
-    expect(listSaved(bens.doc)[0]!.by).toBe(ben)
+    expect(listCustomBlocks(anas.doc)[0]!.by).toBe(ben)
+    expect(listCustomBlocks(bens.doc)[0]!.by).toBe(ben)
   })
 
   it('is whoever saved it over, and nobody where what it holds was written by someone who did not save it', async () => {
@@ -132,23 +132,23 @@ describe('who saved a saved block', () => {
     await anas.answer()
     const over = await anas.write((doc) => saveOver(doc, added.id, coded('render(1)')))
     await bens.answer()
-    expect(listSaved(bens.doc)[0]).toMatchObject({ version: over.version, by: ana })
-    // Ben puts his script in Ana's saved block and leaves her version on it.
+    expect(listCustomBlocks(bens.doc)[0]).toMatchObject({ version: over.version, by: ana })
+    // Ben puts his script in Ana's custom block and leaves her version on it.
     await bens.write((doc) => entry(doc, added.id).set('saved', JSON.stringify(coded('render(2)'))))
     await anas.answer()
-    expect(listSaved(anas.doc)[0]).toMatchObject({ version: over.version, by: 'unknown' })
+    expect(listCustomBlocks(anas.doc)[0]).toMatchObject({ version: over.version, by: 'unknown' })
   })
 
   it('is the person’s agent where their agent saved it', async () => {
     const { ana, ben, open, agent } = await scene()
     const bens = await open(ben)
-    const [{ id }] = (await agent(ana, { call: 'change_contents', changes: [{ op: 'save_block', block: coded() }], prepared: {} })) as [{ id: string }]
+    const [{ id }] = (await agent(ana, { call: 'change_contents', changes: [{ op: 'save_custom_block', block: coded() }], prepared: {} })) as [{ id: string }]
     await bens.answer()
-    expect(listSaved(bens.doc)).toMatchObject([{ id, by: `agent:${ana}` }])
-    expect(await agent(ana, { call: 'read_contents', of: 'saved' })).toMatchObject([{ id, code: true, saver: { by: `agent:${ana}` } }])
+    expect(listCustomBlocks(bens.doc)).toMatchObject([{ id, by: `agent:${ana}` }])
+    expect(await agent(ana, { call: 'read_contents', of: 'custom_blocks' })).toMatchObject([{ id, code: true, saver: { by: `agent:${ana}` } }])
   })
 
-  it('is recorded as the room wakes for a saved block it holds with none, from who its history says sent it', async () => {
+  it('is recorded as the room wakes for a custom block it holds with none, from who its history says sent it', async () => {
     const world = await scene()
     const bens = await world.open(world.ben)
     // A room that did not record savers, as before rooms did.
@@ -158,10 +158,10 @@ describe('who saved a saved block', () => {
       entry(doc, made.id).set('by', JSON.stringify({ id: world.ana, name: 'Ana' }))
       return made
     })
-    expect(listSaved(bens.doc)[0]).not.toHaveProperty('by')
+    expect(listCustomBlocks(bens.doc)[0]).not.toHaveProperty('by')
     await world.sleep()
     const anas = await world.open(world.ana)
-    expect(listSaved(anas.doc)).toMatchObject([{ id: added.id, by: world.ben }])
+    expect(listCustomBlocks(anas.doc)).toMatchObject([{ id: added.id, by: world.ben }])
     expect(entry(anas.doc, added.id).has('by')).toBe(false)
   })
 })

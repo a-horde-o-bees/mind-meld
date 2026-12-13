@@ -10,7 +10,7 @@ import { addConflicts } from './conflicts'
 import { DOCUMENT_PLACES, type ConflictingPlaces } from '@mind-meld/core/collab/place-conflicts'
 import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
 import { ConflictGuard } from './conflict-guard'
-import { SavedSavers } from './saved-savers'
+import { CustomBlockSavers } from './custom-block-savers'
 import { collectionOfListRoom } from './routing'
 import { getAuth, sessionCookies, type SessionUser } from './auth'
 import { canWrite, resolveRoomAccess, type Role } from './collections'
@@ -124,8 +124,8 @@ export class Room extends YServer<Env> {
   private size!: DocumentSize
   private writers = new RoomWriters(this.document, (client) => this.history.used(client))
   private conflictGuard = new ConflictGuard(this.ctx.storage)
-  /** On a collection's list alone, which keeps its saved blocks. */
-  private savers: SavedSavers | null = null
+  /** On a collection's list alone, which keeps its custom blocks. */
+  private savers: CustomBlockSavers | null = null
   /** On a collection's list alone, once its history is read: what each step of it changed (`ContentsHistory`). */
   private contents: ContentsHistory | null = null
   /** What combining has chosen between since the room last added any as conflicts. */
@@ -208,7 +208,7 @@ export class Room extends YServer<Env> {
       (origin) => this.writerFor(origin) === SYSTEM_WRITER,
     )
     if (collectionOfListRoom(this.name) !== null) {
-      this.savers = new SavedSavers()
+      this.savers = new CustomBlockSavers()
       this.savers.watch(this.document, (origin) => this.writerFor(origin) === SYSTEM_WRITER)
     }
     this.document.on('update', () => {

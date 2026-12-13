@@ -65,7 +65,7 @@ import { Menu, Sized } from './ui'
 import { chosenLabel } from '../lib/sizing'
 import { StructurePanel } from './StructurePanel'
 import { AddBlock, AllBlocks, BlockSetup, KIND_NAMES, called } from './BlocksEditor'
-import { ReachableSavedBlocks, lackingSaid, useCollectionSavedBlocks, type CollectionSavedBlocksSource } from './SavedBlocks'
+import { ReachableCustomBlocks, lackingSaid, useCollectionCustomBlocks, type CollectionCustomBlocksSource } from './CustomBlocks'
 import { Grip, SortableRow, SortableTr } from './SortableRows'
 import { BlockMenu } from './BlockMenu'
 
@@ -77,10 +77,10 @@ interface Props {
   handle: DocHandle
   listDoc: Y.Doc
   /** Where this document's blocks can be saved to and placed from. */
-  savedBlockSources?: CollectionSavedBlocksSource[]
+  customBlockSources?: CollectionCustomBlocksSource[]
 }
 
-const NO_SAVED_BLOCK_SOURCES: CollectionSavedBlocksSource[] = []
+const NO_CUSTOM_BLOCK_SOURCES: CollectionCustomBlocksSource[] = []
 
 export const KIND_LABELS: Record<FieldKind, string> = {
   text: 'Short text',
@@ -274,7 +274,7 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
   return members.find((member) => member.userId === id)?.name ?? rememberedName(doc, id) ?? 'Former member'
 }
 
-export function RecordsView({ collectionId, collectionName, listed, handle, listDoc, savedBlockSources = NO_SAVED_BLOCK_SOURCES }: Props) {
+export function RecordsView({ collectionId, collectionName, listed, handle, listDoc, customBlockSources = NO_CUSTOM_BLOCK_SOURCES }: Props) {
   // An empty document says so only once synced: the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
@@ -291,7 +291,7 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
 
   const doc = handle.doc
   const members = useMembers(collectionId)
-  const saved = useCollectionSavedBlocks(savedBlockSources, members)
+  const customBlocks = useCollectionCustomBlocks(customBlockSources, members)
   const data = useChannel(doc, members ?? NO_MEMBERS)
   const shown = useReading(data)
   const readOnly = useReadOnly()
@@ -360,7 +360,7 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
           )}
           <div className="table__scroll">
             <OpenConflicts.Provider value={openConflicts}>
-              <ReachableSavedBlocks.Provider value={saved}>{!editing ? body : part === 'structure' ? <StructurePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks reach={{ doc, data, shown }} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</ReachableSavedBlocks.Provider>
+              <ReachableCustomBlocks.Provider value={customBlocks}>{!editing ? body : part === 'structure' ? <StructurePanel doc={doc} handle={handle} /> : part === 'blocks' ? <AllBlocks reach={{ doc, data, shown }} onOpen={show} /> : <Editing.Provider value>{body}</Editing.Provider>}</ReachableCustomBlocks.Provider>
             </OpenConflicts.Provider>
           </div>
         </div>
