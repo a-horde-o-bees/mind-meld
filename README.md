@@ -168,6 +168,20 @@ Each is set per environment.
 
 SQLite-backed Durable Objects run on the Workers Free plan, and websocket messages bill as requests. WebSocket hibernation is on, so a document's Durable Object is billed for duration only while it handles a message, not for as long as a tab shows it: on Cloudflare one open document was billed about 460 GB-s an hour without hibernation, which is about 11,000 GB-s a day against a free allowance of 13,000, and under 1 GB-s an hour with it. An open document sends nothing until it is changed, and no timer wakes its Durable Object. A change is sent once typing has paused for 2 seconds and at least every 15 seconds, or about once a second while another copy of the document is open, and is saved as it arrives. That timing has been observed on a local Worker, and its effect on the bill has not yet been observed on Cloudflare. The $5/month Workers Paid plan buys headroom and removes daily caps. D1, Durable Object storage, static assets and Resend's free tier cover the rest. One-off: Play Console $25, a domain about $10 a year. Check Cloudflare's current pricing before relying on these figures.
 
+### Room memory
+
+A Durable Object's isolate has 128 MB, and a room holds its whole document in it. `DOCUMENT_LIMIT` and `DOCUMENT_BACKSTOP` in `packages/document/src/collab/fullness.ts` are set from a measurement of what a room needs to hold a large document: the app's own `Room` in the workerd binary wrangler installs, with SQLite-backed storage on disk and real sockets, over stores built up over a year of changes. Repeat it whenever a room's memory behaviour changes, and before raising either number.
+
+```bash
+npm run measure -w @mind-meld/worker -- --help         # what it can measure, and how to narrow it
+npm run measure -w @mind-meld/worker                   # records at 2 MiB, building the store included: 2.5 minutes on 4 cores
+npm run measure -w @mind-meld/worker -- --full --plan  # every shape from 2 to 12.15 MiB, everything: prints its estimate, about 2.7 hours, and stops
+```
+
+It needs `npm ci` and nothing else, and has been run on Linux, where it also reads the workerd process's peak memory from `/proc`. Each run prints its tables, with how each number is read, and writes them and the raw results to `packages/worker/measure/out/runs/`. Built stores are kept in `packages/worker/measure/out/stores/` until the code that builds them changes. Git ignores the folder. `test/measure.test.ts` runs a tiny store through it on every test run, so a change to the room that the measurement no longer fits fails the suite.
+
+Reading the result against 128 MB: the heap figures include the Worker's own code, about 15 MB. Array buffers, which hold every encoded update and storage value, are reported apart from the heap. Three things are not known: whether Cloudflare counts array buffers against the 128 MB, whether it counts used or committed heap, and how many rooms share one isolate. The measurement reports two rooms in one isolate for that last reason.
+
 ## Development
 
 ```bash
