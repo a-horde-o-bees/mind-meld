@@ -7,7 +7,8 @@ import { UNKNOWN_WRITER } from '../lib/writers'
  * someone says which holds. A place is a record's own value, or a name, part
  * of a configuration or a place. `records.ts` reads and settles a record's
  * values, the typed layer gives configuration in conflict no effect, and
- * `place-conflicts.ts` lists and settles the rest.
+ * `place-conflicts.ts` lists and settles the rest. A collection's list keeps
+ * its contents' conflicts here too, as `contents-conflicts.ts` says.
  */
 
 /** One part of one entry of a top-level map, such as the name of a field. */

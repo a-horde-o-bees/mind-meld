@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
-import type { LocalCollection } from '@mind-meld/core/collab/collection-channel'
+import type { LocalCollection, PlaceConflict } from '@mind-meld/core/collab/collection-channel'
 import { contentsOf, type Changing } from './transfer'
 
 export { contentsOf }
@@ -35,3 +35,14 @@ export function useContentsValue<T>(contents: LocalCollection | null, read: (con
   }, [contents, fallback])
   return useSyncExternalStore(subscribe, snapshot, snapshot)
 }
+
+const NO_CONFLICTS: PlaceConflict[] = []
+
+/** What is in conflict in a collection's contents, read as it changes. */
+export const useContentsConflicts = (contents: LocalCollection | null): PlaceConflict[] => useContentsValue(contents, (read) => read.conflicts(), NO_CONFLICTS)
+
+/** The ids of the documents and folders with something in conflict. */
+export const conflictedIds = (conflicts: readonly PlaceConflict[]): Set<string> => new Set(conflicts.filter((each) => each.map === 'documents' || each.map === 'folders').map((each) => each.id))
+
+/** The ids of the saved blocks, or of the saved templates, in conflict. */
+export const conflictedIn = (conflicts: readonly PlaceConflict[], map: 'blocks' | 'templates'): Set<string> => new Set(conflicts.filter((each) => each.map === map).map((each) => each.id))

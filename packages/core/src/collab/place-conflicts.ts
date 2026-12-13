@@ -20,20 +20,23 @@ export interface PlaceConflict extends Place {
   candidates: Held[]
 }
 
+/** What can be in conflict in one kind of document, by map: the keys named, or every key when null. */
+export type ConflictingPlaces = Readonly<Record<string, readonly string[] | null>>
+
 /**
- * What can be in conflict here, by map: the keys named, or every key when null. A record's
- * own values are in conflict on the record, so here it has only where it sits.
+ * What can be in conflict in a document. A record's own values are in
+ * conflict on the record, so here it has only where it sits.
  */
-const CONFLICTING_KEYS: Record<string, readonly string[] | null> = {
+export const DOCUMENT_PLACES: ConflictingPlaces = {
   fields: null,
   choices: null,
   tables: null,
   records: ['$order'],
 }
 
-/** Put a place in conflict, holding values set without sight of each other. Answers false when it is not one that can be. */
-export function addPlaceConflict(doc: Y.Doc, place: Place, candidates: Held[]): boolean {
-  const keys = CONFLICTING_KEYS[place.map]
+/** Put a place in conflict, holding values set without sight of each other. Answers false when it is not one that can be in `places`. */
+export function addPlaceConflict(doc: Y.Doc, place: Place, candidates: Held[], places: ConflictingPlaces = DOCUMENT_PLACES): boolean {
+  const keys = places[place.map]
   if (keys === undefined || (keys !== null && !keys.includes(place.key))) return false
   if ([place.map, place.id, place.key].some((part) => part.includes('|')) || !entryAt(doc, place) || candidates.length === 0) return false
   doc.transact(() => {

@@ -75,7 +75,7 @@ describe('the views and panels that read a document only through the channel', (
     expect(collabTaken('./SavedBlocks.tsx')).toEqual({
       channel: ['changeAsking'],
       // Saved blocks are saved in a collection's list, reached through the collection's channel.
-      contents: ['contentsOf', 'useContents', 'useContentsValue'],
+      contents: ['conflictedIn', 'contentsOf', 'useContents', 'useContentsConflicts', 'useContentsValue'],
       deleting: ['deleteSavedBlock'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],

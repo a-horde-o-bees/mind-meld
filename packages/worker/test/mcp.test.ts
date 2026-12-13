@@ -1,4 +1,5 @@
-import { createFolder, moveListed } from '@mind-meld/core/collab/collection-list'
+import { createFolder, moveListed, updateListed } from '@mind-meld/core/collab/collection-list'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
 import { makeContents, READ_ONLY_COLLECTION, readDocuments, readTemplates } from '@mind-meld/core/collab/contents'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
 import { readRecords, readStructure } from '@mind-meld/core/collab/operations'
@@ -839,6 +840,50 @@ describe('what an agent reads of who set each value in conflict', () => {
       { value: 'Chore', by: 'agent', name: 'An agent' },
       { value: expect.any(String), by: 'unknown', name: 'Unknown' },
     ])
+  })
+})
+
+describe('what an agent reads and settles of a conflict in a collection’s contents', () => {
+  it('reads a title renamed two ways apart, each candidate with its writer, and settles it by keeping one', async () => {
+    const id = await newTasks()
+    const list = world.docs.get(listRoomOf(shared))!
+    updateListed(list, id, { title: 'Chores B' })
+    addPlaceConflict(list, { map: 'documents', id, key: 'title' }, [{ value: 'Chores A', by: 'ben' }, { value: 'Chores B', by: 'agent:ben' }], CONTENTS_PLACES)
+    await db.prepare(`update "user" set "name" = 'Benjamin' where "id" = 'ben'`).run()
+
+    const read = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts: unknown[] }
+    expect(read.conflicts).toEqual([
+      {
+        map: 'documents',
+        id,
+        key: 'title',
+        standing: 'Chores B',
+        candidates: [
+          { value: 'Chores A', by: 'ben', name: 'Benjamin' },
+          { value: 'Chores B', by: 'agent:ben', name: 'Agent of Benjamin' },
+        ],
+      },
+    ])
+    await call('ana', 'update', { collection: shared, changes: [{ op: 'settle_conflict', map: 'documents', id, key: 'title', value: 'Chores A' }] })
+    const after = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts?: unknown[]; documents: { id: string; title: string }[] }
+    expect(after.conflicts).toBeUndefined()
+    expect(after.documents.find((each) => each.id === id)!.title).toBe('Chores A')
+  })
+
+  it('settles a title in conflict by renaming the document', async () => {
+    const id = await newTasks()
+    const list = world.docs.get(listRoomOf(shared))!
+    addPlaceConflict(list, { map: 'documents', id, key: 'title' }, [{ value: 'Chores A', by: 'ben' }], CONTENTS_PLACES)
+    expect(((await call('ana', 'read', { collection: shared })).result as unknown as { conflicts: unknown[] }).conflicts).toHaveLength(1)
+    await call('ana', 'update', { collection: shared, changes: [{ op: 'change_document', document: id, title: 'Housework' }] })
+    expect(((await call('ana', 'read', { collection: shared })).result as unknown as { conflicts?: unknown[] }).conflicts).toBeUndefined()
+  })
+
+  it('refuses a reader’s settling', async () => {
+    const id = await newTasks()
+    addPlaceConflict(world.docs.get(listRoomOf(shared))!, { map: 'documents', id, key: 'title' }, [{ value: 'Chores A', by: 'ben' }], CONTENTS_PLACES)
+    const answer = await call('ben', 'update', { collection: shared, changes: [{ op: 'settle_conflict', map: 'documents', id, key: 'title', value: 'Chores A' }] })
+    expect(answer).toEqual({ error: expect.stringContaining(READ_ONLY_COLLECTION) })
   })
 })
 

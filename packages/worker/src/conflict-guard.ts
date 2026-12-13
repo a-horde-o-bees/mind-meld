@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import { conflictEntry, conflictsMap, isRecordValue, placeOfEntry, plain, prefixOf, same, writerOf, type Place } from '@mind-meld/core/collab/conflict-entries'
 import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
-import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import { addPlaceConflict, DOCUMENT_PLACES, type ConflictingPlaces } from '@mind-meld/core/collab/place-conflicts'
 import { addConflict } from '@mind-meld/core/collab/records'
 import type { HistoryStorage, WrittenAt } from './history'
 import { whereOf } from './history-lost'
@@ -108,10 +108,11 @@ export class ConflictGuard {
   /**
    * Undo what anyone but the room wrote to a conflict entry, and add what was written
    * since at a place in conflict by someone who had not seen the conflict, as one
-   * more value set there, under who wrote it. Call it from inside the room's
-   * own writing, so what it writes is recorded.
+   * more value set there, under who wrote it, where `conflicting` says it can be in
+   * conflict. Call it from inside the room's own writing, so what it writes is
+   * recorded.
    */
-  check(doc: Y.Doc): void {
+  check(doc: Y.Doc, conflicting: ConflictingPlaces = DOCUMENT_PLACES): void {
     const touched = this.touched
     const places = this.places
     this.touched = new Set()
@@ -141,7 +142,7 @@ export class ConflictGuard {
         if (values.some((value) => same(plain(value), stands))) continue
         const value = [{ value: stands, by: writer }]
         if (isRecordValue(place)) addConflict(doc, place.id, place.key, value)
-        else addPlaceConflict(doc, place, value)
+        else addPlaceConflict(doc, place, value, conflicting)
       }
     })
   }

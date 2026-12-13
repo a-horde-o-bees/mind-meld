@@ -1,12 +1,15 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { LocalCollection, SavedTemplate } from '@mind-meld/core/collab/collection-channel'
 import { deleteTemplate } from '../collab/deleting'
-import { useContentsValue } from '../collab/contents'
+import { conflictedIn, useContentsConflicts, useContentsValue } from '../collab/contents'
+import { UNSETTLED_WORDS } from '@mind-meld/core/lib/unsettled'
 import { reporting } from './DocumentMenu'
 import { BASIC, groupTemplates } from '@mind-meld/core/collab/templates'
 import { starterOf, starterOfSaved, type Starter } from '../collab/transfer'
 
 const NO_TEMPLATES: SavedTemplate[] = []
+
+const UNSETTLED_TEMPLATE = 'Changed at the same time by different users, each without seeing the other. What shows now stands until one is kept, from the collection’s conflicts in the sidebar.'
 
 /**
  * What a new document can start as: the plain kinds, each just that one thing,
@@ -16,6 +19,8 @@ const NO_TEMPLATES: SavedTemplate[] = []
 export function NewDocumentItems({ contents, onPick }: { contents: LocalCollection; onPick: (starter: Starter) => void }) {
   const [expanded, setExpanded] = useState(false)
   const saved = useContentsValue(contents, (read) => read.templates(), NO_TEMPLATES)
+  const conflicts = useContentsConflicts(contents)
+  const unsettled = useMemo(() => conflictedIn(conflicts, 'templates'), [conflicts])
   return (
     <>
       {BASIC.map((template) => (
@@ -39,6 +44,11 @@ export function NewDocumentItems({ contents, onPick }: { contents: LocalCollecti
               <div key={template.id} className="menu__template">
                 <button type="button" className="menu__nested" onClick={() => onPick(starterOfSaved(template))}>
                   <span aria-hidden="true">{template.icon}</span> {template.title}
+                  {unsettled.has(template.id) && (
+                    <span className="records__unsettled" title={UNSETTLED_TEMPLATE}>
+                      <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"

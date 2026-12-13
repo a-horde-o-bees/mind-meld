@@ -6,6 +6,8 @@ import { History, HistoryError } from './history'
 import { RoomWriters } from './room-writers'
 import type { Loss } from './history-lost'
 import { addConflicts } from './conflicts'
+import { DOCUMENT_PLACES, type ConflictingPlaces } from '@mind-meld/core/collab/place-conflicts'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
 import { ConflictGuard } from './conflict-guard'
 import { SavedSavers } from './saved-savers'
 import { collectionOfListRoom } from './routing'
@@ -371,17 +373,22 @@ export class Room extends YServer<Env> {
     const found = this.conflictsFound
     this.conflictsFound = []
     try {
-      if (found.length > 0) this.writeAs(SYSTEM_WRITER, () => addConflicts(this.document, found, (at) => this.history.writerOf(at)))
+      if (found.length > 0) this.writeAs(SYSTEM_WRITER, () => addConflicts(this.document, found, (at) => this.history.writerOf(at), this.places()))
     } catch (err) {
       console.error(`[room ${this.name}] conflict not flagged:`, err)
     }
     await this.checkConflicts()
   }
 
+  /** What can be in conflict here: a collection's list keeps the conflicts of its contents, a document those of its own. */
+  private places(): ConflictingPlaces {
+    return collectionOfListRoom(this.name) === null ? DOCUMENT_PLACES : CONTENTS_PLACES
+  }
+
   /** Undo what anyone but the room wrote to a conflict entry, and keep a record of what the room wrote. Record who saved what a change saved. */
   private async checkConflicts(): Promise<void> {
     try {
-      this.writeAs(SYSTEM_WRITER, () => this.conflictGuard.check(this.document))
+      this.writeAs(SYSTEM_WRITER, () => this.conflictGuard.check(this.document, this.places()))
       await this.conflictGuard.flush()
     } catch (err) {
       console.error(`[room ${this.name}] flags not checked:`, err)

@@ -2,7 +2,7 @@ import { DragDropProvider } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { useEffect, useMemo, useState, type ComponentProps, type DragEvent } from 'react'
 import { TYPE_LABELS } from '@mind-meld/core/collab/contents'
-import { useContents, useContentsValue } from '../collab/contents'
+import { conflictedIds, useContents, useContentsConflicts, useContentsValue } from '../collab/contents'
 import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
 import { useDoc } from '../collab/hooks'
 import { createDocument } from '../collab/transfer'
@@ -28,6 +28,7 @@ import type { ListedDocument, Person } from '@mind-meld/core/lib/types'
 import { CollectionTree } from './CollectionTree'
 import { Destinations, DocumentMenu, TransferDialog, reporting, useDocumentActions } from './DocumentMenu'
 import { CollectionSettingsDialog } from './CollectionSettingsDialog'
+import { ConflictMark, ContentsConflicts } from './ContentsConflicts'
 import { Avatar, Menu } from './ui'
 
 
@@ -384,6 +385,10 @@ function CollectionSection({
   const { documents, folderCount } = useContentsValue(contents, (read) => ({ documents: read.documents(), folderCount: read.folders().length }), NOTHING_LISTED)
   const [collapsed, setCollapsed] = useState(false)
   const [showingSettings, setShowingSettings] = useState(false)
+  const conflicts = useContentsConflicts(contents)
+  const conflicted = useMemo(() => conflictedIds(conflicts), [conflicts])
+  // Null while the list of conflicts is closed, else the thing it was opened at.
+  const [conflictsOpen, setConflictsOpen] = useState<string | null>(null)
 
   const writable = canWrite(collection)
   useReadOnlyGuard(listDoc, !writable)
@@ -512,6 +517,8 @@ function CollectionSection({
         </Menu>
       </div>
 
+      {contents && <ContentsConflicts contents={contents} collectionId={collection.id} readOnly={!writable} open={conflictsOpen} onOpen={setConflictsOpen} />}
+
       {showingSettings && (
         <CollectionSettingsDialog
           collection={collection}
@@ -538,6 +545,7 @@ function CollectionSection({
               <span aria-hidden="true">{listed.icon}</span>
               <span className="sidebar__item-title">{listed.title || 'Untitled'}</span>
             </button>
+            {conflicted.has(listed.id) && <ConflictMark name={listed.title} onOpen={() => setConflictsOpen(`documents|${listed.id}`)} />}
           </div>
         ))
       )}
@@ -551,6 +559,8 @@ function CollectionSection({
           activeId={activeId}
           onOpen={(listed) => onOpen(collection, listed)}
           collectionId={collection.id}
+          conflicted={conflicted}
+          onConflict={setConflictsOpen}
           listedMenu={(listed, rename) => (
             <DocumentMenu
               listed={listed}

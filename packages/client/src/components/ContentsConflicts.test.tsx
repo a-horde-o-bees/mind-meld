@@ -1,0 +1,91 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { localCollection } from '@mind-meld/core/collab/collection-channel'
+import { createFolder, listDocument, moveListed, updateListed } from '@mind-meld/core/collab/collection-list'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import { saveBlock, type SavedBlock } from '@mind-meld/core/collab/saved-blocks'
+import { learn, nameWriter } from '../lib/writer-names'
+import { conflictedIds } from '../collab/contents'
+import { ConflictMark, conflictedThings, ContentsConflictsDialog } from './ContentsConflicts'
+
+const text = (markup: string) => markup.replace(/<\/(div|section|h3|p)>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/ \n/g, '\n').trim()
+const learned = learn({}, [{ userId: 'u-ana', name: 'Ana' }, { userId: 'u-ben', name: 'Ben' }])
+const nameOf = (writer: string) => nameWriter(writer, learned)
+const block = (name: string, words: string): SavedBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as SavedBlock['blocks'][number]['block'], text: words }], slots: [] })
+
+/** A collection's list where Ana and Ben renamed a document, moved it into two folders, and saved a block over two ways. */
+function argued() {
+  const doc = new Y.Doc()
+  const trips = createFolder(doc, 'Trips')
+  const work = createFolder(doc, 'Work')
+  const plan = listDocument(doc, 'document', 'Plan B', 'u-ana')
+  moveListed(doc, plan.id, 0, work.id)
+  const saved = saveBlock(doc, block('Board', 'From Ben'))
+  addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }], CONTENTS_PLACES)
+  addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ana' }, { value: work.id, by: 'u-ben' }, { value: 'gone', by: 'agent:u-ben' }], CONTENTS_PLACES)
+  addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'order' }, [{ value: 'Zz', by: 'u-ana' }], CONTENTS_PLACES)
+  addPlaceConflict(doc, { map: 'blocks', id: saved.id, key: 'saved' }, [{ value: JSON.stringify(block('Kanban', 'From Ana')), by: 'u-ana' }], CONTENTS_PLACES)
+  return { doc, trips, work, plan, saved }
+}
+
+const dialog = (doc: Y.Doc, readOnly: boolean) => {
+  const contents = localCollection(doc, { role: readOnly ? 'reader' : 'editor' })
+  return text(renderToStaticMarkup(<ContentsConflictsDialog things={conflictedThings(contents, contents.conflicts(), nameOf)} readOnly={readOnly} pointed="" onClose={() => {}} />))
+}
+
+describe('the conflicts of a collection’s contents', () => {
+  it('shows each candidate as what it is and who wrote it by name, and where a thing sits by the folder’s title', () => {
+    const { doc } = argued()
+    const shown = dialog(doc, false)
+    expect(shown).toContain('Document “Plan B” · title')
+    for (const line of ['Plan A Ana Keep', 'Plan B Ben · showing now Keep', 'In “Trips” Ana Keep', 'In “Work” Ben · showing now Keep', 'In a folder that is gone Agent of Ben Keep', '“Kanban” Ana Keep', '“Board” Unknown · showing now Keep']) expect(shown).toContain(line)
+    // Where it sits among a folder's documents goes with which folder it is in.
+    expect(shown).not.toContain('position')
+    expect(shown).not.toContain('@')
+  })
+
+  it('offers a reader the candidates and no way to keep one', () => {
+    const { doc } = argued()
+    const shown = dialog(doc, true)
+    expect(shown).toContain('Plan A Ana')
+    expect(shown).not.toContain('Keep')
+  })
+
+  it('keeps the candidate an editor keeps, settling where a thing sits whole', async () => {
+    const { doc, plan, trips } = argued()
+    const contents = localCollection(doc)
+    const things = conflictedThings(contents, contents.conflicts(), nameOf)
+    const title = things[0]!.parts.find((part) => part.key === 'title')!
+    await title.candidates.find((each) => each.label === 'Plan A')!.keep()
+    const place = conflictedThings(contents, contents.conflicts(), nameOf)[0]!.parts.find((part) => part.key === 'folder')!
+    await place.candidates.find((each) => each.label === 'In “Trips”')!.keep()
+    expect(contents.document(plan.id)).toMatchObject({ title: 'Plan A', folder: trips.id })
+    expect(contents.conflicts().map((each) => each.map)).toEqual(['blocks'])
+  })
+
+  it('says a position is where its writer put it, where no folder is in conflict', () => {
+    const doc = new Y.Doc()
+    const plan = listDocument(doc, 'document', 'Plan', 'u-ana')
+    listDocument(doc, 'document', 'Notes', 'u-ana')
+    updateListed(doc, plan.id, {})
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'order' }, [{ value: 'Zz', by: 'u-ana' }], CONTENTS_PLACES)
+    const shown = dialog(doc, false)
+    expect(shown).toContain('Document “Plan” · position')
+    expect(shown).toContain('Where Ana put it Ana Keep')
+    expect(shown).toContain('Where it is now Unknown · showing now Keep')
+  })
+
+  it('marks each document and folder with something in conflict, by its name, as a conflict is marked in a document', () => {
+    const { doc, plan } = argued()
+    const contents = localCollection(doc)
+    const conflicted = conflictedIds(contents.conflicts())
+    expect([...conflicted]).toEqual([plan.id])
+    const mark = renderToStaticMarkup(<ConflictMark name="Plan B" onOpen={() => {}} />)
+    expect(mark).toContain('aria-label="Plan B: in conflict"')
+    expect(mark).toContain('records__unsettled')
+  })
+
+  it.todo('marks a saved block and a saved template in conflict where each is listed, in the add menu’s saved blocks and the template picker')
+})

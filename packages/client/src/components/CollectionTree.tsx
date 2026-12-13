@@ -12,6 +12,7 @@ import type { Child, CollectionChange, Folder, LocalCollection } from '@mind-mel
 import { setTreeDrag } from '../lib/document-drag'
 import { reporting } from './DocumentMenu'
 import type { ListedDocument } from '@mind-meld/core/lib/types'
+import { ConflictMark } from './ContentsConflicts'
 
 const ROOT = 'root'
 const INDENT = 16
@@ -42,6 +43,8 @@ function useVersion(contents: LocalCollection): number {
   return version
 }
 
+const NONE: ReadonlySet<string> = new Set()
+
 const nameOf = (node: Node) => (node.kind === 'folder' ? node.folder.title : node.kind === 'doc' ? node.listed.title : '')
 
 /**
@@ -58,6 +61,8 @@ export function CollectionTree({
   onOpen,
   listedMenu,
   folderMenu,
+  conflicted = NONE,
+  onConflict,
 }: {
   /** The list itself, which a drag to another collection carries. */
   doc: Y.Doc
@@ -69,6 +74,10 @@ export function CollectionTree({
   onOpen: (listed: ListedDocument) => void
   listedMenu: (listed: ListedDocument, rename: () => void) => ReactNode
   folderMenu: (folder: Folder, rename: () => void) => ReactNode
+  /** The documents and folders with something in conflict, each marked. */
+  conflicted?: ReadonlySet<string>
+  /** Open the collection's conflicts at a document's or folder's, as `map|id`. */
+  onConflict?: (thing: string) => void
 }) {
   const version = useVersion(contents)
   const data = useMemo(() => snapshot(contents), [contents, version])
@@ -180,6 +189,7 @@ export function CollectionTree({
                 <span className="sidebar__item-title">{nameOf(node) || 'Untitled'}</span>
               </button>
             )}
+            {conflicted.has(node.id) && onConflict && <ConflictMark name={nameOf(node)} onOpen={() => onConflict(`${node.kind === 'doc' ? 'documents' : 'folders'}|${node.id}`)} />}
             {writable && (node.kind === 'doc' ? listedMenu(node.listed, rename) : folderMenu(node.folder, rename))}
           </div>
         )
