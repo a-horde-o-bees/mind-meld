@@ -45,7 +45,7 @@ function onlineSaid(said: Consequence): string | null {
     case 'discard_history':
       return `discarding the history of ${name} made before ${new Date(said.before ?? 0).toISOString()}: it cannot be brought back`
     case 'keep_history':
-      return `keeping history for ${days(said.keeps?.days ?? 0)} instead of ${days(said.keeps?.was ?? 0)}: what is older is discarded for good, for every document in ${name}`
+      return `keeping history for ${days(said.keeps?.days ?? 0)} instead of ${days(said.keeps?.was ?? 0)}: what is older is discarded for good, for ${name} and every document in it`
     default:
       return null
   }

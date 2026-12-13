@@ -29,6 +29,7 @@ import {
   refusedAt,
   movingAll,
   nameOf,
+  plan,
   renaming,
   resolveRoomAccess,
   roomsToDelete,
@@ -58,6 +59,7 @@ import {
   settingRole,
 } from './members'
 import { collectionStoresTooMuch } from './limits'
+import { entry, inviteCancelled, inviteSent, memberRemoved, pruned, readOnlineChanges, type Writing } from './online-record'
 import { keeping, readCollectionRetention } from './retention'
 import { collectionOfListRoom, isValidRoom, listRoomOf } from './routing'
 
@@ -78,6 +80,8 @@ import { collectionOfListRoom, isValidRoom, listRoomOf } from './routing'
 
 /** What the online kind needs of the Worker's runtime. */
 export interface Runtime {
+  /** Who the changes are recorded as made by: the account's id, or its agent's writer id. */
+  writer: string
   /** Make a call of a room, as the account; throws an `OperationError` where the room refuses it. */
   rooms(room: string, call: RoomCall): Promise<unknown>
   /** Have a document's room discard its history before an instant. `reopened` says it took the collection from full to not. */
@@ -137,6 +141,8 @@ type Foreseen = Omit<Consequence, 'change' | 'op'>
 /** One change of a list, checked: what it makes in the database, what it does beyond what it names, and what follows once it is made. */
 interface Step {
   plan?: Plan
+  /** Its entries in the record of each collection it changes, made in the same batch, just before `plan`. */
+  recorded?: { collection: string; statement: D1PreparedStatement }[]
   /** Leaves everything as it is. */
   unchanged?: boolean
   foresee?: () => Promise<Foreseen | null>
@@ -160,6 +166,9 @@ function refusalOf(err: unknown, at: number, op: string): unknown {
 export function online(db: D1Database, userId: string, runtime: Runtime): Online {
   // Read once for a whole list, however many of its changes need it, so a list's queries grow only by what each change must read itself.
   let once = new Map<string, Promise<unknown>>()
+  // Every change of a list is recorded at the instant the list is checked.
+  let writing: Writing = { writer: runtime.writer, at: 0 }
+  const recorded = (collection: string, statement: D1PreparedStatement) => ({ collection, statement })
   const memo = <T>(key: string, read: () => Promise<T>): Promise<T> => {
     if (!once.has(key)) once.set(key, read())
     return once.get(key) as Promise<T>
@@ -199,8 +208,10 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
     if (!canWrite(target.role)) throw new CollectionError(403, 'You can only read that collection.')
     if (to === collection) throw new CollectionError(400, 'It is already in that collection.')
     const taken = (await runtime.rooms(listRoomOf(collection), { call: 'read_moving', ...which })) as Moving
+    const went = { documents: taken.documents.map((listed) => listed.id), folders: taken.folders.map((folder) => folder.id) }
     return {
       plan: movingAll(db, taken.documents.map((listed) => documentRoom(listed.id)), collection, to),
+      recorded: [recorded(collection, entry(db, collection, writing, op, { held: { ...went, to } })), recorded(to, entry(db, to, writing, op, { held: { ...went, from: collection } }))],
       made: async () => {
         const documents = (await runtime.rooms(listRoomOf(to), { call: 'take_moved', ...taken })) as ListedDocument[]
         await runtime.rooms(listRoomOf(collection), { call: 'let_go', folders: taken.folders.map((folder) => folder.id), documents: taken.documents.map((listed) => listed.id) })
@@ -216,9 +227,12 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
     const op = args.op as OnlineOp
     switch (op) {
       case 'rename_collection': {
-        const plan = await renaming(db, userId, collection, args.name, args.was)
+        const renamed = await renaming(db, userId, collection, args.name, args.was)
+        // Made only where the collection is called `was`, which the plan's guard holds.
+        const [name, was] = [String(args.name).trim(), String(args.was).trim()]
         return {
-          plan,
+          plan: renamed,
+          recorded: name === was ? [] : [recorded(collection, entry(db, collection, writing, op, { held: { was, name } }))],
           unchanged: typeof args.name === 'string' && args.name.trim() === (await nameHere(collection)),
           made: async () => {
             // Whatever names the collection after this, such as an invite of the same list, names it as it is now called.
@@ -232,6 +246,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         const keep = await keeping(db, userId, collection, { days: args.days, was: args.was })
         return {
           plan: keep,
+          recorded: keep.days === args.was ? [] : [recorded(collection, entry(db, collection, writing, op, { held: { was: args.was, days: keep.days } }))],
           unchanged: keep.days === keep.was,
           foresee: async () => (keep.days < keep.was ? { of: { kind: 'collection', id: collection, name: await nameHere(collection) }, keeps: { days: keep.days, was: keep.was } } : null),
           made: async () => ({ op, days: keep.days }) as Done,
@@ -242,6 +257,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         const invite = await inviting(db, userId, collection, args.email, args.role)
         return {
           plan: invite,
+          recorded: invite.member ? [] : [recorded(collection, inviteSent(db, collection, writing, invite.address, invite.id, invite.role, userId))],
           counted: invite.counted,
           made: async () => {
             if (!invite.member) {
@@ -259,6 +275,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         const cancel = await cancelling(db, userId, collection, args.invite)
         return {
           plan: cancel,
+          recorded: [recorded(collection, inviteCancelled(db, collection, writing, args.invite as string))],
           made: async () => {
             tellInvited(collection, cancel.address)
             return { op }
@@ -269,6 +286,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         const change = await changingInviteRole(db, userId, collection, args.invite, args.role, args.was)
         return {
           plan: change,
+          recorded: change.role === args.was ? [] : [recorded(collection, entry(db, collection, writing, op, { invite: args.invite as string, held: { was: args.was, role: change.role } }))],
           unchanged: change.was === change.role,
           made: async () => {
             tellInvited(collection, change.address)
@@ -277,10 +295,11 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         }
       }
       case 'change_role': {
-        const plan = await settingRole(db, userId, collection, args.member, args.role, args.was)
+        const setting = await settingRole(db, userId, collection, args.member, args.role, args.was)
         const now = await membership(db, args.member as string, collection)
         return {
-          plan,
+          plan: setting,
+          recorded: args.role === args.was ? [] : [recorded(collection, entry(db, collection, writing, op, { member: args.member as string, held: { was: args.was, role: args.role } }))],
           unchanged: now?.role === args.role,
           made: async () => {
             recheckAll(collection)
@@ -290,10 +309,11 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         }
       }
       case 'remove_member': {
-        const plan = await removing(db, userId, collection, args.member)
+        const removal = await removing(db, userId, collection, args.member)
         if (args.member !== userId) {
           return {
-            plan,
+            plan: removal,
+            recorded: [recorded(collection, memberRemoved(db, collection, writing, args.member as string))],
             made: async () => {
               recheckAll(collection)
               runtime.later(runtime.tell(personalRoomOf(db, args.member as string)))
@@ -306,7 +326,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         return {
           foresee: async () => ((await lastEditor(db, userId, collection)) ? { of: { kind: 'collection', id: collection, name: await nameHere(collection) }, documents: await documents() } : null),
           made: async (accepting) => {
-            if ((await removeMember(db, userId, collection, userId)) === 'last editor') {
+            if ((await removeMember(db, userId, collection, userId, writing)) === 'last editor') {
               // Asked for by name, so a person who was not shown that the collection goes, because another editor left after they looked, is told first.
               if (accepting.confirm !== true) throw new NeedsAccepting([{ change: 0, op, of: { kind: 'collection', id: collection, name: await nameHere(collection) }, documents: await documents() }])
               await deleteWhole(collection)
@@ -323,7 +343,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         await (op === 'join' ? joining : declining)(db, userId, collection)
         return {
           made: async () => {
-            await (op === 'join' ? joinCollection : declineInvite)(db, userId, collection)
+            await (op === 'join' ? joinCollection : declineInvite)(db, userId, collection, writing)
             // The members' open people tables, and every open copy of this account's app.
             const told = Promise.all([personalRoomsOfMembers(db, collection), personalRoomOf(db, userId)])
             runtime.later(runtime.tell(told.then((rooms) => [...new Set(rooms.flat())])))
@@ -371,6 +391,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
   /** The list checked whole: every change refused before any is made, and what each does beyond what it names. */
   async function checked(collection: string, changes: unknown): Promise<{ ops: OnlineOp[]; steps: Step[] }> {
     once = new Map()
+    writing = { writer: runtime.writer, at: Date.now() }
     const all = changesOf(changes)
     if (kindOf(all) === 'mixed') throw new Refusal(MIXED, MIXED)
     if (all.length > MOST_ONLINE) throw new Refusal(TOO_MANY_ONLINE, TOO_MANY_ONLINE)
@@ -405,9 +426,13 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
 
   /** Make the list's batch, or with `trial` try it and take it back, refusing for the change whose guard refuses it. */
   async function batch(ops: OnlineOp[], steps: Step[], trial: boolean): Promise<void> {
-    // One plan for each change, so a refusal's plan is its change.
+    // One plan for each change, so a refusal's plan is its change. What the
+    // collections' records keep no longer goes once every change is made, so
+    // a collection that now keeps less discards more.
+    const entries = steps.flatMap((each) => each.recorded ?? [])
+    const plans = steps.map((each) => joined(plan((each.recorded ?? []).map((made) => made.statement)), each.plan ?? joined()))
     try {
-      await carryOut(db, steps.map((each) => each.plan ?? joined()), { trial })
+      await carryOut(db, [...plans, plan([...new Set(entries.map((made) => made.collection))].map((collection) => pruned(db, collection, writing.at)))], { trial })
     } catch (err) {
       const at = err instanceof CollectionError ? (refusedAt.get(err) ?? 0) : 0
       throw refusalOf(err, at, ops[at]!)
@@ -469,6 +494,8 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
             return { days: await readCollectionRetention(db, userId, collection) } as never
           case 'storage':
             return (await storageOfDocuments(db, userId, collection)) as never
+          case 'changes':
+            return (await readOnlineChanges(db, userId, collection, read)) as never
           case 'history_sizes': {
             const room = documentRoom(read.document)
             if (!isValidRoom(room) || (await locateDocument(db, userId, room)) !== collection) throw new CollectionError(404, 'unknown room')
@@ -490,7 +517,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
 
     make: async (name) => {
       try {
-        return await createCollection(db, userId, name)
+        return await createCollection(db, userId, name, runtime.writer)
       } catch (err) {
         if (err instanceof CollectionError) throw new Refusal(err.message, err.message, err.status)
         throw err

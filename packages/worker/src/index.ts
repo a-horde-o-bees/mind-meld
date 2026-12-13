@@ -10,7 +10,7 @@ import { readAccountRetention, setAccountRetention } from './retention'
 import { CAPS, storageOfCollections } from './limits'
 import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
-import { accountOf } from '@mind-meld/core/lib/writers'
+import { accountOf, AGENT_PREFIX } from '@mind-meld/core/lib/writers'
 import { inviteEmail, sendMail } from './mailer'
 import { roomsOf } from './members'
 import { online, Refusal, removeDocument, type Runtime } from './online'
@@ -427,6 +427,7 @@ const agentOf = (env: Env, userId: string): Acting => ({ userId, asPerson: false
  */
 function runtimeOf(env: Env, ctx: ExecutionContext, acting: Acting): Runtime {
   return {
+    writer: acting.asPerson ? acting.userId : `${AGENT_PREFIX}${acting.userId}`,
     rooms: (room, call) => askRoom(env, room, call, acting.userId, acting.asPerson),
     discard: async (room, before) =>
       (await (await roomAt(env, room).fetch(new Request(`https://room.internal${DISCARD_PATH}`, { method: 'POST', body: JSON.stringify({ before }) }))).json()) as DiscardAnswer,
@@ -482,7 +483,8 @@ async function handleCollectionRequest(
 
   if (resource === 'reads' && rest.length === 0) {
     if (request.method !== 'GET') return notAllowed()
-    const read = { of: url.searchParams.get('of'), ...(url.searchParams.has('document') ? { document: url.searchParams.get('document') } : {}) }
+    const number = (name: string) => (url.searchParams.has(name) ? { [name]: Number(url.searchParams.get(name)) } : {})
+    const read = { of: url.searchParams.get('of'), ...(url.searchParams.has('document') ? { document: url.searchParams.get('document') } : {}), ...number('before'), ...number('limit') }
     return json(await reach.read(id, read as OnlineRead))
   }
 
