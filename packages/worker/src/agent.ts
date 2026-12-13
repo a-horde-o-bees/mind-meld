@@ -24,7 +24,7 @@ import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/
 import { getBlock, hasStructure } from '@mind-meld/core/collab/blocks'
 import { RefusedChange } from '@mind-meld/core/collab/records'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type TemplateStructure } from '@mind-meld/core/collab/templates'
-import { arriving, letGo, movingOut, takeIn, type Moving } from '@mind-meld/core/collab/online'
+import { arriving, copyingOut, letGo, movingOut, takeIn, type Moving } from '@mind-meld/core/collab/online'
 import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 
 /**
@@ -66,6 +66,8 @@ export type RoomCall =
   | { call: 'read_contents'; of: 'documents' | 'templates' | 'custom_blocks'; id?: string }
   /** What a move to another collection takes from this list: a document, or a folder with everything under it. */
   | { call: 'read_moving'; document?: string; folder?: string }
+  /** What a copy of a folder takes from this list, by id: see `copyingOut`. */
+  | { call: 'read_copying'; folder: string }
   /** List here what a move brings from another collection, answering the documents as listed. */
   | ({ call: 'take_moved' } & Moving)
   /** Unlist what a move took to another collection. */
@@ -237,6 +239,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return readContents(doc, call)
     case 'read_moving':
       return movingOut(doc, call.document !== undefined ? { document: call.document } : { folder: call.folder ?? '' })
+    case 'read_copying':
+      return copyingOut(doc, call.folder)
     case 'read_copied':
       return copiedFrom(doc, call.copy, { source: call.source, title: call.title, icon: call.icon })
     case 'let_go':

@@ -4,10 +4,10 @@ import { localCollection, onlineCollection, type CollectionChannel } from './col
 import { createFolder, getListed, listDocument, listFolders, listedDocuments, updateListed } from './collection-list'
 import { conflictsMap } from './conflict-entries'
 import { carryConflicts, CONTENTS_PLACES } from './contents-conflicts'
-import { makeContents, readConflicts, readDocument, readDocuments, readFolders } from './contents'
+import { contentsWhatIf, makeContents, readConflicts, readDocument, readDocuments, readFolders } from './contents'
 import { addPlaceConflict } from './place-conflicts'
 import { NeedsAccepting, OperationError } from './operations'
-import { arriving, kindOf, letGo, MIXED, movingOut, takeIn, type Moving, type Online, type OnlineChange } from './online'
+import { arriving, copyingOut, kindOf, letGo, MIXED, movingOut, takeIn, type Moving, type Online, type OnlineChange } from './online'
 
 /** An online side that records what it is sent, and answers each change as done. */
 function recording() {
@@ -171,30 +171,30 @@ describe('what a move to another collection does with what is in conflict', () =
 
   it('takes every conflict under a folder with it: names, titles, icons, and where each thing sits among what came with it', () => {
     const from = new Y.Doc()
-    const stays = createFolder(from, 'Stays')
+    createFolder(from, 'Stays')
     const home = createFolder(from, 'Home')
+    const inner = createFolder(from, 'Inner', home.id)
     const bills = createFolder(from, 'Bills', home.id)
     const rent = listDocument(from, 'document', 'Rent', 'ana', home.id)
     const water = listDocument(from, 'document', 'Water', 'ana', bills.id)
     conflict(from, 'folders', home.id, 'title', ['House', 'u-ana'])
     conflict(from, 'folders', bills.id, 'title', ['Payments', 'u-ben'])
-    conflict(from, 'folders', bills.id, 'parent', [null, 'u-ben'])
+    conflict(from, 'folders', bills.id, 'parent', [inner.id, 'u-ben'])
     conflict(from, 'documents', rent.id, 'icon', ['🏠', 'u-ana'])
     conflict(from, 'documents', water.id, 'title', ['Water bill', 'u-ben'])
-    conflict(from, 'documents', water.id, 'folder', [home.id, 'u-ana'], [stays.id, 'u-ben'])
+    conflict(from, 'documents', water.id, 'folder', [home.id, 'u-ana'], [inner.id, 'u-ben'])
     conflict(from, 'documents', water.id, 'order', ['a9', 'u-ana'])
 
     const to = new Y.Doc()
     const { folders } = move(from, to, { folder: home.id })
-    const [home2, bills2] = [folders.get(home.id)!, folders.get(bills.id)!]
+    const [home2, inner2, bills2] = [folders.get(home.id)!, folders.get(inner.id)!, folders.get(bills.id)!]
     const of = (map: string, id: string, key: string) => readConflicts(to).find((each) => each.map === map && each.id === id && each.key === key)?.candidates
     expect(of('folders', home2, 'title')).toEqual([{ value: 'House', by: 'u-ana' }, { value: 'Home', by: 'unknown' }])
     expect(of('folders', bills2, 'title')).toEqual([{ value: 'Payments', by: 'u-ben' }, { value: 'Bills', by: 'unknown' }])
-    expect(of('folders', bills2, 'parent')).toEqual([{ value: null, by: 'u-ben' }, { value: home2, by: 'unknown' }])
+    expect(of('folders', bills2, 'parent')).toEqual([{ value: inner2, by: 'u-ben' }, { value: home2, by: 'unknown' }])
     expect(of('documents', rent.id, 'icon')).toEqual([{ value: '🏠', by: 'u-ana' }, { value: '🗂️', by: 'unknown' }])
     expect(of('documents', water.id, 'title')).toEqual([{ value: 'Water bill', by: 'u-ben' }, { value: 'Water', by: 'unknown' }])
-    // A folder that stayed behind, like the top of the collection it left, is the top where it goes.
-    expect(of('documents', water.id, 'folder')).toEqual([{ value: home2, by: 'u-ana' }, { value: null, by: 'u-ben' }, { value: bills2, by: 'unknown' }])
+    expect(of('documents', water.id, 'folder')).toEqual([{ value: home2, by: 'u-ana' }, { value: inner2, by: 'u-ben' }, { value: bills2, by: 'unknown' }])
     expect(of('documents', water.id, 'order')).toEqual([{ value: 'a9', by: 'u-ana' }, { value: getListed(to, water.id)!.order, by: 'unknown' }])
     expect(readFolders(to).map((each) => [each.id, each.unsettled])).toEqual(expect.arrayContaining([[home2, ['title']], [bills2, ['title', 'parent', 'order']]]))
     expect(readDocuments(to).map((each) => [each.id, each.unsettled])).toEqual(expect.arrayContaining([[rent.id, ['icon']], [water.id, ['title', 'folder', 'order']]]))
@@ -215,5 +215,124 @@ describe('what a move to another collection does with what is in conflict', () =
     }
     expect(conflictsMap(to).size).toBe(1)
     expect(readConflicts(to)).toEqual(readConflicts(from))
+  })
+})
+
+describe('an operation on what a folder holds, while it is unsettled whether something is inside it', () => {
+  const conflict = (list: Y.Doc, map: string, id: string, key: string, ...candidates: [unknown, string][]) =>
+    addPlaceConflict(list, { map, id, key }, candidates.map(([value, by]) => ({ value, by })), CONTENTS_PLACES)
+  const refused = (made: () => unknown) => {
+    try {
+      made()
+    } catch (err) {
+      if (err instanceof OperationError) return err.reason
+      throw err
+    }
+    throw new Error('expected a refusal')
+  }
+  /** Work and Travel at the top, Notes stored in Work. */
+  function filed() {
+    const list = new Y.Doc()
+    const work = createFolder(list, 'Work')
+    const travel = createFolder(list, 'Travel')
+    const notes = listDocument(list, 'document', 'Notes', 'ana', work.id)
+    return { list, work, travel, notes }
+  }
+  const NOTES_IN_WORK = (verb: string) => `“Notes” is in conflict over whether it is in “Work”. Settle where it sits, then ${verb} the folder.`
+
+  it('refuses a move, a copy and a delete of a folder while a thing stored in it has a candidate outside it, writing nothing', () => {
+    const { list, work, travel, notes } = filed()
+    conflict(list, 'documents', notes.id, 'folder', [travel.id, 'u-ben'])
+    const before = Y.encodeStateAsUpdate(list)
+    expect(refused(() => movingOut(list, { folder: work.id }))).toBe(NOTES_IN_WORK('move'))
+    expect(refused(() => copyingOut(list, work.id))).toBe(NOTES_IN_WORK('copy'))
+    expect(refused(() => makeContents(list, [{ op: 'delete_folder', folder: work.id }]))).toBe(NOTES_IN_WORK('delete'))
+    expect(contentsWhatIf(list, [{ op: 'delete_folder', folder: work.id }])).toMatchObject({ would: 'refuse', reason: NOTES_IN_WORK('delete') })
+    expect(Y.encodeStateAsUpdate(list)).toEqual(before)
+  })
+
+  it('refuses the same where a thing stored outside the folder has a candidate inside it', () => {
+    const { list, work, travel, notes } = filed()
+    makeContents(list, [{ op: 'move_document', document: notes.id, in: travel.id }])
+    conflict(list, 'documents', notes.id, 'folder', [work.id, 'u-ben'])
+    expect(refused(() => movingOut(list, { folder: work.id }))).toBe(NOTES_IN_WORK('move'))
+    expect(refused(() => makeContents(list, [{ op: 'delete_folder', folder: work.id }]))).toBe(NOTES_IN_WORK('delete'))
+    // Travel is as unsettled: Notes may be in it or not.
+    expect(refused(() => copyingOut(list, travel.id))).toBe('“Notes” is in conflict over whether it is in “Travel”. Settle where it sits, then copy the folder.')
+  })
+
+  it('refuses the delete before asking to accept what else the list deletes', () => {
+    const { list, work, travel, notes } = filed()
+    const [other] = makeContents(list, [{ op: 'add_document', title: 'Other' }])
+    conflict(list, 'documents', notes.id, 'folder', [travel.id, 'u-ben'])
+    const changes = [{ op: 'delete_document', document: other!.id }, { op: 'delete_folder', folder: work.id }]
+    expect(refused(() => makeContents(list, changes))).toBe(NOTES_IN_WORK('delete'))
+    expect(contentsWhatIf(list, changes)).toMatchObject({ would: 'refuse', reason: NOTES_IN_WORK('delete') })
+  })
+
+  it('lets a folder go where every candidate of each thing puts it inside, or every one outside, or only its order is in conflict', () => {
+    const list = new Y.Doc()
+    const work = createFolder(list, 'Work')
+    const inner = createFolder(list, 'Inner', work.id)
+    const travel = createFolder(list, 'Travel')
+    const notes = listDocument(list, 'document', 'Notes', 'ana', work.id)
+    const plan = listDocument(list, 'document', 'Plan', 'ana', travel.id)
+    const todo = listDocument(list, 'document', 'Todo', 'ana', work.id)
+    conflict(list, 'documents', notes.id, 'folder', [inner.id, 'u-ben'])
+    conflict(list, 'documents', notes.id, 'order', ['a9', 'u-ben'])
+    conflict(list, 'documents', plan.id, 'folder', [null, 'u-ben'])
+    conflict(list, 'documents', todo.id, 'order', ['a9', 'u-ben'])
+    conflict(list, 'folders', work.id, 'parent', [travel.id, 'u-ben'])
+    expect(movingOut(list, { folder: work.id }).documents.map((listed) => listed.title).sort()).toEqual(['Notes', 'Todo'])
+    expect(copyingOut(list, work.id)).toEqual({ folders: [work.id, inner.id], documents: expect.arrayContaining([notes.id, todo.id]) })
+    expect(contentsWhatIf(list, [{ op: 'delete_folder', folder: work.id }])).toMatchObject({ would: 'go_through' })
+  })
+
+  it('names a folder whose own place leaves it unsettled whether it is inside, not what is in it', () => {
+    const list = new Y.Doc()
+    const work = createFolder(list, 'Work')
+    const projects = createFolder(list, 'Projects', work.id)
+    const deep = createFolder(list, 'Deep', projects.id)
+    listDocument(list, 'document', 'Notes', 'ana', deep.id)
+    conflict(list, 'folders', projects.id, 'parent', [null, 'u-ben'])
+    expect(refused(() => movingOut(list, { folder: work.id }))).toBe('“Projects” is in conflict over whether it is in “Work”. Settle where it sits, then move the folder.')
+  })
+
+  it('names a thing whose candidates disagree only by way of a folder that is itself unsettled', () => {
+    const list = new Y.Doc()
+    const work = createFolder(list, 'Work')
+    const projects = createFolder(list, 'Projects', work.id)
+    const travel = createFolder(list, 'Travel')
+    const notes = listDocument(list, 'document', 'Notes', 'ana', work.id)
+    conflict(list, 'folders', projects.id, 'parent', [travel.id, 'u-ben'])
+    conflict(list, 'documents', notes.id, 'folder', [projects.id, 'u-ben'])
+    expect(refused(() => movingOut(list, { folder: work.id }))).toBe('“Projects” and “Notes” are in conflict over whether they are in “Work”. Settle where each sits, then move the folder.')
+  })
+
+  it('names three, then how many more, each called "Unsettled" while its title is in conflict, and the folder too', () => {
+    const list = new Y.Doc()
+    const work = createFolder(list, 'Work')
+    const travel = createFolder(list, 'Travel')
+    const names = ['A', 'B', 'C', 'D', 'E']
+    const listed = names.map((title) => listDocument(list, 'document', title, 'ana', work.id))
+    for (const each of listed) conflict(list, 'documents', each.id, 'folder', [travel.id, 'u-ben'])
+    expect(refused(() => movingOut(list, { folder: work.id }))).toBe('“A”, “B”, “C” and 2 more are in conflict over whether they are in “Work”. Settle where each sits, then move the folder.')
+    conflict(list, 'documents', listed[0]!.id, 'title', ['Z', 'u-ben'])
+    conflict(list, 'folders', work.id, 'title', ['Job', 'u-ben'])
+    makeContents(list, [{ op: 'move_document', document: listed[3]!.id, in: work.id }, { op: 'move_document', document: listed[4]!.id, in: travel.id }])
+    expect(refused(() => movingOut(list, { folder: work.id }))).toBe('“Unsettled”, “B” and “C” are in conflict over whether they are in “Unsettled”. Settle where each sits, then move the folder.')
+  })
+
+  it('is settled by moving the thing within the collection, after which the folder moves with what is in it', () => {
+    const { list, work, travel, notes } = filed()
+    conflict(list, 'documents', notes.id, 'folder', [travel.id, 'u-ben'])
+    makeContents(list, [{ op: 'move_document', document: notes.id, in: work.id }])
+    expect(movingOut(list, { folder: work.id })).toMatchObject({ documents: [{ id: notes.id }], conflicts: [] })
+  })
+
+  it('leaves a document moved alone to another collection free of its own place conflict', () => {
+    const { list, travel, notes } = filed()
+    conflict(list, 'documents', notes.id, 'folder', [travel.id, 'u-ben'])
+    expect(movingOut(list, { document: notes.id }).documents.map((listed) => listed.id)).toEqual([notes.id])
   })
 })

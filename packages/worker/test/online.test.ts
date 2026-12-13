@@ -614,6 +614,39 @@ describe('moving to another collection', () => {
     await addMember(db, mine, 'ana', 'reader')
     expect(await refusal(as('ana').change(household, [{ op: 'move_document_to', document: bills, collection: mine }], {}))).toMatchObject({ reason: 'You can only read that collection.', status: 403 })
   })
+
+  /** Work and Travel in the household, with Notes in conflict over which of them it is in. */
+  async function unsettledInWork(): Promise<{ work: string; notes: string }> {
+    const list = roomOf(listRoomOf(household))
+    const [work, travel] = makeContents(list, [{ op: 'add_folder', title: 'Work' }, { op: 'add_folder', title: 'Travel' }])
+    const notes = await listed(household, 'Notes', work!.id)
+    addPlaceConflict(list, { map: 'documents', id: notes, key: 'folder' }, [{ value: travel!.id, by: 'ben' }], CONTENTS_PLACES)
+    return { work: work!.id, notes }
+  }
+  const NOTES_IN_WORK = (verb: string) => `“Notes” is in conflict over whether it is in “Work”. Settle where it sits, then ${verb} the folder.`
+
+  it('refuses a folder while it is unsettled whether something is inside it, in the list it leaves, changing nothing in either list or the database', async () => {
+    const { work, notes } = await unsettledInWork()
+    const before = Y.encodeStateAsUpdate(roomOf(listRoomOf(household)))
+    expect(await refusal(as('ana').change(household, [{ op: 'move_folder_to', folder: work, collection: garden }], {}))).toMatchObject({ reason: NOTES_IN_WORK('move') })
+    expect(await as('ana').whatIf(household, [{ op: 'move_folder_to', folder: work, collection: garden }])).toMatchObject({ would: 'refuse', reason: NOTES_IN_WORK('move') })
+    expect(asked.filter((each) => !each.endsWith('read_moving'))).toEqual([])
+    expect(Y.encodeStateAsUpdate(roomOf(listRoomOf(household)))).toEqual(before)
+    expect(readDocuments(roomOf(listRoomOf(garden)))).toEqual([])
+    expect(readFolders(roomOf(listRoomOf(garden)))).toEqual([])
+    expect((await resolveRoomAccess(db, 'ana', `document_${notes}`, null))?.collectionId).toBe(household)
+    const { results } = await db.prepare(`select count(*) as "recorded" from "online_change" where "op" = 'move_folder_to'`).all<{ recorded: number }>()
+    expect(results[0]!.recorded).toBe(0)
+  })
+
+  it('answers what a copy of a folder takes, as the list holds it, and refuses it the same way', async () => {
+    const { work, notes } = await unsettledInWork()
+    await addMember(db, household, 'ben', 'reader')
+    expect(await refusal(as('ben').read(household, { of: 'folder_copy', folder: work }))).toMatchObject({ reason: NOTES_IN_WORK('copy') })
+    makeContents(roomOf(listRoomOf(household)), [{ op: 'move_document', document: notes, in: work }])
+    expect(await as('ben').read(household, { of: 'folder_copy', folder: work })).toEqual({ folders: [work], documents: [notes] })
+    expect(await refusal(as('cy').read(household, { of: 'folder_copy', folder: work }))).toMatchObject({ reason: 'No such collection.', status: 404 })
+  })
 })
 
 describe('what is read online of a collection', () => {

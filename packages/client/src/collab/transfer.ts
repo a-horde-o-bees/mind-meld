@@ -132,7 +132,8 @@ export async function moveDocument(listed: ReadDocument, fromCollectionId: strin
 
 /**
  * Move or copy a folder to another collection with every folder and document
- * under it. A move is one online change, made by the server. A copy makes
+ * under it. Either is refused while it is unsettled whether something is
+ * inside the folder. A move is one online change, made by the server. A copy makes
  * the folders there first and the documents follow one at a time, so a
  * failure part-way leaves what has not gone yet uncopied. Returns the
  * documents as they are listed in the target.
@@ -149,6 +150,8 @@ export async function transferFolder(
     const [done] = await onlineOf(fromCollectionId).change([{ op: 'move_folder_to', folder: folderId, collection: targetCollectionId }])
     return done && 'documents' in done ? done.documents : []
   }
+  // Asked of the server's list, so a copy of a folder in which this device has not yet seen a conflict is refused all the same.
+  await onlineOf(fromCollectionId).read({ of: 'folder_copy', folder: folderId })
   const room = listRoomFor(targetCollectionId)
   const target = acquireDoc(room, targetCollectionId)
   try {
