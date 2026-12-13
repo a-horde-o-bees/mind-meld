@@ -871,7 +871,7 @@ function readUser(request: Request): SessionUser | null {
   return {
     id,
     email,
-    name: request.headers.get(USER_HEADERS.name) || email,
+    name: request.headers.get(USER_HEADERS.name) ?? '',
     image: request.headers.get(USER_HEADERS.image) || null,
   }
 }

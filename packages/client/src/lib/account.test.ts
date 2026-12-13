@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanName, forgetThisDevice, NAME_MAX, siteOf } from './account'
+import { cleanName, forgetThisDevice, NAME_MAX, needsName, siteOf } from './account'
 
 describe('the site shown beside an agent app', () => {
   it('is the address the app identifies itself by, when it has one', () => {
@@ -49,5 +49,16 @@ describe('a display name', () => {
     expect(cleanName('   ')).toBeNull()
     expect(cleanName('a'.repeat(NAME_MAX))).toHaveLength(NAME_MAX)
     expect(cleanName('a'.repeat(NAME_MAX + 1))).toBeNull()
+  })
+})
+
+describe('an account that has yet to choose a name', () => {
+  it('is one whose name is missing, empty or only spaces, never one named by its address', () => {
+    expect(needsName({ name: '' })).toBe(true)
+    expect(needsName({ name: '   ' })).toBe(true)
+    expect(needsName({ name: null })).toBe(true)
+    expect(needsName({})).toBe(true)
+    expect(needsName({ name: 'Ana' })).toBe(false)
+    expect(needsName({ name: 'ana@example.com' })).toBe(false)
   })
 })

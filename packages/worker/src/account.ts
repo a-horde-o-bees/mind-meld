@@ -55,6 +55,16 @@ export async function revokeAgentApp(db: D1Database, userId: string, clientId: u
 }
 
 export const NAME_MAX = 80
+export const NAME_RULE = `A name is 1 to ${NAME_MAX} characters.`
+
+/** Why an account with no name is refused everything but choosing one: the web API, documents and agents alike. */
+export const NEEDS_NAME = 'This account needs a name. The person it belongs to chooses one by opening Mind Meld.'
+
+/** Whether an account has a name. One without is asked for it before it can do anything else. */
+export async function hasName(db: D1Database, userId: string): Promise<boolean> {
+  const row = await db.prepare(`select "name" from "user" where "id" = ?`).bind(userId).first<{ name: string }>()
+  return row !== null && row.name.trim() !== ''
+}
 
 /** A display name as it is stored: trimmed, on one line, and null when that leaves nothing or too much. */
 export function cleanAccountName(name: unknown): string | null {

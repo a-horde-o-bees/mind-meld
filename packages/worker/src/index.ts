@@ -1,7 +1,7 @@
 import { requireMcpAuth } from '@better-auth/mcp'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { routePartykitRequest } from 'partyserver'
-import { accountFootprint, agentApproved, deleteAccount, listAgentApps, revokeAgentApp } from './account'
+import { accountFootprint, agentApproved, deleteAccount, hasName, listAgentApps, NEEDS_NAME, revokeAgentApp } from './account'
 import type { RoomCall } from './agent'
 import { getAuth, getSessionUser, mcpResource, serverConfig, type SessionUser } from './auth'
 import { CollectionError, listCollections, orderCollections, registerDocument, resolveRoomAccess, locateDocument, unregisterDocument } from './collections'
@@ -55,13 +55,15 @@ export default {
     }
 
     if (url.pathname === '/api/me') {
-      const user = await getSessionUser(env, request)
-      return user ? json({ user }) : json({ user: null }, 401)
+      const user = await signedIn(env, request)
+      if (user === null) return json({ user: null }, 401)
+      return user instanceof Response ? user : json({ user })
     }
 
     if (url.pathname === '/api/usage') {
-      const user = await getSessionUser(env, request)
-      if (!user) return json({ error: 'sign in required' }, 401)
+      const user = await signedIn(env, request)
+      if (user === null) return json({ error: 'sign in required' }, 401)
+      if (user instanceof Response) return user
       const [collections, used] = await Promise.all([listCollections(env.DB, user.id), storageOfCollections(env.DB, user.id)])
       return json({
         collections: collections.map((collection) => ({
@@ -97,6 +99,9 @@ export default {
         const user = await getSessionUser(env, req)
         if (!user) {
           return new Response('sign in required', { status: 401 })
+        }
+        if (!user.name.trim()) {
+          return new Response(NEEDS_NAME, { status: 403 })
         }
         const claimed = new URL(req.url).searchParams.get('collection')
         const access = await resolveRoomAccess(env.DB, user.id, lobby.name, claimed)
@@ -140,6 +145,7 @@ function serveAgents(request: Request, env: Env): Promise<Response> {
       if (typeof claims.azp !== 'string' || !(await agentApproved(env.DB, userId, claims.azp))) {
         return json({ error: 'this app is no longer approved for the account' }, 401)
       }
+      if (!(await hasName(env.DB, userId))) return json({ error: NEEDS_NAME }, 403)
       const access = { db: env.DB, userId, origin: env.APP_URL, rooms: (room: string, call: RoomCall) => askRoom(env, room, call, userId) }
       // Nothing is kept between requests, so there is nothing to stream:
       // every answer is one JSON body.
@@ -177,6 +183,17 @@ async function askRoom(env: Env, room: string, call: RoomCall, userId: string, a
   return ((await response.json()) as { result: unknown }).result
 }
 
+/**
+ * Who a request to the web API is made as: null when nobody is signed in, and
+ * a refusal when the account has no name, which it chooses through the auth
+ * routes before it may do anything else.
+ */
+async function signedIn(env: Env, request: Request): Promise<SessionUser | Response | null> {
+  const user = await getSessionUser(env, request)
+  if (user && !user.name.trim()) return json({ error: NEEDS_NAME }, 403)
+  return user
+}
+
 async function answering(handle: () => Promise<Response>): Promise<Response> {
   try {
     return await handle()
@@ -203,8 +220,9 @@ async function wipeRoom(env: Env, name: string): Promise<void> {
  * account itself.
  */
 async function handleAccountRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
-  const user = await getSessionUser(env, request)
-  if (!user) return json({ error: 'sign in required' }, 401)
+  const user = await signedIn(env, request)
+  if (user === null) return json({ error: 'sign in required' }, 401)
+  if (user instanceof Response) return user
   const body = async () => ((await request.json().catch(() => null)) ?? {}) as { clientId?: unknown; email?: unknown; days?: unknown; diffMark?: unknown }
 
   if (url.pathname === '/api/account/agents') {
@@ -287,8 +305,9 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
   if (!methods.includes(request.method)) {
     return json({ error: 'method not allowed' }, 405)
   }
-  const user = await getSessionUser(env, request)
-  if (!user) return json({ error: 'sign in required' }, 401)
+  const user = await signedIn(env, request)
+  if (user === null) return json({ error: 'sign in required' }, 401)
+  if (user instanceof Response) return user
 
   if (suffix === HISTORY) {
     // Only a copy of the app that asks for the whole history in one answer comes here, and it shows the error as it is.
@@ -422,8 +441,9 @@ async function handleCollectionRequest(
   url: URL,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const user = await getSessionUser(env, request)
-  if (!user) return json({ error: 'sign in required' }, 401)
+  const user = await signedIn(env, request)
+  if (user === null) return json({ error: 'sign in required' }, 401)
+  if (user instanceof Response) return user
 
   const [id = '', resource, ...rest] = url.pathname
     .slice('/api/collections'.length)

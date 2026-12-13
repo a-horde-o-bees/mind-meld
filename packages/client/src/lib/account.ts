@@ -23,12 +23,18 @@ export async function deleteAccount(email: string): Promise<void> {
 }
 
 export const NAME_MAX = 80
+export const NAME_RULE = `A name is 1 to ${NAME_MAX} characters.`
 export const PASSWORD_MIN = 8
 
 /** A display name as the server will store it, or null when it would refuse it. */
 export function cleanName(name: string): string | null {
   const clean = name.replace(/\s+/g, ' ').trim()
   return clean !== '' && clean.length <= NAME_MAX ? clean : null
+}
+
+/** Whether a signed-in account has yet to choose a name, which it does before anything else in the app. */
+export function needsName(user: { name?: string | null }): boolean {
+  return !user.name?.trim()
 }
 
 function settled<T>(result: { data: T; error: { message?: string } | null }): T {

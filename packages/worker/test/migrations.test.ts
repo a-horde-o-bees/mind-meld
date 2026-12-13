@@ -242,3 +242,35 @@ describe('the collection history days migration', () => {
     expect(rows('document')).toEqual([])
   })
 })
+
+describe('the account names migration', () => {
+  it('empties every name that is blank or is the account’s address, and leaves every other name alone', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    for (const file of files.filter((each) => each < '0018')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values
+        ('ana', 'Ana Lee', 'ana@example.com', 1, 0, 0),
+        ('ben', 'ben@example.com', 'ben@example.com', 1, 0, 0),
+        ('sam', '  Sam@Example.com ', 'sam@example.com', 1, 0, 0),
+        ('cy', '   ', 'cy@example.com', 1, 0, 0),
+        ('dee', '', 'dee@example.com', 1, 0, 0),
+        ('eve', 'other@example.com', 'eve@example.com', 1, 0, 0),
+        ('fay', 'fay', 'fay@example.com', 1, 0, 0);
+    `)
+    const schema = () => sqlite.prepare(`select "type", "name", "sql" from sqlite_master order by "name"`).all()
+    const schemaBefore = schema()
+
+    apply(sqlite, files.find((each) => each.startsWith('0018'))!)
+
+    expect(sqlite.prepare(`select "id", "name", "email" from "user" order by "id"`).all()).toEqual([
+      { id: 'ana', name: 'Ana Lee', email: 'ana@example.com' },
+      { id: 'ben', name: '', email: 'ben@example.com' },
+      { id: 'cy', name: '', email: 'cy@example.com' },
+      { id: 'dee', name: '', email: 'dee@example.com' },
+      { id: 'eve', name: 'other@example.com', email: 'eve@example.com' },
+      { id: 'fay', name: 'fay', email: 'fay@example.com' },
+      { id: 'sam', name: '', email: 'sam@example.com' },
+    ])
+    expect(schema()).toEqual(schemaBefore)
+  })
+})
