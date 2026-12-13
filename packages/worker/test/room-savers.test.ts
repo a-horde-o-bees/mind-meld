@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addBlock } from '@mind-meld/core/collab/blocks'
-import { saveBlock, saveOver, liftBlock, listCustomBlocks, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
+import { makeContents } from '@mind-meld/core/collab/contents'
+import { heldOf, saveBlock, saveOver, liftBlock, listCustomBlocks, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'
 import { LEDGER_KEY, NEW_LEDGER } from '../src/room-ledger'
@@ -134,9 +135,20 @@ describe('who saved a custom block', () => {
     await bens.answer()
     expect(listCustomBlocks(bens.doc)[0]).toMatchObject({ version: over.version, by: ana })
     // Ben puts his script in Ana's custom block and leaves her version on it.
-    await bens.write((doc) => entry(doc, added.id).set('saved', JSON.stringify(coded('render(2)'))))
+    await bens.write((doc) => entry(doc, added.id).set('block', heldOf(coded('render(2)'))))
     await anas.answer()
     expect(listCustomBlocks(anas.doc)[0]).toMatchObject({ version: over.version, by: 'unknown' })
+  })
+
+  it('stays who saved what it holds when someone else renames it', async () => {
+    const { ana, ben, open } = await scene()
+    const anas = await open(ana)
+    const bens = await open(ben)
+    const added = await anas.write((doc) => saveBlock(doc, coded()))
+    await bens.answer()
+    await bens.write((doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: added.id, name: 'Counter' }]))
+    await anas.answer()
+    expect(listCustomBlocks(anas.doc)[0]).toMatchObject({ version: added.version, by: ana, customBlock: { name: 'Counter' } })
   })
 
   it('is the person’s agent where their agent saved it', async () => {

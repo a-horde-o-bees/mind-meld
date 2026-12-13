@@ -9,7 +9,7 @@ import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
 import { addConflict, addField, addRecord, addTable, inTable } from '@mind-meld/core/collab/records'
 import { addBlock } from '@mind-meld/core/collab/blocks'
 import { applyTemplate, TEMPLATES } from '@mind-meld/core/collab/templates'
-import { originOf, recordSavers } from '@mind-meld/core/collab/custom-blocks'
+import { listCustomBlocks, newerFor, originOf, recordSavers, saveBlock, type CustomBlock } from '@mind-meld/core/collab/custom-blocks'
 import { openWalk, type Download } from '@mind-meld/core/collab/history-walk'
 import { FRAME_EVENTS } from '@mind-meld/core/lib/coded-markup'
 import { createMcpHandler } from '@modelcontextprotocol/server'
@@ -183,7 +183,10 @@ describe('the tools an agent has', () => {
       const told = JSON.stringify([await listed(), await instructions(), await Promise.all(['how', ...TOPICS].map((topic) => call('ana', 'guide', { topic })))])
       // Proof the guide was read and names them anew, so an absence is not a pass.
       for (const now of ['custom block', 'custom template', 'save_custom_block {', 'save_custom_template {', 'delete_custom_block { custom_block }', 'delete_custom_template { custom_template }', 'place_block { custom_block,', 'read with custom_blocks', '"custom_blocks":']) expect(told, now).toContain(now)
-      const gone = [/saved block/i, /saved template/i, /delete_saved/, /(?<![_a-z])(save_block|save_over|save_template|delete_template) \{/, /[{,] saved[,?} ]/, /"saved":/, /(read|guide) with saved\b/, /guide saved\b/, /\bsaved: /]
+      // A custom block's conflicts are on its name or on what it holds, never on "saved", its key once.
+      expect(told).toContain('(\\"name\\")')
+      expect(told).toContain('(\\"block\\", JSON of the block without its name)')
+      const gone = [/saved block/i, /saved template/i, /delete_saved/, /(?<![_a-z])(save_block|save_over|save_template|delete_template) \{/, /[{,] saved[,?} ]/, /"saved":/, /(read|guide) with saved\b/, /guide saved\b/, /\bsaved: /, /\\"saved\\"/, /\bpart\b[^.]*\bsaved\b/]
       for (const old of gone) expect(told, String(old)).not.toMatch(old)
     })
 
@@ -949,6 +952,29 @@ describe('what an agent reads and settles of a conflict in a collection’s cont
     expect(((await call('ana', 'read', { collection: shared })).result as unknown as { conflicts?: unknown[] }).conflicts).toBeUndefined()
   })
 
+  it('reads a custom block’s name and what it holds in conflict under keys name and block, and settles each', async () => {
+    await newTasks()
+    const list = world.docs.get(listRoomOf(shared))!
+    const customBlock = saveBlock(list, { name: 'Board', blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as CustomBlock['blocks'][number]['block'], text: 'From Ben' }], slots: [] })
+    const ana = JSON.stringify({ blocks: [{ id: 'b1', in: null, block: { kind: 'text' }, text: 'From Ana' }], slots: [] })
+    addPlaceConflict(list, { map: 'blocks', id: customBlock.id, key: 'name' }, [{ value: 'Kanban', by: 'ben' }], CONTENTS_PLACES)
+    addPlaceConflict(list, { map: 'blocks', id: customBlock.id, key: 'block' }, [{ value: ana, by: 'ben' }], CONTENTS_PLACES)
+    const read = (await call('ana', 'read', { collection: shared })).result as unknown as { conflicts: { key: string; standing: unknown; candidates: { value: unknown }[] }[] }
+    expect(read.conflicts.map((each) => each.key).sort()).toEqual(['block', 'name'])
+    expect(read.conflicts.find((each) => each.key === 'name')).toMatchObject({ standing: 'Board', candidates: [{ value: 'Kanban' }, { value: 'Board' }] })
+    expect(read.conflicts.find((each) => each.key === 'block')!.candidates[0]!.value).toBe(ana)
+    const settled = await call('ana', 'update', {
+      collection: shared,
+      changes: [
+        { op: 'settle_conflict', map: 'blocks', id: customBlock.id, key: 'name', value: 'Kanban' },
+        { op: 'settle_conflict', map: 'blocks', id: customBlock.id, key: 'block', value: ana },
+      ],
+    })
+    expect(settled.error).toBeUndefined()
+    expect(((await call('ana', 'read', { collection: shared })).result as unknown as { conflicts?: unknown[] }).conflicts).toBeUndefined()
+    expect(listCustomBlocks(list)[0]!.customBlock).toMatchObject({ name: 'Kanban', blocks: [{ text: 'From Ana' }] })
+  })
+
   it('refuses a reader’s settling', async () => {
     const id = await newTasks()
     addPlaceConflict(world.docs.get(listRoomOf(shared))!, { map: 'documents', id, key: 'title' }, [{ value: 'Chores A', by: 'ben' }], CONTENTS_PLACES)
@@ -1300,6 +1326,47 @@ describe('custom blocks', () => {
     expect(await customBlockList('ben')).toHaveLength(1)
     expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'delete_custom_block', custom_block: customBlock.id }], confirm: true })).result).toEqual([])
     expect(await customBlockList('ben')).toEqual([])
+  })
+
+  it('renames a custom block, keeping its version and who saved it, so a copy placed from it is offered no newer version', async () => {
+    const food = await newFood()
+    const top = opening(await structureOf(food)).id
+    const first = await save('ana', { document: food, block: top, name: 'Places' })
+    const other = await newFood()
+    const [{ id: copy }] = (await call('ana', 'update', { document: other, changes: [{ op: 'place_block', custom_block: first.id }] })).result as unknown as [{ id: string }]
+    const rename = [{ op: 'change_custom_block', custom_block: first.id, name: 'Eateries' }]
+    expect((await call('ana', 'whatif', { collection: shared, changes: rename })).result).toEqual({ would: 'go_through', created: [] })
+    expect((await call('ana', 'update', { collection: shared, changes: rename })).result).toEqual([])
+    expect(await customBlockList('ben')).toMatchObject([{ id: first.id, version: first.version, name: 'Eateries' }])
+    expect((await call('ana', 'whatif', { collection: shared, changes: rename })).result).toEqual({ would: 'change_nothing' })
+    const placed = originOf(world.docs.get(`document_${other}`)!, copy)!
+    expect(newerFor(placed, shared, listCustomBlocks(world.docs.get(listRoomOf(shared))!))).toBeNull()
+    expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'change_custom_block', custom_block: first.id, name: ' ' }] })).error).toBe('change 0 (change_custom_block): A name is 1 to 200 characters.')
+  })
+
+  it('refuses a reader’s renaming of a custom block, and answers an outsider as if there were nothing there', async () => {
+    const food = await newFood()
+    const customBlock = await save('ana', { document: food, block: opening(await structureOf(food)).id, name: 'Places' })
+    expect((await call('ben', 'update', { collection: shared, changes: [{ op: 'change_custom_block', custom_block: customBlock.id, name: 'Mine' }] })).error).toContain('only read')
+    expect((await call('cy', 'update', { collection: shared, changes: [{ op: 'change_custom_block', custom_block: customBlock.id, name: 'Mine' }] })).error).toContain('No such collection')
+    expect(await customBlockList('ana')).toMatchObject([{ name: 'Places' }])
+  })
+
+  it('calls a custom block by the name given, even where the block saved has a name of its own', async () => {
+    const food = await newFood()
+    const top = opening(await structureOf(food)).id
+    await call('ana', 'update', { document: food, changes: [{ op: 'change_block', block: top, set: { name: 'Eateries' } }] })
+    expect(await save('ana', { document: food, block: top, name: 'Places' })).toMatchObject({ name: 'Places' })
+    expect(await save('ana', { document: food, block: top })).toMatchObject({ name: 'Eateries' })
+  })
+
+  it('keeps what a custom block is called when a block with a name of its own is saved over it without a name', async () => {
+    const food = await newFood()
+    const top = opening(await structureOf(food)).id
+    const first = await save('ana', { document: food, block: top, name: 'Places' })
+    await call('ana', 'update', { document: food, changes: [{ op: 'change_block', block: top, set: { name: 'Eateries' } }] })
+    expect(await save('ana', { document: food, block: top, over: first.id })).toMatchObject({ name: 'Places' })
+    expect(await save('ana', { document: food, block: top, over: first.id, name: 'Lunch' })).toMatchObject({ name: 'Lunch' })
   })
 
   it('refuses a change sent by a name it no longer has, as it refuses any it does not know', async () => {

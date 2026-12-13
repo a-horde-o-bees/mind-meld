@@ -228,7 +228,9 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
         const origin = originOf(doc, call.block)
         const same = origin !== null && call.over !== undefined && origin.collection === call.over.collection && origin.block === call.over.block
         const { customBlock, wired, pieces } = liftBlock(doc, call.block, same ? origin.filling : {})
-        return { customBlock: calledAs(customBlock, call.name || getBlock(doc, call.block)?.name || 'Custom block'), wired, pieces }
+        const called = calledAs(customBlock, call.name || getBlock(doc, call.block)?.name || 'Custom block')
+        // A name given calls it so whatever the block itself is called.
+        return { customBlock: call.name ? { ...called, name: call.name } : called, wired, pieces }
       })
     case 'adopt':
       applyOne(doc, { op: 'set_origin', block: call.block, origin: call.origin })

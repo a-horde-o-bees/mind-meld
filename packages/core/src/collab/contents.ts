@@ -37,8 +37,10 @@ export type CollectionChange =
   | { op: 'save_custom_template'; document: string; title?: string; as?: string }
   | { op: 'delete_custom_template'; custom_template: string }
   | { op: 'save_custom_block'; block: saving.CustomBlock; as?: string }
-  /** Every copy placed from the custom block then offers the newer version. */
+  /** Every copy placed from the custom block then offers the newer version. It is called what `block` is called. */
   | { op: 'save_over_custom_block'; custom_block: string; block: saving.CustomBlock }
+  /** Its version and who saved it stay as they are, so no copy is offered a newer version. */
+  | { op: 'change_custom_block'; custom_block: string; name: string }
   | { op: 'delete_custom_block'; custom_block: string }
   /** Keep one candidate of a conflict a read lists, `value` being one of its candidates' values. Writing the place in conflict settles it too. */
   | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
@@ -75,6 +77,7 @@ export const TITLE_MOST = 200
 export const READ_ONLY_COLLECTION = 'This account can only read that collection.'
 const MOST_CHANGES = 500
 const TITLE_RULE = `A title is 1 to ${TITLE_MOST} characters.`
+const NAME_RULE = `A name is 1 to ${TITLE_MOST} characters.`
 const STARTS = ['template', 'structure', 'copy_of'] as const
 // The fields that name something, where `@name` stands for what an earlier change of the list created.
 const NAMING = ['document', 'folder', 'in', 'template', 'copy_of', 'custom_template', 'custom_block'] as const
@@ -99,6 +102,12 @@ export function copyTitle(of: string): string {
 function title(value: string): string {
   const cleaned = value.trim()
   if (cleaned === '' || cleaned.length > TITLE_MOST) throw new OperationError(TITLE_RULE)
+  return cleaned
+}
+
+function name(value: string): string {
+  const cleaned = value.trim()
+  if (cleaned === '' || cleaned.length > TITLE_MOST) throw new OperationError(NAME_RULE)
   return cleaned
 }
 
@@ -268,6 +277,12 @@ function make(doc: Y.Doc, op: string, args: Args, step: Readied, writer: string,
       const entry = customBlockHere(doc, text(args, 'custom_block'))
       const { id, version } = saving.saveOver(doc, entry.id, customBlockOf(args))
       return { id, version }
+    }
+    case 'change_custom_block': {
+      const entry = customBlockHere(doc, text(args, 'custom_block'))
+      const open = contentsConflicts(doc).some((each) => each.map === 'blocks' && each.id === entry.id && each.key === 'name')
+      saving.renameCustomBlock(doc, entry.id, name(text(args, 'name')), open)
+      return null
     }
     case 'delete_custom_block':
       saving.deleteCustomBlock(doc, customBlockHere(doc, text(args, 'custom_block')).id)

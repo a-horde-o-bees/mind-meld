@@ -167,20 +167,47 @@ describe('every conflict in a collection’s contents is kept, with each candida
         converged(at)
       })
 
-      it('keeps a custom block saved over two ways, as one conflict on what it holds', async () => {
+      it('keeps a custom block saved over two ways, as one conflict on what it holds, its name aside', async () => {
         const at = await listRoom()
         await apart(at, (doc) => saveOver(doc, at.board.id, block('Board', 'From Ana')), (doc) => saveOver(doc, at.board.id, block('Board', 'From Ben')), order)
-        const held = conflictAt(at.server, 'blocks', 'saved')!
+        const held = conflictAt(at.server, 'blocks', 'block')!
         expect(held.candidates.map((each) => [JSON.parse(String(each.value)).blocks[0].text, each.by]).sort()).toEqual([['From Ana', 'ana'], ['From Ben', 'ben']])
-        expect(listCustomBlocks(at.server)[0]!.customBlock).toEqual(JSON.parse(String(held.standing)))
-        expect(placesOf(at.server)).toEqual(['blocks|saved'])
+        expect(held.candidates.every((each) => !('name' in JSON.parse(String(each.value))))).toBe(true)
+        expect({ ...JSON.parse(String(held.standing)), name: 'Board' }).toEqual(listCustomBlocks(at.server)[0]!.customBlock)
+        expect(placesOf(at.server)).toEqual(['blocks|block'])
         converged(at)
       })
 
-      it('keeps a custom block renamed two ways, its name being part of what it holds', async () => {
+      it('keeps a custom block renamed two ways as a conflict on its name, what it holds untouched', async () => {
         const at = await listRoom()
-        await apart(at, (doc) => saveOver(doc, at.board.id, block('Kanban')), (doc) => saveOver(doc, at.board.id, block('Tasks')), order)
-        expect(conflictAt(at.server, 'blocks', 'saved')!.candidates.map((each) => JSON.parse(String(each.value)).name).sort()).toEqual(['Kanban', 'Tasks'])
+        await apart(at, (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Kanban' }]), (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Tasks' }]), order)
+        expect(sorted(conflictAt(at.server, 'blocks', 'name')!.candidates)).toEqual([{ value: 'Kanban', by: 'ana' }, { value: 'Tasks', by: 'ben' }])
+        expect(placesOf(at.server)).toEqual(['blocks|name'])
+        expect(listCustomBlocks(at.server)[0]).toMatchObject({ version: at.board.version, customBlock: { ...block('Board'), name: conflictAt(at.server, 'blocks', 'name')!.standing } })
+        converged(at)
+      })
+
+      it('keeps both where one renames a custom block and the other saves it over under the name it had, with no conflict', async () => {
+        const at = await listRoom()
+        await apart(at, (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Kanban' }]), (doc) => saveOver(doc, at.board.id, block('Board', 'From Ben')), order)
+        expect(contentsConflicts(at.server)).toEqual([])
+        expect(listCustomBlocks(at.server)[0]!.customBlock).toEqual(block('Kanban', 'From Ben'))
+        converged(at)
+      })
+
+      it('keeps a conflict on the name where one renames a custom block held whole under saved and the other saves it over under the name it had', async () => {
+        const at = await listRoom()
+        const old = at.ana.getMap<Y.Map<unknown>>('blocks').set('old', new Y.Map<unknown>())
+        old.set('version', 'v1')
+        old.set('order', 'a1')
+        old.set('saved', JSON.stringify(block('Board')))
+        await at.send(at.ana, 'ana')
+        at.receive(at.ben)
+        await apart(at, (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: 'old', name: 'Kanban' }]), (doc) => saveOver(doc, 'old', block('Board', 'From Ben')), order)
+        // Saving it over writes the name it read from inside saved beside what it holds, the place the rename wrote too.
+        expect(placesOf(at.server)).toEqual(['blocks|name'])
+        expect(sorted(conflictAt(at.server, 'blocks', 'name')!.candidates)).toEqual([{ value: 'Board', by: 'ben' }, { value: 'Kanban', by: 'ana' }])
+        expect(listCustomBlocks(at.server).find((each) => each.id === 'old')!.customBlock.blocks[0]!.text).toBe('From Ben')
         converged(at)
       })
 
@@ -357,12 +384,29 @@ describe('settling a conflict in a collection’s contents', () => {
     const at = await listRoom()
     await apart(at, (doc) => saveOver(doc, at.board.id, block('Board', 'From Ana')), (doc) => saveOver(doc, at.board.id, block('Board', 'From Ben')), 'ana first')
     const before = listCustomBlocks(at.server)[0]!.version
-    const kept = conflictAt(at.ana, 'blocks', 'saved')!.candidates.find((each) => String(each.value).includes('From Ana'))!
-    makeContents(at.ana, [{ op: 'settle_conflict', map: 'blocks', id: at.board.id, key: 'saved', value: kept.value }])
+    const kept = conflictAt(at.ana, 'blocks', 'block')!.candidates.find((each) => String(each.value).includes('From Ana'))!
+    makeContents(at.ana, [{ op: 'settle_conflict', map: 'blocks', id: at.board.id, key: 'block', value: kept.value }])
     await at.send(at.ana, 'ana')
     expect(contentsConflicts(at.server)).toEqual([])
-    expect(listCustomBlocks(at.server)[0]!.customBlock.blocks[0]!.text).toBe('From Ana')
+    expect(listCustomBlocks(at.server)[0]!.customBlock).toEqual(block('Board', 'From Ana'))
     expect(listCustomBlocks(at.server)[0]!.version).not.toBe(before)
+  })
+
+  it('settles a conflict on a custom block’s name by renaming it, and one on what it holds by saving it over', async () => {
+    const at = await listRoom()
+    await apart(at, (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Kanban' }]), (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Tasks' }]), 'ana first')
+    makeContents(at.ben, [{ op: 'change_custom_block', custom_block: at.board.id, name: 'Board' }])
+    await at.send(at.ben, 'ben')
+    at.receive(at.ana)
+    expect(contentsConflicts(at.server)).toEqual([])
+    expect(listCustomBlocks(at.server)[0]).toMatchObject({ version: at.board.version, customBlock: { name: 'Board' } })
+    await apart(at, (doc) => saveOver(doc, at.board.id, block('Board', 'From Ana')), (doc) => saveOver(doc, at.board.id, block('Board', 'From Ben')), 'ben first')
+    saveOver(at.ana, at.board.id, block('Board', 'Settled'))
+    await at.send(at.ana, 'ana')
+    at.receive(at.ben)
+    expect(contentsConflicts(at.server)).toEqual([])
+    expect(listCustomBlocks(at.server)[0]!.customBlock).toEqual(block('Board', 'Settled'))
+    converged(at)
   })
 
   for (const order of ORDERS) {

@@ -44,7 +44,7 @@ export function withPage(read: HistoryRead, page: CollectionHistoryPage): Histor
 }
 
 const THINGS: Record<ContentsThing, string> = { document: 'document', folder: 'folder', template: 'custom template', block: 'custom block' }
-const PARTS: Record<CollectionHistoryPart, string> = { name: 'name', icon: 'icon', place: 'place', order: 'place among the others', saved: 'contents', structure: 'structure' }
+const PARTS: Record<CollectionHistoryPart, string> = { name: 'name', icon: 'icon', place: 'place', order: 'place among the others', block: 'contents', structure: 'structure' }
 const ROLES: Record<Role, string> = { editor: 'Editor', reader: 'Reader' }
 
 const quoted = (text: string) => `“${text}”`

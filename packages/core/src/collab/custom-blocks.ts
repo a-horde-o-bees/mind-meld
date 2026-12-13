@@ -487,22 +487,47 @@ export function readCustomBlock(raw: unknown): CustomBlock | null {
   return { name: raw.name, blocks, slots }
 }
 
-// In a collection's list, beside its documents and its templates. Each entry holds its custom block as JSON under the stored key `saved`.
+// In a collection's list, beside its documents and its templates. Each entry holds what its custom block holds as JSON under `block`, and its name under `name`.
 const customBlockMap = (list: Y.Doc) => list.getMap<Y.Map<unknown>>('blocks')
+
+// An entry may instead hold the whole custom block, its name inside, under `saved`. It is read as it is, a `name` beside it standing over the name inside, and written apart the next time it is saved over.
+const LEGACY = 'saved'
+
+/** What an entry holds and what it is called, as JSON with its name inside, or null for one that cannot be read. */
+function storedOf(entry: Y.Map<unknown>): CustomBlock | null {
+  const [held, name, legacy] = [entry.get('block'), entry.get('name'), entry.get(LEGACY)]
+  try {
+    if (typeof held === 'string') return readCustomBlock({ ...(JSON.parse(held) as object), name: typeof name === 'string' ? name : '' })
+    if (typeof legacy !== 'string') return null
+    const whole = JSON.parse(legacy) as object
+    return readCustomBlock(typeof name === 'string' ? { ...whole, name } : whole)
+  } catch {
+    return null
+  }
+}
+
+/** A custom block as its entry stores what it holds: everything but its name. */
+export function heldOf(customBlock: CustomBlock): string {
+  const { name: _name, ...held } = customBlock
+  return JSON.stringify(held)
+}
+
+/** Write what a custom block holds and its name, the name only where it differs, the entry then holding them apart. */
+function write(entry: Y.Map<unknown>, customBlock: CustomBlock): void {
+  entry.set('block', heldOf(customBlock))
+  if (entry.get('name') !== customBlock.name) entry.set('name', customBlock.name)
+  if (entry.has(LEGACY)) entry.delete(LEGACY)
+}
 
 /** The blocks saved to a collection, in the order they were saved. One that cannot be read is left out. */
 export function listCustomBlocks(list: Y.Doc): CustomBlockEntry[] {
   const entries: CustomBlockEntry[] = []
   for (const [id, entry] of customBlockMap(list)) {
-    const [version, order, stored] = [entry.get('version'), entry.get('order'), entry.get('saved')]
-    if (typeof version !== 'string' || typeof order !== 'string' || typeof stored !== 'string') continue
-    try {
-      const customBlock = readCustomBlock(JSON.parse(stored))
-      const by = saverStamp(entry.get(SAVER))
-      if (customBlock) entries.push({ id, version, order, customBlock, ...(by?.version === version ? { by: by.by } : {}) })
-    } catch {
-      // Not JSON: left out like any other that cannot be read.
-    }
+    const [version, order] = [entry.get('version'), entry.get('order')]
+    if (typeof version !== 'string' || typeof order !== 'string') continue
+    const customBlock = storedOf(entry)
+    const by = saverStamp(entry.get(SAVER))
+    if (customBlock) entries.push({ id, version, order, customBlock, ...(by?.version === version ? { by: by.by } : {}) })
   }
   return entries.sort(byOrder)
 }
@@ -514,24 +539,48 @@ export function saveBlock(list: Y.Doc, customBlock: CustomBlock): CustomBlockEnt
     const entry = customBlockMap(list).set(added.id, new Y.Map<unknown>())
     entry.set('version', added.version)
     entry.set('order', added.order)
-    entry.set('saved', JSON.stringify(customBlock))
+    write(entry, customBlock)
   })
   return added
 }
 
-/** Save a block over one saved to the collection, which every copy placed from it then shows as a newer version. */
+/**
+ * Save a block over one saved to the collection, which every copy placed from
+ * it then shows as a newer version. It is called what `customBlock` is
+ * called: to keep its name, give it the name it has.
+ */
 export function saveOver(list: Y.Doc, id: string, customBlock: CustomBlock): CustomBlockEntry {
   const entry = customBlockMap(list).get(id)
   const order = entry?.get('order')
-  if (!entry || typeof order !== 'string') throw new RefusedChange('that custom block is gone')
+  const was = entry ? storedOf(entry) : null
+  if (!entry || typeof order !== 'string' || !was) throw new RefusedChange('that custom block is gone')
   const version = makeId()
   list.transact(() => {
+    // Saving over settles a conflict on what it holds, as writing a document's configuration does, and one on its name where it names it anew.
+    for (const key of ['block', LEGACY]) clearPlaceConflict(list, { map: 'blocks', id, key })
+    if (customBlock.name !== was.name) clearPlaceConflict(list, { map: 'blocks', id, key: 'name' })
     entry.set('version', version)
-    entry.set('saved', JSON.stringify(customBlock))
-    // Saving over settles a conflict on what it holds, as writing a document's configuration does.
-    clearPlaceConflict(list, { map: 'blocks', id, key: 'saved' })
+    write(entry, customBlock)
   })
   return { id, version, order, customBlock }
+}
+
+/**
+ * Call a custom block something else. What it holds, its version and who
+ * saved it stay as they are, an entry holding it whole under `saved` too, so no copy placed from it is offered a newer
+ * version. Renaming settles a conflict on its name, and with `settle` it does
+ * so where the name given is the one that stands.
+ */
+export function renameCustomBlock(list: Y.Doc, id: string, name: string, settle = false): void {
+  const entry = customBlockMap(list).get(id)
+  const was = entry ? storedOf(entry) : null
+  if (!entry || !was) throw new RefusedChange('that custom block is gone')
+  if (was.name === name && !settle) return
+  list.transact(() => {
+    // Settling writes the name even where it already stands, so two who settle it two ways apart are themselves in conflict.
+    entry.set('name', name)
+    clearPlaceConflict(list, { map: 'blocks', id, key: 'name' })
+  })
 }
 
 // Beside what a custom block holds: who sent it, with the version that was then, written by the collection's room alone.
@@ -569,7 +618,8 @@ export function recordSavers(list: Y.Doc, writerAt: (at: WrittenAt) => string, i
       const entry = map.get(id)
       if (!(entry instanceof Y.Map)) continue
       if (entry.has('by')) entry.delete('by')
-      const [version, held, versioned] = [entry.get('version'), entry._map.get('saved'), entry._map.get('version')]
+      const held = [entry._map.get('block'), entry._map.get(LEGACY)].find((item) => item !== undefined && !item.deleted)
+      const [version, versioned] = [entry.get('version'), entry._map.get('version')]
       if (typeof version !== 'string' || !held || !versioned) {
         if (entry.has(SAVER)) entry.delete(SAVER)
         continue

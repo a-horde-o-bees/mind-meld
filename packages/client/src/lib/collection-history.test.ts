@@ -38,6 +38,12 @@ describe('a change to a collection’s contents, as its history words it', () =>
     ])
   })
 
+  it('words a conflict on a custom block’s name or on what it holds by that part', () => {
+    const candidates = [{ value: 'Another version', by: 'ana' }, { value: 'Another version', by: 'ben' }]
+    expect(rows(contents([{ thing: 'block', id: 'b1', name: 'Board', change: 'conflict_kept', part: 'block', candidates }]))[0]!.what).toBe('Kept a conflict over the contents of custom block “Board”')
+    expect(rows(contents([{ thing: 'block', id: 'b1', name: 'Board', change: 'conflict_kept', part: 'name', candidates }]))[0]!.what).toBe('Kept a conflict over the name of custom block “Board”')
+  })
+
   it('names a day folded into one entry by everyone who made it, from when the day’s changes began', () => {
     const item = itemOf(contents([{ thing: 'folder', id: 'f1', name: 'Kept', change: 'added', after: { name: 'Kept', place: top } }], ['ana', 'agent:ben', 'gone'], at - 5 * 60 * 60 * 1000), NAMES)
     expect(item).toMatchObject({ who: 'Ana, Agent of Ben, Deleted account', from: at - 5 * 60 * 60 * 1000 })

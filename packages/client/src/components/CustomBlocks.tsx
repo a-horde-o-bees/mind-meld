@@ -17,6 +17,7 @@ import { UNSETTLED_WORDS } from '@mind-meld/core/lib/unsettled'
 import type { Member } from '../lib/collections'
 import { addable } from '../lib/fullness'
 import { nameWriter, useWriterNames } from '../lib/writer-names'
+import { RenameInput } from './ui'
 import type { Reach } from './RecordsView'
 
 /** Somewhere blocks are saved to and placed from: a collection, for everyone in it, or the person's own collection, for them alone. */
@@ -72,7 +73,7 @@ function useUnsettledCustomBlocks(contents: LocalCollection | null): ReadonlySet
 }
 
 /** What the mark of a custom block in conflict says, and where it is settled. */
-export const unsettledCustomBlockSaid = (label: string) => `Saved over at the same time, each without seeing the other. What shows now stands until one is kept, from the conflicts of ${label} in the sidebar.`
+export const unsettledCustomBlockSaid = (label: string) => `Changed at the same time, each without seeing the other. What shows now stands until one is kept, from the conflicts of ${label} in the sidebar.`
 
 /** The channel onto the collection blocks are saved to, as whoever is looking may change it. */
 const contentsFor = (collectionCustomBlocks: CollectionCustomBlocksSource): LocalCollection => contentsOf(collectionCustomBlocks.list, { id: collectionCustomBlocks.collection, role: collectionCustomBlocks.canSave ? 'editor' : 'reader' })
@@ -116,6 +117,12 @@ export function saverSaid(collectionCustomBlocks: Pick<CollectionCustomBlocks, '
 
 /** That a custom block holds code, and who saved it, in a line. */
 export const codeSaid = (collectionCustomBlocks: CollectionCustomBlocks, by: string | undefined) => `Contains code, saved to ${collectionCustomBlocks.label} by ${saverSaid(collectionCustomBlocks, by)}. It runs apart from the app and reaches only the tables it is wired to.`
+
+/** A block lifted to be saved over a custom block, keeping what the custom block is called whatever the block itself is called. */
+export function savedOver(lifted: CustomBlock, over: CustomBlockEntry, shown: string): CustomBlock {
+  const called = calledAs(lifted, over.customBlock.name || shown)
+  return { ...called, name: over.customBlock.name || called.name }
+}
 
 /**
  * What a block's ⋯ menu offers for saving it: a second copy beside it, saving
@@ -176,7 +183,7 @@ export function SaveActions({ reach, block, shown, index, close }: { reach: Reac
             runLater(async () => {
               if (!window.confirm(`Save this over “${original.customBlock.name}” in ${home.label}? Every copy placed from it will offer the newer version.`)) return
               const { customBlock, wired, pieces } = liftBlock(doc, block.id, origin.filling)
-              const [entry] = await contentsFor(home).change([{ op: 'save_over_custom_block', custom_block: original.id, block: calledAs(customBlock, original.customBlock.name || shown) }])
+              const [entry] = await contentsFor(home).change([{ op: 'save_over_custom_block', custom_block: original.id, block: savedOver(customBlock, original, shown) }])
               data.change([{ op: 'set_origin', block: block.id, origin: { collection: home.collection, block: entry!.id, version: entry!.version!, filling: wired, pieces } }])
             })
           }
@@ -201,6 +208,7 @@ interface Asking {
 export function CustomBlockOffers({ reach, holder, close, onAsk }: { reach: Reach; holder: string | null; close: () => void; onAsk: (asking: Asking) => void }) {
   const reachable = useContext(ReachableCustomBlocks)
   const [open, setOpen] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const { data, shown } = reach
   return (
     <>
@@ -214,45 +222,65 @@ export function CustomBlockOffers({ reach, holder, close, onAsk }: { reach: Reac
             {open === collectionCustomBlocks.collection &&
               collectionCustomBlocks.entries.map((entry) => (
                 <span key={entry.id} className="menu__template">
-                  <button
-                    type="button"
-                    className="menu__nested"
-                    onClick={() => {
-                      const filling = matchSlots(shown, entry.customBlock)
-                      if (unfilled(shown, entry.customBlock, filling).length === 0) attempt(() => place(data, entry.customBlock, filling, { in: holder, from: from(collectionCustomBlocks, entry) }))
-                      else onAsk({ collectionCustomBlocks, entry })
-                      close()
-                    }}
-                  >
-                    {entry.customBlock.name || 'Untitled'}
-                    {collectionCustomBlocks.unsettled?.has(entry.id) && (
-                      <span className="records__unsettled" title={unsettledCustomBlockSaid(collectionCustomBlocks.label)}>
-                        <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
-                      </span>
-                    )}
-                    {hasCode(entry.customBlock) && (
-                      <span className="menu__code" title={codeSaid(collectionCustomBlocks, entry.by)}>
-                        code
-                      </span>
-                    )}
-                  </button>
-                  {collectionCustomBlocks.canSave && (
+                  {renaming === entry.id ? (
+                    <RenameInput
+                      value={entry.customBlock.name}
+                      label="Custom block name"
+                      onDone={(next) => {
+                        setRenaming(null)
+                        if (next !== null) attemptLater(() => contentsFor(collectionCustomBlocks).change([{ op: 'change_custom_block', custom_block: entry.id, name: next }]))
+                      }}
+                    />
+                  ) : (
                     <button
                       type="button"
-                      className="menu__remove"
-                      title="Delete this custom block"
-                      aria-label={`Delete the custom block ${entry.customBlock.name || 'Untitled'}`}
-                      onClick={() =>
-                        attemptLater(() => deleteCustomBlock(contentsFor(collectionCustomBlocks), entry, collectionCustomBlocks.label))
-                      }
+                      className="menu__nested"
+                      onClick={() => {
+                        const filling = matchSlots(shown, entry.customBlock)
+                        if (unfilled(shown, entry.customBlock, filling).length === 0) attempt(() => place(data, entry.customBlock, filling, { in: holder, from: from(collectionCustomBlocks, entry) }))
+                        else onAsk({ collectionCustomBlocks, entry })
+                        close()
+                      }}
                     >
-                      ✕
+                      {entry.customBlock.name || 'Untitled'}
+                      {collectionCustomBlocks.unsettled?.has(entry.id) && (
+                        <span className="records__unsettled" title={unsettledCustomBlockSaid(collectionCustomBlocks.label)}>
+                          <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
+                        </span>
+                      )}
+                      {hasCode(entry.customBlock) && (
+                        <span className="menu__code" title={codeSaid(collectionCustomBlocks, entry.by)}>
+                          code
+                        </span>
+                      )}
                     </button>
                   )}
+                  {renaming !== entry.id && <CustomBlockActions collectionCustomBlocks={collectionCustomBlocks} entry={entry} onRename={() => setRenaming(entry.id)} />}
                 </span>
               ))}
           </span>
         ))}
+    </>
+  )
+}
+
+/** Beside a custom block where it is offered, for someone who may change the collection it is saved to: renaming it and deleting it. */
+export function CustomBlockActions({ collectionCustomBlocks, entry, onRename }: { collectionCustomBlocks: CollectionCustomBlocks; entry: CustomBlockEntry; onRename: () => void }) {
+  if (!collectionCustomBlocks.canSave) return null
+  return (
+    <>
+      <button type="button" className="menu__remove" title="Rename this custom block" aria-label={`Rename the custom block ${entry.customBlock.name || 'Untitled'}`} onClick={onRename}>
+        ✎
+      </button>
+      <button
+        type="button"
+        className="menu__remove"
+        title="Delete this custom block"
+        aria-label={`Delete the custom block ${entry.customBlock.name || 'Untitled'}`}
+        onClick={() => attemptLater(() => deleteCustomBlock(contentsFor(collectionCustomBlocks), entry, collectionCustomBlocks.label))}
+      >
+        ✕
+      </button>
     </>
   )
 }
