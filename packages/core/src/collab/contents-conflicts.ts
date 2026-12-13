@@ -2,15 +2,22 @@ import type * as Y from 'yjs'
 import { entryAt, plain } from './conflict-entries'
 import { PLACE_KEYS, settles, updateListed } from './collection-list'
 import { listPlaceConflicts, type ConflictingPlaces, type Place, type PlaceConflict } from './place-conflicts'
+import type { Held } from './conflict-entries'
 import { listCustomBlocks, readCustomBlock, renameCustomBlock, saveOver } from './custom-blocks'
 
 /**
  * A collection's contents keep their conflicts as a document keeps its own:
  * each value two people set at one place without sight of each other's is
  * kept, under the same key shape, in the list's own `conflicts` map
- * (`conflict-entries.ts`). What combining kept stands meanwhile, and writing
- * the place settles it.
+ * (`conflict-entries.ts`). A part in conflict has no value until one is kept:
+ * a read leaves it out of the thing and names it under the thing's
+ * `unsettled`. Writing the part settles it.
  */
+
+/** A place of the contents in conflict, with every value set there, each with its writer. */
+export interface ContentsConflict extends Place {
+  candidates: Held[]
+}
 
 /** What can be in conflict in a collection's list, by map. A custom block's `block` is what it holds, its name aside. */
 export const CONTENTS_PLACES: ConflictingPlaces = {
@@ -34,14 +41,55 @@ function nameless(value: unknown): unknown {
   }
 }
 
-function asBlock(conflict: PlaceConflict): PlaceConflict | null {
+function asBlock(conflict: PlaceConflict): ContentsConflict | null {
   const candidates = conflict.candidates.map((each) => ({ ...each, value: nameless(each.value) })).filter((each, at, all) => all.findIndex((other) => other.value === each.value) === at)
-  return candidates.length > 1 ? { ...conflict, key: 'block', standing: nameless(conflict.standing), candidates } : null
+  return candidates.length > 1 ? { map: conflict.map, id: conflict.id, key: 'block', candidates } : null
 }
 
-/** Every place of the contents still in question, each with what stands there meanwhile and every candidate with its writer. */
-export function contentsConflicts(list: Y.Doc): PlaceConflict[] {
-  return listPlaceConflicts(list).flatMap((each) => (inContents(each) ? [each] : isLegacy(each) ? (asBlock(each) ?? []) : []))
+/** Every place of the contents still in question, each with every candidate and its writer. */
+export function contentsConflicts(list: Y.Doc): ContentsConflict[] {
+  return listPlaceConflicts(list).flatMap(({ map, id, key, candidates }) => {
+    const place = { map, id, key }
+    if (inContents(place)) return [{ ...place, candidates }]
+    return isLegacy(place) ? (asBlock({ ...place, candidates }) ?? []) : []
+  })
+}
+
+/**
+ * The parts of a thing a read names, by the key each is stored under where it
+ * can be in conflict. Where a thing sits is one part of two keys: either in
+ * conflict leaves both unsettled. What a custom block holds, its name aside,
+ * is read as `customBlock`.
+ */
+const READ_AS: Record<string, Record<string, readonly string[]>> = {
+  documents: { title: ['title'], icon: ['icon'], folder: PLACE_KEYS.documents, order: PLACE_KEYS.documents },
+  folders: { title: ['title'], parent: PLACE_KEYS.folders, order: PLACE_KEYS.folders },
+  templates: { title: ['title'], icon: ['icon'], structure: ['structure'] },
+  blocks: { name: ['name'], block: ['customBlock'] },
+}
+
+const RANKED = ['title', 'name', 'icon', 'folder', 'parent', 'order', 'structure', 'customBlock']
+
+/** By `map|id`, the parts of each thing of the contents that are in conflict, as its read names them. */
+export function unsettledParts(list: Y.Doc): Map<string, string[]> {
+  const found = new Map<string, string[]>()
+  if (list.getMap('conflicts').size === 0) return found
+  for (const { map, id, key } of contentsConflicts(list)) {
+    const at = `${map}|${id}`
+    found.set(at, [...new Set([...(found.get(at) ?? []), ...(READ_AS[map]?.[key] ?? [])])].sort((a, b) => RANKED.indexOf(a) - RANKED.indexOf(b)))
+  }
+  return found
+}
+
+/** A thing as a read gives it: the parts in conflict are left out, and named under `unsettled`. */
+export type Unsettling<T, P extends keyof T> = Omit<T, P> & Partial<Pick<T, P>> & { unsettled?: P[] }
+
+/** `thing` with the parts in `parts` left out and named under `unsettled`, or as it is where none are. */
+export function unsettle<T extends object, P extends keyof T>(thing: T, parts: readonly string[] | undefined): Unsettling<T, P> {
+  if (!parts || parts.length === 0) return thing
+  const read: Record<string, unknown> = { ...(thing as Record<string, unknown>) }
+  for (const part of parts) delete read[part]
+  return { ...read, unsettled: [...parts] } as unknown as Unsettling<T, P>
 }
 
 /** The keys that together say where a thing sits, where `place` is one of them: keeping one of them settles where it sits. */

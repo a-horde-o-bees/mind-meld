@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { ContentsReplay, type CollectionHistoryDifference } from './collection-history'
-import { createFolder, listDocument } from './collection-list'
+import { createFolder, listDocument, moveListed } from './collection-list'
 import { makeContents } from './contents'
 import { CONTENTS_PLACES, settleContentsConflict } from './contents-conflicts'
 import { addPlaceConflict } from './place-conflicts'
@@ -72,7 +72,8 @@ describe('a step of a collection’s list, read as the differences it made', () 
     expect(make([{ op: 'change_custom_block', custom_block: id, name: 'Kanban' }])).toEqual([{ thing: 'block', id, name: 'Kanban', change: 'renamed', before: 'Board', after: 'Kanban' }])
     expect(make([{ op: 'save_over_custom_block', custom_block: id, block: block('Kanban', 'Changed') }])).toEqual([{ thing: 'block', id, name: 'Kanban', change: 'saved_over', before: 'Kanban', after: 'Kanban' }])
     expect(step(() => addPlaceConflict(doc, { map: 'blocks', id, key: 'name' }, [{ value: 'Tasks', by: 'ana' }], CONTENTS_PLACES))).toEqual([
-      { thing: 'block', id, name: 'Kanban', change: 'conflict_kept', part: 'name', candidates: [{ value: 'Tasks', by: 'ana' }, { value: 'Kanban', by: 'unknown' }] },
+      // Called "Unsettled" while its name is in conflict.
+      { thing: 'block', id, name: 'Unsettled', change: 'conflict_kept', part: 'name', candidates: [{ value: 'Tasks', by: 'ana' }, { value: 'Kanban', by: 'unknown' }] },
     ])
     expect(make([{ op: 'change_custom_block', custom_block: id, name: 'Tasks' }])).toContainEqual({ thing: 'block', id, name: 'Tasks', change: 'conflict_settled', part: 'name', kept: { value: 'Tasks', by: 'ana' }, candidates: [{ value: 'Tasks', by: 'ana' }, { value: 'Kanban', by: 'unknown' }] })
     const other = JSON.stringify({ blocks: block('', 'Other').blocks, slots: [] })
@@ -166,6 +167,25 @@ describe('a step of a collection’s list, read as the differences it made', () 
     expect(kept).toEqual([{ thing: 'document', id: plan, name: expect.any(String), change: 'conflict_kept', part: 'name', candidates: [{ value: 'Packing', by: 'ana' }, { value: 'Luggage', by: 'ben' }] }])
     const settled = room(() => settleContentsConflict(doc, { map: 'documents', id: plan, key: 'title' }, 'Luggage'))
     expect(settled).toContainEqual({ thing: 'document', id: plan, name: 'Luggage', change: 'conflict_settled', part: 'name', kept: { value: 'Luggage', by: 'ben' }, candidates: [{ value: 'Packing', by: 'ana' }, { value: 'Luggage', by: 'ben' }] })
+  })
+
+  it('names a thing whose name is in conflict "Unsettled", in its own lines and in the lines that name it as a place or a neighbour', () => {
+    const { doc, replay } = list()
+    const trips = createFolder(doc, 'Trips')
+    const plan = listDocument(doc, 'document', 'Plan', 'ana')
+    listDocument(doc, 'document', 'Notes', 'ana')
+    replay.step(Y.encodeStateAsUpdate(doc))
+    const step = (change: () => void) => {
+      const before = Y.encodeStateVector(doc)
+      change()
+      return replay.step(Y.encodeStateAsUpdate(doc, before))
+    }
+    expect(step(() => addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'ana' }, { value: 'Plan B', by: 'ben' }], CONTENTS_PLACES))).toMatchObject([{ name: 'Unsettled', change: 'conflict_kept' }])
+    expect(step(() => addPlaceConflict(doc, { map: 'folders', id: trips.id, key: 'title' }, [{ value: 'Trips', by: 'ana' }, { value: 'Travel', by: 'ben' }], CONTENTS_PLACES))).toMatchObject([{ name: 'Unsettled', change: 'conflict_kept' }])
+    expect(step(() => moveListed(doc, idOf(doc, 'documents', 'Notes'), 0, trips.id))).toMatchObject([{ name: 'Notes', change: 'moved', after: { folder: trips.id, title: 'Unsettled' } }])
+    expect(step(() => moveListed(doc, idOf(doc, 'documents', 'Notes'), 0, null))).toMatchObject([{ name: 'Notes', change: 'moved', before: { title: 'Unsettled' } }])
+    expect(step(() => moveListed(doc, idOf(doc, 'documents', 'Notes'), 99, null))).toMatchObject([{ change: 'reordered', between: ['Unsettled', null] }])
+    expect(replay.calledNow(plan.id)).toBe('Unsettled')
   })
 
   it('reads a folder in conflict by its title, and the top of the collection as such', () => {

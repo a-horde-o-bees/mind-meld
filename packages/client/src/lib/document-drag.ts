@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
-import type { Folder } from '@mind-meld/core/collab/collection-channel'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { ReadFolder } from '@mind-meld/core/collab/collection-channel'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
 
 /**
  * What is being dragged out of a collection's tree. The browser hides a
@@ -16,7 +16,7 @@ export interface TreeDrag {
 }
 
 /** A document, or a folder standing for itself and everything under it. */
-export type Entry = { kind: 'doc'; listed: ListedDocument } | { kind: 'folder'; folder: Folder }
+export type Entry = { kind: 'doc'; listed: ReadDocument } | { kind: 'folder'; folder: ReadFolder }
 
 let current: TreeDrag | null = null
 const listeners = new Set<() => void>()

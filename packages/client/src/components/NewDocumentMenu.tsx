@@ -1,15 +1,16 @@
-import { useMemo, useState } from 'react'
-import type { LocalCollection, CustomTemplate } from '@mind-meld/core/collab/collection-channel'
+import { useState } from 'react'
+import type { LocalCollection, ReadTemplate } from '@mind-meld/core/collab/collection-channel'
 import { deleteTemplate } from '../collab/deleting'
-import { conflictedIn, useContentsConflicts, useContentsValue } from '../collab/contents'
+import { useContentsValue } from '../collab/contents'
 import { UNSETTLED_WORDS } from '@mind-meld/core/lib/unsettled'
 import { reporting } from './DocumentMenu'
 import { BASIC, groupTemplates } from '@mind-meld/core/collab/templates'
 import { starterOf, starterOfCustom, type Starter } from '../collab/transfer'
+import { shownTitle, ShownIcon } from './UnsettledNames'
 
-const NO_TEMPLATES: CustomTemplate[] = []
+const NO_TEMPLATES: ReadTemplate[] = []
 
-const UNSETTLED_TEMPLATE = 'Changed at the same time, each without seeing the other. What shows now stands until one is kept, from the collection’s conflicts in the sidebar.'
+const UNSETTLED_TEMPLATE = 'Changed at the same time, each without seeing the other. Keep the one that should stand in the collection’s conflicts in the sidebar before starting from it.'
 
 /**
  * What a new document can start as: the plain kinds, each just that one thing,
@@ -19,8 +20,6 @@ const UNSETTLED_TEMPLATE = 'Changed at the same time, each without seeing the ot
 export function NewDocumentItems({ contents, onPick }: { contents: LocalCollection; onPick: (starter: Starter) => void }) {
   const [expanded, setExpanded] = useState(false)
   const customTemplates = useContentsValue(contents, (read) => read.templates(), NO_TEMPLATES)
-  const conflicts = useContentsConflicts(contents)
-  const unsettled = useMemo(() => conflictedIn(conflicts, 'templates'), [conflicts])
   return (
     <>
       {BASIC.map((template) => (
@@ -41,32 +40,38 @@ export function NewDocumentItems({ contents, onPick }: { contents: LocalCollecti
               </button>
             ))}
             {group.custom.map((template) => (
-              <div key={template.id} className="menu__template">
-                <button type="button" className="menu__nested" onClick={() => onPick(starterOfCustom(template))}>
-                  <span aria-hidden="true">{template.icon}</span> {template.title}
-                  {unsettled.has(template.id) && (
-                    <span className="records__unsettled" title={UNSETTLED_TEMPLATE}>
-                      <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="menu__remove"
-                  title={`Delete the template “${template.title}”`}
-                  aria-label={`Delete the template ${template.title}`}
-                  onClick={() =>
-                    void reporting(async () => {
-                      await deleteTemplate(contents, template)
-                    })
-                  }
-                >
-                  ✕
-                </button>
-              </div>
+              <CustomTemplateItem
+                key={template.id}
+                template={template}
+                onPick={() => onPick(starterOfCustom(template))}
+                onDelete={() =>
+                  void reporting(async () => {
+                    await deleteTemplate(contents, template)
+                  })
+                }
+              />
             ))}
           </div>
         ))}
     </>
+  )
+}
+
+/** A custom template where it is offered. One in conflict is marked, and starting from it is refused, saying why. */
+export function CustomTemplateItem({ template, onPick, onDelete }: { template: ReadTemplate; onPick: () => void; onDelete: () => void }) {
+  return (
+    <div className="menu__template">
+      <button type="button" className="menu__nested" onClick={onPick}>
+        <ShownIcon thing={template} /> {template.title !== undefined && shownTitle(template)}
+        {template.unsettled && (
+          <span className="records__unsettled" title={UNSETTLED_TEMPLATE}>
+            <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
+          </span>
+        )}
+      </button>
+      <button type="button" className="menu__remove" title={`Delete the template “${shownTitle(template)}”`} aria-label={`Delete the template ${shownTitle(template)}`} onClick={onDelete}>
+        ✕
+      </button>
+    </div>
   )
 }

@@ -358,6 +358,41 @@ button.records__unsettled.sidebar__conflict {
   text-decoration: none;
 }
 
+/* A document or folder whose title is in conflict: every candidate under one mark, as a value in conflict is shown in a document. */
+.sidebar__conflicted {
+  flex: 1;
+  justify-items: start;
+  margin: 2px 0;
+  padding: 2px 4px;
+}
+
+.sidebar__conflicted .sidebar__conflict {
+  padding: 2px;
+}
+
+.sidebar__conflicted .sidebar__open {
+  align-items: flex-start;
+  width: 100%;
+  padding: 2px 4px;
+}
+
+.unsettled-titles {
+  display: grid;
+  min-width: 0;
+}
+
+.unsettled-titles__one {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What has no settled place, with what is under it, above the rest. */
+.sidebar__unsettled-group .sidebar__item-title {
+  color: var(--warn);
+  font-weight: 600;
+}
+
 .sidebar__item.is-active {
   background: var(--accent-soft);
 }
@@ -5633,4 +5668,11 @@ select.is-unsettled {
   .free__list {
     padding: 4px 12px 12px;
   }
+}
+
+/* A custom block whose name is in conflict, where it is listed: every name under one mark. */
+.menu__conflicted {
+  display: inline-grid;
+  padding: 2px 6px;
+  text-align: left;
 }

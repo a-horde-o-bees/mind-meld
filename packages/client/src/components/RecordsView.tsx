@@ -49,7 +49,8 @@ import { readSeen, type Seen } from '@mind-meld/core/lib/seen'
 import { setMode } from '../lib/doc-mode'
 import { useRoute } from '../lib/router'
 import { useEditing } from '../lib/editing'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
+import { shownTitle } from './UnsettledNames'
 import { forecast, parseSchedule, withTaken, type Schedule } from '@mind-meld/core/lib/schedule'
 import { aggregate, aggregateOver, arrange, counted, nested, sorter, type Aggregate, type AggregateKind, type Arranged, type Filter, type Sort } from '@mind-meld/core/lib/arrange'
 import { UNSETTLED, UNSETTLED_WORDS, isUnsettled, unsettledIn, type Unsettled, type Verdict } from '@mind-meld/core/lib/unsettled'
@@ -73,7 +74,7 @@ interface Props {
   collectionId: string
   /** What the collection is called, for the way to free its storage when it is full. */
   collectionName: string
-  listed: ListedDocument
+  listed: ReadDocument
   handle: DocHandle
   listDoc: Y.Doc
   /** Where this document's blocks can be saved to and placed from. */
@@ -397,7 +398,7 @@ export function NothingYet({ synced }: { synced: boolean }) {
 
 interface BodyProps {
   collectionId: string
-  listed: ListedDocument
+  listed: ReadDocument
   handle: DocHandle
   /** The block to open on in place of the one this device chose, where the document still opens through it. */
   openOn?: string
@@ -439,7 +440,7 @@ function DocumentPage({ collectionId, listed, handle, first, openOn }: BodyProps
   const opened = here && route.record ? shown.record(route.record) : null
   // What this device has chosen to open the document on, read from whichever copy of it is drawn: a version that lacks it shows its first.
   const chosen = useChosenBlock(listed.id)
-  const documentTitle = listed.title || 'Untitled'
+  const documentTitle = shownTitle(listed)
   const opening = openingOn(shown, openOn ?? chosen)
   const readOnly = useReadOnly()
   // Never said of a copy standing at an earlier version.

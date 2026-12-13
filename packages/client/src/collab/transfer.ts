@@ -1,8 +1,8 @@
 import * as Y from 'yjs'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
 import type { Base } from '@mind-meld/core/lib/types'
-import { copyTitle } from '@mind-meld/core/collab/contents'
-import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type CustomTemplate } from '@mind-meld/core/collab/collection-channel'
+import { copyTitle, DEFAULT_ICONS, shownTitle } from '@mind-meld/core/collab/contents'
+import { localCollection, type Beyond, type CollectionChange, type LocalCollection, type ReadTemplate } from '@mind-meld/core/collab/collection-channel'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type Template, type TemplateStructure } from '@mind-meld/core/collab/templates'
 import { Refused } from '../lib/saving'
@@ -120,7 +120,7 @@ export function contentsOf(list: Y.Doc, changing: Changing): LocalCollection {
  * Move a document to another collection, as one online change: the server
  * moves it, lists it there and unlists it here. Answers it as listed there.
  */
-export async function moveDocument(listed: ListedDocument, fromCollectionId: string, targetCollectionId: string): Promise<ListedDocument> {
+export async function moveDocument(listed: ReadDocument, fromCollectionId: string, targetCollectionId: string): Promise<ReadDocument> {
   const [done] = await onlineOf(fromCollectionId).change([{ op: 'move_document_to', document: listed.id, collection: targetCollectionId }])
   return done && 'documents' in done ? (done.documents[0] ?? listed) : listed
 }
@@ -139,7 +139,7 @@ export async function transferFolder(
   fromCollectionId: string,
   targetCollectionId: string,
   writerId: string,
-): Promise<ListedDocument[]> {
+): Promise<ReadDocument[]> {
   if (kind === 'move') {
     const [done] = await onlineOf(fromCollectionId).change([{ op: 'move_folder_to', folder: folderId, collection: targetCollectionId }])
     return done && 'documents' in done ? done.documents : []
@@ -155,26 +155,26 @@ export async function transferFolder(
 }
 
 /** Copy a folder with what is under it, each folder and document where it stands among the others there. */
-async function copyFolder(folderId: string, fromList: Y.Doc, fromCollectionId: string, targetList: Y.Doc, targetCollectionId: string, writerId: string): Promise<ListedDocument[]> {
+async function copyFolder(folderId: string, fromList: Y.Doc, fromCollectionId: string, targetList: Y.Doc, targetCollectionId: string, writerId: string): Promise<ReadDocument[]> {
   const from = contentsOf(fromList, { id: fromCollectionId })
   const into = contentsOf(targetList, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId })
   const root = from.folders().find((folder) => folder.id === folderId)
   if (!root) return []
   // Each folder after the one it is in, each named for the folder it copies.
-  const planting: CollectionChange[] = [{ op: 'add_folder', title: root.title || 'Untitled', as: root.id }]
-  const documents: { listed: ListedDocument; folder: string; index: number }[] = []
+  const planting: CollectionChange[] = [{ op: 'add_folder', title: shownTitle(root), as: root.id }]
+  const documents: { listed: ReadDocument; folder: string; index: number }[] = []
   for (let at = 0; at < planting.length; at += 1) {
     const parent = (planting[at] as { as: string }).as
     from.children(parent).forEach((child, index) => {
-      if (child.kind === 'folder') planting.push({ op: 'add_folder', title: child.folder.title || 'Untitled', in: `@${parent}`, as: child.id })
+      if (child.kind === 'folder') planting.push({ op: 'add_folder', title: shownTitle(child.folder), in: `@${parent}`, as: child.id })
       else documents.push({ listed: child.listed, folder: parent, index })
     })
   }
   const planted = new Map((await into.change(planting)).map((made) => [made.as!, made.id]))
-  const arrived: ListedDocument[] = []
+  const arrived: ReadDocument[] = []
   for (const { listed, folder, index } of documents) {
     try {
-      arrived.push(await copyInto(into, listed, listed.title || 'Untitled', planted.get(folder)!, index))
+      arrived.push(await copyInto(into, listed, shownTitle(listed), planted.get(folder)!, index))
     } catch (err) {
       // A copy refused before any of its documents arrived leaves no empty folders looking copied.
       if (err instanceof Refused && arrived.length === 0) await into.change([...planted.values()].reverse().map((id) => ({ op: 'delete_folder', folder: id })))
@@ -185,7 +185,7 @@ async function copyFolder(folderId: string, fromList: Y.Doc, fromCollectionId: s
 }
 
 /** List a new document through `into` that starts as a copy of what `listed` holds now. */
-async function copyInto(into: LocalCollection, listed: ListedDocument, title: string, folder: string | null = null, index?: number): Promise<ListedDocument> {
+async function copyInto(into: LocalCollection, listed: ReadDocument, title: string, folder: string | null = null, index?: number): Promise<ReadDocument> {
   const [created] = await into.change([
     { op: 'add_document', title, icon: listed.icon, ...(listed.base ? { base: listed.base } : {}), copy_of: listed.id, in: folder, ...(index === undefined ? {} : { index }) },
   ])
@@ -194,30 +194,30 @@ async function copyInto(into: LocalCollection, listed: ListedDocument, title: st
 
 /** Make a separate document in `targetCollectionId` that starts as a copy of `listed`. */
 export async function copyDocument(
-  listed: ListedDocument,
+  listed: ReadDocument,
   fromCollectionId: string,
   targetCollectionId: string,
   writerId: string,
-): Promise<ListedDocument> {
+): Promise<ReadDocument> {
   const listRoom = listRoomFor(targetCollectionId)
   const list = acquireDoc(listRoom, targetCollectionId)
   try {
     await synced(list)
-    return await copyInto(contentsOf(list.doc, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId }), listed, copyTitle(listed.title))
+    return await copyInto(contentsOf(list.doc, { id: targetCollectionId, writer: writerId, copiedFrom: fromCollectionId }), listed, copyTitle(shownTitle(listed)))
   } finally {
     releaseDoc(listRoom)
   }
 }
 
-/** What a new document starts from: one of the app's templates, or one saved in its collection. */
-export type Starter = { title: string; icon: string; base: Base; from: { template: Template } | { structure: string } }
+/** What a new document starts from: one of the app's templates, or one saved in its collection, by its id. */
+export type Starter = { title: string; icon: string; base: Base; from: { template: Template } | { custom: string } }
 
 export function starterOf(template: Template): Starter {
   return { title: template.title, icon: template.icon, base: template.base, from: { template } }
 }
 
-export function starterOfCustom(template: CustomTemplate): Starter {
-  return { title: template.title, icon: template.icon, base: template.base, from: { structure: template.structure } }
+export function starterOfCustom(template: ReadTemplate): Starter {
+  return { title: shownTitle(template), icon: template.icon ?? DEFAULT_ICONS.document, base: template.base, from: { custom: template.id } }
 }
 
 /**
@@ -230,15 +230,16 @@ export async function createDocument(
   starter: Starter,
   writerId: string,
   folder: string | null = null,
-): Promise<ListedDocument> {
+): Promise<ReadDocument> {
   const contents = contentsOf(list, { id: collectionId, writer: writerId })
-  const from = 'template' in starter.from ? { template: starter.from.template.key } : { structure: starter.from.structure }
+  // A custom template is named by its id, so the channel refuses one in conflict.
+  const from = { template: 'template' in starter.from ? starter.from.template.key : starter.from.custom }
   const [created] = await contents.change([{ op: 'add_document', title: starter.title, icon: starter.icon, base: starter.base, in: folder, ...from }])
   return contents.document(created!.id)!
 }
 
 /** Offer a document's structure and blocks, without its data, as a template to everyone in its collection. */
-export async function saveAsTemplate(listed: ListedDocument, collectionId: string, list: Y.Doc): Promise<CustomTemplate> {
+export async function saveAsTemplate(listed: ReadDocument, collectionId: string, list: Y.Doc): Promise<ReadTemplate> {
   const contents = contentsOf(list, { id: collectionId })
   const [created] = await contents.change([{ op: 'save_custom_template', document: listed.id }])
   return contents.templates().find((template) => template.id === created!.id)!

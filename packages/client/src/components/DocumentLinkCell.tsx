@@ -4,6 +4,7 @@ import { listRoomFor } from '../collab/docs'
 import { useDoc } from '../collab/hooks'
 import { documentLinkFromAddress, linkedDocument, locateDocument } from '../lib/document-link'
 import { buildHash } from '../lib/router'
+import { shownTitle, ShownIcon } from './UnsettledNames'
 
 export function DocumentLinkCell({
   value,
@@ -94,7 +95,7 @@ function LinkedDocument({ link }: { link: string }) {
   }
   return (
     <a className="records__chip" href={buildHash({ collectionId, type: target.type, id: target.id })}>
-      {listed.icon} {listed.title || 'Untitled'}
+      <ShownIcon thing={listed} /> {shownTitle(listed)}
     </a>
   )
 }

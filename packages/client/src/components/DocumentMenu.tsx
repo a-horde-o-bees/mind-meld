@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type * as Y from 'yjs'
-import type { Folder, LocalCollection } from '@mind-meld/core/collab/collection-channel'
+import type { ReadFolder, LocalCollection } from '@mind-meld/core/collab/collection-channel'
 import { deleteDocument } from '../collab/deleting'
 import { roomFor } from '../collab/docs'
 import { askChangedAt } from '../collab/last-edit'
@@ -10,10 +10,11 @@ import { copyDocument, moveDocument, saveAsTemplate, transferFolder } from '../c
 import { canWrite, type Collection } from '../lib/collections'
 import { relativeTime } from '../lib/format'
 import { useRoute } from '../lib/router'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
 import { Refused } from '../lib/saving'
 import { showRefusal } from './RefusalNotice'
 import { Menu } from './ui'
+import { shownTitle } from '@mind-meld/core/collab/contents'
 
 export async function reporting(action: () => Promise<void>): Promise<void> {
   try {
@@ -29,28 +30,28 @@ export async function reporting(action: () => Promise<void>): Promise<void> {
 /** What can be done to a document as a whole, wherever it is asked for. */
 export function useDocumentActions(selfId: string) {
   const [route, navigate] = useRoute()
-  const open = (collectionId: string, listed: ListedDocument) => navigate({ collectionId, type: listed.type, id: listed.id })
+  const open = (collectionId: string, listed: ReadDocument) => navigate({ collectionId, type: listed.type, id: listed.id })
 
   return {
     open,
-    move: (listed: ListedDocument, fromCollectionId: string, target: Collection) =>
+    move: (listed: ReadDocument, fromCollectionId: string, target: Collection) =>
       reporting(async () => {
         await moveDocument(listed, fromCollectionId, target.id)
         // Its address names the collection it has just left.
         if (route.id === listed.id) open(target.id, listed)
       }),
-    copy: (listed: ListedDocument, fromCollectionId: string, target: Collection) =>
+    copy: (listed: ReadDocument, fromCollectionId: string, target: Collection) =>
       reporting(async () => {
         open(target.id, await copyDocument(listed, fromCollectionId, target.id, selfId))
       }),
     /** Move or copy a folder with everything under it. */
-    transferFolder: (kind: 'move' | 'copy', folder: Folder, fromList: Y.Doc, fromCollectionId: string, target: Collection) =>
+    transferFolder: (kind: 'move' | 'copy', folder: ReadFolder, fromList: Y.Doc, fromCollectionId: string, target: Collection) =>
       reporting(async () => {
         const arrived = await transferFolder(kind, folder.id, fromList, fromCollectionId, target.id, selfId)
         const shown = kind === 'move' ? arrived.find((listed) => listed.id === route.id) : undefined
         if (shown) open(target.id, shown)
       }),
-    remove: (listed: ListedDocument, contents: LocalCollection) =>
+    remove: (listed: ReadDocument, contents: LocalCollection) =>
       reporting(async () => {
         await deleteDocument(contents, listed)
       }),
@@ -78,7 +79,7 @@ export function Updated({ at }: { at: number | null }) {
 }
 
 interface Props {
-  listed: ListedDocument
+  listed: ReadDocument
   collection: Collection
   /** Every collection of this account. Those it can write in are where a document can go. */
   collections: Collection[]
@@ -92,7 +93,7 @@ interface Props {
 /** The ⋯ menu of one document: the same list on its row in the tree and beside its name when open. */
 export function DocumentMenu(props: Props) {
   return (
-    <Menu label="⋯" title={`${props.listed.title || 'Untitled'} actions`} align="right" floating={props.floating}>
+    <Menu label="⋯" title={`${shownTitle(props.listed)} actions`} align="right" floating={props.floating}>
       {(close) => <DocumentActions {...props} close={close} />}
     </Menu>
   )
@@ -117,7 +118,7 @@ function DocumentActions({ listed, collection, collections, listDoc, selfId, onR
       <button
         type="button"
         onClick={() => {
-          const icon = window.prompt('Icon (an emoji)', listed.icon)
+          const icon = window.prompt('Icon (an emoji)', listed.icon ?? '')
           if (icon !== null && icon.trim()) void reporting(async () => { await contents.change([{ op: 'change_document', document: listed.id, icon }]) })
           close()
         }}

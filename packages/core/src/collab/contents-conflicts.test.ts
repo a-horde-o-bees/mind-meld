@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { createFolder, deleteFolder, getListed, listDocument, listFolders, listedDocuments, moveFolder, moveListed, updateListed } from './collection-list'
+import { createFolder, deleteFolder, getListed, listChildren, listDocument, listFolders, listedDocuments, moveFolder, moveListed, updateListed } from './collection-list'
 import { conflictsMap } from './conflict-entries'
 import { contentsConflicts, CONTENTS_PLACES, settleContentsConflict } from './contents-conflicts'
-import { contentsWhatIf, makeContents } from './contents'
+import { contentsWhatIf, customBlockName, makeContents, placeable, readChildren, readCustomBlocks, readDocument, readDocuments, readFolders, readTemplates, UNSETTLED_TEMPLATE } from './contents'
 import { localCollection } from './collection-channel'
 import { addPlaceConflict, DOCUMENT_PLACES, type Place } from './place-conflicts'
 import { heldOf, listCustomBlocks, saveBlock, saveOver, type CustomBlock } from './custom-blocks'
@@ -71,25 +71,24 @@ describe('what a collection’s list keeps in conflict', () => {
     expect(DOCUMENT_PLACES).toEqual({ fields: null, choices: null, tables: null, records: ['$order'] })
   })
 
-  it('reads each with what stands meanwhile and every candidate with its writer, what stands among them', () => {
+  it('reads each with every candidate and its writer, and nothing that stands meanwhile', () => {
     const { doc, plan } = list()
     updateListed(doc, plan.id, { title: 'Plan B' })
     addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }], CONTENTS_PLACES)
-    expect(contentsConflicts(doc)).toEqual([{ map: 'documents', id: plan.id, key: 'title', standing: 'Plan B', candidates: [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }] }])
+    expect(contentsConflicts(doc)).toEqual([{ map: 'documents', id: plan.id, key: 'title', candidates: [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }] }])
     expect(localCollection(doc).conflicts()).toEqual(contentsConflicts(doc))
-    expect(titled(doc, plan.id)).toBe('Plan B')
   })
 
-  it('reads a thing at the top as standing at null, whether its top is stored as null or not stored, as an older copy leaves it', () => {
+  it('lists the top among the candidates of a place in conflict, whether the top is stored as null or not stored, as an older copy leaves it', () => {
     const { doc, trips, plan } = list()
     moveListed(doc, plan.id, 0, trips.id)
     moveListed(doc, plan.id, 0, null)
     expect(doc.getMap<Y.Map<unknown>>('documents').get(plan.id)!.get('folder')).toBeNull()
     addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ben' }], CONTENTS_PLACES)
-    expect(contentsConflicts(doc)[0]!.standing).toBeNull()
+    expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual([trips.id, null])
     doc.getMap<Y.Map<unknown>>('documents').get(plan.id)!.delete('folder')
     expect(getListed(doc, plan.id)!.folder).toBeNull()
-    expect(contentsConflicts(doc)[0]!.standing).toBeNull()
+    expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual([trips.id, null])
   })
 
   it('keeps the entries of a conflict through a change an older copy makes, which knows nothing of them', () => {
@@ -101,6 +100,104 @@ describe('what a collection’s list keeps in conflict', () => {
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(older, Y.encodeStateVector(doc)))
     expect(conflictsMap(doc).size).toBe(1)
     expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual(['Plan A', 'Plan C'])
+  })
+})
+
+describe('a part of the contents in conflict, as it reads', () => {
+  const two = (a: unknown, b: unknown) => [{ value: a, by: 'u-ana' }, { value: b, by: 'u-ben' }]
+
+  it('reads a collection with no conflicts exactly as its list holds it', () => {
+    const { doc, trips } = list()
+    listDocument(doc, 'document', 'Inside', 'ana', trips.id)
+    saveBlock(doc, block('Board'))
+    expect(readDocuments(doc)).toEqual(listedDocuments(doc))
+    expect(readFolders(doc)).toEqual(listFolders(doc))
+    expect(readChildren(doc, trips.id)).toEqual(listChildren(doc, trips.id))
+    // A custom block reads its name beside what it holds, as the list stores them.
+    expect(readCustomBlocks(doc).map((each) => placeable(each))).toEqual(listCustomBlocks(doc))
+    expect(readCustomBlocks(doc)[0]).toMatchObject({ name: 'Board' })
+    expect(readDocuments(doc).some((each) => 'unsettled' in each)).toBe(false)
+  })
+
+  it('leaves a document’s title or icon in conflict out of it, and names it under unsettled, the client’s and an agent’s read alike', () => {
+    const { doc, plan } = list()
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, two('Plan A', 'Plan B'), CONTENTS_PLACES)
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'icon' }, two('🍎', '🍐'), CONTENTS_PLACES)
+    const read = readDocument(doc, plan.id)!
+    expect(read).not.toHaveProperty('title')
+    expect(read).not.toHaveProperty('icon')
+    expect(read.unsettled).toEqual(['title', 'icon'])
+    expect(localCollection(doc).document(plan.id)).toEqual(read)
+    expect(localCollection(doc).documents()).toEqual([read])
+    expect(read).toMatchObject({ id: plan.id, folder: null, order: plan.order })
+  })
+
+  it('leaves where a document sits out of it when either part of its place is in conflict, and lists it inside no folder', () => {
+    const { doc, trips, work, plan } = list()
+    moveListed(doc, plan.id, 0, trips.id)
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'order' }, two('Zz', 'Zy'), CONTENTS_PLACES)
+    const read = readDocument(doc, plan.id)!
+    expect(read).not.toHaveProperty('folder')
+    expect(read).not.toHaveProperty('order')
+    expect(read.unsettled).toEqual(['folder', 'order'])
+    expect(readChildren(doc, trips.id)).toEqual([])
+    expect(readChildren(doc, null).map((each) => each.id)).toEqual([trips.id, work.id])
+    makeContents(doc, [{ op: 'move_document', document: plan.id, in: work.id }])
+    expect(readChildren(doc, work.id).map((each) => each.id)).toEqual([plan.id])
+  })
+
+  it('leaves a folder’s name or place in conflict out of it, and keeps what is settled inside it inside it', () => {
+    const { doc, trips, work } = list()
+    moveFolder(doc, work.id, trips.id, 0)
+    const inside = listDocument(doc, 'document', 'Inside', 'ana', work.id)
+    addPlaceConflict(doc, { map: 'folders', id: work.id, key: 'title' }, two('Work', 'Jobs'), CONTENTS_PLACES)
+    addPlaceConflict(doc, { map: 'folders', id: work.id, key: 'parent' }, two(trips.id, null), CONTENTS_PLACES)
+    const read = readFolders(doc).find((each) => each.id === work.id)!
+    expect(read).toEqual({ id: work.id, unplaced: null, unsettled: ['title', 'parent', 'order'] })
+    expect(readChildren(doc, trips.id)).toEqual([])
+    expect(readChildren(doc, work.id).map((each) => each.id)).toEqual([inside.id])
+  })
+
+  it('leaves what a custom block holds out of it while that is in conflict, and it cannot be placed; its name still reads', () => {
+    const doc = new Y.Doc()
+    const saved = saveBlock(doc, block('Board', 'From Ben'))
+    addPlaceConflict(doc, { map: 'blocks', id: saved.id, key: 'block' }, two(heldOf(block('Board', 'From Ana')), heldOf(block('Board', 'From Ben'))), CONTENTS_PLACES)
+    const [read] = readCustomBlocks(doc)
+    expect(read).toEqual({ id: saved.id, version: saved.version, order: saved.order, name: 'Board', unsettled: ['customBlock'] })
+    expect(placeable(read!)).toBeNull()
+    expect(customBlockName(read!)).toBe('Board')
+  })
+
+  it('leaves a custom block’s name out of it while that is in conflict, and it can still be placed', () => {
+    const doc = new Y.Doc()
+    const saved = saveBlock(doc, block('Board', 'From Ben'))
+    addPlaceConflict(doc, { map: 'blocks', id: saved.id, key: 'name' }, two('Kanban', 'Board'), CONTENTS_PLACES)
+    const [read] = readCustomBlocks(doc)
+    expect(read).not.toHaveProperty('name')
+    expect(read!.unsettled).toEqual(['name'])
+    expect(customBlockName(read!)).toBe('Unsettled')
+    expect(placeable(read!)!.customBlock.blocks).toEqual(block('Board', 'From Ben').blocks)
+    expect(contentsWhatIf(doc, [{ op: 'delete_custom_block', custom_block: saved.id }])).toMatchObject({ consequences: [{ of: { kind: 'custom block', name: 'Unsettled' } }] })
+  })
+
+  it('leaves a custom template’s parts in conflict out of it, and refuses to start a document from it, saying why', async () => {
+    const doc = new Y.Doc()
+    makeContents(doc, [{ op: 'add_document', title: 'Plan', as: 'plan' }, { op: 'save_custom_template', document: '@plan', as: 'weekly', title: 'Weekly' }], { steps: [{}, { structure: '{}' }] })
+    const template = readTemplates(doc)[0]!
+    addPlaceConflict(doc, { map: 'templates', id: template.id, key: 'title' }, two('Weekly', 'Monthly'), CONTENTS_PLACES)
+    expect(readTemplates(doc)[0]).not.toHaveProperty('title')
+    expect(readTemplates(doc)[0]!.unsettled).toEqual(['title'])
+    expect(contentsWhatIf(doc, [{ op: 'add_document', template: template.id }])).toMatchObject({ would: 'refuse', reason: UNSETTLED_TEMPLATE })
+    await expect(localCollection(doc, { beyond: { fill: { structure: async () => {} } } }).change([{ op: 'add_document', template: template.id }])).rejects.toThrow(UNSETTLED_TEMPLATE)
+  })
+
+  it('calls a document whose title is in conflict "Unsettled" where something is named after it: a copy of it, a template saved from it, and asking to delete it', () => {
+    const { doc, plan } = list()
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, two('Plan A', 'Plan B'), CONTENTS_PLACES)
+    makeContents(doc, [{ op: 'add_document', copy_of: plan.id, as: 'copy' }, { op: 'save_custom_template', document: plan.id }], { steps: [{}, { structure: '{}' }] })
+    expect(readDocuments(doc).map((each) => each.title)).toEqual([undefined, 'Unsettled copy'])
+    expect(readTemplates(doc)[0]!.title).toBe('Unsettled')
+    expect(contentsWhatIf(doc, [{ op: 'delete_document', document: plan.id }])).toMatchObject({ would: 'need_accepting', consequences: [{ of: { kind: 'document', id: plan.id, name: 'Unsettled' } }] })
   })
 })
 
@@ -232,7 +329,7 @@ describe('settling a conflict in a collection’s contents', () => {
     conflictsMap(doc).set('blocks|old|saved|1', { value: JSON.stringify(block('Board', 'From Ana')), writer: 'u-ana' })
     conflictsMap(doc).set('blocks|old|saved|2', { value: JSON.stringify(block('Board', 'From Ben')), writer: 'u-ben' })
     const [conflict] = contentsConflicts(doc)
-    expect(conflict).toEqual({ map: 'blocks', id: 'old', key: 'block', standing: heldOf(block('Board', 'From Ben')), candidates: [{ value: heldOf(block('Board', 'From Ana')), by: 'u-ana' }, { value: heldOf(block('Board', 'From Ben')), by: 'u-ben' }] })
+    expect(conflict).toEqual({ map: 'blocks', id: 'old', key: 'block', candidates: [{ value: heldOf(block('Board', 'From Ana')), by: 'u-ana' }, { value: heldOf(block('Board', 'From Ben')), by: 'u-ben' }] })
     makeContents(doc, [{ op: 'settle_conflict', map: 'blocks', id: 'old', key: 'block', value: conflict!.candidates[0]!.value }])
     expect(listCustomBlocks(doc)[0]!.customBlock).toEqual(block('Board', 'From Ana'))
     expect(conflictsMap(doc).size).toBe(0)
@@ -246,13 +343,15 @@ describe('settling a conflict in a collection’s contents', () => {
     await expect(reader.change([{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan A' }])).rejects.toThrow('This account can only read that collection.')
   })
 
-  it('opens, renames and moves a document whose title is in conflict while it stands', () => {
+  it('moves a document whose title is in conflict without settling it, and renaming it settles the title', () => {
     const { doc, trips, plan } = titleConflict()
     makeContents(doc, [{ op: 'move_document', document: plan.id, in: trips.id }])
     expect(getListed(doc, plan.id)!.folder).toBe(trips.id)
-    expect(contentsConflicts(doc)).toHaveLength(1)
+    expect(readDocument(doc, plan.id)).not.toHaveProperty('title')
     makeContents(doc, [{ op: 'change_document', document: plan.id, title: 'Plan C' }])
-    expect(titled(doc, plan.id)).toBe('Plan C')
+    expect(contentsConflicts(doc)).toEqual([])
+    expect(readDocument(doc, plan.id)).toMatchObject({ title: 'Plan C' })
+    expect(readDocument(doc, plan.id)).not.toHaveProperty('unsettled')
   })
 })
 

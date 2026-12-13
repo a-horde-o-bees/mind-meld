@@ -18,7 +18,7 @@ import { VersionProvider, type Version } from '../collab/version'
 import { ReadOnlyProvider, useReadOnlyGuard } from '../collab/read-only'
 import { setHistoryOpen } from '../lib/history-open'
 import { buildHash, useRoute } from '../lib/router'
-import type { ListedDocument } from '@mind-meld/core/lib/types'
+import type { ReadDocument } from '@mind-meld/core/collab/collection-channel'
 import { DocumentBody, useReading } from './RecordsView'
 import { StructurePanel } from './StructurePanel'
 import { BlockMenu } from './BlockMenu'
@@ -90,7 +90,7 @@ export function HistoryView({
   canRestore,
 }: {
   collectionId: string
-  listed: ListedDocument
+  listed: ReadDocument
   /** The document as it is now, which a restore changes. */
   live: DocHandle
   /** Whether this account may change the document. */

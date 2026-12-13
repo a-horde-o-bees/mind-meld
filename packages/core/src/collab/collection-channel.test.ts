@@ -343,7 +343,7 @@ describe("a collection's channel", () => {
     const [over] = await data.change([{ op: 'save_over_custom_block', custom_block: customBlock!.id, block: { ...SAVED, name: 'Board two' } }])
     expect(over).toEqual({ change: 0, id: customBlock!.id, version: expect.any(String) })
     expect(over!.version).not.toBe(customBlock!.version)
-    expect(data.customBlocks()).toMatchObject([{ id: customBlock!.id, version: over!.version, customBlock: { name: 'Board two' } }])
+    expect(data.customBlocks()).toMatchObject([{ id: customBlock!.id, version: over!.version, name: 'Board two' }])
     expect((await refusal(data.change([{ op: 'save_custom_block', block: { name: 'nothing' } as unknown as CustomBlock }]))).reason).toBe('"block" is not a custom block.')
   })
 
@@ -351,7 +351,8 @@ describe("a collection's channel", () => {
     const { doc, data } = collection()
     const [customBlock] = await data.change([{ op: 'save_custom_block', block: SAVED }])
     expect(await data.change([{ op: 'change_custom_block', custom_block: customBlock!.id, name: '  Kanban ' }])).toEqual([])
-    expect(data.customBlocks()).toMatchObject([{ id: customBlock!.id, version: customBlock!.version, customBlock: { ...SAVED, name: 'Kanban' } }])
+    const { name: _name, ...held } = SAVED
+    expect(data.customBlocks()).toMatchObject([{ id: customBlock!.id, version: customBlock!.version, name: 'Kanban', customBlock: held }])
     expect(await data.whatIf([{ op: 'change_custom_block', custom_block: customBlock!.id, name: 'Kanban' }])).toEqual({ would: 'change_nothing' })
     const reasons = async (change: CollectionChange) => (await refusal(data.change([change]))).reason
     expect(await reasons({ op: 'change_custom_block', custom_block: 'gone', name: 'Kanban' })).toBe('There is no custom block gone in this collection.')
@@ -359,7 +360,7 @@ describe("a collection's channel", () => {
     expect(await reasons({ op: 'change_custom_block', custom_block: customBlock!.id, name: 'x'.repeat(TITLE_MOST + 1) })).toBe(`A name is 1 to ${TITLE_MOST} characters.`)
     const reader = localCollection(doc, { role: 'reader' })
     expect((await refusal(reader.change([{ op: 'change_custom_block', custom_block: customBlock!.id, name: 'Board' }]))).reason).toBe(READ_ONLY_COLLECTION)
-    expect(data.customBlocks()[0]!.customBlock.name).toBe('Kanban')
+    expect(data.customBlocks()[0]!.name).toBe('Kanban')
   })
 
   it('refuses a change that needs what whoever built the channel does not offer, before anything is made', async () => {

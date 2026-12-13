@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
 import type { ContentsBefore, ContentsHistory } from './collection-history'
-import { contentsWhatIf, makeContents, readDocument, readConflicts, readDocuments, readFolders, readCustomBlocks, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
+import { contentsWhatIf, makeContents, placeable, readDocument, readConflicts, readDocuments, readFolders, readCustomBlocks, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
 import {
   applyChanges,
   NeedsAccepting,
@@ -248,10 +248,23 @@ function readContents(doc: Y.Doc, call: Extract<RoomCall, { call: 'read_contents
       return readTemplates(doc)
     case 'custom_blocks': {
       const entries = readCustomBlocks(doc)
-      if (call.id === undefined) return entries.map(({ id, version, customBlock, by }) => ({ id, version, name: customBlock.name, needs: customBlock.slots, ...(hasCode(customBlock) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }))
+      if (call.id === undefined)
+        return entries.map(({ id, version, name, customBlock, by, unsettled }) => {
+          // A part in conflict is left out: its name, or what it holds, which is what it needs and whether it holds code.
+          const left = [...(name === undefined ? ['name'] : []), ...(customBlock === undefined ? ['needs'] : [])]
+          return {
+            id,
+            version,
+            ...(name === undefined ? {} : { name }),
+            ...(customBlock === undefined ? {} : { needs: customBlock.slots, ...(hasCode({ ...customBlock, name: '' }) ? { code: true, saver: { by: by ?? UNKNOWN_WRITER } } : {}) }),
+            ...(unsettled ? { unsettled: left } : {}),
+          }
+        })
       const one = entries.find((each) => each.id === call.id)
       if (!one) throw new OperationError(`no custom block ${call.id} in that collection`)
-      return one
+      // Put together to be placed, with nothing to place while what it holds is in conflict.
+      const whole = placeable(one)
+      return { id: one.id, version: one.version, ...(one.name === undefined ? {} : { name: one.name }), ...(whole ? { customBlock: whole.customBlock } : {}) }
     }
   }
 }

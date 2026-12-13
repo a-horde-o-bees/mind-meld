@@ -8,8 +8,8 @@ import { NeedsAccepting, OperationError, type Accepting } from './operations'
 import type { Consequence } from './consequences'
 import { RefusedChange } from './records'
 import { TEMPLATES } from './templates'
-import { contentsConflicts, settleContentsConflict } from './contents-conflicts'
-import type { PlaceConflict } from './place-conflicts'
+import { contentsConflicts, settleContentsConflict, unsettle, unsettledParts, type ContentsConflict, type Unsettling } from './contents-conflicts'
+import { UNSETTLED_WORDS } from '../lib/unsettled'
 
 /**
  * A collection's contents as plain data, and the changes to them as a list of
@@ -175,9 +175,10 @@ function startOf(doc: Y.Doc, args: Args): Start {
       return plain
     case 'template': {
       const key = text(args, 'template')
-      const template = TEMPLATES.find((each) => each.key === key) ?? list.listTemplates(doc).find((each) => each.id === key)
+      const template = TEMPLATES.find((each) => each.key === key) ?? readTemplates(doc).find((each) => each.id === key)
       if (!template) throw new OperationError(`There is no template ${key} in this collection: give one of ${TEMPLATES.map((each) => each.key).join(', ')}, or the id of a custom template saved to it.`)
-      return { title: template.title, icon: template.icon, base: template.base }
+      if ('unsettled' in template && template.unsettled) throw new OperationError(UNSETTLED_TEMPLATE)
+      return { title: template.title ?? UNSETTLED_WORDS, icon: template.icon ?? plain.icon, base: template.base }
     }
     case 'structure': {
       let structure: unknown
@@ -190,8 +191,8 @@ function startOf(doc: Y.Doc, args: Args): Start {
       return plain
     }
     case 'copy_of': {
-      const source = list.getListed(doc, text(args, 'copy_of'))
-      return { title: copyTitle(source?.title ?? ''), icon: source?.icon ?? plain.icon, ...(source?.base ? { base: source.base } : {}) }
+      const source = readDocument(doc, text(args, 'copy_of'))
+      return { title: copyTitle(source ? shownTitle(source) : ''), icon: source?.icon ?? plain.icon, ...(source?.base ? { base: source.base } : {}) }
     }
   }
 }
@@ -258,10 +259,10 @@ function make(doc: Y.Doc, op: string, args: Args, step: Readied, writer: string,
       list.deleteFolder(doc, folderHere(doc, text(args, 'folder')).id)
       return null
     case 'save_custom_template': {
-      const listed = listedHere(doc, text(args, 'document'))
-      const named = title(optionalText(args, 'title') ?? (listed.title || 'Untitled'))
+      const listed = readDocument(doc, listedHere(doc, text(args, 'document')).id)!
+      const named = title(optionalText(args, 'title') ?? shownTitle(listed))
       const read = readiedStructure(step, trial)
-      return { id: list.saveTemplate(doc, { ...(step.id ? { id: step.id } : {}), title: named, icon: listed.icon, base: listed.base ?? read.base ?? 'table', structure: read.structure }).id }
+      return { id: list.saveTemplate(doc, { ...(step.id ? { id: step.id } : {}), title: named, icon: listed.icon ?? list.DEFAULT_ICONS.document, base: listed.base ?? read.base ?? 'table', structure: read.structure }).id }
     }
     case 'delete_custom_template': {
       const id = text(args, 'custom_template')
@@ -306,16 +307,16 @@ function foresee(doc: Y.Doc, op: string, args: Args): Omit<Consequence, 'change'
   const id = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : '')
   switch (op) {
     case 'delete_document': {
-      const listed = list.getListed(doc, id('document'))
-      return listed ? { of: { kind: 'document', id: listed.id, name: listed.title || 'Untitled' } } : null
+      const listed = readDocument(doc, id('document'))
+      return listed ? { of: { kind: 'document', id: listed.id, name: shownTitle(listed) } } : null
     }
     case 'delete_custom_template': {
-      const template = list.listTemplates(doc).find((each) => each.id === id('custom_template'))
-      return template ? { of: { kind: 'template', id: template.id, name: template.title } } : null
+      const template = readTemplates(doc).find((each) => each.id === id('custom_template'))
+      return template ? { of: { kind: 'template', id: template.id, name: shownTitle(template) } } : null
     }
     case 'delete_custom_block': {
-      const entry = saving.listCustomBlocks(doc).find((each) => each.id === id('custom_block'))
-      return entry ? { of: { kind: 'custom block', id: entry.id, name: entry.customBlock.name || 'Untitled' } } : null
+      const entry = readCustomBlocks(doc).find((each) => each.id === id('custom_block'))
+      return entry ? { of: { kind: 'custom block', id: entry.id, name: customBlockName(entry) } } : null
     }
     default:
       return null
@@ -379,7 +380,7 @@ function makeAll(doc: Y.Doc, changes: unknown[], prepared: Prepared, trial: bool
 }
 
 // The contents as they read.
-function standing(doc: Y.Doc): string {
+function asRead(doc: Y.Doc): string {
   return JSON.stringify({
     documents: list.listedDocuments(doc),
     folders: list.listFolders(doc),
@@ -391,13 +392,13 @@ function standing(doc: Y.Doc): string {
 
 function attemptList(doc: Y.Doc, changes: unknown[], prepared: Prepared, wanted: { keep: boolean; consequences: boolean }) {
   const consequences: Consequence[] = []
-  const before = wanted.keep ? '' : standing(doc)
+  const before = wanted.keep ? '' : asRead(doc)
   let after = ''
   const created = attempt(
     doc,
     () => makeAll(doc, changes, prepared, !wanted.keep, wanted.consequences ? consequences : undefined),
     () => {
-      if (!wanted.keep) after = standing(doc)
+      if (!wanted.keep) after = asRead(doc)
       return wanted.keep && consequences.length === 0
     },
   )
@@ -432,18 +433,96 @@ export function contentsWhatIf(doc: Y.Doc, changes: unknown, prepared: Prepared 
   }
 }
 
+/** The parts of a listed document that can be in conflict, as its read names them. */
+export type DocumentPart = 'title' | 'icon' | 'folder' | 'order'
+export type FolderPart = 'title' | 'parent' | 'order'
+export type TemplatePart = 'title' | 'icon' | 'structure'
+
+/** A listed document as it reads: a part in conflict is left out and named under `unsettled`. */
+export type ReadDocument = Unsettling<ListedDocument, DocumentPart>
+/** A folder as it reads. One whose place is unsettled is not `unplaced`: it is shown apart until it is settled. */
+export type ReadFolder = Unsettling<list.Folder, FolderPart>
+export type ReadTemplate = Unsettling<list.CustomTemplate, TemplatePart>
+/**
+ * A custom block as it reads: its name beside what it holds, as the list
+ * stores them, each left out while in conflict. One whose name alone is in
+ * conflict can be placed; one whose contents are cannot.
+ */
+export type ReadCustomBlock = Unsettling<Omit<saving.CustomBlockEntry, 'customBlock'> & { name: string; customBlock: Omit<saving.CustomBlock, 'name'> }, 'name' | 'customBlock'>
+/** One thing a folder, or the top of the collection, holds, as it reads. Only things whose place is settled are inside anything. */
+export type ReadChild = { id: string; order: string } & ({ kind: 'folder'; folder: ReadFolder } | { kind: 'doc'; listed: ReadDocument })
+
+const readListed = (listed: ListedDocument, parts: Map<string, string[]>): ReadDocument => unsettle(listed, parts.get(`documents|${listed.id}`))
+
+function readFolder(folder: list.Folder, parts: Map<string, string[]>): ReadFolder {
+  const unsettled = parts.get(`folders|${folder.id}`)
+  return unsettle(unsettled?.includes('parent') ? { ...folder, unplaced: null } : folder, unsettled)
+}
+
+/** Whether where a thing sits is unsettled. */
+export const placeUnsettled = (thing: { unsettled?: readonly string[] }): boolean => thing.unsettled?.includes('order') === true
+
+/** What a document, a folder or a template is called where one label is shown: "Unsettled" while its title is in conflict. */
+export const shownTitle = (thing: { title?: string }): string => (thing.title === undefined ? UNSETTLED_WORDS : thing.title || 'Untitled')
+
+/** What a custom block is called where one label is shown: "Unsettled" while its name is in conflict. */
+export const customBlockName = (entry: { name?: string }): string => (entry.name === undefined ? UNSETTLED_WORDS : entry.name || 'Untitled')
+
+/** A custom block as it reads, put back together to be placed: null while what it holds is in conflict, and named "" while its name is. */
+export function placeable(read: ReadCustomBlock): saving.CustomBlockEntry | null {
+  const { unsettled: _unsettled, name, customBlock, ...entry } = read
+  return customBlock ? { ...entry, customBlock: { ...customBlock, name: name ?? '' } } : null
+}
+
+/** Why a custom template in conflict cannot be started from. */
+export const UNSETTLED_TEMPLATE = 'That template is in conflict until one of its versions is kept in the collection’s conflicts.'
+
+/** Why a custom block in conflict cannot be placed. */
+export const UNSETTLED_CUSTOM_BLOCK = 'That custom block is in conflict until one of its versions is kept in the collection’s conflicts.'
+
 /** The documents of a collection, in the order the list shows them. */
-export const readDocuments = (doc: Y.Doc): ListedDocument[] => list.listedDocuments(doc)
-export const readDocument = (doc: Y.Doc, id: string): ListedDocument | null => list.getListed(doc, id)
-export const readFolders = (doc: Y.Doc): list.Folder[] => list.listFolders(doc)
-/** What a folder holds, or the top of the collection with null: folders and documents together in their order. */
-export const readChildren = (doc: Y.Doc, parent: string | null): list.Child[] => list.listChildren(doc, parent)
-export const readTemplates = (doc: Y.Doc): list.CustomTemplate[] => list.listTemplates(doc)
-export const readCustomBlocks = (doc: Y.Doc): saving.CustomBlockEntry[] => saving.listCustomBlocks(doc)
-/** Every place of the contents that people set without seeing each other's change, with what stands there meanwhile and every candidate. */
-export const readConflicts = (doc: Y.Doc): PlaceConflict[] => contentsConflicts(doc)
+export function readDocuments(doc: Y.Doc): ReadDocument[] {
+  const parts = unsettledParts(doc)
+  return list.listedDocuments(doc).map((each) => readListed(each, parts))
+}
+
+export function readDocument(doc: Y.Doc, id: string): ReadDocument | null {
+  const listed = list.getListed(doc, id)
+  return listed ? readListed(listed, unsettledParts(doc)) : null
+}
+
+export function readFolders(doc: Y.Doc): ReadFolder[] {
+  const parts = unsettledParts(doc)
+  return list.listFolders(doc).map((each) => readFolder(each, parts))
+}
+
+/** What a folder holds, or the top of the collection with null: folders and documents together in their order. A thing whose place is unsettled is in none. */
+export function readChildren(doc: Y.Doc, parent: string | null): ReadChild[] {
+  const parts = unsettledParts(doc)
+  return list.listChildren(doc, parent).flatMap((child): ReadChild[] => {
+    if (child.kind === 'folder') {
+      const folder = readFolder(child.folder, parts)
+      return placeUnsettled(folder) ? [] : [{ ...child, folder }]
+    }
+    const listed = readListed(child.listed, parts)
+    return placeUnsettled(listed) ? [] : [{ ...child, listed }]
+  })
+}
+
+export function readTemplates(doc: Y.Doc): ReadTemplate[] {
+  const parts = unsettledParts(doc)
+  return list.listTemplates(doc).map((each) => unsettle(each, parts.get(`templates|${each.id}`)))
+}
+
+export function readCustomBlocks(doc: Y.Doc): ReadCustomBlock[] {
+  const parts = unsettledParts(doc)
+  return saving.listCustomBlocks(doc).map(({ customBlock: { name, ...held }, ...each }) => unsettle({ ...each, name, customBlock: held }, parts.get(`blocks|${each.id}`)))
+}
+
+/** Every place of the contents that people set without seeing each other's change, with every candidate. */
+export const readConflicts = (doc: Y.Doc): ContentsConflict[] => contentsConflicts(doc)
 
 export type { Folder, Child, CustomTemplate } from './collection-list'
 export type { CustomBlockEntry, CustomBlock } from './custom-blocks'
-export type { PlaceConflict } from './place-conflicts'
+export type { ContentsConflict } from './contents-conflicts'
 export { DEFAULT_ICONS, TYPE_LABELS } from './collection-list'
