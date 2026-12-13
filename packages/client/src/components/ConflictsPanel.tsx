@@ -1,11 +1,11 @@
 import { createContext, useEffect, useRef, type Ref } from 'react'
-import type { Channel } from '@mind-meld/document/collab/channel'
-import type { PlaceConflict } from '@mind-meld/document/collab/place-conflicts'
-import type { Reading } from '@mind-meld/document/collab/reading'
-import type { Candidate, Field, FieldKind } from '@mind-meld/document/collab/records'
+import type { Channel } from '@mind-meld/core/collab/channel'
+import type { PlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import type { Reading } from '@mind-meld/core/collab/reading'
+import type { Candidate, Field, FieldKind } from '@mind-meld/core/collab/records'
 import { KIND_LABELS } from './RecordsView'
 import { useWriterName } from '../lib/writer-names'
-import { UNKNOWN_NAME } from '@mind-meld/document/lib/writers'
+import { UNKNOWN_NAME } from '@mind-meld/core/lib/writers'
 
 const quoted = (name: string | undefined) => `“${name || 'Untitled'}”`
 

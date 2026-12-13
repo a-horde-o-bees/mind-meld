@@ -13,7 +13,7 @@ import { phonePane, usePhone } from './lib/phone'
 import { buildHash, useRoute } from './lib/router'
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './lib/sidebar-width'
 import type { Tab } from './lib/workbench'
-import type { Person, ListedDocument } from '@mind-meld/document/lib/types'
+import type { Person, ListedDocument } from '@mind-meld/core/lib/types'
 
 export function App() {
   const originStatus = useOriginStatus()

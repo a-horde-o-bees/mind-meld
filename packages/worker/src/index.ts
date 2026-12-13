@@ -25,7 +25,7 @@ import { readAccountRetention, readCollectionRetention, setAccountRetention, set
 import { CAPS, collectionStoresTooMuch, storageOfCollections } from './limits'
 import { readAppearance, setAppearance } from './appearance'
 import { namesOf } from './history-names'
-import { accountOf } from '@mind-meld/document/lib/writers'
+import { accountOf } from '@mind-meld/core/lib/writers'
 import { inviteEmail, sendMail } from './mailer'
 import {
   addPerson,

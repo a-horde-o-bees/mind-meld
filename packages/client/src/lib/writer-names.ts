@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { accountOf, writerName } from '@mind-meld/document/lib/writers'
+import { accountOf, writerName } from '@mind-meld/core/lib/writers'
 import type { Member } from './collections'
 import { request } from './collections'
 

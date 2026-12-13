@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { normalize } from '@mind-meld/document/collab/normalize'
-import { setValue } from '@mind-meld/document/collab/records'
-import { addField, addRecord } from '@mind-meld/document/collab/things'
+import { normalize } from '@mind-meld/core/collab/normalize'
+import { setValue } from '@mind-meld/core/collab/records'
+import { addField, addRecord } from '@mind-meld/core/collab/things'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { History, JOIN_REACH, SESSION_GAP_MS } from '../src/history'
 import { AGENT_PATH, Room, SIZES_PATH, USER_HEADERS } from '../src/room'
@@ -11,8 +11,8 @@ import { addUser, migratedDatabase } from './d1'
 import { memoryStorage } from './history-storage'
 
 // Counted, to hold that a day is measured only where a change may close it.
-vi.mock('@mind-meld/document/collab/normalize', async (original) => {
-  const actual = await original<typeof import('@mind-meld/document/collab/normalize')>()
+vi.mock('@mind-meld/core/collab/normalize', async (original) => {
+  const actual = await original<typeof import('@mind-meld/core/collab/normalize')>()
   return { normalize: vi.fn(actual.normalize) }
 })
 

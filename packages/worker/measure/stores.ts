@@ -4,11 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import v8 from 'node:v8'
 import * as Y from 'yjs'
-import * as records from '@mind-meld/document/collab/records'
-import { readMarkdown, writeMarkdown } from '@mind-meld/document/collab/markdown'
-import { sizeOf } from '@mind-meld/document/collab/fullness'
-import { slim } from '@mind-meld/document/collab/slim'
-import { keyBetween } from '@mind-meld/document/lib/fractional'
+import * as records from '@mind-meld/core/collab/records'
+import { readMarkdown, writeMarkdown } from '@mind-meld/core/collab/markdown'
+import { sizeOf } from '@mind-meld/core/collab/fullness'
+import { slim } from '@mind-meld/core/collab/slim'
+import { keyBetween } from '@mind-meld/core/lib/fractional'
 import { History, type HistoryStorage } from '../src/history'
 import { SavedDocument } from '../src/saved-document'
 import { memoryStorage } from '../test/history-storage'
@@ -140,7 +140,7 @@ export function checkFastWrites(): void {
   }
   const same = (a: Y.Doc, b: Y.Doc) => Buffer.compare(Y.encodeStateAsUpdate(a), Y.encodeStateAsUpdate(b)) === 0
   const fail = (what: string) => {
-    throw new Error(`The store builder's fast ${what} no longer writes what the document layer does (packages/document/src/collab/records.ts): bring packages/worker/measure/stores.ts up to it.`)
+    throw new Error(`The store builder's fast ${what} no longer writes what the document layer does (packages/core/src/collab/records.ts): bring packages/worker/measure/stores.ts up to it.`)
   }
   const real = base()
   const fast = base()

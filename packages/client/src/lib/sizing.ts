@@ -1,4 +1,4 @@
-import type { Value } from '@mind-meld/document/collab/records'
+import type { Value } from '@mind-meld/core/collab/records'
 
 /**
  * What a dropdown shows for the value it holds, which is the text its column is sized to: the choice now picked,

@@ -1,8 +1,8 @@
 import type * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
 // When a document last changed is the system's own note, not a change to the collection's contents.
-import { touchListed } from '@mind-meld/document/collab/collection-list'
-import { contentsWhatIf, makeContents, readDocument, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/document/collab/contents'
+import { touchListed } from '@mind-meld/core/collab/collection-list'
+import { contentsWhatIf, makeContents, readDocument, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
 import {
   applyChanges,
   NeedsAccepting,
@@ -16,13 +16,13 @@ import {
   type ChangeContext,
   type PageQuery,
   type Past,
-} from '@mind-meld/document/collab/operations'
-import { sizeOf } from '@mind-meld/document/collab/fullness'
-import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/document/collab/saved-blocks'
-import { getBlock } from '@mind-meld/document/collab/blocks'
-import { RefusedChange } from '@mind-meld/document/collab/records'
-import { TEMPLATES } from '@mind-meld/document/collab/templates'
-import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
+} from '@mind-meld/core/collab/operations'
+import { sizeOf } from '@mind-meld/core/collab/fullness'
+import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/core/collab/saved-blocks'
+import { getBlock } from '@mind-meld/core/collab/blocks'
+import { RefusedChange } from '@mind-meld/core/collab/records'
+import { TEMPLATES } from '@mind-meld/core/collab/templates'
+import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 
 /**
  * What an agent can ask of one room, and the answer. The Worker decides who

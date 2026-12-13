@@ -1,5 +1,5 @@
 import type * as Y from 'yjs'
-import { UNKNOWN_NAME, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
+import { UNKNOWN_NAME, UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 import { createSavingState } from '../lib/saving'
 import type { DocHandle } from './docs'
 import type { Colours } from './colours'

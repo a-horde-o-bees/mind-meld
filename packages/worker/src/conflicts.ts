@@ -1,8 +1,8 @@
 import type * as Y from 'yjs'
 import type { Loss } from './history-lost'
 import type { WrittenAt } from './history'
-import { addPlaceConflict } from '@mind-meld/document/collab/place-conflicts'
-import { addConflict } from '@mind-meld/document/collab/records'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import { addConflict } from '@mind-meld/core/collab/records'
 
 /** Record entries keep their bookkeeping under keys with this prefix, which no field id has. */
 const BOOKKEEPING = '$'

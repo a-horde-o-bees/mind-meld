@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
-import type { LocalCollection } from '@mind-meld/document/collab/collection-channel'
+import type { LocalCollection } from '@mind-meld/core/collab/collection-channel'
 import { contentsOf, type Changing } from './transfer'
 
 export { contentsOf }

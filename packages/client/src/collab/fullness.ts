@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
 import * as Y from 'yjs'
-import { DOCUMENT_LIMIT, sizeOf, type Fullness } from '@mind-meld/document/collab/fullness'
+import { DOCUMENT_LIMIT, sizeOf, type Fullness } from '@mind-meld/core/collab/fullness'
 import { refusalOf, refusing, ROOM, roomOf, WARNING, worthMeasuring, type Room } from '../lib/fullness'
 import { Refused, type SavingState } from '../lib/saving'
 

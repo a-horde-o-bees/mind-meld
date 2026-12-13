@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DOCUMENT_FULL } from '@mind-meld/document/collab/fullness'
+import { DOCUMENT_FULL } from '@mind-meld/core/collab/fullness'
 import { addable, fullnessAnnouncement, fullnessShown, onlyRemoves, percentOf, refusalOf, refusing, ROOM, roomOf, worthMeasuring } from './fullness'
 import { Refused } from './saving'
 

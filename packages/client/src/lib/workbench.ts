@@ -1,4 +1,4 @@
-import type { ListedType } from '@mind-meld/document/lib/types'
+import type { ListedType } from '@mind-meld/core/lib/types'
 
 /** An open document. Its title and icon live in its collection's list. */
 export interface Tab {

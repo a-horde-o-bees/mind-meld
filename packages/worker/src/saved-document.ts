@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import { normalize } from '@mind-meld/document/collab/normalize'
+import { normalize } from '@mind-meld/core/collab/normalize'
 import { compactionLog, compactionRule, PENDING_ROWS, replayFits, type CompactionRule } from './compaction'
 import { newFillRun, thinningFor, type History, type HistoryStorage } from './history'
 import { CHUNK_BYTES, snapshotKey, SNAPSHOT_COUNT_KEY, SNAPSHOT_THROUGH_KEY, splitSnapshot, staleKeys } from './snapshot'

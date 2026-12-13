@@ -16,7 +16,7 @@ import { refusing } from '../lib/fullness'
 import { onlyRemoving } from './editor-full'
 import { glowPlugin } from './editor-glow'
 import { typingIn } from './RefusalNotice'
-import { editorKeymap, markdownInputRules, marks, nodes, plainKeymap, schema } from '@mind-meld/document/collab/editor-schema'
+import { editorKeymap, markdownInputRules, marks, nodes, plainKeymap, schema } from '@mind-meld/core/collab/editor-schema'
 
 interface Props {
   fragment: Y.XmlFragment

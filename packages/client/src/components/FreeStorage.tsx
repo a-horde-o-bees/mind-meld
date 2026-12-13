@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import type { Folder } from '@mind-meld/document/collab/collection-channel'
-import type { ListedDocument } from '@mind-meld/document/lib/types'
+import type { Folder } from '@mind-meld/core/collab/collection-channel'
+import type { ListedDocument } from '@mind-meld/core/lib/types'
 import { contentsOf, useContentsValue } from '../collab/contents'
 import { forgetDoc, listRoomFor, roomFor } from '../collab/docs'
 import { useDoc } from '../collab/hooks'

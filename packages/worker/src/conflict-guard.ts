@@ -1,8 +1,8 @@
 import * as Y from 'yjs'
-import { conflictEntry, conflictsMap, isRecordValue, placeOfEntry, plain, prefixOf, same, writerOf, type Place } from '@mind-meld/document/collab/conflict-entries'
-import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
-import { addPlaceConflict } from '@mind-meld/document/collab/place-conflicts'
-import { addConflict } from '@mind-meld/document/collab/records'
+import { conflictEntry, conflictsMap, isRecordValue, placeOfEntry, plain, prefixOf, same, writerOf, type Place } from '@mind-meld/core/collab/conflict-entries'
+import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import { addConflict } from '@mind-meld/core/collab/records'
 import type { HistoryStorage, WrittenAt } from './history'
 import { whereOf } from './history-lost'
 

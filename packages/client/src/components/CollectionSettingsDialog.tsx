@@ -17,7 +17,7 @@ import {
   type Role,
 } from '../lib/collections'
 import { readCollectionRetention, saveCollectionRetention, shorteningQuestion } from '../lib/retention'
-import type { Person } from '@mind-meld/document/lib/types'
+import type { Person } from '@mind-meld/core/lib/types'
 import { EditableField, HistoryDaysField } from './EditableField'
 import { Avatar } from './ui'
 

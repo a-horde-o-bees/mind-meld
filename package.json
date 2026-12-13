@@ -5,7 +5,7 @@
   "description": "Real-time collaborative documents with user-defined structure, built on Yjs and Cloudflare Durable Objects",
   "workspaces": [
     "packages/client",
-    "packages/document",
+    "packages/core",
     "packages/worker"
   ],
   "engines": {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DOCUMENT_FULL } from '@mind-meld/document/collab/fullness'
-import { NoRoom, OperationError } from '@mind-meld/document/collab/operations'
+import { DOCUMENT_FULL } from '@mind-meld/core/collab/fullness'
+import { NoRoom, OperationError } from '@mind-meld/core/collab/operations'
 import type { RoomWatch } from '../collab/fullness'
 import { ROOM, type Room } from '../lib/fullness'
 import { Refused } from '../lib/saving'
