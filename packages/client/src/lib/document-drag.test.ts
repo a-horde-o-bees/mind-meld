@@ -4,7 +4,7 @@ import { dropVerdict, type TreeDrag } from './document-drag'
 import type { ListedDocument } from '@mind-meld/core/lib/types'
 
 const listed = { id: 'd1', type: 'document', title: 'Plan' } as ListedDocument
-const folder = { id: 'f1', title: 'Trips', order: 'a', parent: null, flag: null }
+const folder = { id: 'f1', title: 'Trips', order: 'a', parent: null, unplaced: null }
 const documentDrag: TreeDrag = { collectionId: 'a', list: new Y.Doc(), entry: { kind: 'doc', listed } }
 const folderDrag: TreeDrag = { collectionId: 'a', list: new Y.Doc(), entry: { kind: 'folder', folder } }
 

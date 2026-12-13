@@ -299,8 +299,8 @@ export function HistoryView({
 
   return (
     <div className="doc history" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
-      <div className="doc__body doc__body--table">
-        <div className="doc__meta">
+      <div className="document__body document__body--table">
+        <div className="document__meta">
           <span className="status history__status" title="You are looking at an earlier version. Nothing here can be changed.">
             <span className="status__dot" aria-hidden="true" />
             History

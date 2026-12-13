@@ -3,8 +3,8 @@ import { parseBlock, renamed, type BlockConfig } from '../lib/block'
 import { byOrder, keyBetween } from '../lib/fractional'
 import { makeId } from '../lib/id'
 import type { Filter } from '../lib/arrange'
-import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, listBlocks, many, outlineOf, type Block } from './blocks'
-import * as outline from './outline'
+import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, listBlocks, many, structureSourceOf, type Block } from './blocks'
+import * as source from './structure-source'
 import { atomically } from './rollback'
 import { UNKNOWN_WRITER } from '../lib/writers'
 import { readMarkdown, writeMarkdown } from './markdown'
@@ -162,9 +162,9 @@ export function calledAs(saved: SavedBlock, name: string): SavedBlock {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-export const fieldsFor = (doc: Y.Doc, slot: FieldSlot, table: string): Field[] => outline.fieldsFor(outlineOf(doc), slot, table)
-export const matchFields = (doc: Y.Doc, slot: TableSlot, table: string): Filling => outline.matchFields(outlineOf(doc), slot, table)
-export const matchSlots = (doc: Y.Doc, saved: SavedBlock): Filling => outline.matchSlots(outlineOf(doc), saved)
+export const fieldsFor = (doc: Y.Doc, slot: FieldSlot, table: string): Field[] => source.fieldsFor(structureSourceOf(doc), slot, table)
+export const matchFields = (doc: Y.Doc, slot: TableSlot, table: string): Filling => source.matchFields(structureSourceOf(doc), slot, table)
+export const matchSlots = (doc: Y.Doc, saved: SavedBlock): Filling => source.matchSlots(structureSourceOf(doc), saved)
 
 /**
  * A filling that says every slot, as place_block takes it: the slots it
@@ -176,7 +176,7 @@ export function exactFilling(saved: SavedBlock, filling: Filling): Filling {
   return { ...Object.fromEntries(saved.slots.flatMap((slot) => [slot.id, ...slot.fields.map((field) => field.id)]).map((slot) => [slot, ''])), ...filling }
 }
 
-export const unfilled = (doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] => outline.unfilled(outlineOf(doc), saved, filling)
+export const unfilled = (doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] => source.unfilled(structureSourceOf(doc), saved, filling)
 
 /** Where a placed copy came from: the saved block and its version, what filled its slots, and the blocks that were placed. */
 export interface Origin {
@@ -320,7 +320,7 @@ export interface Placing {
  * in it, and what each stands for.
  */
 function standIns(doc: Y.Doc, saved: SavedBlock, filling: Filling, spare: Map<string, string>): { filling: Filling; lacking: Record<string, Lacked> } {
-  const at = new Set(outline.faults(outlineOf(doc), saved, filling).map((fault) => fault.slot))
+  const at = new Set(source.faults(structureSourceOf(doc), saved, filling).map((fault) => fault.slot))
   const stood: Filling = {}
   const lacking: Record<string, Lacked> = {}
   for (const slot of saved.slots) {

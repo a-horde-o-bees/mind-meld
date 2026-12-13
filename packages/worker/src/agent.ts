@@ -7,7 +7,7 @@ import {
   applyChanges,
   NeedsAccepting,
   OperationError,
-  readStructureSummary,
+  readDocumentSummary,
   readPaged,
   readStructure,
   takenFrom,
@@ -149,7 +149,7 @@ export function toBase64(bytes: Uint8Array): string {
 function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'history_steps' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
     case 'structure':
-      return call.full ? readStructure(doc) : readStructureSummary(doc)
+      return call.full ? readStructure(doc) : readDocumentSummary(doc)
     case 'records':
       return readPaged(doc, call.query)
     case 'change':

@@ -4,7 +4,7 @@ import type { Channel } from './channel'
 import type { PlaceConflict } from './place-conflicts'
 import { fromMarkdown } from './markdown'
 import type { DocumentStructure, FieldStructure, ReadRecord } from './operations'
-import type { Outline } from './outline'
+import type { StructureSource } from './structure-source'
 import { inTable, type Candidate, type Choice, type Field, type RecordItem, type Table, type Value } from './records'
 import { frameIn, nameIn, titleIn, type PersonName, type RowFrame } from './rows'
 import { UNSETTLED, type Unsettled } from '../lib/unsettled'
@@ -23,7 +23,7 @@ export interface CellConflict {
  * so it stands for the document at one moment and a new one is made after a
  * change.
  */
-export interface Reading extends Outline {
+export interface Reading extends StructureSource {
   /** Every record of a table, in order. */
   records(table: string | null): RecordItem[]
   record(id: string): RecordItem | null
@@ -113,7 +113,7 @@ interface Held {
   formatted: Map<string, string>
 }
 
-interface Structure {
+interface StructureIndex {
   read: DocumentStructure
   tables: Table[]
   fields: Map<string, Field[]>
@@ -130,11 +130,11 @@ const NO_OUTCOMES: Outcome[] = []
 const NOTHING: string[] = []
 
 export function readingOf(data: Channel): Reading {
-  let cached: Structure | undefined
-  const structure = (): Structure => {
+  let cached: StructureIndex | undefined
+  const structure = (): StructureIndex => {
     if (cached) return cached
     const read = data.structure()
-    const made: Structure = { read, tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), placeConflicts: read.conflicts ?? [] }
+    const made: StructureIndex = { read, tables: [], fields: new Map(), byId: new Map(), choices: new Map(), nameBy: new Map(), blocks: [], blockById: new Map(), lacking: new Map(), placeConflicts: read.conflicts ?? [] }
     read.tables.forEach((table, at) => {
       made.tables.push({ id: table.id, name: table.name, order: placeKey(at), ...(table.unsettled ? { unsettled: table.unsettled } : {}) })
       const fields = table.fields.map((field, index) => fieldOf(table.id, field, index))

@@ -19,7 +19,7 @@ const INDENT = 16
 /** `gone` stands in for an id the tree still remembers after its entry was deleted. */
 type Node = Child | { kind: 'root' } | { kind: 'gone' }
 
-const FLAG_TITLES = {
+const UNPLACED_TITLES = {
   loop: 'Two users moved folders into each other. This one is shown here until a user moves it.',
   orphan: 'The folder this was in has been deleted. It is shown here until a user moves it.',
 }
@@ -172,8 +172,8 @@ export function CollectionTree({
                 onDragEndCapture={() => setTreeDrag(null)}
               >
                 <span aria-hidden="true">{node.kind === 'doc' ? node.listed.icon : row.isExpanded() ? '▾' : '▸'}</span>
-                {node.kind === 'folder' && node.folder.flag && (
-                  <span className="records__flag" title={FLAG_TITLES[node.folder.flag]}>
+                {node.kind === 'folder' && node.folder.unplaced && (
+                  <span className="records__unplaced" title={UNPLACED_TITLES[node.folder.unplaced]}>
                     ⚠
                   </span>
                 )}

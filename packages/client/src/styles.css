@@ -443,7 +443,7 @@ button:focus-visible {
   min-width: 0;
 }
 
-.doc__read-only {
+.document__read-only {
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--warn-soft);
@@ -453,7 +453,7 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.doc__meta {
+.document__meta {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -464,18 +464,18 @@ button:focus-visible {
 }
 
 /* The chooser of what the document shows stands opposite its status. */
-.doc__view {
+.document__block {
   margin-left: auto;
 }
 
-.menu__trigger.doc__view-trigger {
+.menu__trigger.document__block-trigger {
   border-color: var(--border);
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
 }
 
-.doc__edit {
+.document__edit {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: none;
@@ -486,7 +486,7 @@ button:focus-visible {
   cursor: pointer;
 }
 
-.doc__edit.is-active {
+.document__edit.is-active {
   border-color: var(--accent);
   background: var(--accent);
   color: #fff;
@@ -571,33 +571,33 @@ button:focus-visible {
   border-top: 1px solid var(--border);
 }
 
-.doc__count,
-.doc__updated {
+.document__count,
+.document__updated {
   white-space: nowrap;
 }
 
-.doc__body {
+.document__body {
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
 
-.doc__body--note {
+.document__body--note {
   padding: 20px 16px 60px;
 }
 
-.doc__text {
+.document__text {
   padding: 20px 16px 60px;
 }
 
-.doc__body--table {
+.document__body--table {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
 /* The status and the block chooser stay put above what scrolls. */
-.doc__body--table > .doc__meta {
+.document__body--table > .document__meta {
   flex: none;
   border-bottom: 1px solid var(--border);
 }
@@ -2023,7 +2023,7 @@ button:focus-visible {
     margin-right: 0;
   }
 
-  .doc__body--note {
+  .document__body--note {
     padding: 12px 10px 40px;
   }
 }
@@ -2150,7 +2150,7 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.records__flag {
+.records__unplaced {
   color: var(--warn);
   margin-right: 4px;
   cursor: help;
@@ -3845,7 +3845,7 @@ td.structure__tools {
   outline: none;
 }
 
-.history .doc__body {
+.history .document__body {
   position: relative;
 }
 
@@ -5100,7 +5100,7 @@ select.is-unsettled {
 }
 
 /* Alone at the top of a document, with the room around it that a page of words has. */
-.doc__coded {
+.document__coded {
   padding: 12px 16px;
 }
 

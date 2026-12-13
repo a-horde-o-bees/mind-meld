@@ -11,7 +11,7 @@ import type { FieldSlot, Filling, SavedBlock, TableSlot } from './saved-blocks'
  * the channel, and storage from the document itself, so both are held to the
  * same rules. Nothing here reaches a document.
  */
-export interface Outline {
+export interface StructureSource {
   tables(): Table[]
   /** A table's fields in order, without the hidden ones unless asked for. */
   fields(table: string | null, options?: { includeHidden?: boolean }): Field[]
@@ -25,7 +25,7 @@ export interface Outline {
 }
 
 /** What a calculated field of `table` can count or add up: each reference field, in any table, that points at `table`, the tables in their order. */
-export function calculationSources(at: Outline, table: string | null): Field[] {
+export function calculationSources(at: StructureSource, table: string | null): Field[] {
   return at.tables().flatMap((each) => at.fields(each.id, { includeHidden: true }).filter((field) => field.kind === 'reference' && field.target !== null && field.target.level === table))
 }
 
@@ -36,7 +36,7 @@ export const many = <T extends { kind: BlockKind }>(block: T): block is Extract<
 export const a = (kind: BlockKind) => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`
 
 /** The blocks that sit in a block, or with null at the top of the document, in order. */
-export function blocksIn(at: Outline, holder: string | null): Block[] {
+export function blocksIn(at: StructureSource, holder: string | null): Block[] {
   return at.blocks().filter((block) => block.in === holder).sort(byOrder)
 }
 
@@ -45,7 +45,7 @@ export function blocksIn(at: Outline, holder: string | null): Block[] {
  * them: those at the top that no block's row opens. The document opens on the
  * first.
  */
-export function openingBlocks(at: Outline): Block[] {
+export function openingBlocks(at: StructureSource): Block[] {
   const all = at.blocks()
   const opened = new Set(all.flatMap((block) => (many(block) && block.opens ? [block.opens] : [])))
   return all.filter((block) => block.in === null && !opened.has(block.id) && block.kind !== 'record' && block.kind !== 'field').sort(byOrder)
@@ -57,7 +57,7 @@ export function openingName(block: Block, at: number): string {
 }
 
 /** The block the document shows: the one this device chose, where it is still one the document opens through, or the first. */
-export function openingOn(at: Outline, chosen: string | null): Block | null {
+export function openingOn(at: StructureSource, chosen: string | null): Block | null {
   const opening = openingBlocks(at)
   return opening.find((block) => block.id === chosen) ?? opening[0] ?? null
 }
@@ -67,12 +67,12 @@ export function openingOn(at: Outline, chosen: string | null): Block | null {
  * the record without saying how to show it: the first record block of that
  * table at the top of the document.
  */
-export function recordBlockOf(at: Outline, table: string): Block | null {
+export function recordBlockOf(at: StructureSource, table: string): Block | null {
   return blocksIn(at, null).find((block) => block.kind === 'record' && block.of === table) ?? null
 }
 
 /** Every block with what it holds straight after it, the blocks in one holder in their order: the document as it is read from the top. */
-export function outlineBlocks(at: Outline): Block[] {
+export function blocksTopToBottom(at: StructureSource): Block[] {
   const all = at.blocks().sort(byOrder)
   const under = (holder: string | null): Block[] => all.filter((block) => block.in === holder).flatMap((block) => [block, ...under(block.id)])
   return under(null)
@@ -83,7 +83,7 @@ export function outlineBlocks(at: Outline): Block[] {
  * they are handed none. A record block hands its own, and a block that only
  * arranges others passes on what it was handed.
  */
-export function handedIn(at: Outline, holder: string | null): string | null {
+export function handedIn(at: StructureSource, holder: string | null): string | null {
   const byId = new Map(at.blocks().map((block) => [block.id, block]))
   for (let each = holder === null ? undefined : byId.get(holder); each; each = each.in === null ? undefined : byId.get(each.in)) {
     if (each.kind === 'record') return each.of
@@ -92,7 +92,7 @@ export function handedIn(at: Outline, holder: string | null): string | null {
 }
 
 // The table whose record a block has to be handed to show anything, or null when it needs none.
-function needs(at: Outline, block: BlockConfig): string | null {
+function needs(at: StructureSource, block: BlockConfig): string | null {
   if (block.kind === 'field') return at.field(block.field)?.parent ?? null
   if (many(block) && block.through) return at.field(block.through)?.target?.level ?? null
   return null
@@ -109,7 +109,7 @@ export interface Lack {
  * fields that are not there. A block that lacks anything shows nothing of
  * the document until it is wired to what is.
  */
-export function lacks(at: Outline, block: BlockConfig): Lack[] {
+export function lacks(at: StructureSource, block: BlockConfig): Lack[] {
   const tables = new Set(at.tables().map((table) => table.id))
   const named = block.kind === 'code' ? Object.values(block.uses ?? {}).map((wire) => wire.table) : 'of' in block ? [block.of] : []
   const gone = (ids: string[], what: Lack['what'], there: (id: string) => boolean) => [...new Set(ids)].filter((id) => !there(id)).map((id): Lack => ({ id, what }))
@@ -117,7 +117,7 @@ export function lacks(at: Outline, block: BlockConfig): Lack[] {
 }
 
 /** Refuse a block that cannot stand in a holder as it is wired. */
-export function checkBlock(at: Outline, block: BlockConfig, holder: string | null): void {
+export function checkBlock(at: StructureSource, block: BlockConfig, holder: string | null): void {
   for (const id of fieldsNamedBy(block)) if (!at.field(id)) throw new RefusedChange(`no field ${id}`)
   const handed = handedIn(at, holder)
   if (block.kind === 'field') {
@@ -166,7 +166,7 @@ export function checkBlock(at: Outline, block: BlockConfig, holder: string | nul
 }
 
 /** Refuse a holder that is not there or holds no blocks. */
-export function checkHolder(at: Outline, holder: string | null): void {
+export function checkHolder(at: StructureSource, holder: string | null): void {
   if (holder === null) return
   const block = at.block(holder)
   if (!block) throw new RefusedChange(`no block ${holder}`)
@@ -189,7 +189,7 @@ export function inside(all: Block[], id: string): string[] {
 }
 
 /** Whether a block of this kind can be placed in a holder, for an editor to offer only what fits. */
-export function fitsIn(at: Outline, block: BlockConfig, holder: string | null): boolean {
+export function fitsIn(at: StructureSource, block: BlockConfig, holder: string | null): boolean {
   try {
     checkHolder(at, holder)
     checkBlock(at, block, holder)
@@ -215,7 +215,7 @@ export interface Offer {
  * its own, and the blocks that need nothing. A page for one record is offered
  * only at the top, where a row can open it.
  */
-export function offers(at: Outline, holder: string | null): Offer[] {
+export function offers(at: StructureSource, holder: string | null): Offer[] {
   const tables = at.tables()
   const handed = handedIn(at, holder)
   const called = (name: string) => name || 'Untitled'
@@ -268,7 +268,7 @@ export function offers(at: Outline, holder: string | null): Offer[] {
  * record block, and a row that stands for a group opens the group's records
  * as a table or a list.
  */
-export function opensTargets(at: Outline, id: string): Block[] {
+export function opensTargets(at: StructureSource, id: string): Block[] {
   const block = at.block(id)
   if (!block || !many(block)) return []
   const grouped = block.kind === 'list' && (block.groupBy ?? []).length > 0
@@ -276,7 +276,7 @@ export function opensTargets(at: Outline, id: string): Block[] {
 }
 
 /** The reference fields a block of many records where it stands could be narrowed through: those of its table that point at the table of the record it is handed. */
-export function throughFields(at: Outline, id: string): string[] {
+export function throughFields(at: StructureSource, id: string): string[] {
   const block = at.block(id)
   if (!block || !many(block)) return []
   const handed = handedIn(at, block.in)
@@ -288,17 +288,17 @@ export function throughFields(at: Outline, id: string): string[] {
 }
 
 /** The blocks a block could be moved into: those that hold blocks, are not inside it, and hand it what it needs. */
-export function holdersFor(at: Outline, id: string): Block[] {
+export function holdersFor(at: StructureSource, id: string): Block[] {
   const all = at.blocks()
   const block = all.find((each) => each.id === id)
   if (!block) return []
   const { id: _id, in: was, order: _order, ...config } = block
   const within = new Set([id, ...inside(all, id)])
-  return outlineBlocks(at).filter((each) => HOLDERS.includes(each.kind) && !within.has(each.id) && each.id !== was && fitsIn(at, config as BlockConfig, each.id))
+  return blocksTopToBottom(at).filter((each) => HOLDERS.includes(each.kind) && !within.has(each.id) && each.id !== was && fitsIn(at, config as BlockConfig, each.id))
 }
 
 /** How many blocks a block holds, at every depth. */
-export function countInside(at: Outline, id: string): number {
+export function countInside(at: StructureSource, id: string): number {
   return inside(at.blocks(), id).length
 }
 
@@ -309,7 +309,7 @@ export function countInside(at: Outline, id: string): number {
  * does the block its rows opened. A record block that holds blocks keeps its
  * table: they are wired to its fields.
  */
-export function rewiring(at: Outline, id: string, of: string): Record<string, unknown> | null {
+export function rewiring(at: StructureSource, id: string, of: string): Record<string, unknown> | null {
   const block = at.block(id)
   if (!block) throw new RefusedChange(`no block ${id}`)
   if (block.kind === 'upcoming') throw new RefusedChange('an upcoming block is wired to a schedule field: change its "of" and "field" together')
@@ -331,12 +331,12 @@ function fills(field: Field, slot: FieldSlot): boolean {
 }
 
 /** The fields of a table that can fill a field slot. */
-export function fieldsFor(at: Outline, slot: FieldSlot, table: string): Field[] {
+export function fieldsFor(at: StructureSource, slot: FieldSlot, table: string): Field[] {
   return at.fields(table, { includeHidden: true }).filter((field) => fills(field, slot))
 }
 
 /** A table's fields of the same name and kind as a slot's, by field slot. */
-export function matchFields(at: Outline, slot: TableSlot, table: string): Filling {
+export function matchFields(at: StructureSource, slot: TableSlot, table: string): Filling {
   const filling: Filling = {}
   for (const needed of slot.fields) {
     const found = fieldsFor(at, needed, table).find((field) => same(field.name, needed.name))
@@ -351,7 +351,7 @@ export function matchFields(at: Outline, slot: TableSlot, table: string): Fillin
  * every field the slot needs, and in it the fields of the same name and
  * kind. A slot left out is one to ask about.
  */
-export function matchSlots(at: Outline, saved: SavedBlock): Filling {
+export function matchSlots(at: StructureSource, saved: SavedBlock): Filling {
   const tables = at.tables()
   let filling: Filling = {}
   for (const slot of saved.slots) {
@@ -368,7 +368,7 @@ export interface Fault {
   says: string
 }
 
-export function faults(at: Outline, saved: SavedBlock, filling: Filling): Fault[] {
+export function faults(at: StructureSource, saved: SavedBlock, filling: Filling): Fault[] {
   const tables = new Set(at.tables().map((table) => table.id))
   const found: Fault[] = []
   for (const slot of saved.slots) {
@@ -388,14 +388,14 @@ export function faults(at: Outline, saved: SavedBlock, filling: Filling): Fault[
 }
 
 /** What keeps a saved block from being placed with a filling, in words, one line for each slot at fault. None means it can be placed wired. */
-export function unfilled(at: Outline, saved: SavedBlock, filling: Filling): string[] {
+export function unfilled(at: StructureSource, saved: SavedBlock, filling: Filling): string[] {
   return faults(at, saved, filling).map((fault) => fault.says)
 }
 
 export const KIND_NAMES: Record<BlockKind, string> = { table: 'Table', list: 'List', upcoming: 'Upcoming', record: 'Record', field: 'Field', text: 'Text', stack: 'Stack', tabs: 'Tabs', columns: 'Columns', code: 'Coded' }
 
 /** What a block is called where it is listed: its name, and without one what it is and what it is wired to. */
-export function called(at: Outline, block: Block): string {
+export function called(at: StructureSource, block: Block): string {
   if (block.name !== '') return block.name
   if (block.kind === 'field') return at.field(block.field)?.name || 'Untitled'
   return 'of' in block ? `${KIND_NAMES[block.kind]} of ${at.tables().find((each) => each.id === block.of)?.name || 'Untitled'}` : KIND_NAMES[block.kind]
