@@ -10,11 +10,12 @@ export function memoryStorage(): HistoryStorage & { data: Map<string, unknown> }
       if (typeof keys === 'string') return structuredClone(data.get(keys)) as never
       return new Map(keys.filter((key) => data.has(key)).map((key) => [key, structuredClone(data.get(key))])) as never
     },
-    async put(entries) {
-      for (const [key, value] of Object.entries(entries)) data.set(key, structuredClone(value))
+    async put(entries: string | Record<string, unknown>, value?: unknown) {
+      for (const [key, each] of typeof entries === 'string' ? [[entries, value] as const] : Object.entries(entries)) data.set(key, structuredClone(each))
     },
-    async delete(keys) {
-      return keys.filter((key) => data.delete(key)).length
+    async delete(keys: string | string[]) {
+      if (typeof keys === 'string') return data.delete(keys) as never
+      return keys.filter((key) => data.delete(key)).length as never
     },
     async list(options) {
       let keys = [...data.keys()].filter((key) => key.startsWith(options.prefix) && (!options.start || key >= options.start) && (!options.end || key < options.end)).sort()
