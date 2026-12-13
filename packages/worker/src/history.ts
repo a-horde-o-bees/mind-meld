@@ -75,8 +75,8 @@ export interface Entry {
   place?: string
   /** What its writer had on screen as they made it. Absent when their device did not say, as for work done offline, and for an agent. */
   seen?: Seen
-  /** The history's revision when the entry was last written. Absent for one not written since revisions were counted. */
-  written?: number
+  /** The history's revision when the entry was last written. */
+  written: number
   /**
    * The start of the UTC day the step belongs to, which a discard before the
    * next midnight folds it with: the day the step that opened its day began
@@ -119,7 +119,7 @@ export interface Session {
   steps: Step[]
 }
 
-export type Step = Omit<Entry, 'bytes' | 'parts' | 'lost' | 'place' | 'day'>
+export type Step = Omit<Entry, 'bytes' | 'parts' | 'lost' | 'place' | 'day' | 'written'>
 
 /** Everything the history holds, for a device to walk through without asking again. */
 export interface Whole {
@@ -142,8 +142,8 @@ interface Meta {
   /** What the base and every entry take together. */
   bytes: number
   compactedAt: number
-  /** Counts every write that adds or rewrites an entry. Absent in a history kept before it was counted. */
-  revision?: number
+  /** Counts every write that adds or rewrites an entry. */
+  revision: number
   /** When the newest change stored was made. Absent until a change is stored with it counted. */
   changedAt?: number
   /**
@@ -295,7 +295,7 @@ const KEYS_PER_CALL = 100
 export const ENTRIES_PER_PAGE = 64
 
 export class History {
-  private meta: Meta = { next: 1, base: 0, baseGeneration: 0, baseParts: 0, baseBytes: 0, bytes: 0, compactedAt: 0 }
+  private meta: Meta = { next: 1, base: 0, baseGeneration: 0, baseParts: 0, baseBytes: 0, bytes: 0, compactedAt: 0, revision: 0 }
   private writersByClient: Record<string, ClientWriters> = {}
   private writersChanged = false
   /** The newest entries, oldest first, with the changes of those small enough to grow. Null until read. */
@@ -337,7 +337,7 @@ export class History {
     }
     if (typeof state === 'function') state = await state()
     const parts = splitSnapshot(state ?? new Uint8Array())
-    this.meta = { next: 1, base: 0, baseGeneration: 0, baseParts: parts.length, baseBytes: state?.byteLength ?? 0, bytes: state?.byteLength ?? 0, compactedAt: now }
+    this.meta = { next: 1, base: 0, baseGeneration: 0, baseParts: parts.length, baseBytes: state?.byteLength ?? 0, bytes: state?.byteLength ?? 0, compactedAt: now, revision: 0 }
     await this.putAll({ ...chunks(parts, (part) => baseKey(0, part)), [META_KEY]: this.meta })
   }
 
@@ -577,7 +577,7 @@ export class History {
 
   private async writeAll(pending: Recorded[]): Promise<number> {
     const puts: Record<string, unknown> = {}
-    const written = (this.meta.revision = (this.meta.revision ?? 0) + 1)
+    const written = (this.meta.revision += 1)
     let remembers: Y.Doc | null = null
     for (const each of pending) {
       this.meta.changedAt = Math.max(this.meta.changedAt ?? each.at, each.at)
@@ -921,7 +921,7 @@ export class History {
         }
         start = listed[listed.length - 1]!.version + 1
       }
-      const next: HistoryMark = { generation: this.meta.baseGeneration, oldest: this.meta.base, compacted: this.meta.compactedAt, head, revision: this.meta.revision ?? 0 }
+      const next: HistoryMark = { generation: this.meta.baseGeneration, oldest: this.meta.base, compacted: this.meta.compactedAt, head, revision: this.meta.revision }
       return { mark: next, ...(mark ? {} : { oldestBytes: this.meta.baseParts > 0 ? this.meta.baseBytes : 0, total: this.meta.bytes }), steps }
     })
   }
@@ -933,7 +933,7 @@ export class History {
    */
   private async rewrittenSince(revision: number, through: number): Promise<boolean> {
     const newest = await this.storage.list<StoredEntry>({ prefix: ENTRY, start: entryKey(this.meta.base + 1), end: entryKey(through + 1), reverse: true, limit: JOIN_REACH })
-    return [...newest.values()].some((entry) => (entry.written ?? 0) > revision)
+    return [...newest.values()].some((entry) => entry.written > revision)
   }
 
   /**
@@ -1187,13 +1187,13 @@ export class History {
   recordNextDay(run: FillRun): Promise<boolean> {
     return this.inTurn(async () => {
       await this.write()
-      if (!run.entries || run.revision !== (this.meta.revision ?? 0) || run.generation !== this.meta.baseGeneration) {
+      if (!run.entries || run.revision !== (this.meta.revision) || run.generation !== this.meta.baseGeneration) {
         const entries = await this.stored(this.meta.base + 1, this.meta.next)
         const replayed = run.entries?.[run.applied - 1]?.version ?? null
-        const stale = run.generation !== this.meta.baseGeneration || entries.some((entry) => replayed !== null && entry.version <= replayed && (entry.written ?? 0) > run.revision)
+        const stale = run.generation !== this.meta.baseGeneration || entries.some((entry) => replayed !== null && entry.version <= replayed && entry.written > run.revision)
         if (stale) Object.assign(run, { doc: null, applied: 0 })
         else run.applied = entries.filter((entry) => replayed !== null && entry.version <= replayed).length
-        Object.assign(run, { entries, revision: this.meta.revision ?? 0, generation: this.meta.baseGeneration })
+        Object.assign(run, { entries, revision: this.meta.revision, generation: this.meta.baseGeneration })
       }
       const all = run.entries!
       const { days, records } = await this.dayRecords(all)
@@ -1378,7 +1378,7 @@ export class History {
       by: [...new Set(entries.flatMap((entry) => entry.by))],
       bytes: update.byteLength,
       parts: parts.length,
-      written: (this.meta.revision = (this.meta.revision ?? 0) + 1),
+      written: (this.meta.revision += 1),
     }
     this.meta.bytes += merged.bytes - entries.reduce((sum, entry) => sum + entry.bytes, 0)
     this.recent = null
