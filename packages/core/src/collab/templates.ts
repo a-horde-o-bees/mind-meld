@@ -251,7 +251,7 @@ export function seedCopy(contents: Uint8Array, target: Y.Doc): void {
   Y.applyUpdate(target, contents)
 }
 
-/** The plain kind a document made before kinds were recorded comes closest to. */
+/** The plain kind a document comes closest to, from what it opens on, for one listed with none. */
 export function inferBase(doc: Y.Doc): Base {
   const opening = openingOn(doc, null)
   if (opening?.kind === 'text') return opening.plain ? 'text' : 'markdown'

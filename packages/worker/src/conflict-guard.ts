@@ -43,8 +43,7 @@ export class ConflictGuard {
    * sleep in which a change may have been saved without being checked. An entry
    * that differs from its record is put back. One with no record is judged by
    * who sent it, as `writerAt` says from the number and clock it was written
-   * at: one stored with a name was written before rooms kept a record and is
-   * kept as it stands; one the room sent, whose record it lost, is kept; one a
+   * at: one the room sent, whose record it lost, is kept; one a
    * known writer sent is taken out, since no copy may write one, even under a
    * number the room writes under; and one nobody can tell keeps its value
    * under no writer. Call it from inside the room's own writing, so what it
@@ -59,14 +58,9 @@ export class ConflictGuard {
           if (!same(plain(held), recorded)) map.set(key, structuredClone(recorded))
           continue
         }
-        const writer = typeof held === 'object' && held !== null ? (held as { writer?: unknown }).writer : undefined
-        if (typeof writer !== 'string') {
-          this.record(key, held)
-          continue
-        }
         const by = writerAt(map._map.get(key)!.id)
         if (by === SYSTEM_WRITER) this.record(key, held)
-        else if (by === UNKNOWN_WRITER) map.set(key, conflictEntry((held as { value?: unknown }).value ?? null, UNKNOWN_WRITER))
+        else if (by === UNKNOWN_WRITER) map.set(key, conflictEntry((held as { value?: unknown } | null)?.value ?? null, UNKNOWN_WRITER))
         else map.delete(key)
       }
     })

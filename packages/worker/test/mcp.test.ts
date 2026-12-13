@@ -1148,8 +1148,6 @@ describe('when a document last changed', () => {
   it('is not written to the collection’s list when an agent changes the document', async () => {
     const id = await newTasks()
     const list = world.docs.get(listRoomOf(shared))!
-    // As a list stored before holds it, long enough ago that a change once moved it on.
-    ;(list.getMap('documents').get(id) as Y.Map<unknown>).set('updatedAt', 1)
     let updates = 0
     list.on('update', () => updates++)
     expect((await call('ana', 'update', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })).error).toBeUndefined()
@@ -1249,7 +1247,7 @@ describe('custom blocks', () => {
     expect(originOf(world.docs.get(`document_${other}`)!, copy)).not.toHaveProperty('by')
   })
 
-  it('names as a custom block’s saver who the room recorded sending it, saved over by someone else or saved before any was recorded', async () => {
+  it('names as a custom block’s saver who the room recorded sending it, saved over by someone else', async () => {
     const chores = await newTasks()
     const block = { kind: 'code', name: 'Tally', uses: { tasks: { table: 't-tasks', fields: { title: 't-title' } } }, script: "render('0')" }
     const [{ id: made }] = (await call('ana', 'update', { document: chores, changes: [{ op: 'add_block', block }] })).result as unknown as [{ id: string }]
@@ -1258,12 +1256,6 @@ describe('custom blocks', () => {
     world.said.writer = 'agent:ben'
     const over = (await save('ana', { document: chores, block: made, over: first.id })) as unknown as { saver?: { by: string; name: string } }
     expect(over.saver).toEqual({ by: 'agent:ben', name: 'Agent of ben' })
-    // A custom block whose saver the room never recorded, as one saved before it did, said who saved it as an app wrote it.
-    const list = world.docs.get(listRoomOf(shared))!
-    list.getMap<Y.Map<unknown>>('blocks').get(first.id)!.delete('saver')
-    list.getMap<Y.Map<unknown>>('blocks').get(first.id)!.set('by', JSON.stringify({ id: 'ana', name: 'Ana' }))
-    const listed = (await customBlockList('ana')) as unknown as { saver?: { by: string; name: string } }[]
-    expect(listed[0]!.saver).toEqual({ by: 'unknown', name: 'Unknown' })
   })
 
   it('names who saved a block, when they have no name, as nobody can be named, never by their address or a blank', async () => {

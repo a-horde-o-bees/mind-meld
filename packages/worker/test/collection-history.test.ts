@@ -187,7 +187,7 @@ describe('a collection’s history', () => {
     expect(brief((await history('ben')).entries)).toEqual(['ana added New'])
   })
 
-  it('reads a collection with only online changes, and one whose online changes were made before they were recorded', async () => {
+  it('reads a collection with only online changes, and one whose online changes are no longer recorded', async () => {
     expect(brief((await history('ben')).entries)).toEqual(['ana make_collection'])
     await contents('ben', [{ op: 'add_folder', title: 'Trips' }])
     await db.prepare(`delete from "online_change"`).run()

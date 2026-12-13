@@ -4,7 +4,7 @@ import { addBlock, blockText, blocksIn, changeBlock, deleteBlock, getBlock, lack
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, deleteTable, getField, listChoices, listFields, listTables, setFieldTarget, RefusedChange } from './records'
 import { applyChanges } from './operations'
-import { calledAs, canMake, codeSavedBy, copyOf, deleteCustomBlock, exactFilling, fieldsFor, hasCode, heldOf, renameCustomBlock, saveBlock, saveOver, lackingOf, liftBlock, listCustomBlocks, matchSlots, newerFor, originOf, placeBlock, readCustomBlock, recordSavers, replaceCopy, saverOf, unfilled, type CustomBlock, type Filling } from './custom-blocks'
+import { calledAs, canMake, codeSavedBy, copyOf, deleteCustomBlock, exactFilling, fieldsFor, hasCode, heldOf, renameCustomBlock, saveBlock, saveOver, lackingOf, liftBlock, listCustomBlocks, matchSlots, newerFor, originOf, placeBlock, readCustomBlock, recordSavers, replaceCopy, saverOf, unfilled, type Filling } from './custom-blocks'
 
 /** Restaurants and their orders under ids that start with `prefix`, so two documents share names and no id. */
 function eatery(prefix: string, choices: string[] = ['Waiting', 'Ready']): Y.Doc {
@@ -468,7 +468,8 @@ describe('keeping custom blocks in a collection', () => {
     const broken = list.getMap<Y.Map<unknown>>('blocks').set('broken', new Y.Map<unknown>())
     broken.set('version', 'v')
     broken.set('order', 'a0')
-    broken.set('saved', '{"name":"Broken","blocks":[{"id":"b1","in":null,"block":{"kind":"nonsense"}}],"slots":[]}')
+    broken.set('block', '{"blocks":[{"id":"b1","in":null,"block":{"kind":"nonsense"}}],"slots":[]}')
+    broken.set('name', 'Broken')
     expect(listCustomBlocks(list).map((added) => added.customBlock.name)).toEqual(['Restaurants'])
   })
 
@@ -638,26 +639,18 @@ describe('a custom block that holds a coded block', () => {
     const { customBlock } = liftBlock(doc, tally(doc, 'a'))
     const list = new Y.Doc()
     const added = under(list, 2, () => saveBlock(list, customBlock))
-    // Ben's app says Ada saved it, as an app before the room recorded savers wrote it, and as the room writes it.
-    under(list, 2, () => {
-      const entry = list.getMap<Y.Map<unknown>>('blocks').get(added.id)!
-      entry.set('by', JSON.stringify(ada))
-      entry.set('saver', JSON.stringify({ version: added.version, by: ada.id }))
-    })
+    // Ben's app says Ada saved it, as the room writes it.
+    under(list, 2, () => list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.set('saver', JSON.stringify({ version: added.version, by: ada.id })))
     expect(listCustomBlocks(list)[0]!.by).toBe(ada.id)
     recordSavers(list, writersAt({ 2: 'u-ben' }))
     expect(listCustomBlocks(list)[0]!.by).toBe('u-ben')
-    expect(list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.has('by')).toBe(false)
   })
 
-  it('names nobody until the room has recorded who saved it, and nobody for one saved before it did', () => {
+  it('names nobody until the room has recorded who saved it', () => {
     const doc = eatery('a')
     const { customBlock } = liftBlock(doc, tally(doc, 'a'))
     const list = new Y.Doc()
     const added = saveBlock(list, customBlock)
-    expect(listCustomBlocks(list)[0]).not.toHaveProperty('by')
-    // Saved by an app that said who it was.
-    list.getMap<Y.Map<unknown>>('blocks').get(added.id)!.set('by', JSON.stringify(ada))
     expect(listCustomBlocks(list)[0]).not.toHaveProperty('by')
     expect(listCustomBlocks(list)[0]).toMatchObject({ id: added.id, version: added.version })
   })
@@ -700,9 +693,6 @@ describe('a custom block that holds a coded block', () => {
     const doc = eatery('b')
     const copy = applyChanges(doc, [{ op: 'place_block', custom_block: coded, from: { ...from, by: ada } }])[0]!.id
     expect(originOf(doc, copy)).toMatchObject(from)
-    expect(originOf(doc, copy)).not.toHaveProperty('by')
-    // A copy placed before carries who its app said saved it, which is not read.
-    doc.getMap<string>('placed').set(copy, JSON.stringify({ ...originOf(doc, copy), by: ada }))
     expect(originOf(doc, copy)).not.toHaveProperty('by')
   })
 
@@ -773,14 +763,6 @@ describe('a custom block’s name, kept beside what it holds', () => {
   const entryOf = (list: Y.Doc, id: string) => list.getMap<Y.Map<unknown>>('blocks').get(id)!
   // What an entry stores, with what it holds read back from its JSON.
   const stored = (list: Y.Doc, id: string) => Object.fromEntries([...entryOf(list, id).keys()].sort().map((key) => [key, key === 'block' ? JSON.parse(String(entryOf(list, id).get(key))) : entryOf(list, id).get(key)]))
-  /** An entry as it was written before a custom block's name was kept apart: the whole block, its name inside, under `saved`. */
-  const oldForm = (list: Y.Doc, customBlock: CustomBlock, version = 'v1') => {
-    const entry = list.getMap<Y.Map<unknown>>('blocks').set('old', new Y.Map<unknown>())
-    entry.set('version', version)
-    entry.set('order', 'a0')
-    entry.set('saved', JSON.stringify(customBlock))
-    return entry
-  }
   const writersAt = (by: Record<number, string>) => (at: { client: number }) => by[at.client] ?? 'unknown'
   const under = <T,>(list: Y.Doc, client: number, write: () => T): T => {
     list.clientID = client
@@ -799,36 +781,6 @@ describe('a custom block’s name, kept beside what it holds', () => {
     renameCustomBlock(list, added.id, 'Places')
     expect(stored(list, added.id)).toEqual({ block: held, name: 'Places', order: added.order, version: over.version })
     expect(listCustomBlocks(list)[0]!.customBlock).toEqual({ ...customBlock, name: 'Places' })
-  })
-
-  it('reads an entry stored with its name inside what it holds as it is, and writes it apart, without it, when it is next saved over', () => {
-    const list = new Y.Doc()
-    const customBlock = lifted()
-    oldForm(list, customBlock)
-    expect(listCustomBlocks(list)).toEqual([{ id: 'old', version: 'v1', order: 'a0', customBlock }])
-    const over = saveOver(list, 'old', customBlock)
-    expect(stored(list, 'old')).toEqual({ block: JSON.parse(heldOf(customBlock)), name: 'Restaurants', order: 'a0', version: over.version })
-    expect(listCustomBlocks(list)[0]!.customBlock).toEqual(customBlock)
-  })
-
-  it('renames an entry stored with its name inside by its name alone, keeping saved, and the next save-over writes it apart', () => {
-    const list = new Y.Doc()
-    const customBlock = lifted()
-    oldForm(list, customBlock)
-    renameCustomBlock(list, 'old', 'Places')
-    expect(stored(list, 'old')).toEqual({ name: 'Places', order: 'a0', saved: JSON.stringify(customBlock), version: 'v1' })
-    expect(listCustomBlocks(list)[0]).toEqual({ id: 'old', version: 'v1', order: 'a0', customBlock: { ...customBlock, name: 'Places' } })
-    const over = saveOver(list, 'old', { ...customBlock, name: 'Places' })
-    expect(stored(list, 'old')).toEqual({ block: JSON.parse(heldOf(customBlock)), name: 'Places', order: 'a0', version: over.version })
-  })
-
-  it('reads block and name where an entry holds them and saved too', () => {
-    const list = new Y.Doc()
-    const customBlock = lifted()
-    const entry = oldForm(list, { ...customBlock, name: 'Old', slots: [] })
-    entry.set('block', heldOf(customBlock))
-    entry.set('name', 'New')
-    expect(listCustomBlocks(list)[0]!.customBlock).toEqual({ ...customBlock, name: 'New' })
   })
 
   it('is renamed without a new version or another saver, so no copy is offered a newer version by it', () => {
@@ -852,16 +804,5 @@ describe('a custom block’s name, kept beside what it holds', () => {
     list.on('update', () => (updates += 1))
     renameCustomBlock(list, added.id, 'Restaurants')
     expect(updates).toBe(0)
-  })
-
-  it('keeps who saved an entry stored with its name inside, and its version, when it is renamed', () => {
-    const list = new Y.Doc()
-    const customBlock = lifted()
-    under(list, 1, () => oldForm(list, customBlock))
-    recordSavers(list, writersAt({ 1: 'u-ada', 2: 'u-ben' }))
-    expect(listCustomBlocks(list)[0]!.by).toBe('u-ada')
-    under(list, 2, () => renameCustomBlock(list, 'old', 'Places'))
-    recordSavers(list, writersAt({ 1: 'u-ada', 2: 'u-ben' }))
-    expect(listCustomBlocks(list)[0]).toMatchObject({ version: 'v1', by: 'u-ada', customBlock: { name: 'Places' } })
   })
 })

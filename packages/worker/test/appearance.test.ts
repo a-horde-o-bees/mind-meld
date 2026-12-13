@@ -32,7 +32,7 @@ describe("an account's appearance", () => {
     expect(await readAppearance(db, ana)).toEqual({ diffMark: 'green', palette: 'safe' })
   })
 
-  it('reads a stored marking the app no longer offers as the default', async () => {
+  it('reads a stored value that is not one the app offers as the default', async () => {
     const db = migratedDatabase()
     const ana = await addUser(db, 'ana')
     await db.prepare(`insert into "appearance" ("userId", "diffMark") values (?, 'mauve')`).bind(ana).run()

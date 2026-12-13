@@ -187,7 +187,7 @@ export interface ReceivedInvite {
   collectionId: string
   name: string
   role: Role
-  /** Who invited the account, first inviter first; empty for an invite older than the record of who made it. */
+  /** Who invited the account, first inviter first; empty where every one of them has deleted their account. */
   invitedBy: string[]
 }
 

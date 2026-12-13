@@ -29,30 +29,11 @@ export const CONTENTS_PLACES: ConflictingPlaces = {
 
 const inContents = ({ map, key }: Place) => CONTENTS_PLACES[map]?.includes(key) === true
 
-/** A conflict kept under `saved`, where a custom block is held whole with its name inside, read as one on what it holds. */
-const isLegacy = ({ map, key }: Place) => map === 'blocks' && key === 'saved'
-
-function nameless(value: unknown): unknown {
-  try {
-    const { name: _name, ...held } = JSON.parse(String(value)) as Record<string, unknown>
-    return JSON.stringify(held)
-  } catch {
-    return value
-  }
-}
-
-function asBlock(conflict: PlaceConflict): ContentsConflict | null {
-  const candidates = conflict.candidates.map((each) => ({ ...each, value: nameless(each.value) })).filter((each, at, all) => all.findIndex((other) => other.value === each.value) === at)
-  return candidates.length > 1 ? { map: conflict.map, id: conflict.id, key: 'block', candidates } : null
-}
-
 /** Every place of the contents still in question, each with every candidate and its writer. */
 export function contentsConflicts(list: Y.Doc): ContentsConflict[] {
-  return listPlaceConflicts(list).flatMap(({ map, id, key, candidates }) => {
-    const place = { map, id, key }
-    if (inContents(place)) return [{ ...place, candidates }]
-    return isLegacy(place) ? (asBlock({ ...place, candidates }) ?? []) : []
-  })
+  return listPlaceConflicts(list)
+    .filter(inContents)
+    .map(({ map, id, key, candidates }) => ({ map, id, key, candidates }))
 }
 
 /**

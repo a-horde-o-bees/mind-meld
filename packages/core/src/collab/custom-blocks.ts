@@ -220,7 +220,7 @@ export function readOrigin(raw: unknown): Origin | null {
   if (!isObject(raw)) return null
   const texts = [raw.collection, raw.block, raw.version]
   if (!texts.every((each) => typeof each === 'string') || typeof raw.filling !== 'object' || raw.filling === null || !Array.isArray(raw.pieces)) return null
-  // Who saved it, as a copy placed earlier carries it, is whatever the placing app wrote.
+  // Who saved it, where what was given says, is whatever the app that gave it wrote.
   const { by: _by, ...origin } = raw
   return origin as unknown as Origin
 }
@@ -490,17 +490,12 @@ export function readCustomBlock(raw: unknown): CustomBlock | null {
 // In a collection's list, beside its documents and its templates. Each entry holds what its custom block holds as JSON under `block`, and its name under `name`.
 const customBlockMap = (list: Y.Doc) => list.getMap<Y.Map<unknown>>('blocks')
 
-// An entry may instead hold the whole custom block, its name inside, under `saved`. It is read as it is, a `name` beside it standing over the name inside, and written apart the next time it is saved over.
-const LEGACY = 'saved'
-
-/** What an entry holds and what it is called, as JSON with its name inside, or null for one that cannot be read. */
+/** What an entry holds and what it is called, or null for one that cannot be read. */
 function storedOf(entry: Y.Map<unknown>): CustomBlock | null {
-  const [held, name, legacy] = [entry.get('block'), entry.get('name'), entry.get(LEGACY)]
+  const [held, name] = [entry.get('block'), entry.get('name')]
+  if (typeof held !== 'string') return null
   try {
-    if (typeof held === 'string') return readCustomBlock({ ...(JSON.parse(held) as object), name: typeof name === 'string' ? name : '' })
-    if (typeof legacy !== 'string') return null
-    const whole = JSON.parse(legacy) as object
-    return readCustomBlock(typeof name === 'string' ? { ...whole, name } : whole)
+    return readCustomBlock({ ...(JSON.parse(held) as object), name: typeof name === 'string' ? name : '' })
   } catch {
     return null
   }
@@ -512,11 +507,10 @@ export function heldOf(customBlock: CustomBlock): string {
   return JSON.stringify(held)
 }
 
-/** Write what a custom block holds and its name, the name only where it differs, the entry then holding them apart. */
+/** Write what a custom block holds and its name, the name only where it differs. */
 function write(entry: Y.Map<unknown>, customBlock: CustomBlock): void {
   entry.set('block', heldOf(customBlock))
   if (entry.get('name') !== customBlock.name) entry.set('name', customBlock.name)
-  if (entry.has(LEGACY)) entry.delete(LEGACY)
 }
 
 /** The blocks saved to a collection, in the order they were saved. One that cannot be read is left out. */
@@ -557,7 +551,7 @@ export function saveOver(list: Y.Doc, id: string, customBlock: CustomBlock): Cus
   const version = makeId()
   list.transact(() => {
     // Saving over settles a conflict on what it holds, as writing a document's configuration does, and one on its name where it names it anew.
-    for (const key of ['block', LEGACY]) clearPlaceConflict(list, { map: 'blocks', id, key })
+    clearPlaceConflict(list, { map: 'blocks', id, key: 'block' })
     if (customBlock.name !== was.name) clearPlaceConflict(list, { map: 'blocks', id, key: 'name' })
     entry.set('version', version)
     write(entry, customBlock)
@@ -567,7 +561,7 @@ export function saveOver(list: Y.Doc, id: string, customBlock: CustomBlock): Cus
 
 /**
  * Call a custom block something else. What it holds, its version and who
- * saved it stay as they are, an entry holding it whole under `saved` too, so no copy placed from it is offered a newer
+ * saved it stay as they are, so no copy placed from it is offered a newer
  * version. Renaming settles a conflict on its name, and with `settle` it does
  * so where the name given is the one that stands.
  */
@@ -606,8 +600,7 @@ export interface WrittenAt {
  * Record who saved each of a collection's custom blocks, or only those named:
  * who sent what it holds and its version, as `writerAt` says from where they
  * were written. Where the two were sent by different writers nobody is said
- * to have saved it. Who a custom block says saved it, as an earlier app wrote
- * it, is taken out. For the collection's room alone to call, inside its own
+ * to have saved it. For the collection's room alone to call, inside its own
  * writing: whatever anyone else writes there is written over the next time
  * the room looks.
  */
@@ -617,9 +610,7 @@ export function recordSavers(list: Y.Doc, writerAt: (at: WrittenAt) => string, i
     for (const id of ids ?? [...map.keys()]) {
       const entry = map.get(id)
       if (!(entry instanceof Y.Map)) continue
-      if (entry.has('by')) entry.delete('by')
-      const held = [entry._map.get('block'), entry._map.get(LEGACY)].find((item) => item !== undefined && !item.deleted)
-      const [version, versioned] = [entry.get('version'), entry._map.get('version')]
+      const [version, held, versioned] = [entry.get('version'), entry._map.get('block'), entry._map.get('version')]
       if (typeof version !== 'string' || !held || !versioned) {
         if (entry.has(SAVER)) entry.delete(SAVER)
         continue

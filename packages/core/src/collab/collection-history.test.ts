@@ -84,46 +84,9 @@ describe('a step of a collection’s list, read as the differences it made', () 
     ])
   })
 
-  it('reads steps written while a custom block held its name inside what it holds as it read them then, and a rename of it as a rename', () => {
-    const { doc, step } = list()
-    const entry = () => doc.getMap<Y.Map<unknown>>('blocks').get('old')!
-    expect(
-      step(() => {
-        const made = doc.getMap<Y.Map<unknown>>('blocks').set('old', new Y.Map<unknown>())
-        made.set('version', 'v1')
-        made.set('order', 'a0')
-        made.set('saved', JSON.stringify(block('Board')))
-      }),
-    ).toEqual([{ thing: 'block', id: 'old', name: 'Board', change: 'added', after: { name: 'Board' } }])
-    const saveOld = (version: string, customBlock: CustomBlock) =>
-      step(() =>
-        doc.transact(() => {
-          entry().set('version', version)
-          entry().set('saved', JSON.stringify(customBlock))
-        }),
-      )
-    expect(saveOld('v2', block('Board', 'Changed'))).toEqual([{ thing: 'block', id: 'old', name: 'Board', change: 'saved_over', before: 'Board', after: 'Board' }])
-    expect(saveOld('v3', block('Kanban', 'Changed'))).toEqual([{ thing: 'block', id: 'old', name: 'Kanban', change: 'renamed', before: 'Board', after: 'Kanban' }])
-    expect(step(() => addPlaceConflict(doc, { map: 'blocks', id: 'old', key: 'saved' }, [{ value: JSON.stringify(block('Tasks', 'Other')), by: 'ben' }], { blocks: ['saved'] }))).toEqual([
-      { thing: 'block', id: 'old', name: 'Kanban', change: 'conflict_kept', part: 'block', candidates: [{ value: 'Tasks', by: 'ben' }, { value: 'Kanban', by: 'unknown' }] },
-    ])
-    expect(step(() => makeContents(doc, [{ op: 'change_custom_block', custom_block: 'old', name: 'Board' }]))).toEqual([{ thing: 'block', id: 'old', name: 'Board', change: 'renamed', before: 'Kanban', after: 'Board' }])
-    // A rename leaves it whole under saved; settling what it holds writes it apart.
-    expect(entry().has('saved')).toBe(true)
-    const kept = JSON.stringify({ blocks: block('', 'Other').blocks, slots: [] })
-    expect(step(() => makeContents(doc, [{ op: 'settle_conflict', map: 'blocks', id: 'old', key: 'block', value: kept }]))).toEqual([
-      { thing: 'block', id: 'old', name: 'Board', change: 'saved_over', before: 'Board', after: 'Board' },
-      expect.objectContaining({ thing: 'block', id: 'old', change: 'conflict_settled', part: 'block', candidates: [{ value: 'Tasks', by: 'ben' }, { value: 'Kanban', by: 'unknown' }] }),
-    ])
-    expect(entry().has('saved')).toBe(false)
-  })
-
-  it.todo('names the candidate kept, and its writer, when a conflict kept under saved is settled: it reads "Custom block" by Unknown today')
-
-  it('reads nothing for what nobody would call a change: a time a document last changed, as lists once stored on its entry, and who the room recorded saving a block', () => {
+  it('reads nothing for what nobody would call a change: who the room recorded saving a block', () => {
     const { doc, step, make } = list()
-    make([{ op: 'add_document', title: 'Plan' }, { op: 'save_custom_block', block: block('Board') }])
-    expect(step(() => doc.getMap<Y.Map<unknown>>('documents').get(idOf(doc, 'documents', 'Plan'))!.set('updatedAt', Date.now() + 120_000))).toEqual([])
+    make([{ op: 'save_custom_block', block: block('Board') }])
     expect(step(() => recordSavers(doc, () => 'ana'))).toEqual([])
   })
 

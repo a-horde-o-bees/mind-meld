@@ -234,7 +234,7 @@ describe('templates', () => {
 
   it.todo('carries the fixed wording of a text block with a custom template')
 
-  it('reads the plain kind of a document made before kinds were recorded from what it opens on', () => {
+  it('reads the plain kind of a document with no recorded kind, made with no template, from a structure or copied from one without, from what it opens on', () => {
     const kindOf = (key: string) => {
       const doc = new Y.Doc()
       applyTemplate(doc, TEMPLATES.find((each) => each.key === key)!)

@@ -202,22 +202,6 @@ describe('every conflict in a collection’s contents is kept, with each candida
         converged(at)
       })
 
-      it('keeps a conflict on the name where one renames a custom block held whole under saved and the other saves it over under the name it had', async () => {
-        const at = await listRoom()
-        const old = at.ana.getMap<Y.Map<unknown>>('blocks').set('old', new Y.Map<unknown>())
-        old.set('version', 'v1')
-        old.set('order', 'a1')
-        old.set('saved', JSON.stringify(block('Board')))
-        await at.send(at.ana, 'ana')
-        at.receive(at.ben)
-        await apart(at, (doc) => makeContents(doc, [{ op: 'change_custom_block', custom_block: 'old', name: 'Kanban' }]), (doc) => saveOver(doc, 'old', block('Board', 'From Ben')), order)
-        // Saving it over writes the name it read from inside saved beside what it holds, the place the rename wrote too.
-        expect(placesOf(at.server)).toEqual(['blocks|name'])
-        expect(sorted(conflictAt(at.server, 'blocks', 'name')!.candidates)).toEqual([{ value: 'Board', by: 'ben' }, { value: 'Kanban', by: 'ana' }])
-        expect(listCustomBlocks(at.server).find((each) => each.id === 'old')!.customBlock.blocks[0]!.text).toBe('From Ben')
-        converged(at)
-      })
-
       it('keeps a custom template’s title or what it holds written two ways', async () => {
         const at = await listRoom()
         const entry = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('templates').get(at.template.id)!

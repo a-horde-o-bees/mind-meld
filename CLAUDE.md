@@ -44,6 +44,7 @@ To check a change in the running app, follow the README's "Getting started" once
 - **An undocumented `Env` field fails the worker suite.** Document the field in `wrangler.jsonc` or `.env.example`; never relax the test.
 - **Order is a fractional key, never an array position.** Records, fields, links and sidebar items sort by their `order` string (`packages/core/src/lib/fractional.ts`); splicing a shared array loses items under concurrent moves.
 - **A document is "empty" only after `whenSynced`.** The local cache is empty on a device that has never opened the document.
+- **Nothing stored needs carrying forward.** The app has one user, in dev only, and prod's data is wiped before prod is used. A change to how something is stored replaces the old form outright: no code that still reads the old form, no conversion of it, and no test of it. The one document kept is "Food orders" in dev: a change that would stop it reading says so in its plan, and the session agent reshapes it through the agent's tools once the change is deployed. This holds until the repo owner says the app has data to keep.
 - **No personal values in committed files.** The repo is public and nothing checks this automatically; an address or key the Worker needs is a per-Worker secret.
 - **Branches.** Pull requests land on `dev`, the default branch, which deploys `mind-meld-dev` on push, and are squash-merged as soon as their checks pass, each becoming one commit that carries its description. Protected `main` deploys `mind-meld-prod` and receives only releases: `dev` merged in with a merge commit, only at the user's directive, never squashed or rebased. A release's description says in a few lines what changes for the people using prod, then lists every pull request it carries, and is the merge commit's message. A hotfix merged straight to `main` is merged back into `dev` at once. Nothing is shared between environments.
 
@@ -84,6 +85,7 @@ A request that conflicts with a why-note or a test is flagged before either chan
 - Each settled answer that constrains behaviour becomes a test.
 - Every bug fix lands with a test that failed before the fix.
 - A known gap is recorded as an `it.todo` or `it.fails` test, not as a comment.
+- No test builds a stored state that the code on the branch could not have written, starting from nothing. A test of how data stored an older way reads or changes is not written (see "Nothing stored needs carrying forward").
 - Whatever verification a piece is given, its report says only what was run and seen; a step that was skipped is said to be skipped.
 
 ## Where the why goes

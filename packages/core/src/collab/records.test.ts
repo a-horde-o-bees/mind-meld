@@ -132,21 +132,6 @@ describe('fields', () => {
     expect(getRecord(doc, record.id)!.values).toEqual({})
   })
 
-  it('reads a list field an older document still stores as no field, and lists none of its items', () => {
-    const doc = new Y.Doc()
-    const title = addField(doc, { name: 'Title', kind: 'text' })
-    const record = addRecord(doc, { values: { [title.id]: 'kept' } })
-    const list = new Y.Map<unknown>([['name', 'Steps'], ['kind', 'list'], ['order', 'a1']])
-    const item = new Y.Map<unknown>([['$order', 'a0'], ['$parent', record.id], ['$field', 'steps']])
-    doc.getMap('fields').set('steps', list)
-    doc.getMap('records').set('item', item)
-
-    expect(names(doc)).toEqual(['Title'])
-    expect(listRecords(doc).map((each) => each.values)).toEqual([{ [title.id]: 'kept' }])
-    expect(() => addField(doc, { name: 'Step', kind: 'text', parent: 'steps' })).toThrow(RefusedChange)
-    expect(() => addRecord(doc, { parent: { record: record.id, field: 'steps' } })).toThrow(RefusedChange)
-  })
-
   it('refuses fields under anything but a table', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' })
@@ -606,16 +591,6 @@ describe('references that hold several', () => {
     const doc = new Y.Doc()
     const title = addField(doc, { name: 'Title', kind: 'text' }).id
     expect(() => setFieldSeveral(doc, title, true)).toThrow(RefusedChange)
-  })
-
-  it('reads a relation field an older document still stores as no field', () => {
-    const doc = new Y.Doc()
-    doc.getMap('fields').set('related', new Y.Map<unknown>([['name', 'Related'], ['kind', 'relation'], ['order', 'a1']]))
-    const a = addRecord(doc).id
-    doc.getMap('links').set(`related|${a}|${a}`, 'a0')
-    expect(names(doc)).toEqual([])
-    expect(listLinks(doc, 'related')).toEqual([])
-    expect(getRecord(doc, a)!.links).toBeUndefined()
   })
 })
 

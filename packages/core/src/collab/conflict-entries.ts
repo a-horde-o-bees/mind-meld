@@ -24,11 +24,7 @@ export interface Held {
   by: string
 }
 
-/**
- * Who set a value in conflict, as the room recorded it. An entry is stored with its
- * writer under `writer`; one stored with a name under `by` was written before
- * names were looked up when shown, and nothing recorded says whose it was.
- */
+/** Who set a value in conflict, as the room recorded it under `writer`: nobody the system can tell where it is missing. */
 export function writerOf(held: unknown): string {
   const writer = typeof held === 'object' && held !== null ? (held as { writer?: unknown }).writer : undefined
   return typeof writer === 'string' && writer !== '' ? writer : UNKNOWN_WRITER

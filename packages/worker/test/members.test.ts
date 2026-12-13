@@ -264,7 +264,7 @@ describe('answering an invite', () => {
     expect(await roleOf(ben)).toBeNull()
   })
 
-  it('names nobody on an invite made before inviters were kept, shows its address to no member, and still joins', async () => {
+  it('names nobody on an invite whose inviter’s account is gone, shows its address to no member, and still joins', async () => {
     await db
       .prepare(`insert into "collection_invite" ("id", "collectionId", "email", "role", "createdAt") values ('old', ?, 'ben@example.com', 'editor', 0)`)
       .bind(household)
