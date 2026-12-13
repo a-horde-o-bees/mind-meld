@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/document/collab/fullness'
+import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { createCollection, resolveRoomAccess } from '../src/collections'
 import { CAPS, NOT_TAKING, recordDocumentBytes } from '../src/limits'
 import { ACCESS_HEADERS, AGENT_PATH, Room, USER_HEADERS } from '../src/room'

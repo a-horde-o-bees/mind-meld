@@ -14,7 +14,7 @@ const imported = ['../src/', './']
 describe('what the Worker is built from', () => {
   it('takes nothing from the client app: the document layer comes from its own package', () => {
     // Proof the scan finds imports, so an empty answer is not a pass.
-    expect(imported).toContain('@mind-meld/document/collab/operations')
+    expect(imported).toContain('@mind-meld/core/collab/operations')
     expect(imported.filter((name) => name === '@mind-meld/client' || name.startsWith('@mind-meld/client/'))).toEqual([])
   })
 })

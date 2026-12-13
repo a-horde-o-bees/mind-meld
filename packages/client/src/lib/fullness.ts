@@ -1,4 +1,4 @@
-import { DOCUMENT_FULL, type Fullness } from '@mind-meld/document/collab/fullness'
+import { DOCUMENT_FULL, type Fullness } from '@mind-meld/core/collab/fullness'
 import { Refused, storageLink } from './saving'
 import { formatBytes } from './usage'
 

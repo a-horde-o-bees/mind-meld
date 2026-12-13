@@ -21,7 +21,7 @@ import { buildHash } from '../lib/router'
 import { DIFF_MARKS, readAppearance, saveAppearance, type Appearance } from '../lib/appearance'
 import { PALETTES, hueAt, shadeOf } from '../collab/colours'
 import { EditableField, HistoryDaysField } from './EditableField'
-import type { Person } from '@mind-meld/document/lib/types'
+import type { Person } from '@mind-meld/core/lib/types'
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 

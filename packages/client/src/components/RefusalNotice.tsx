@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { NoRoom } from '@mind-meld/document/collab/operations'
+import { NoRoom } from '@mind-meld/core/collab/operations'
 import { useRoomWatch, type RoomWatch } from '../collab/fullness'
 import type { Collection } from '../lib/collections'
 import { onlyRemoves, refusing } from '../lib/fullness'

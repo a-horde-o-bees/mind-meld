@@ -1,5 +1,5 @@
 import type * as Y from 'yjs'
-import { savedTouched, recordSavers } from '@mind-meld/document/collab/saved-blocks'
+import { savedTouched, recordSavers } from '@mind-meld/core/collab/saved-blocks'
 import type { WrittenAt } from './history'
 
 /**

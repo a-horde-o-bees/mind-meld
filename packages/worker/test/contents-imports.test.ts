@@ -8,7 +8,7 @@ const modules = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.ts'))
   .map((file) => ({ file, source: readFileSync(new URL(file, SRC), 'utf8') }))
 
-const DOCUMENT = new URL('../../document/src/collab/', import.meta.url)
+const DOCUMENT = new URL('../../core/src/collab/', import.meta.url)
 // What reads or writes a collection's list: every function of the list's own module, and those of the saved blocks' that take the list.
 const LIST_FUNCTIONS = {
   'collection-list': [...readFileSync(new URL('collection-list.ts', DOCUMENT), 'utf8').matchAll(/^export function (\w+)\(/gm)].map((found) => found[1]!),
@@ -18,7 +18,7 @@ const LIST_FUNCTIONS = {
 function listTakers(): Record<string, string[]> {
   const found: Record<string, string[]> = {}
   for (const { file, source } of modules) {
-    for (const [, clause, from] of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*'@mind-meld\/document\/collab\/(collection-list|saved-blocks)'/g)) {
+    for (const [, clause, from] of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*'@mind-meld\/core\/collab\/(collection-list|saved-blocks)'/g)) {
       const names = clause!
         .split(',')
         .map((name) => name.trim())

@@ -8,10 +8,10 @@ import {
 import { useTree } from '@headless-tree/react'
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import type { Child, CollectionChange, Folder, LocalCollection } from '@mind-meld/document/collab/collection-channel'
+import type { Child, CollectionChange, Folder, LocalCollection } from '@mind-meld/core/collab/collection-channel'
 import { setTreeDrag } from '../lib/document-drag'
 import { reporting } from './DocumentMenu'
-import type { ListedDocument } from '@mind-meld/document/lib/types'
+import type { ListedDocument } from '@mind-meld/core/lib/types'
 
 const ROOT = 'root'
 const INDENT = 16

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Channel } from '@mind-meld/document/collab/channel'
+import type { Channel } from '@mind-meld/core/collab/channel'
 import { codedChannel } from '../collab/coded'
-import type { CodeBlock } from '@mind-meld/document/lib/block'
+import type { CodeBlock } from '@mind-meld/core/lib/block'
 import { frameDocument, workerSource, type FrameStart } from '../lib/coded-frame'
-import { makeId } from '@mind-meld/document/lib/id'
+import { makeId } from '@mind-meld/core/lib/id'
 import { useWriterName } from '../lib/writer-names'
 
 // A script that asks this much this fast is stuck in a loop, and every change it makes is one everybody receives.

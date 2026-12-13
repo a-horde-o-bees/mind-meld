@@ -1,12 +1,12 @@
 import * as Y from 'yjs'
 import { changesStructure, lateValues, conflictLosses, traceWhere, type Loss, type Where } from './history-lost'
 import { CHUNK_BYTES, joinSnapshot, splitSnapshot } from './snapshot'
-import { SESSION_GAP_MS } from '@mind-meld/document/collab/history-walk'
-import { sameSeen, type Seen } from '@mind-meld/document/lib/seen'
-import { UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
-import { spotsOf } from '@mind-meld/document/collab/spots'
-import { normalize } from '@mind-meld/document/collab/normalize'
-import type { Past } from '@mind-meld/document/collab/operations'
+import { SESSION_GAP_MS } from '@mind-meld/core/collab/history-walk'
+import { sameSeen, type Seen } from '@mind-meld/core/lib/seen'
+import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
+import { spotsOf } from '@mind-meld/core/collab/spots'
+import { normalize } from '@mind-meld/core/collab/normalize'
+import type { Past } from '@mind-meld/core/collab/operations'
 
 export { SESSION_GAP_MS }
 

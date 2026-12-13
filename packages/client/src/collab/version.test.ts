@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { channelOf } from '@mind-meld/document/collab/channel'
-import { readingOf } from '@mind-meld/document/collab/reading'
-import { addLink, addTable, deleteRecord, getField, getRecord, inTable, moveRecord, setFieldSeveral, setFieldTarget, setOutcome, setValue } from '@mind-meld/document/collab/records'
-import { addField, addRecord, listRecords, THINGS } from '@mind-meld/document/collab/things'
+import { channelOf } from '@mind-meld/core/collab/channel'
+import { readingOf } from '@mind-meld/core/collab/reading'
+import { addLink, addTable, deleteRecord, getField, getRecord, inTable, moveRecord, setFieldSeveral, setFieldTarget, setOutcome, setValue } from '@mind-meld/core/collab/records'
+import { addField, addRecord, listRecords, THINGS } from '@mind-meld/core/collab/things'
 import { movedAmong, sameValue, withGone, type Side } from './version'
 
 /** One record as a block reads it from one copy of the document. */

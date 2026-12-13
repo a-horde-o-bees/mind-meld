@@ -170,7 +170,7 @@ SQLite-backed Durable Objects run on the Workers Free plan, and websocket messag
 
 ### Room memory
 
-A Durable Object's isolate has 128 MB, and a room holds its whole document in it. `DOCUMENT_LIMIT` and `DOCUMENT_BACKSTOP` in `packages/document/src/collab/fullness.ts` are set from a measurement of what a room needs to hold a large document: the app's own `Room` in the workerd binary wrangler installs, with SQLite-backed storage on disk and real sockets, over stores built up over a year of changes. Repeat it whenever a room's memory behaviour changes, and before raising either number.
+A Durable Object's isolate has 128 MB, and a room holds its whole document in it. `DOCUMENT_LIMIT` and `DOCUMENT_BACKSTOP` in `packages/core/src/collab/fullness.ts` are set from a measurement of what a room needs to hold a large document: the app's own `Room` in the workerd binary wrangler installs, with SQLite-backed storage on disk and real sockets, over stores built up over a year of changes. Repeat it whenever a room's memory behaviour changes, and before raising either number.
 
 ```bash
 npm run measure -w @mind-meld/worker -- --help         # what it can measure, and how to narrow it

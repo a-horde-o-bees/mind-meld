@@ -1,4 +1,4 @@
-import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/document/lib/writers'
+import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 import type { NamedWriter } from './highlights'
 
 /**

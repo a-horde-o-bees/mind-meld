@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import type { LocalCollection, SavedTemplate } from '@mind-meld/document/collab/collection-channel'
+import type { LocalCollection, SavedTemplate } from '@mind-meld/core/collab/collection-channel'
 import { deleteTemplate } from '../collab/deleting'
 import { useContentsValue } from '../collab/contents'
 import { reporting } from './DocumentMenu'
-import { BASIC, groupTemplates } from '@mind-meld/document/collab/templates'
+import { BASIC, groupTemplates } from '@mind-meld/core/collab/templates'
 import { starterOf, starterOfSaved, type Starter } from '../collab/transfer'
 
 const NO_TEMPLATES: SavedTemplate[] = []

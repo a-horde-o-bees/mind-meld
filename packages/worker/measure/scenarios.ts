@@ -1,7 +1,7 @@
 // One scenario over one store, against the measured room in a workerd of its own: a wake, then the operations the
 // scenario names, each a step whose time, answer and process peak are kept.
 import * as Y from 'yjs'
-import { DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
+import { DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
 import { AGENT_PATH, COLLECTIONS_PATH, DISCARD_PATH, SIZES_PATH } from '../src/room'
 import { openCopy, type Copy } from './copy'
 import { DAY, firstTable, pastPoints, type Store } from './stores'

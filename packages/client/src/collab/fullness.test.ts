@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { DOCUMENT_FULL, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/document/collab/fullness'
+import { DOCUMENT_FULL, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { createSavingState, Refused } from '../lib/saving'
 import { removedBy, watchRoom } from './fullness'
 

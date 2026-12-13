@@ -1,4 +1,4 @@
-import { glowsOf } from '@mind-meld/document/collab/history-walk'
+import { glowsOf } from '@mind-meld/core/collab/history-walk'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { createColours } from './colours'
