@@ -3,10 +3,10 @@ import { onCollectionsChanged } from '../collab/notices'
 import { onlineOf, refusalSaid } from '../collab/online'
 import {
   canWrite,
-  invitedNotice,
+  INVITED,
+  invitedWho,
   removalQuestion,
   ROLE_LABELS,
-  waitingInvite,
   type Collection,
   type Invite,
   type Member,
@@ -81,7 +81,19 @@ export function HistorySection({
   )
 }
 
-/** Who is in the collection and who is invited. An editor changes roles, removes others and withdraws invites; nobody's own row holds a button. */
+function RoleSelect({ role, label, onChange }: { role: Role; label: string; onChange: (role: Role) => void }) {
+  return (
+    <select value={role} aria-label={label} onChange={(event) => onChange(event.target.value as Role)}>
+      {ROLES.map((option) => (
+        <option key={option} value={option}>
+          {ROLE_LABELS[option]}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Who is in the collection and who is invited. An editor changes roles, removes others, and changes and withdraws invites; nobody's own row holds a button. */
 export function MembersTable({
   members,
   invites,
@@ -89,6 +101,7 @@ export function MembersTable({
   editor,
   onRole,
   onRemove,
+  onInviteRole,
   onWithdraw,
 }: {
   members: Member[]
@@ -97,6 +110,7 @@ export function MembersTable({
   editor: boolean
   onRole: (member: Member, role: Role) => void
   onRemove: (member: Member) => void
+  onInviteRole: (invite: Invite, role: Role) => void
   onWithdraw: (invite: Invite) => void
 }) {
   return (
@@ -119,23 +133,13 @@ export function MembersTable({
                   <Avatar person={{ ...member, id: member.userId }} size={24} />
                   <span className="members__who">
                     <span>{member.name}</span>
-                    <span className="members__email">{member.email}</span>
+                    {member.email !== undefined && <span className="members__email">{member.email}</span>}
                   </span>
                 </span>
               </td>
               <td>
                 {editor ? (
-                  <select
-                    value={member.role}
-                    aria-label={`Role of ${member.name}`}
-                    onChange={(event) => onRole(member, event.target.value as Role)}
-                  >
-                    {ROLES.map((option) => (
-                      <option key={option} value={option}>
-                        {ROLE_LABELS[option]}
-                      </option>
-                    ))}
-                  </select>
+                  <RoleSelect role={member.role} label={`Role of ${member.name}`} onChange={(next) => onRole(member, next)} />
                 ) : (
                   <span className="members__role">{ROLE_LABELS[member.role]}</span>
                 )}
@@ -151,18 +155,22 @@ export function MembersTable({
           ))}
 
           {invites.map((invite) => (
-            <tr key={invite.email}>
+            <tr key={invite.id}>
               <td>
                 <span className="members__person">
                   <span className="members__no-avatar" aria-hidden="true" />
                   <span className="members__who">
-                    <span>{invite.email}</span>
-                    <span className="members__email">{waitingInvite(invite)}</span>
+                    <span>{invitedWho(invite)}</span>
+                    <span className="members__email">Not joined yet</span>
                   </span>
                 </span>
               </td>
               <td>
-                <span className="members__role">{ROLE_LABELS[invite.role]}</span>
+                {editor ? (
+                  <RoleSelect role={invite.role} label={`Role offered to ${invitedWho(invite)}`} onChange={(next) => onInviteRole(invite, next)} />
+                ) : (
+                  <span className="members__role">{ROLE_LABELS[invite.role]}</span>
+                )}
               </td>
               <td>
                 {editor && (
@@ -257,9 +265,9 @@ export function CollectionSettingsDialog({
   const add = (event: FormEvent) => {
     event.preventDefault()
     void attempt(async () => {
-      const [added] = await channel.change([{ op: 'invite', email, role }])
+      await channel.change([{ op: 'invite', email, role }])
       setEmail('')
-      if (added?.op === 'invite') setNotice(invitedNotice(added))
+      setNotice(INVITED)
     })
   }
 
@@ -297,7 +305,8 @@ export function CollectionSettingsDialog({
                 editor={editor}
                 onRole={(member, next) => void attempt(async () => void (await channel.change([{ op: 'change_role', member: member.userId, role: next }])))}
                 onRemove={remove}
-                onWithdraw={(invite) => void attempt(async () => void (await channel.change([{ op: 'cancel_invite', email: invite.email }])))}
+                onInviteRole={(invite, next) => void attempt(async () => void (await channel.change([{ op: 'change_invite_role', invite: invite.id, role: next }])))}
+                onWithdraw={(invite) => void attempt(async () => void (await channel.change([{ op: 'cancel_invite', invite: invite.id }])))}
               />
             )}
 
@@ -311,13 +320,7 @@ export function CollectionSettingsDialog({
                   aria-label="Email address to invite"
                   onChange={(event) => setEmail(event.target.value)}
                 />
-                <select value={role} aria-label="Role" onChange={(event) => setNewRole(event.target.value as Role)}>
-                  {ROLES.map((option) => (
-                    <option key={option} value={option}>
-                      {ROLE_LABELS[option]}
-                    </option>
-                  ))}
-                </select>
+                <RoleSelect role={role} label="Role" onChange={setNewRole} />
                 <button type="submit" className="button button--primary">
                   Invite
                 </button>

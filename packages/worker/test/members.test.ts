@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { CollectionError, createCollection, listCollections, resolveRoomAccess } from '../src/collections'
+import { deleteAccount } from '../src/account'
+import { carryOut, CollectionError, createCollection, listCollections, resolveRoomAccess } from '../src/collections'
 import { inviteEmail } from '../src/mailer'
-import { CAPS } from '../src/limits'
+import { CAPS, RATES } from '../src/limits'
 import {
   addPerson,
   cancelInvite,
+  changingInviteRole,
   declineInvite,
   joinCollection,
   listReceivedInvites,
@@ -39,32 +41,31 @@ const status = async (attempt: Promise<unknown>) => {
 const roleOf = async (userId: string) =>
   (await listCollections(db, userId)).find((collection) => collection.id === household)?.role ?? null
 
-const invites = async () => (await listMembers(db, ana, household)).invites
+const invites = async (asker = ana) => (await listMembers(db, asker, household)).invites
+const idOf = async (email: string) => (await db.prepare(`select "id" from "collection_invite" where "email" = ?`).bind(email).first<{ id: string }>())!.id
+const anyId = expect.any(String)
 
 describe('inviting people', () => {
   it('invites an address with a confirmed account, which joins nothing until it accepts', async () => {
-    expect(await addPerson(db, ana, household, ' Ben@Example.com ', 'editor')).toEqual({
-      email: 'ben@example.com',
-      role: 'editor',
-      hasAccount: true,
-    })
+    expect(await addPerson(db, ana, household, ' Ben@Example.com ', 'editor')).toBeUndefined()
     expect(await roleOf(ben)).toBeNull()
-    expect(await invites()).toEqual([{ email: 'ben@example.com', role: 'editor', hasAccount: true }])
+    expect(await invites()).toEqual([{ id: anyId, email: 'ben@example.com', role: 'editor', invitedBy: ['ana'] }])
     expect(await listReceivedInvites(db, ben)).toEqual([
       { collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] },
     ])
   })
 
   it('holds an invite for an address with no account, which it sees, still waiting, once it signs up', async () => {
-    expect(await addPerson(db, ana, household, 'cy@example.com', 'reader')).toMatchObject({ hasAccount: false })
-    expect(await invites()).toEqual([{ email: 'cy@example.com', role: 'reader', hasAccount: false }])
+    await addPerson(db, ana, household, 'cy@example.com', 'reader')
+    const before = await invites()
+    expect(before).toEqual([{ id: anyId, email: 'cy@example.com', role: 'reader', invitedBy: ['ana'] }])
 
     const cy = await addUser(db, 'cy')
     expect(await roleOf(cy)).toBeNull()
     expect(await listReceivedInvites(db, cy)).toEqual([
       { collectionId: household, name: 'Household', role: 'reader', invitedBy: ['ana'] },
     ])
-    expect(await invites()).toEqual([{ email: 'cy@example.com', role: 'reader', hasAccount: true }])
+    expect(await invites()).toEqual(before)
   })
 
   it('shows an invite only to an account that has confirmed the address', async () => {
@@ -74,7 +75,7 @@ describe('inviting people', () => {
 
     expect(await listReceivedInvites(db, cy)).toEqual([])
     expect(await status(joinCollection(db, cy, household))).toBe(404)
-    expect(await addPerson(db, ana, household, 'cy@example.com', 'editor')).toMatchObject({ hasAccount: false })
+    await addPerson(db, ana, household, 'cy@example.com', 'editor')
 
     await db.prepare(`update "user" set "emailVerified" = 1 where "id" = ?`).bind(cy).run()
     expect(await listReceivedInvites(db, cy)).toHaveLength(1)
@@ -85,9 +86,115 @@ describe('inviting people', () => {
     await addPerson(db, ana, household, 'cy@example.com', 'reader')
     await addPerson(db, ben, household, 'cy@example.com', 'editor')
     await addPerson(db, ana, household, 'cy@example.com', 'editor')
-    expect(await invites()).toEqual([{ email: 'cy@example.com', role: 'editor', hasAccount: false }])
+    expect(await invites()).toEqual([{ id: anyId, email: 'cy@example.com', role: 'editor', invitedBy: ['ana', 'ben'] }])
     const cy = await addUser(db, 'cy')
     expect((await listReceivedInvites(db, cy))[0]!.invitedBy).toEqual(['ana', 'ben'])
+  })
+
+  it('answers inviting a member, oneself included, as any invite, changing nothing and counting it against the day’s invites', async () => {
+    await addMember(db, household, ben, 'editor')
+    const before = await listMembers(db, ana, household)
+    for (const address of ['Ben@example.com', 'ben@example.com', 'ana@example.com']) {
+      expect(await addPerson(db, ana, household, address, 'reader')).toBeUndefined()
+    }
+    expect(await listMembers(db, ana, household)).toEqual(before)
+    expect(await roleOf(ben)).toBe('editor')
+    expect(await listReceivedInvites(db, ben)).toEqual([])
+    for (let index = 3; index < RATES.invite.max; index += 1) await addPerson(db, ana, household, `guest${index}@example.com`, 'reader')
+    expect(await status(addPerson(db, ana, household, 'ben@example.com', 'reader'))).toBe(429)
+  })
+
+  it('lets any editor withdraw an invite by its id without being shown its address, and no reader', async () => {
+    await addMember(db, household, ben, 'editor')
+    const dee = await addUser(db, 'dee')
+    await addMember(db, household, dee, 'reader')
+    await addPerson(db, ana, household, 'cy@example.com', 'editor')
+    const [seen] = await invites(ben)
+    expect(seen).toEqual({ id: anyId, role: 'editor', invitedBy: ['ana'] })
+    expect(await status(cancelInvite(db, dee, household, seen!.id))).toBe(403)
+    expect(await cancelInvite(db, ben, household, seen!.id)).toBe('cy@example.com')
+    const cy = await addUser(db, 'cy')
+    expect(await listReceivedInvites(db, cy)).toEqual([])
+    expect(await status(joinCollection(db, cy, household))).toBe(404)
+  })
+
+  it('lets any editor change the role an invite offers by its id, and no reader', async () => {
+    await addMember(db, household, ben, 'editor')
+    const dee = await addUser(db, 'dee')
+    await addMember(db, household, dee, 'reader')
+    await addPerson(db, ana, household, 'cy@example.com', 'reader')
+    const id = await idOf('cy@example.com')
+    expect(await status(changingInviteRole(db, dee, household, id, 'editor'))).toBe(403)
+    expect(await status(changingInviteRole(db, ben, household, id, 'owner'))).toBe(400)
+    await carryOut(db, [await changingInviteRole(db, ben, household, id, 'editor')])
+    expect(await invites(ben)).toEqual([{ id, role: 'editor', invitedBy: ['ana'] }])
+    const cy = await addUser(db, 'cy')
+    expect(await listReceivedInvites(db, cy)).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }])
+  })
+
+  it('answers an invite id of another collection, or of one gone, as no such invite', async () => {
+    const work = (await createCollection(db, ana, 'Work')).id
+    await addPerson(db, ana, work, 'cy@example.com', 'reader')
+    await addPerson(db, ana, household, 'dee@example.com', 'reader')
+    const elsewhere = await idOf('cy@example.com')
+    const gone = await idOf('dee@example.com')
+    await cancelInvite(db, ana, household, gone)
+    for (const id of [elsewhere, gone, 'nothing', 7]) {
+      for (const attempt of [cancelInvite(db, ana, household, id), changingInviteRole(db, ana, household, id, 'editor')]) {
+        expect(await attempt.catch((err: unknown) => err)).toMatchObject({ status: 404, message: 'No such invite.' })
+      }
+    }
+    expect((await listMembers(db, ana, work)).invites).toHaveLength(1)
+  })
+
+  it('shows each member their own address and no one else’s', async () => {
+    await addMember(db, household, ben, 'reader')
+    expect((await listMembers(db, ana, household)).members).toEqual([
+      { userId: ana, name: 'ana', email: 'ana@example.com', image: null, role: 'editor' },
+      { userId: ben, name: 'ben', image: null, role: 'reader' },
+    ])
+    expect((await listMembers(db, ben, household)).members).toEqual([
+      { userId: ana, name: 'ana', image: null, role: 'editor' },
+      { userId: ben, name: 'ben', email: 'ben@example.com', image: null, role: 'reader' },
+    ])
+  })
+
+  it('shows an invite’s address only to the members who invited it, and its inviters’ names to every member', async () => {
+    await addMember(db, household, ben, 'editor')
+    const cal = await addUser(db, 'cal')
+    await addMember(db, household, cal, 'reader')
+    await addPerson(db, ana, household, 'dee@example.com', 'reader')
+    await addPerson(db, ben, household, 'dee@example.com', 'reader')
+    await addPerson(db, ana, household, 'eve@example.com', 'editor')
+    const dee = await idOf('dee@example.com')
+    const eve = await idOf('eve@example.com')
+    const byId = <T extends { id: string }>(listed: T[]) => [...listed].sort((one, other) => one.id.localeCompare(other.id))
+    expect(byId(await invites(ana))).toEqual(byId([
+      { id: dee, email: 'dee@example.com', role: 'reader', invitedBy: ['ana', 'ben'] },
+      { id: eve, email: 'eve@example.com', role: 'editor', invitedBy: ['ana'] },
+    ]))
+    expect(byId(await invites(ben))).toEqual(byId([
+      { id: dee, email: 'dee@example.com', role: 'reader', invitedBy: ['ana', 'ben'] },
+      { id: eve, role: 'editor', invitedBy: ['ana'] },
+    ]))
+    expect(byId(await invites(cal))).toEqual(byId([
+      { id: dee, role: 'reader', invitedBy: ['ana', 'ben'] },
+      { id: eve, role: 'editor', invitedBy: ['ana'] },
+    ]))
+  })
+
+  it('stops naming an inviter who left the collection or whose account went, and keeps the invite', async () => {
+    await addMember(db, household, ben, 'editor')
+    const cal = await addUser(db, 'cal')
+    await addMember(db, household, cal, 'editor')
+    await addPerson(db, ana, household, 'dee@example.com', 'reader')
+    await addPerson(db, ben, household, 'dee@example.com', 'reader')
+    const id = await idOf('dee@example.com')
+
+    await removeMember(db, ben, household, ben)
+    expect(await invites(cal)).toEqual([{ id, role: 'reader', invitedBy: ['ana'] }])
+    await deleteAccount(db, { id: ana, email: 'ana@example.com' }, 'ana@example.com')
+    expect(await invites(cal)).toEqual([{ id, role: 'reader', invitedBy: [] }])
   })
 
   it('tells nothing else about the collection to someone invited until they join', async () => {
@@ -99,30 +206,18 @@ describe('inviting people', () => {
     expect((await listCollections(db, ben)).map((collection) => collection.name)).toEqual(['Private'])
   })
 
-  it('lets any editor withdraw an invite, which the person then no longer sees', async () => {
-    await addMember(db, household, ben, 'editor')
-    await addPerson(db, ana, household, 'cy@example.com', 'editor')
-    await cancelInvite(db, ben, household, 'Cy@example.com')
-    const cy = await addUser(db, 'cy')
-    expect(await listReceivedInvites(db, cy)).toEqual([])
-    expect(await status(joinCollection(db, cy, household))).toBe(404)
-  })
-
   it('lets any editor invite people, and no reader or outsider', async () => {
     await addMember(db, household, ben, 'editor')
     await addPerson(db, ben, household, 'dee@example.com', 'editor')
     const cy = await addUser(db, 'cy')
     await addMember(db, household, cy, 'reader')
     expect(await status(addPerson(db, cy, household, 'eve@example.com', 'reader'))).toBe(403)
-    expect(await status(cancelInvite(db, cy, household, 'dee@example.com'))).toBe(403)
+    expect(await status(cancelInvite(db, cy, household, await idOf('dee@example.com')))).toBe(403)
     const eve = await addUser(db, 'eve')
     expect(await status(addPerson(db, eve, household, 'eve@example.com', 'editor'))).toBe(404)
   })
 
-  it('refuses a member, a bad address and any role but editor and reader', async () => {
-    await addMember(db, household, ben, 'editor')
-    expect(await status(addPerson(db, ana, household, 'Ben@example.com', 'reader'))).toBe(400)
-    expect(await roleOf(ben)).toBe('editor')
+  it('refuses a bad address and any role but editor and reader', async () => {
     expect(await status(addPerson(db, ana, household, 'not an address', 'editor'))).toBe(400)
     expect(await status(addPerson(db, ana, household, 'cy@example.com', 'admin'))).toBe(400)
     expect(await status(addPerson(db, ana, household, 'cy@example.com', 'owner'))).toBe(400)
@@ -168,11 +263,12 @@ describe('answering an invite', () => {
     expect(await roleOf(ben)).toBeNull()
   })
 
-  it('names nobody on an invite made before inviters were kept, and still joins', async () => {
+  it('names nobody on an invite made before inviters were kept, shows its address to no member, and still joins', async () => {
     await db
-      .prepare(`insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values (?, 'ben@example.com', 'editor', 0)`)
+      .prepare(`insert into "collection_invite" ("id", "collectionId", "email", "role", "createdAt") values ('old', ?, 'ben@example.com', 'editor', 0)`)
       .bind(household)
       .run()
+    expect(await invites()).toEqual([{ id: 'old', role: 'editor', invitedBy: [] }])
     expect(await listReceivedInvites(db, ben)).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: [] }])
     await joinCollection(db, ben, household)
     expect(await roleOf(ben)).toBe('editor')

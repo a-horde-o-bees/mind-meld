@@ -247,12 +247,46 @@ describe('the refusals online changes give', () => {
 })
 
 describe('what an online change answers', () => {
-  it('says whether an invited address has an account, and announces the invite', async () => {
-    expect(await as('ana').change(household, [{ op: 'invite', email: 'ben@example.com', role: 'reader' }, { op: 'invite', email: 'dee@example.com', role: 'editor' }], {})).toEqual([
-      { change: 0, op: 'invite', email: 'ben@example.com', role: 'reader', hasAccount: true },
-      { change: 1, op: 'invite', email: 'dee@example.com', role: 'editor', hasAccount: false },
-    ])
+  it('answers every invite the same, whether the address has an account or is a member, and announces only an invite it makes', async () => {
+    await addMember(db, household, 'cy', 'reader')
+    const changes: OnlineChange[] = [
+      { op: 'invite', email: 'ben@example.com', role: 'reader' },
+      { op: 'invite', email: 'dee@example.com', role: 'editor' },
+      { op: 'invite', email: 'cy@example.com', role: 'editor' },
+      { op: 'invite', email: 'ana@example.com', role: 'reader' },
+    ]
+    for (const change of changes) expect(await as('ana').whatIf(household, [change])).toEqual({ would: 'go_through', created: [] })
+    expect(await as('ana').change(household, changes, {})).toEqual(changes.map((_, change) => ({ change, op: 'invite' })))
+    await Promise.all(later)
     expect(asked.filter((each) => each.startsWith('announce'))).toEqual([`announce ${household} Household ben@example.com`, `announce ${household} Household dee@example.com`])
+    expect(await roleOf('cy', household)).toBe('reader')
+    expect((await listMembers(db, 'ana', household)).invites.map((invite) => invite.email).sort()).toEqual(['ben@example.com', 'dee@example.com'])
+  })
+
+  it('lets an editor who did not send an invite change its role and withdraw it by its id, and refuses a reader and an id not of this collection alike', async () => {
+    await addMember(db, household, 'ben', 'editor')
+    await addMember(db, household, 'cy', 'reader')
+    await as('ana').change(household, [{ op: 'invite', email: 'dee@example.com', role: 'reader' }], {})
+    await as('ana').change(garden, [{ op: 'invite', email: 'eve@example.com', role: 'reader' }], {})
+    const [invite] = (await as('ben').read(household, { of: 'members' })).invites
+    const [elsewhere] = (await as('ana').read(garden, { of: 'members' })).invites
+    expect(invite).toEqual({ id: expect.any(String), role: 'reader', invitedBy: ['ana'] })
+
+    for (const change of [{ op: 'change_invite_role', invite: invite!.id, role: 'editor' }, { op: 'cancel_invite', invite: invite!.id }] as OnlineChange[]) {
+      expect(await refusal(as('cy').change(household, [change], {}))).toMatchObject({ reason: 'Only an editor can do that.', status: 403 })
+    }
+    for (const id of [elsewhere!.id, 'nothing']) {
+      for (const change of [{ op: 'change_invite_role', invite: id, role: 'editor' }, { op: 'cancel_invite', invite: id }] as OnlineChange[]) {
+        expect(await refusal(as('ben').change(household, [change], {}))).toMatchObject({ reason: 'No such invite.', status: 404 })
+      }
+    }
+
+    expect(await as('ben').whatIf(household, [{ op: 'change_invite_role', invite: invite!.id, role: 'reader' }])).toEqual({ would: 'change_nothing' })
+    expect(await as('ben').change(household, [{ op: 'change_invite_role', invite: invite!.id, role: 'editor' }], {})).toEqual([{ change: 0, op: 'change_invite_role' }])
+    expect((await as('ben').read(household, { of: 'members' })).invites).toEqual([{ ...invite, role: 'editor' }])
+    expect(await as('ben').change(household, [{ op: 'cancel_invite', invite: invite!.id }], {})).toEqual([{ change: 0, op: 'cancel_invite' }])
+    expect((await as('ana').read(household, { of: 'members' })).invites).toEqual([])
+    expect((await as('ana').read(garden, { of: 'members' })).invites).toHaveLength(1)
   })
 
   it('announces an invite under the name the collection is given earlier in the same list', async () => {
@@ -348,7 +382,7 @@ describe('what is read online of a collection', () => {
     await addMember(db, household, 'ben', 'reader')
     await addPerson(db, 'ana', household, 'dee@example.com', 'reader')
     expect(await as('ben').read(household, { of: 'members' })).toEqual(await listMembers(db, 'ben', household))
-    expect((await as('ben').read(household, { of: 'members' })).invites).toEqual([{ email: 'dee@example.com', role: 'reader', hasAccount: false }])
+    expect((await as('ben').read(household, { of: 'members' })).invites).toEqual([{ id: expect.any(String), role: 'reader', invitedBy: ['ana'] }])
     expect(await as('ben').read(household, { of: 'history_days' })).toEqual({ days: 365 })
     expect(await as('ben').read(household, { of: 'history_sizes', document: bills })).toMatchObject({ stored: 300 })
     expect(await refusal(as('ben').read(household, { of: 'storage' }))).toMatchObject({ reason: 'Only an editor can free a collection’s storage.', status: 403 })

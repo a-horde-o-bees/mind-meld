@@ -23,17 +23,20 @@ import { CAPS, RATES, withinRate } from './limits'
 export interface Member {
   userId: string
   name: string
-  email: string
+  /** Only on the member who reads it: nobody is shown another's address. */
+  email?: string
   image: string | null
   role: Role
 }
 
 /** An invite as the collection's members see it. */
 export interface Invite {
-  email: string
+  id: string
+  /** Only for a member who invited the address: nobody else is shown it. */
+  email?: string
   role: Role
-  /** Whether a confirmed account has the address, so the person can join now. */
-  hasAccount: boolean
+  /** The names of the members who invited the address, first inviter first. */
+  invitedBy: string[]
 }
 
 /** An invite as the invited person sees it, before they can see anything else of the collection. */
@@ -75,32 +78,53 @@ async function editorOfShared(db: D1Database, userId: string, collectionId: stri
   if (!canWrite(member.role)) throw new CollectionError(403, 'Only an editor can do that.')
 }
 
+/**
+ * Who is in a collection and who is invited to it, as one member reads it.
+ * An address is shown only to its own account, and a waiting invite's only to
+ * the members who invited it. An inviter who has left the collection is no
+ * longer one of its inviters here.
+ */
 export async function listMembers(
   db: D1Database,
   userId: string,
   collectionId: string,
 ): Promise<{ members: Member[]; invites: Invite[] }> {
   await standing(db, userId, collectionId)
-  const [members, invites] = await Promise.all([
+  const [members, invites, inviters] = await Promise.all([
     db
       .prepare(
-        `select u."id" as "userId", u."name", u."email", u."image", m."role" from "collection_member" m
-         join "user" u on u."id" = m."userId" where m."collectionId" = ? order by u."name", u."id"`,
+        `select u."id" as "userId", u."name", case when u."id" = ? then u."email" end as "email", u."image", m."role"
+         from "collection_member" m join "user" u on u."id" = m."userId" where m."collectionId" = ? order by u."name", u."id"`,
       )
-      .bind(collectionId)
-      .all<Member>(),
+      .bind(userId, collectionId)
+      .all<Omit<Member, 'email'> & { email: string | null }>(),
     db
       .prepare(
-        `select i."email", i."role", exists (
-           select 1 from "user" u where lower(u."email") = i."email" and u."emailVerified" = 1
-         ) as "hasAccount" from "collection_invite" i where i."collectionId" = ? order by i."email"`,
+        `select i."id", case when exists (
+           select 1 from "collection_inviter" r where r."collectionId" = i."collectionId" and r."email" = i."email" and r."userId" = ?
+         ) then i."email" end as "email", i."role"
+         from "collection_invite" i where i."collectionId" = ? order by i."createdAt", i."id"`,
+      )
+      .bind(userId, collectionId)
+      .all<Omit<Invite, 'email' | 'invitedBy'> & { email: string | null }>(),
+    db
+      .prepare(
+        `select i."id" as "invite", u."name" from "collection_inviter" r
+         join "collection_invite" i on i."collectionId" = r."collectionId" and i."email" = r."email"
+         join "collection_member" m on m."collectionId" = r."collectionId" and m."userId" = r."userId"
+         join "user" u on u."id" = r."userId"
+         where r."collectionId" = ? order by r."invitedAt", u."name"`,
       )
       .bind(collectionId)
-      .all<Omit<Invite, 'hasAccount'> & { hasAccount: number }>(),
+      .all<{ invite: string; name: string }>(),
   ])
   return {
-    members: members.results,
-    invites: invites.results.map((invite) => ({ ...invite, hasAccount: invite.hasAccount === 1 })),
+    members: members.results.map(({ email, ...member }) => (email === null ? member : { ...member, email })),
+    invites: invites.results.map(({ email, ...invite }) => ({
+      ...invite,
+      ...(email === null ? {} : { email }),
+      invitedBy: inviters.results.filter((row) => row.invite === invite.id).map((row) => row.name),
+    })),
   }
 }
 
@@ -111,19 +135,13 @@ export async function listMembers(
  * an account, so nobody gains access by registering someone else's address:
  * only an account that has confirmed it sees the invite. Every editor who
  * invites the address is named on the one invite, which offers the role
- * last offered.
+ * last offered. Inviting a member changes nothing, and is answered as any
+ * other invite is, so typing an address never tells whose it is.
  */
-export async function addPerson(
-  db: D1Database,
-  userId: string,
-  collectionId: string,
-  email: unknown,
-  role: unknown,
-): Promise<{ email: string; role: Role; hasAccount: boolean }> {
+export async function addPerson(db: D1Database, userId: string, collectionId: string, email: unknown, role: unknown): Promise<void> {
   const invite = await inviting(db, userId, collectionId, email, role)
   await invite.counted()
   await carryOut(db, [invite])
-  return { email: invite.address, role: invite.role, hasAccount: await hasAccount(db, invite.address) }
 }
 
 /** An invite checked and ready to make. `counted` counts it against how many the inviter may make a day, refusing past that: done once it is to be made. */
@@ -133,7 +151,7 @@ export async function inviting(
   collectionId: string,
   email: unknown,
   role: unknown,
-): Promise<Plan & { address: string; role: Role; counted: () => Promise<void> }> {
+): Promise<Plan & { address: string; role: Role; member: boolean; counted: () => Promise<void> }> {
   const address = cleanEmail(email)
   const cleanedRole = cleanRole(role)
   await editorOfShared(db, userId, collectionId)
@@ -145,17 +163,16 @@ export async function inviting(
     )
     .bind(collectionId, address)
     .first()
-  if (member) throw new CollectionError(400, 'That person is already a member.')
 
   const now = Date.now()
   return {
-    ...plan([
+    ...plan(member ? [] : [
       db
         .prepare(
-          `insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values (?, ?, ?, ?)
+          `insert into "collection_invite" ("id", "collectionId", "email", "role", "createdAt") values (?, ?, ?, ?, ?)
            on conflict ("collectionId", "email") do update set "role" = excluded."role"`,
         )
-        .bind(collectionId, address, cleanedRole, now),
+        .bind(crypto.randomUUID(), collectionId, address, cleanedRole, now),
       db
         .prepare(
           `insert or ignore into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values (?, ?, ?, ?)`,
@@ -164,6 +181,7 @@ export async function inviting(
     ]),
     address,
     role: cleanedRole,
+    member: member !== null,
     counted: async () => {
       if (!(await withinRate(db, `invite:user:${userId}`, RATES.invite))) {
         throw new CollectionError(429, `An account can invite ${RATES.invite.max} people a day. Try again tomorrow.`)
@@ -172,7 +190,7 @@ export async function inviting(
   }
 }
 
-/** Whether a confirmed account has the address, so the person invited can join now. */
+/** Whether a confirmed account has the address, which only the notice sent to that address says. */
 export async function hasAccount(db: D1Database, address: string): Promise<boolean> {
   return (await db.prepare(`select 1 from "user" where lower("email") = ? and "emailVerified" = 1`).bind(address).first()) !== null
 }
@@ -272,21 +290,48 @@ export async function declineInvite(db: D1Database, userId: string, collectionId
   if (declined.meta.changes === 0) throw new CollectionError(404, 'No such invite.')
 }
 
-export async function cancelInvite(
-  db: D1Database,
-  userId: string,
-  collectionId: string,
-  email: string,
-): Promise<string> {
-  const cancel = await cancelling(db, userId, collectionId, email)
+export async function cancelInvite(db: D1Database, userId: string, collectionId: string, invite: unknown): Promise<string> {
+  const cancel = await cancelling(db, userId, collectionId, invite)
   await carryOut(db, [cancel])
   return cancel.address
 }
 
-export async function cancelling(db: D1Database, userId: string, collectionId: string, email: unknown): Promise<Plan & { address: string }> {
+/** A waiting invite of a collection, for one of its editors to act on by its id, which answers as missing wherever it is not one of this collection's. */
+async function waitingInvite(db: D1Database, userId: string, collectionId: string, invite: unknown): Promise<{ id: string; address: string; role: Role }> {
   await editorOfShared(db, userId, collectionId)
-  const address = typeof email === 'string' ? email.trim().toLowerCase() : ''
-  return { ...plan([db.prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ?`).bind(collectionId, address)]), address }
+  const found =
+    typeof invite === 'string'
+      ? await db
+          .prepare(`select "id", "email" as "address", "role" from "collection_invite" where "collectionId" = ? and "id" = ?`)
+          .bind(collectionId, invite)
+          .first<{ id: string; address: string; role: Role }>()
+      : null
+  if (!found) throw new CollectionError(404, 'No such invite.')
+  return found
+}
+
+/** Withdraw an invite: any editor can, whether or not they invited the address. */
+export async function cancelling(db: D1Database, userId: string, collectionId: string, invite: unknown): Promise<Plan & { address: string }> {
+  const found = await waitingInvite(db, userId, collectionId, invite)
+  return { ...plan([db.prepare(`delete from "collection_invite" where "collectionId" = ? and "id" = ?`).bind(collectionId, found.id)]), address: found.address }
+}
+
+/** Change the role an invite offers: any editor can, whether or not they invited the address. */
+export async function changingInviteRole(
+  db: D1Database,
+  userId: string,
+  collectionId: string,
+  invite: unknown,
+  role: unknown,
+): Promise<Plan & { address: string; was: Role; role: Role }> {
+  const cleanedRole = cleanRole(role)
+  const found = await waitingInvite(db, userId, collectionId, invite)
+  return {
+    ...plan([db.prepare(`update "collection_invite" set "role" = ? where "collectionId" = ? and "id" = ?`).bind(cleanedRole, collectionId, found.id)]),
+    address: found.address,
+    was: found.role,
+    role: cleanedRole,
+  }
 }
 
 // Each guard below is made with the change it guards. Two editors leaving or
