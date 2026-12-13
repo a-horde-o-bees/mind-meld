@@ -1112,12 +1112,15 @@ describe('putting the past back', () => {
 })
 
 describe('when a document last changed', () => {
-  it('is recorded in the collection’s list when an agent changes it', async () => {
+  it('is not written to the collection’s list when an agent changes the document', async () => {
     const id = await newTasks()
-    const entry = () => (world.docs.get(listRoomOf(shared))!.getMap('documents').get(id) as Y.Map<unknown>)
-    entry().set('updatedAt', 1)
-    await call('ana', 'update', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })
-    expect(entry().get('updatedAt')).toBeGreaterThan(Date.now() - 60_000)
+    const list = world.docs.get(listRoomOf(shared))!
+    // As a list stored before holds it, long enough ago that a change once moved it on.
+    ;(list.getMap('documents').get(id) as Y.Map<unknown>).set('updatedAt', 1)
+    let updates = 0
+    list.on('update', () => updates++)
+    expect((await call('ana', 'update', { document: id, changes: [{ op: 'add_record', table: 't-tasks' }] })).error).toBeUndefined()
+    expect(updates).toBe(0)
   })
 })
 

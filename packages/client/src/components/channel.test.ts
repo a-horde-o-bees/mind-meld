@@ -137,8 +137,6 @@ describe('the views and panels that read a document only through the channel', (
   it('take nothing from the collab modules that reads or writes a document: history', () => {
     expect(collabTaken('./HistoryView.tsx')).toEqual({
       channel: ['channelOf'],
-      // The collection's list, which is not a document, is told the document changed.
-      'collection-list': ['touchListed'],
       colours: ['createColours', 'paint'],
       docs: ['contextFor', 'roomFor'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.

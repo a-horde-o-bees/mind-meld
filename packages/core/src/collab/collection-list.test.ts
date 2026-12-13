@@ -16,8 +16,7 @@ import {
   moveFolder,
   moveListed,
   plantFolders,
-  touchListed,
-  TOUCH_EVERY_MS,
+  updateListed,
 } from './collection-list'
 
 function pair(seed: (doc: Y.Doc) => void): [Y.Doc, Y.Doc] {
@@ -215,16 +214,24 @@ describe('carrying a folder to another collection', () => {
 })
 
 describe('when a document last changed', () => {
-  it('is recorded on its listed document at most once a minute, and never moved back', () => {
+  const entryOf = (doc: Y.Doc, id: string) => doc.getMap<Y.Map<unknown>>('documents').get(id)!
+
+  it('is not stored in the list as a document is listed, renamed or given another icon', () => {
     const doc = new Y.Doc()
     const listed = listDocument(doc, 'document', 'Plan', 'u1')
-    const made = getListed(doc, listed.id)!.updatedAt
-    expect(touchListed(doc, listed.id, made + TOUCH_EVERY_MS - 1)).toBe(false)
-    expect(touchListed(doc, listed.id, made + TOUCH_EVERY_MS)).toBe(true)
-    expect(getListed(doc, listed.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
-    expect(touchListed(doc, listed.id, made)).toBe(false)
-    expect(getListed(doc, listed.id)!.updatedAt).toBe(made + TOUCH_EVERY_MS)
-    expect(touchListed(doc, 'gone', made)).toBe(false)
+    expect(listed).not.toHaveProperty('updatedAt')
+    expect(entryOf(doc, listed.id).has('updatedAt')).toBe(false)
+    updateListed(doc, listed.id, { title: 'Packing', icon: '🧳' })
+    expect(entryOf(doc, listed.id).has('updatedAt')).toBe(false)
+  })
+
+  it('is left unread where a list stored it on an entry, which reads as before otherwise', () => {
+    const doc = new Y.Doc()
+    const listed = listDocument(doc, 'document', 'Plan', 'u1')
+    const before = getListed(doc, listed.id)
+    entryOf(doc, listed.id).set('updatedAt', 1_700_000_000_000)
+    expect(getListed(doc, listed.id)).toEqual(before)
+    expect(listedDocuments(doc)).toEqual([before])
   })
 })
 

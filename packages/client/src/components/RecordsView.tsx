@@ -295,7 +295,7 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
   const data = useChannel(doc, members ?? NO_MEMBERS)
   const shown = useReading(data)
   const readOnly = useReadOnly()
-  const editedAt = useLastEdit(handle, listDoc, listed.id, listed.updatedAt, readOnly)
+  const editedAt = useLastEdit(handle, readOnly)
   const [, navigate] = useRoute()
   const editing = useEditing(listed.id) && !readOnly
   // What edit mode has on screen: the document itself, every block it holds, or its structure.

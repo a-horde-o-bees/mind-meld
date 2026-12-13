@@ -292,10 +292,11 @@ const SIZES = '/history/sizes'
 const STEPS = '/history/steps'
 const BYTES = '/history/bytes'
 const WRITERS = '/writers'
+const CHANGED = '/changed'
 
 async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const path = decodeURIComponent(url.pathname.slice('/api/rooms/'.length))
-  const suffix = [DISCARD, SIZES, STEPS, BYTES, HISTORY, WRITERS].find((each) => path.endsWith(each)) ?? ''
+  const suffix = [DISCARD, SIZES, STEPS, BYTES, HISTORY, WRITERS, CHANGED].find((each) => path.endsWith(each)) ?? ''
   const name = path.slice(0, path.length - suffix.length)
   if (!isValidRoom(name)) {
     return json({ error: 'unknown room' }, 404)
@@ -337,6 +338,11 @@ async function handleRoomRequest(request: Request, env: Env, url: URL, ctx: Exec
     if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
     // Passed on as the room sends it, so the Worker holds no more of it than is in flight.
     return roomAt(env, name).fetch(new Request(`https://room.internal${HISTORY_BYTES_PATH}${url.search}`))
+  }
+
+  if (suffix === CHANGED) {
+    if (!(await locateDocument(env.DB, user.id, name))) return json({ error: 'unknown room' }, 404)
+    return json({ changedAt: await askRoom(env, name, { call: 'last_changed' }, user.id) })
   }
 
   if (suffix === WRITERS) {

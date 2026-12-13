@@ -363,10 +363,10 @@ function makeAll(doc: Y.Doc, changes: unknown[], prepared: Prepared, trial: bool
   return created
 }
 
-// The contents as they read, without when each document last changed, which every change to one moves on.
+// The contents as they read.
 function standing(doc: Y.Doc): string {
   return JSON.stringify({
-    documents: list.listedDocuments(doc).map(({ updatedAt: _updatedAt, ...rest }) => rest),
+    documents: list.listedDocuments(doc),
     folders: list.listFolders(doc),
     templates: list.listTemplates(doc),
     customBlocks: saving.listCustomBlocks(doc).map(({ by: _by, ...rest }) => rest),

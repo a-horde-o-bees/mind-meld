@@ -96,15 +96,11 @@ function listTakers(): Record<string, string[]> {
 }
 
 describe("a collection's list in the app", () => {
-  it('is read and changed only through its channel, but for the note of when a document last changed', () => {
+  it('is read and changed only through its channel', () => {
     // Proof the reading finds the list's functions and the modules that take them, so an empty answer is not a pass.
     expect(LIST_FUNCTIONS['collection-list']).toContain('updateListed')
     expect(LIST_FUNCTIONS['custom-blocks']).toEqual(expect.arrayContaining(['listCustomBlocks', 'saveBlock', 'saveOver', 'deleteCustomBlock']))
-    expect(listTakers()).toEqual({
-      // The system's own note of when a document last changed, not something a user does.
-      'collab/last-edit.ts': ['touchListed'],
-      'components/HistoryView.tsx': ['touchListed'],
-    })
+    expect(listTakers()).toEqual({})
   })
 })
 

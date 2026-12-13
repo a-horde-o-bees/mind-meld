@@ -474,7 +474,7 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
             else paneMarkers.delete(id)
           }}
         />
-        {history ? <HistoryView collectionId={collection.id} listed={listed} live={handle} listDoc={listDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} listed={listed} handle={handle} listDoc={listDoc} customBlockSources={customBlockSources} />}
+        {history ? <HistoryView collectionId={collection.id} listed={listed} live={handle} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} listed={listed} handle={handle} listDoc={listDoc} customBlockSources={customBlockSources} />}
       </RoomProvider>
     </ReadOnlyProvider>
   )

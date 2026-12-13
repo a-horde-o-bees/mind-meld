@@ -14,7 +14,6 @@ export interface ListedDocument {
   folder: string | null
   createdAt: number
   createdBy: string
-  updatedAt: number
   /** The plain kind it started as, where it was made knowing one. */
   base?: Base
 }

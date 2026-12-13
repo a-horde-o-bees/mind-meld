@@ -58,5 +58,10 @@ export function savingMessage(notTaking: NotTaking | null): string {
   return `saving:${JSON.stringify(notTaking === null ? { taking: true } : { taking: false, reason: notTaking, message: NOT_TAKING[notTaking] })}`
 }
 
+/** The message that tells a copy as it joins when its document last changed, as the history dates it: null for no change it can date. */
+export function changedMessage(at: number | null): string {
+  return `changed:${JSON.stringify(at)}`
+}
+
 /** What an open copy sends when its tab comes back into view, asking a room that takes no changes to look again. */
 export const LOOK_AGAIN_MESSAGE = 'look-again'

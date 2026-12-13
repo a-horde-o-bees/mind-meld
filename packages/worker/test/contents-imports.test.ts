@@ -35,11 +35,9 @@ function listTakers(): Record<string, string[]> {
 describe("a collection's list in the Worker", () => {
   it("is read and changed only through its channel's operations, but for what the system itself notes in it", () => {
     // Proof the reading finds the list's functions and the modules that take them, so an empty answer is not a pass.
-    expect(LIST_FUNCTIONS['collection-list']).toContain('touchListed')
+    expect(LIST_FUNCTIONS['collection-list']).toContain('updateListed')
     expect(LIST_FUNCTIONS['custom-blocks']).toEqual(expect.arrayContaining(['listCustomBlocks', 'saveBlock', 'recordSavers']))
     expect(listTakers()).toEqual({
-      // When a document last changed, which the system notes and no user does.
-      'agent.ts': ['touchListed'],
       // Who saved each custom block, which only the collection's room records, from who sent it.
       'custom-block-savers.ts': ['customBlocksTouched', 'recordSavers'],
     })

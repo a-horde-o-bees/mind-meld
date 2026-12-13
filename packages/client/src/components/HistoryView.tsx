@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { channelOf, type Change, type Channel } from '@mind-meld/core/collab/channel'
-import { touchListed } from '@mind-meld/core/collab/collection-list'
 import { contextFor, roomFor } from '../collab/docs'
 import { useRefusing } from '../collab/fullness'
 import type { DocHandle } from '../collab/docs'
@@ -88,14 +87,12 @@ export function HistoryView({
   collectionId,
   listed,
   live,
-  listDoc,
   canRestore,
 }: {
   collectionId: string
   listed: ListedDocument
   /** The document as it is now, which a restore changes. */
   live: DocHandle
-  listDoc: Y.Doc
   /** Whether this account may change the document. */
   canRestore: boolean
 }) {
@@ -343,7 +340,7 @@ export function HistoryView({
             who={`${writer?.name ?? 'Unknown'} · ${dayAndTime(changeset.to)}`}
             onCancel={() => setPicked(null)}
             onDone={() => {
-              touchListed(listDoc, listed.id)
+              live.lastChange.saw(Date.now())
               close()
             }}
           />
@@ -359,7 +356,7 @@ export function HistoryView({
                 className="button button--primary"
                 autoFocus
                 onClick={() => {
-                  if (restored(data, { op: 'restore_version', version: versions.after })) touchListed(listDoc, listed.id)
+                  if (restored(data, { op: 'restore_version', version: versions.after })) live.lastChange.saw(Date.now())
                   close()
                 }}
               >
