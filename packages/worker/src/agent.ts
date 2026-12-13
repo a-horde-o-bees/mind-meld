@@ -2,7 +2,7 @@ import * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
 // When a document last changed is the system's own note, not a change to the collection's contents.
 import { touchListed } from '@mind-meld/core/collab/collection-list'
-import { contentsWhatIf, makeContents, readDocument, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
+import { contentsWhatIf, makeContents, readDocument, readConflicts, readDocuments, readFolders, readSaved, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
 import {
   applyChanges,
   NeedsAccepting,
@@ -59,7 +59,7 @@ export type RoomCall =
   | { call: 'fill_contents'; contents: string }
   /** A list of changes to a collection's contents, made in its list as its channel readied it (`collection-channel.ts`), or with `what_if` only tried. */
   | { call: 'change_contents'; changes: unknown; prepared: Prepared; confirm?: boolean; what_if?: boolean }
-  /** A collection's contents: its documents with its folders or one document, its saved templates, or its saved blocks, all in brief or one whole. */
+  /** A collection's contents: its documents with its folders and what is in conflict, or one document, its saved templates, or its saved blocks, all in brief or one whole. */
   | { call: 'read_contents'; of: 'documents' | 'templates' | 'saved'; id?: string }
   | { call: 'touch_listed'; id: string }
   /** What a move to another collection takes from this list: a document, or a folder with everything under it. */
@@ -234,7 +234,7 @@ function readContents(doc: Y.Doc, call: Extract<RoomCall, { call: 'read_contents
   switch (call.of) {
     case 'documents':
       if (call.id !== undefined) return readDocument(doc, call.id)
-      return { documents: readDocuments(doc), folders: readFolders(doc) }
+      return { documents: readDocuments(doc), folders: readFolders(doc), conflicts: readConflicts(doc) }
     case 'templates':
       return readTemplates(doc)
     case 'saved': {

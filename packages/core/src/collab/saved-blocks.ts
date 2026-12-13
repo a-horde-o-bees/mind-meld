@@ -7,6 +7,7 @@ import { addBlock, blockText, blocksIn, deleteBlock, fitsIn, getBlock, lacks, li
 import * as source from './structure-source'
 import { atomically } from './rollback'
 import { UNKNOWN_WRITER } from '../lib/writers'
+import { clearPlaceConflict } from './conflict-entries'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { addChoice, addField, addTable, FIELD_KINDS, getField, listChoices, listFields, listTables, RefusedChange, setFieldSeveral, setFieldTarget, type Field, type FieldKind } from './records'
 
@@ -527,6 +528,8 @@ export function saveOver(list: Y.Doc, id: string, saved: SavedBlock): SavedEntry
   list.transact(() => {
     entry.set('version', version)
     entry.set('saved', JSON.stringify(saved))
+    // Saving over settles a conflict on what it holds, as writing a document's configuration does.
+    clearPlaceConflict(list, { map: 'blocks', id, key: 'saved' })
   })
   return { id, version, order, saved }
 }

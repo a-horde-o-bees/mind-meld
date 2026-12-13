@@ -10,6 +10,7 @@ import {
   makeContents,
   namesIn,
   readChildren,
+  readConflicts,
   readDocument,
   readDocuments,
   readFolders,
@@ -21,6 +22,7 @@ import {
   type ContentsCreated,
   type ContentsWhatIf,
   type Folder,
+  type PlaceConflict,
   type Prepared,
   type Readied,
   type SavedEntry,
@@ -114,6 +116,8 @@ export interface LocalCollection extends CollectionChannel {
   children(parent: string | null): Child[]
   templates(): SavedTemplate[]
   saved(): SavedEntry[]
+  /** What two people changed in the contents without seeing each other's change, as a document's read lists its own. */
+  conflicts(): PlaceConflict[]
   /** Be told after every change to the list, whoever made it, until the answer is called. */
   watch(changed: () => void): () => void
 }
@@ -295,6 +299,7 @@ export function localCollection(doc: Y.Doc, options: ChannelOptions = {}): Local
     children: (parent) => readChildren(doc, parent),
     templates: () => readTemplates(doc),
     saved: () => readSaved(doc),
+    conflicts: () => readConflicts(doc),
     watch: (changed) => {
       const heard = () => changed()
       doc.on('update', heard)
@@ -318,5 +323,5 @@ export async function changeAsking(channel: CollectionChannel, changes: Collecti
   }
 }
 
-export type { CollectionChange, ContentsCreated, ContentsWhatIf, Folder, Child, SavedTemplate, SavedEntry }
+export type { CollectionChange, ContentsCreated, ContentsWhatIf, Folder, Child, SavedTemplate, SavedEntry, PlaceConflict }
 export type { Online, OnlineChange, OnlineDone, OnlineRead, OnlineAnswer }

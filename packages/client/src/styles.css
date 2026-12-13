@@ -342,6 +342,22 @@ button:focus-visible {
   background: var(--bg-sunken);
 }
 
+/* Beside a collection's name: what in its contents is in conflict. */
+.sidebar__conflicts {
+  justify-self: start;
+  margin: 2px 8px 4px;
+}
+
+/* A document or folder with something in conflict: marked as a conflict is in a document. */
+.sidebar__conflict {
+  flex: none;
+  padding: 4px 6px;
+}
+
+button.records__unsettled.sidebar__conflict {
+  text-decoration: none;
+}
+
 .sidebar__item.is-active {
   background: var(--accent-soft);
 }

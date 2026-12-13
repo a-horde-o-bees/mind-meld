@@ -1,7 +1,7 @@
 import type * as Y from 'yjs'
 import type { Loss } from './history-lost'
 import type { WrittenAt } from './history'
-import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
+import { addPlaceConflict, DOCUMENT_PLACES, type ConflictingPlaces } from '@mind-meld/core/collab/place-conflicts'
 import { addConflict } from '@mind-meld/core/collab/records'
 
 /** Record entries keep their bookkeeping under keys with this prefix, which no field id has. */
@@ -14,10 +14,11 @@ const BOOKKEEPING = '$'
  * something, the one combining kept stands and both are kept as a conflict beside it.
  * Anything else combining lost stays in the history alone.
  *
- * `writerOf` says who sent what was written where, as the history recorded them.
- * Answers how many places were put in conflict.
+ * `writerOf` says who sent what was written where, as the history recorded them,
+ * and `places` what can be in conflict in this kind of document: a collection's
+ * list keeps its own. Answers how many places were put in conflict.
  */
-export function addConflicts(doc: Y.Doc, found: Loss[], writerOf: (at: WrittenAt) => string): number {
+export function addConflicts(doc: Y.Doc, found: Loss[], writerOf: (at: WrittenAt) => string, places: ConflictingPlaces = DOCUMENT_PLACES): number {
   let added = 0
   doc.transact(() => {
     for (const each of found) {
@@ -25,7 +26,7 @@ export function addConflicts(doc: Y.Doc, found: Loss[], writerOf: (at: WrittenAt
       const { map, id, key } = each.where
       const candidates = [each.dropped, ...(each.kept ? [each.kept] : [])].map((written) => ({ value: written.value, by: writerOf(written) }))
       const value = map === 'records' && !key.startsWith(BOOKKEEPING)
-      if (value ? addConflict(doc, id, key, candidates) : addPlaceConflict(doc, { map, id, key }, candidates)) added += 1
+      if (value ? addConflict(doc, id, key, candidates) : addPlaceConflict(doc, { map, id, key }, candidates, places)) added += 1
     }
   })
   return added

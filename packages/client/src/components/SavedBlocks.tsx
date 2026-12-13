@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import type { Block } from '@mind-meld/core/collab/blocks'
 import { changeAsking, type Channel } from '@mind-meld/core/collab/channel'
@@ -11,8 +11,9 @@ import { question } from '@mind-meld/core/lib/delete-prompt'
 import { calledAs, canMake, codeSavedBy, copyOf, hasCode, liftBlock, exactFilling, newerFor, originOf, saverOf, type Filling, type SavedEntry, type From, type SavedBlock, type TableSlot } from '@mind-meld/core/collab/saved-blocks'
 import type { LocalCollection } from '@mind-meld/core/collab/collection-channel'
 import { deleteSavedBlock } from '../collab/deleting'
-import { contentsOf, useContents, useContentsValue } from '../collab/contents'
+import { conflictedIn, contentsOf, useContents, useContentsConflicts, useContentsValue } from '../collab/contents'
 import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
+import { UNSETTLED_WORDS } from '@mind-meld/core/lib/unsettled'
 import type { Member } from '../lib/collections'
 import { addable } from '../lib/fullness'
 import { nameWriter, useWriterNames } from '../lib/writer-names'
@@ -36,6 +37,8 @@ export interface CollectionSavedBlocks extends CollectionSavedBlocksSource {
   entries: SavedEntry[]
   /** What to call a writer the collection's list records. */
   nameOf: (writer: string) => string
+  /** The saved blocks saved over two ways apart, kept in the collection's conflicts until one is kept. */
+  unsettled?: ReadonlySet<string>
 }
 
 export const ReachableSavedBlocks = createContext<CollectionSavedBlocks[]>([])
@@ -50,14 +53,26 @@ const NOBODY: readonly Member[] = []
  */
 export function useCollectionSavedBlocks(sources: CollectionSavedBlocksSource[], members: readonly Member[] | null): CollectionSavedBlocks[] {
   const [first, second] = sources
-  const one = useContentsValue(useContents(first?.list ?? null, { id: first?.collection ?? '' }), (read) => read.saved(), NONE_SAVED)
-  const two = useContentsValue(useContents(second?.list ?? null, { id: second?.collection ?? '' }), (read) => read.saved(), NONE_SAVED)
+  const firstContents = useContents(first?.list ?? null, { id: first?.collection ?? '' })
+  const secondContents = useContents(second?.list ?? null, { id: second?.collection ?? '' })
+  const one = useContentsValue(firstContents, (read) => read.saved(), NONE_SAVED)
+  const two = useContentsValue(secondContents, (read) => read.saved(), NONE_SAVED)
+  const unsettledOne = useUnsettledSaved(firstContents)
+  const unsettledTwo = useUnsettledSaved(secondContents)
   const nameOne = useWriterNames(first?.room ?? '', members, savers(one))
   const nameTwo = useWriterNames(second?.room ?? '', NOBODY, savers(two))
-  return [...(first ? [{ ...first, entries: one, nameOf: nameOne }] : []), ...(second ? [{ ...second, entries: two, nameOf: nameTwo }] : [])]
+  return [...(first ? [{ ...first, entries: one, nameOf: nameOne, unsettled: unsettledOne }] : []), ...(second ? [{ ...second, entries: two, nameOf: nameTwo, unsettled: unsettledTwo }] : [])]
 }
 
 const NONE_SAVED: SavedEntry[] = []
+
+function useUnsettledSaved(contents: LocalCollection | null): ReadonlySet<string> {
+  const conflicts = useContentsConflicts(contents)
+  return useMemo(() => conflictedIn(conflicts, 'blocks'), [conflicts])
+}
+
+/** What the mark of a saved block in conflict says, and where it is settled. */
+export const unsettledSavedSaid = (label: string) => `Saved over at the same time by different users, each without seeing the other. What shows now stands until one is kept, from the conflicts of ${label} in the sidebar.`
 
 /** The channel onto the collection blocks are saved to, as whoever is looking may change it. */
 const contentsFor = (collectionSaved: CollectionSavedBlocksSource): LocalCollection => contentsOf(collectionSaved.list, { id: collectionSaved.collection, role: collectionSaved.canSave ? 'editor' : 'reader' })
@@ -210,6 +225,11 @@ export function SavedOffers({ reach, holder, close, onAsk }: { reach: Reach; hol
                     }}
                   >
                     {entry.saved.name || 'Untitled'}
+                    {collectionSaved.unsettled?.has(entry.id) && (
+                      <span className="records__unsettled" title={unsettledSavedSaid(collectionSaved.label)}>
+                        <span aria-hidden="true">⚠</span> {UNSETTLED_WORDS}
+                      </span>
+                    )}
                     {hasCode(entry.saved) && (
                       <span className="menu__code" title={codeSaid(collectionSaved, entry.by)}>
                         code

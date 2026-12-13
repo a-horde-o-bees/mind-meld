@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { createFolder, deleteFolder, getListed, listDocument, listFolders, listedDocuments, moveFolder, moveListed, updateListed } from './collection-list'
+import { conflictsMap } from './conflict-entries'
+import { contentsConflicts, CONTENTS_PLACES, settleContentsConflict } from './contents-conflicts'
+import { contentsWhatIf, makeContents } from './contents'
+import { localCollection } from './collection-channel'
+import { addPlaceConflict, DOCUMENT_PLACES, type Place } from './place-conflicts'
+import { listSaved, saveBlock, saveOver, type SavedBlock } from './saved-blocks'
+
+const block = (name: string, text = 'Hello'): SavedBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as SavedBlock['blocks'][number]['block'], text }], slots: [] })
+
+function list() {
+  const doc = new Y.Doc()
+  const trips = createFolder(doc, 'Trips')
+  const work = createFolder(doc, 'Work')
+  const plan = listDocument(doc, 'document', 'Plan', 'ana')
+  return { doc, trips, work, plan }
+}
+
+/** A second copy of `doc`, as another device holds it. */
+function copyOf(doc: Y.Doc): Y.Doc {
+  const other = new Y.Doc()
+  Y.applyUpdate(other, Y.encodeStateAsUpdate(doc))
+  return other
+}
+
+function exchange(first: Y.Doc, second: Y.Doc, order: 'first' | 'second'): void {
+  const [from, to] = order === 'first' ? [first, second] : [second, first]
+  Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)))
+  Y.applyUpdate(from, Y.encodeStateAsUpdate(to, Y.encodeStateVector(from)))
+}
+
+const titled = (doc: Y.Doc, id: string) => getListed(doc, id)!.title
+const read = (doc: Y.Doc) => JSON.stringify({ documents: listedDocuments(doc), folders: listFolders(doc), conflicts: contentsConflicts(doc) })
+
+describe('what a collection’s list keeps in conflict', () => {
+  it('keeps a title, an icon, where a document or folder sits, a saved template and a saved block, and nothing else', () => {
+    const { doc, trips, plan } = list()
+    const saved = saveBlock(doc, block('Board'))
+    doc.getMap<Y.Map<unknown>>('templates').set('t1', new Y.Map())
+    doc.getMap<Y.Map<unknown>>('templates').get('t1')!.set('title', 'Weekly')
+    const two = [{ value: 'x', by: 'u-ana' }, { value: 'y', by: 'u-ben' }]
+    for (const place of [
+      { map: 'documents', id: plan.id, key: 'title' },
+      { map: 'documents', id: plan.id, key: 'icon' },
+      { map: 'documents', id: plan.id, key: 'folder' },
+      { map: 'documents', id: plan.id, key: 'order' },
+      { map: 'folders', id: trips.id, key: 'title' },
+      { map: 'folders', id: trips.id, key: 'parent' },
+      { map: 'folders', id: trips.id, key: 'order' },
+      { map: 'templates', id: 't1', key: 'title' },
+      { map: 'templates', id: 't1', key: 'icon' },
+      { map: 'templates', id: 't1', key: 'structure' },
+      { map: 'blocks', id: saved.id, key: 'saved' },
+    ]) expect(addPlaceConflict(doc, place, two, CONTENTS_PLACES), `${place.map}|${place.key}`).toBe(true)
+    for (const place of [
+      { map: 'documents', id: plan.id, key: 'updatedAt' },
+      { map: 'documents', id: plan.id, key: 'base' },
+      { map: 'blocks', id: saved.id, key: 'version' },
+      { map: 'blocks', id: saved.id, key: 'saver' },
+      { map: 'fields', id: plan.id, key: 'name' },
+    ]) expect(addPlaceConflict(doc, place, two, CONTENTS_PLACES), `${place.map}|${place.key}`).toBe(false)
+  })
+
+  it('leaves what a document keeps in conflict as it was: none of a list’s places is one', () => {
+    const { doc, plan } = list()
+    expect(addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'x', by: 'u-ana' }])).toBe(false)
+    expect(DOCUMENT_PLACES).toEqual({ fields: null, choices: null, tables: null, records: ['$order'] })
+  })
+
+  it('reads each with what stands meanwhile and every candidate with its writer, what stands among them', () => {
+    const { doc, plan } = list()
+    updateListed(doc, plan.id, { title: 'Plan B' })
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }], CONTENTS_PLACES)
+    expect(contentsConflicts(doc)).toEqual([{ map: 'documents', id: plan.id, key: 'title', standing: 'Plan B', candidates: [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }] }])
+    expect(localCollection(doc).conflicts()).toEqual(contentsConflicts(doc))
+    expect(titled(doc, plan.id)).toBe('Plan B')
+  })
+
+  it('reads a thing at the top as standing at null, whether its top is stored as null or not stored, as an older copy leaves it', () => {
+    const { doc, trips, plan } = list()
+    moveListed(doc, plan.id, 0, trips.id)
+    moveListed(doc, plan.id, 0, null)
+    expect(doc.getMap<Y.Map<unknown>>('documents').get(plan.id)!.get('folder')).toBeNull()
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ben' }], CONTENTS_PLACES)
+    expect(contentsConflicts(doc)[0]!.standing).toBeNull()
+    doc.getMap<Y.Map<unknown>>('documents').get(plan.id)!.delete('folder')
+    expect(getListed(doc, plan.id)!.folder).toBeNull()
+    expect(contentsConflicts(doc)[0]!.standing).toBeNull()
+  })
+
+  it('keeps the entries of a conflict through a change an older copy makes, which knows nothing of them', () => {
+    const { doc, plan } = list()
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }], CONTENTS_PLACES)
+    // An older copy renames by setting the title alone.
+    const older = copyOf(doc)
+    older.getMap<Y.Map<unknown>>('documents').get(plan.id)!.set('title', 'Plan C')
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(older, Y.encodeStateVector(doc)))
+    expect(conflictsMap(doc).size).toBe(1)
+    expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual(['Plan A', 'Plan C'])
+  })
+})
+
+describe('settling a conflict in a collection’s contents', () => {
+  const titleConflict = () => {
+    const at = list()
+    updateListed(at.doc, at.plan.id, { title: 'Plan B' })
+    addPlaceConflict(at.doc, { map: 'documents', id: at.plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }, { value: 'Plan B', by: 'u-ben' }], CONTENTS_PLACES)
+    return at
+  }
+
+  it('keeps the candidate kept through the collection’s channel, and refuses one that is not a candidate or no conflict', () => {
+    const { doc, plan } = titleConflict()
+    expect(() => makeContents(doc, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan Z' }])).toThrow('"value" must be one of the conflict\'s candidates')
+    expect(() => makeContents(doc, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'icon', value: 'x' }])).toThrow('no conflict is open there')
+    makeContents(doc, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan A' }])
+    expect(titled(doc, plan.id)).toBe('Plan A')
+    expect(contentsConflicts(doc)).toEqual([])
+    expect(conflictsMap(doc).size).toBe(0)
+  })
+
+  it('writes the candidate kept even where it already stands, so two settlings made two ways apart meet as changes to one place', () => {
+    const { doc, plan } = titleConflict()
+    expect(contentsWhatIf(doc, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan B' }])).toMatchObject({ would: 'go_through' })
+    const entry = doc.getMap<Y.Map<unknown>>('documents').get(plan.id)!
+    const before = entry._map.get('title')!.id
+    settleContentsConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, 'Plan B')
+    expect(entry._map.get('title')!.id).not.toEqual(before)
+    expect(titled(doc, plan.id)).toBe('Plan B')
+  })
+
+  for (const order of ['first', 'second'] as const) {
+    it(`settles on every copy once a settling made on one arrives, the ${order} sending first`, () => {
+      const { doc, plan } = titleConflict()
+      const other = copyOf(doc)
+      makeContents(doc, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan A' }])
+      exchange(doc, other, order)
+      expect(contentsConflicts(other)).toEqual([])
+      expect(read(other)).toBe(read(doc))
+    })
+
+    it(`ends on one of the two in every copy when two settle one conflict two ways apart, the ${order} sending first`, () => {
+      const { doc, plan } = titleConflict()
+      const other = copyOf(doc)
+      makeContents(doc, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan A' }])
+      makeContents(other, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan B' }])
+      exchange(doc, other, order)
+      expect(read(other)).toBe(read(doc))
+      expect(['Plan A', 'Plan B']).toContain(titled(doc, plan.id))
+    })
+  }
+
+  it('settles a title or an icon by changing it, a folder’s title by renaming it, and where a thing sits by moving it', () => {
+    const { doc, trips, work, plan } = list()
+    const each = (place: Place, change: () => void) => {
+      addPlaceConflict(doc, place, [{ value: 'x', by: 'u-ana' }], CONTENTS_PLACES)
+      expect(contentsConflicts(doc).length, `${place.map}|${place.key}`).toBeGreaterThan(0)
+      change()
+      expect(contentsConflicts(doc), `${place.map}|${place.key}`).toEqual([])
+    }
+    each({ map: 'documents', id: plan.id, key: 'title' }, () => makeContents(doc, [{ op: 'change_document', document: plan.id, title: 'Plan C' }]))
+    each({ map: 'documents', id: plan.id, key: 'icon' }, () => makeContents(doc, [{ op: 'change_document', document: plan.id, icon: '🍎' }]))
+    each({ map: 'folders', id: trips.id, key: 'title' }, () => makeContents(doc, [{ op: 'change_folder', folder: trips.id, title: 'Travel' }]))
+    each({ map: 'documents', id: plan.id, key: 'folder' }, () => makeContents(doc, [{ op: 'move_document', document: plan.id, in: work.id }]))
+    each({ map: 'documents', id: plan.id, key: 'order' }, () => makeContents(doc, [{ op: 'move_document', document: plan.id, index: 0 }]))
+    each({ map: 'folders', id: work.id, key: 'parent' }, () => makeContents(doc, [{ op: 'move_folder', folder: work.id, in: trips.id }]))
+    each({ map: 'folders', id: work.id, key: 'order' }, () => moveFolder(doc, work.id, trips.id, 0))
+  })
+
+  it('settles both parts of where a thing sits when either is kept', () => {
+    const { doc, trips, work, plan } = list()
+    moveListed(doc, plan.id, 0, work.id)
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ana' }, { value: work.id, by: 'u-ben' }], CONTENTS_PLACES)
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'order' }, [{ value: 'Zz', by: 'u-ana' }], CONTENTS_PLACES)
+    makeContents(doc, [{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'folder', value: trips.id }])
+    expect(contentsConflicts(doc)).toEqual([])
+    expect(getListed(doc, plan.id)!.folder).toBe(trips.id)
+  })
+
+  it('leaves a conflict over where a thing sits open when the folder it is in is deleted: the deletion moves it, and it is not who kept it', () => {
+    const { doc, trips, work, plan } = list()
+    moveListed(doc, plan.id, 0, trips.id)
+    addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'folder' }, [{ value: trips.id, by: 'u-ana' }, { value: work.id, by: 'u-ben' }], CONTENTS_PLACES)
+    deleteFolder(doc, trips.id)
+    expect(getListed(doc, plan.id)!.folder).toBeNull()
+    expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual([trips.id, work.id, null])
+  })
+
+  it('saves a saved block kept over again, and settles a conflict on one by saving over it', () => {
+    const doc = new Y.Doc()
+    const saved = saveBlock(doc, block('Board', 'From Ben'))
+    const place = { map: 'blocks', id: saved.id, key: 'saved' }
+    addPlaceConflict(doc, place, [{ value: JSON.stringify(block('Board', 'From Ana')), by: 'u-ana' }, { value: JSON.stringify(block('Board', 'From Ben')), by: 'u-ben' }], CONTENTS_PLACES)
+    makeContents(doc, [{ op: 'settle_conflict', ...place, value: JSON.stringify(block('Board', 'From Ana')) }])
+    expect(listSaved(doc)[0]!.saved.blocks[0]!.text).toBe('From Ana')
+    expect(listSaved(doc)[0]!.version).not.toBe(saved.version)
+    expect(contentsConflicts(doc)).toEqual([])
+    addPlaceConflict(doc, place, [{ value: JSON.stringify(block('Board', 'Other')), by: 'u-ben' }], CONTENTS_PLACES)
+    saveOver(doc, saved.id, block('Board', 'Again'))
+    expect(contentsConflicts(doc)).toEqual([])
+  })
+
+  it('lets a reader see the conflicts and refuses their settling', async () => {
+    const { doc, plan } = titleConflict()
+    const reader = localCollection(doc, { role: 'reader' })
+    expect(reader.conflicts()).toHaveLength(1)
+    await expect(reader.change([{ op: 'settle_conflict', map: 'documents', id: plan.id, key: 'title', value: 'Plan A' }])).rejects.toThrow('This account can only read that collection.')
+  })
+
+  it('opens, renames and moves a document whose title is in conflict while it stands', () => {
+    const { doc, trips, plan } = titleConflict()
+    makeContents(doc, [{ op: 'move_document', document: plan.id, in: trips.id }])
+    expect(getListed(doc, plan.id)!.folder).toBe(trips.id)
+    expect(contentsConflicts(doc)).toHaveLength(1)
+    makeContents(doc, [{ op: 'change_document', document: plan.id, title: 'Plan C' }])
+    expect(titled(doc, plan.id)).toBe('Plan C')
+  })
+})
+
+describe('changes made apart to a collection’s contents, exchanged', () => {
+  for (const order of ['first', 'second'] as const) {
+    it(`meet where one device moves a document to the top and another into a folder, the ${order} sending first`, () => {
+      const { doc, trips, work, plan } = list()
+      moveListed(doc, plan.id, 0, trips.id)
+      const other = copyOf(doc)
+      moveListed(doc, plan.id, 0, null)
+      moveListed(other, plan.id, 0, work.id)
+      exchange(doc, other, order)
+      expect(read(other)).toBe(read(doc))
+      expect([null, work.id]).toContain(getListed(doc, plan.id)!.folder)
+    })
+
+    it(`combine a rename of one document with a move of it, the ${order} sending first`, () => {
+      const { doc, trips, plan } = list()
+      const other = copyOf(doc)
+      updateListed(doc, plan.id, { title: 'Plan A' })
+      moveListed(other, plan.id, 0, trips.id)
+      exchange(doc, other, order)
+      expect(read(other)).toBe(read(doc))
+      expect([titled(doc, plan.id), getListed(doc, plan.id)!.folder]).toEqual(['Plan A', trips.id])
+    })
+
+    it(`let a deletion stand over a rename made apart, the ${order} sending first`, () => {
+      const { doc, plan } = list()
+      const other = copyOf(doc)
+      makeContents(doc, [{ op: 'delete_document', document: plan.id }], {}, { confirm: true })
+      updateListed(other, plan.id, { title: 'Plan A' })
+      exchange(doc, other, order)
+      expect(getListed(doc, plan.id)).toBeNull()
+      expect(read(other)).toBe(read(doc))
+    })
+  }
+})

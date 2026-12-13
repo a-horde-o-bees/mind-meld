@@ -8,6 +8,8 @@ import { NeedsAccepting, OperationError, type Accepting } from './operations'
 import type { Consequence } from './consequences'
 import { RefusedChange } from './records'
 import { TEMPLATES } from './templates'
+import { contentsConflicts, settleContentsConflict } from './contents-conflicts'
+import type { PlaceConflict } from './place-conflicts'
 
 /**
  * A collection's contents as plain data, and the changes to them as a list of
@@ -38,6 +40,8 @@ export type CollectionChange =
   /** Every copy placed from the saved block then offers the newer version. */
   | { op: 'save_over'; saved: string; block: saving.SavedBlock }
   | { op: 'delete_saved'; saved: string }
+  /** Keep one candidate of a conflict a read lists, `value` being one of its candidates' values. Writing the place in conflict settles it too. */
+  | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
 
 /** What a change created: its position in the list, the name it gave it, its id, and for a saved block the version it now holds. */
 export interface ContentsCreated {
@@ -273,6 +277,15 @@ function make(doc: Y.Doc, op: string, args: Args, step: Readied, writer: string,
     case 'delete_saved':
       saving.deleteSaved(doc, savedHere(doc, text(args, 'saved')).id)
       return null
+    case 'settle_conflict': {
+      const place = { map: text(args, 'map'), id: text(args, 'id'), key: text(args, 'key') }
+      const open = contentsConflicts(doc).find((each) => each.map === place.map && each.id === place.id && each.key === place.key)
+      if (!open) throw new OperationError('no conflict is open there')
+      const kept = open.candidates.find((each) => JSON.stringify(each.value) === JSON.stringify(args.value ?? null))
+      if (!kept) throw new OperationError('"value" must be one of the conflict\'s candidates')
+      settleContentsConflict(doc, place, kept.value)
+      return null
+    }
     default:
       throw new OperationError(`there is no operation ${op} on a collection`)
   }
@@ -362,6 +375,7 @@ function standing(doc: Y.Doc): string {
     folders: list.listFolders(doc),
     templates: list.listTemplates(doc),
     saved: saving.listSaved(doc).map(({ by: _by, ...rest }) => rest),
+    conflicts: contentsConflicts(doc),
   })
 }
 
@@ -416,7 +430,10 @@ export const readFolders = (doc: Y.Doc): list.Folder[] => list.listFolders(doc)
 export const readChildren = (doc: Y.Doc, parent: string | null): list.Child[] => list.listChildren(doc, parent)
 export const readTemplates = (doc: Y.Doc): list.SavedTemplate[] => list.listTemplates(doc)
 export const readSaved = (doc: Y.Doc): saving.SavedEntry[] => saving.listSaved(doc)
+/** Every place of the contents that people set without seeing each other's change, with what stands there meanwhile and every candidate. */
+export const readConflicts = (doc: Y.Doc): PlaceConflict[] => contentsConflicts(doc)
 
 export type { Folder, Child, SavedTemplate } from './collection-list'
 export type { SavedEntry, SavedBlock } from './saved-blocks'
+export type { PlaceConflict } from './place-conflicts'
 export { DEFAULT_ICONS, TYPE_LABELS } from './collection-list'

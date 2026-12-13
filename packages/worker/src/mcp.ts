@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { fromBase64, NeedsAccepting, OperationError, TEMPLATE_KEYS, toBase64, type RoomCall } from './agent'
 import { canWrite, CollectionError, membership, nameOf, registerDocument, resolveRoomAccess, type Role, type RoomAccess } from './collections'
-import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsCreated, type ContentsWhatIf, type Folder, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
+import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsCreated, type ContentsWhatIf, type Folder, type PlaceConflict, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
 import { changesOf, TITLE_MOST } from '@mind-meld/core/collab/contents'
 import type { Base, ListedDocument } from '@mind-meld/core/lib/types'
 import { BASES } from '@mind-meld/core/lib/types'
@@ -197,8 +197,8 @@ function pathsOf(folders: Folder[]): (id: string | null) => string | undefined {
   return (id) => (path(id).length > 0 ? path(id).join(' / ') : undefined)
 }
 
-async function listed(access: AgentAccess, collectionId: string): Promise<{ documents: ListedDocument[]; folders: Folder[] }> {
-  return (await access.rooms(listRoomOf(collectionId), { call: 'read_contents', of: 'documents' })) as { documents: ListedDocument[]; folders: Folder[] }
+async function listed(access: AgentAccess, collectionId: string): Promise<{ documents: ListedDocument[]; folders: Folder[]; conflicts?: PlaceConflict[] }> {
+  return (await access.rooms(listRoomOf(collectionId), { call: 'read_contents', of: 'documents' })) as { documents: ListedDocument[]; folders: Folder[]; conflicts?: PlaceConflict[] }
 }
 
 /** The documents of a collection as an agent reads them: each with the path of the folder it is filed in, if any. */
@@ -412,7 +412,8 @@ const REFERENCE = {
 - add_folder { title, in?, index? } makes a folder and answers its id. change_folder { folder, title } renames one, move_folder { folder, in?, index? } moves it with everything in it, never into itself or a folder inside it, and delete_folder { folder } removes it, what was inside moving up to where it was. read with the collection lists its folders with their ids.
 - save_template { document, title? } offers the tables, fields, choices and blocks of one of the collection's documents, none of its records, to everyone in the collection as a saved template, called by the document's title unless given one. create with saved_template starts a document from it, and read with templates lists them. delete_template { template } removes one, and needs confirm.
 - save_block { document, block, name?, over? } saves a block of a document, with the blocks inside it and those its rows open, to the collection, to be placed again (guide saved): block is the block's id in the document, which then records that it is a copy of what was saved. It is called by name, or else by the block's own name. With over, the id of a saved block, it replaces that one instead, keeping what it is called unless given a name, and the copies placed from it then offer the newer version. A saved block holds no data and names no table or field: read with saved lists each with the slots it needs. delete_saved { saved } removes one, and needs confirm.
-- A change that makes a folder, a template or a saved block may carry "as": "name", and later changes in the same list refer to it as "@name".`,
+- A change that makes a folder, a template or a saved block may carry "as": "name", and later changes in the same list refer to it as "@name".
+- read with the collection lists under "conflicts" what users changed in its contents at the same time without seeing each other's change, as a document's read does: each { map, id, key, standing, candidates: [{ value, by, name }] }, where map is "documents", "folders", "templates" or "blocks", id the id of the one in conflict, and key what of it: a title, an icon, the folder it is in ("folder" for a document, "parent" for a folder, null being the top of the collection), its place among what is there ("order"), or what a saved block holds ("saved", JSON of the block, its name inside). standing is what holds meanwhile, and by is the writer id Mind Meld recorded writing each candidate (guide history), name what to call it today. One candidate is kept with settle_conflict, sent in the collection's update list with map, id, key and value as for a document's (guide structure), value one of its candidates' values. Writing the place settles it too: change_document or change_folder for a title or an icon, move_document or move_folder for where it sits, and save_block with over for a saved block. Keeping either part of where something sits settles both. Two users who settle one conflict two ways without seeing each other's are themselves in conflict.`,
   online: `Who can reach a collection and what it keeps: changes made at once on the server, never offline, each in an update list given the collection's id. A list holds these or the collection's contents (guide collection), never both, and at most ${MOST_ONLINE} of these. Each needs the account to be an editor of the collection, except joining, declining and leaving it. The Private collection cannot be renamed, shared, left or deleted. A change that replaces a value carries "was", the value it expects to replace, as a read gave it: the name, the number of days, or the role. Without it, or where someone has changed the value since, the change is refused and says what the value is now.
 - rename_collection { name, was }
 - keep_history { days, was } is how many days every document in the collection keeps its history, from 0 to ${RETENTION_MOST_DAYS}. Fewer than now discards what is older for everyone, and needs confirm. read with history_days says how many it keeps now.
@@ -451,7 +452,7 @@ const cursor = z.string().optional().describe('The "next" of the page before.')
 /** What `read` reads further at each level, named in its answer at that level. */
 export const MORE = {
   account: {
-    collection: 'a collection id: its documents and folders, and how many members, invites, saved blocks and templates it has',
+    collection: 'a collection id: its documents and folders, what is in conflict, and how many members, invites, saved blocks and templates it has',
     document: 'a document id: its tables, fields, blocks in outline, conflicts and how full it is',
   },
   collection: {
@@ -522,19 +523,20 @@ async function readCollection(access: AgentAccess, id: string, args: ReadArgs) {
       access.rooms(listRoomOf(id), { call: 'read_contents', of: 'templates' }) as Promise<unknown[]>,
     ])
     const path = pathsOf(list.folders)
-    return {
+    return named(access, {
       id,
       name,
       role: member.role,
       personal: member.personal,
       documents: documentsListed(list),
       ...(list.folders.length > 0 ? { folders: list.folders.map((folder) => ({ id: folder.id, path: path(folder.id)! })) } : {}),
+      ...(list.conflicts && list.conflicts.length > 0 ? { conflicts: list.conflicts } : {}),
       members: people.members.length,
       invites: people.invites.length,
       saved: saved.length,
       templates: templates.length,
       more: MORE.collection,
-    }
+    })
   }
   const answer: Record<string, unknown> = {}
   for (const read of reads) {

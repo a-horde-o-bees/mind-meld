@@ -165,7 +165,8 @@ export function ConflictsBadge({ data, shown, readOnly, open, onOpen }: { data: 
 }
 
 
-function Conflict({
+/** One thing in conflict, with each of its candidates, who wrote it and, for an editor, a button that keeps it. */
+export function Conflict({
   title,
   note,
   candidates,

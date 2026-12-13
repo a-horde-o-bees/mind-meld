@@ -2,6 +2,7 @@ import * as Y from 'yjs'
 import { byOrder, keyBetween } from '../lib/fractional'
 import { BASES, type Base, type ListedType, type ListedDocument } from '../lib/types'
 import { makeId } from '../lib/id'
+import { clearPlaceConflict } from './conflict-entries'
 
 /**
  * A collection's list: one small document listing everything in it.
@@ -122,7 +123,9 @@ export function updateListed(doc: Y.Doc, id: string, patch: Partial<ListedDocume
   if (!entry) return
   doc.transact(() => {
     for (const [key, value] of Object.entries(patch)) {
-      if (value !== undefined) entry.set(key, value)
+      if (value === undefined) continue
+      entry.set(key, value)
+      settles(doc, 'documents', id, key)
     }
     entry.set('updatedAt', Date.now())
   })
@@ -158,9 +161,22 @@ export function moveListed(doc: Y.Doc, id: string, targetIndex: number, folder?:
   const entry = listedMap(doc).get(id)!
   doc.transact(() => {
     entry.set('order', order)
-    if (target === null) entry.delete('folder')
-    else entry.set('folder', target)
+    entry.set('folder', target)
+    settles(doc, 'documents', id, ...PLACE_KEYS.documents)
   })
+}
+
+/**
+ * Where a document or a folder sits: the folder it is in and its place among
+ * what is there. Its top is stored as null rather than as nothing, so a move
+ * to the top made apart from a move into a folder is seen as one of two
+ * changes to the same place.
+ */
+export const PLACE_KEYS = { documents: ['folder', 'order'], folders: ['parent', 'order'] } as const
+
+// Writing a part of something settles a conflict on it, as writing a document's configuration does: whoever writes has seen every candidate this copy holds.
+export function settles(doc: Y.Doc, map: string, id: string, ...keys: string[]): void {
+  for (const key of keys) clearPlaceConflict(doc, { map, id, key })
 }
 
 /** One thing listed inside a folder, or at the top of the collection. */
@@ -263,7 +279,12 @@ export function createFolder(doc: Y.Doc, title: string, parent: string | null = 
 }
 
 export function renameFolder(doc: Y.Doc, id: string, title: string): void {
-  foldersMap(doc).get(id)?.set('title', title)
+  const entry = foldersMap(doc).get(id)
+  if (!entry) return
+  doc.transact(() => {
+    entry.set('title', title)
+    settles(doc, 'folders', id, 'title')
+  })
 }
 
 /**
@@ -279,8 +300,8 @@ export function moveFolder(doc: Y.Doc, id: string, parent: string | null, target
   const entry = foldersMap(doc).get(id)!
   doc.transact(() => {
     entry.set('order', order)
-    if (parent === null) entry.delete('parent')
-    else entry.set('parent', parent)
+    entry.set('parent', parent)
+    settles(doc, 'folders', id, ...PLACE_KEYS.folders)
   })
   return true
 }
@@ -295,13 +316,11 @@ export function deleteFolder(doc: Y.Doc, id: string): void {
   doc.transact(() => {
     for (const [childId, entry] of foldersMap(doc)) {
       if (childId === id || entry.get('parent') !== id) continue
-      if (folder.parent === null) entry.delete('parent')
-      else entry.set('parent', folder.parent)
+      entry.set('parent', folder.parent)
     }
     for (const entry of listedMap(doc).values()) {
       if (entry.get('folder') !== id) continue
-      if (folder.parent === null) entry.delete('folder')
-      else entry.set('folder', folder.parent)
+      entry.set('folder', folder.parent)
     }
     foldersMap(doc).delete(id)
   })
