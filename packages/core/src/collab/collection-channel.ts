@@ -15,7 +15,7 @@ import {
   readDocument,
   readDocuments,
   readFolders,
-  readSaved,
+  readCustomBlocks,
   readTemplates,
   READ_ONLY_COLLECTION,
   type Child,
@@ -26,8 +26,8 @@ import {
   type PlaceConflict,
   type Prepared,
   type Readied,
-  type SavedEntry,
-  type SavedTemplate,
+  type CustomBlockEntry,
+  type CustomTemplate,
 } from './contents'
 
 /**
@@ -75,7 +75,7 @@ type Starting = { by: 'template'; key: string } | { by: 'structure'; structure: 
 export interface ListAt {
   whatIf(changes: unknown[], prepared: Prepared): ContentsWhatIf | Promise<ContentsWhatIf>
   make(changes: unknown[], prepared: Prepared, accepting: Accepting): ContentsCreated[] | Promise<ContentsCreated[]>
-  templates(): SavedTemplate[] | Promise<SavedTemplate[]>
+  templates(): CustomTemplate[] | Promise<CustomTemplate[]>
 }
 
 export interface ChannelOptions {
@@ -91,7 +91,7 @@ export interface ChannelOptions {
 export interface CollectionChannel {
   /**
    * Make a list of changes, all of them or none, answering what they
-   * created. A list that deletes a document, a saved template or a saved
+   * created. A list that deletes a document, a custom template or a custom
    * block is refused with a `NeedsAccepting` naming what would go, until it is
    * sent again with `confirm`. Asynchronous because some changes reach beyond
    * the list.
@@ -115,8 +115,8 @@ export interface LocalCollection extends CollectionChannel {
   document(id: string): ListedDocument | null
   folders(): Folder[]
   children(parent: string | null): Child[]
-  templates(): SavedTemplate[]
-  saved(): SavedEntry[]
+  templates(): CustomTemplate[]
+  customBlocks(): CustomBlockEntry[]
   /** What two people changed in the contents without seeing each other's change, as a document's read lists its own. */
   conflicts(): PlaceConflict[]
   /** Be told after every change to the list, whoever made it, until the answer is called. */
@@ -141,7 +141,7 @@ function lacking(args: Args, beyond: Beyond): string | null {
       if (args.template !== undefined) return (isSystemTemplate(args.template) ? fill.template : fill.structure) ? null : STARTING
       if (args.structure !== undefined) return fill.structure ? null : STARTING
       return null
-    case 'save_template':
+    case 'save_custom_template':
       return beyond.template ? null : 'Saving a document as a template is not offered here.'
     // Unlisting a document whose storage nothing removes would leave it stored with nothing saying so.
     case 'delete_document':
@@ -199,7 +199,7 @@ export function collectionChannel(list: ListAt | null, { role = 'editor', writer
       if (refused) throw refused
       const all = changes as unknown[]
       // A new document is registered under the id it is listed under, and a template made in the list may start one, so their ids are chosen first.
-      const steps: Readied[] = all.map((raw) => (['add_document', 'save_template'].includes((raw as Args)?.op as string) ? { id: makeId() } : {}))
+      const steps: Readied[] = all.map((raw) => (['add_document', 'save_custom_template'].includes((raw as Args)?.op as string) ? { id: makeId() } : {}))
       const prepared: Prepared = { writer, steps }
       const tried = await at.whatIf(all, prepared)
       if (tried.would === 'refuse') throw new OperationError(tried.message, tried.reason)
@@ -210,9 +210,9 @@ export function collectionChannel(list: ListAt | null, { role = 'editor', writer
       const made = new Map(steps.flatMap((step, at) => (step.id ? [[step.id, at] as const] : [])))
       const starts = new Map<number, Starting>()
       for (const [index, args] of named.entries()) {
-        const source = args.op === 'add_document' ? args.copy_of : args.op === 'save_template' ? args.document : undefined
+        const source = args.op === 'add_document' ? args.copy_of : args.op === 'save_custom_template' ? args.document : undefined
         if (typeof source === 'string' && made.has(source) && named[made.get(source)!]!.op === 'add_document') throw new OperationError(`change ${index} (${String(args.op)}): a document made in the same list holds nothing yet`, 'A document made in the same list holds nothing yet.')
-        if (args.op === 'save_template') steps[index] = { ...steps[index], ...(await beyond.template!(source as string)) }
+        if (args.op === 'save_custom_template') steps[index] = { ...steps[index], ...(await beyond.template!(source as string)) }
         if (args.op !== 'add_document') continue
         if (isSystemTemplate(args.template)) starts.set(index, { by: 'template', key: args.template })
         else if (typeof args.template === 'string') {
@@ -300,7 +300,7 @@ export function localCollection(doc: Y.Doc, options: ChannelOptions = {}): Local
     folders: () => readFolders(doc),
     children: (parent) => readChildren(doc, parent),
     templates: () => readTemplates(doc),
-    saved: () => readSaved(doc),
+    customBlocks: () => readCustomBlocks(doc),
     conflicts: () => readConflicts(doc),
     watch: (changed) => {
       const heard = () => changed()
@@ -325,5 +325,5 @@ export async function changeAsking(channel: CollectionChannel, changes: Collecti
   }
 }
 
-export type { CollectionChange, ContentsCreated, ContentsWhatIf, Folder, Child, SavedTemplate, SavedEntry, PlaceConflict }
+export type { CollectionChange, ContentsCreated, ContentsWhatIf, Folder, Child, CustomTemplate, CustomBlockEntry, PlaceConflict }
 export type { Online, OnlineChange, OnlineDone, OnlineRead, OnlineAnswer }

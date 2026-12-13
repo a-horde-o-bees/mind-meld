@@ -5,7 +5,7 @@ import { addField, addRecord, addTable, getField, inTable, listChoices, listFiel
 import { BASIC, TEMPLATES, applyTemplateStructure, applyTemplate, groupTemplates, inferBase, readTemplateStructure, seedCopy } from './templates'
 import * as things from './things'
 import { fragmentText } from './rich-text'
-import type { SavedTemplate } from './collection-list'
+import type { CustomTemplate } from './collection-list'
 
 describe('templates', () => {
   it('gives every template its own icon and a name for the new document', () => {
@@ -167,9 +167,9 @@ describe('templates', () => {
   })
 
   it('files every customized template under the plain kind it is a version of, food orders under checklist and the task list under outline', () => {
-    const saved = (id: string, base: SavedTemplate['base']): SavedTemplate => ({ id, base, title: id, icon: '📄', structure: '{}', order: id })
-    const groups = groupTemplates([saved('packing', 'list'), saved('journal', 'markdown')])
-    expect(groups.map((group) => [group.label, [...group.built.map((each) => each.label), ...group.saved.map((each) => each.title)]])).toEqual([
+    const custom = (id: string, base: CustomTemplate['base']): CustomTemplate => ({ id, base, title: id, icon: '📄', structure: '{}', order: id })
+    const groups = groupTemplates([custom('packing', 'list'), custom('journal', 'markdown')])
+    expect(groups.map((group) => [group.label, [...group.built.map((each) => each.label), ...group.custom.map((each) => each.title)]])).toEqual([
       ['Markdown', ['journal']],
       ['Checklist', ['Food orders', 'packing']],
       ['Outline', ['Task list']],
@@ -221,7 +221,7 @@ describe('templates', () => {
     expect(listBlocks(made)).toEqual(listBlocks(source))
   })
 
-  it('starts a document made from a saved text template with an empty text of its own', () => {
+  it('starts a document made from a custom text template with an empty text of its own', () => {
     const source = new Y.Doc()
     applyTemplate(source, TEMPLATES.find((each) => each.key === 'markdown')!)
     blockText(source, 'text').insert(0, [new Y.XmlText('private words')])
@@ -232,7 +232,7 @@ describe('templates', () => {
     expect(blockText(made, 'text').length).toBe(0)
   })
 
-  it.todo('carries the fixed wording of a text block with a saved template')
+  it.todo('carries the fixed wording of a text block with a custom template')
 
   it('reads the plain kind of a document made before kinds were recorded from what it opens on', () => {
     const kindOf = (key: string) => {

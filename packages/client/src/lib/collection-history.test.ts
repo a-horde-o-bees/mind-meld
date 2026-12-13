@@ -17,7 +17,7 @@ describe('a change to a collection’s contents, as its history words it', () =>
     expect(rows(contents([{ ...base, change: 'renamed', before: 'Plan', after: 'Packing' }]))).toEqual([{ what: 'Renamed document', before: 'Plan', after: 'Packing' }])
     expect(rows(contents([{ ...base, change: 'icon', before: '🗂️', after: '🧳' }]))).toEqual([{ what: 'Changed the icon of document “Plan”', before: '🗂️', after: '🧳' }])
     expect(rows(contents([{ ...base, change: 'moved', before: top, after: trips }]))).toEqual([{ what: 'Moved document “Plan”', before: 'Top of the collection', after: 'Trips' }])
-    expect(rows(contents([{ thing: 'block', id: 'b1', name: 'Board', change: 'saved_over', before: 'Board', after: 'Board' }]))).toEqual([{ what: 'Saved over saved block “Board”', before: 'Board, as saved before', after: 'Board, as saved now' }])
+    expect(rows(contents([{ thing: 'block', id: 'b1', name: 'Board', change: 'saved_over', before: 'Board', after: 'Board' }]))).toEqual([{ what: 'Saved over custom block “Board”', before: 'Board, as saved before', after: 'Board, as saved now' }])
   })
 
   it('says in words between what a thing was moved among its siblings, never as order keys', () => {

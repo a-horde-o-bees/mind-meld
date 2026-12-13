@@ -27,7 +27,7 @@ export const thingOf = ({ map, id }: Pick<PlaceConflict, 'map' | 'id'>) => `${ma
 
 const PLACE = ['folder', 'parent']
 
-function savedName(stored: unknown): string | undefined {
+function customBlockName(stored: unknown): string | undefined {
   try {
     const saved = JSON.parse(String(stored)) as { name?: unknown }
     return typeof saved.name === 'string' ? saved.name : undefined
@@ -47,12 +47,12 @@ export function conflictedThings(contents: LocalCollection, conflicts: readonly 
   const documents = new Map(contents.documents().map((each) => [each.id, each]))
   const folders = new Map(contents.folders().map((each) => [each.id, each]))
   const templates = new Map(contents.templates().map((each) => [each.id, each]))
-  const saved = new Map(contents.saved().map((each) => [each.id, each]))
+  const customBlocks = new Map(contents.customBlocks().map((each) => [each.id, each]))
   const titleOf = ({ map, id }: PlaceConflict): string => {
     if (map === 'documents') return `Document ${quoted(documents.get(id)?.title)}`
     if (map === 'folders') return `Folder ${quoted(folders.get(id)?.title)}`
     if (map === 'templates') return `Template ${quoted(templates.get(id)?.title)}`
-    return `Saved block ${quoted(saved.get(id)?.saved.name)}`
+    return `Custom block ${quoted(customBlocks.get(id)?.customBlock.name)}`
   }
   const labelOf = (conflict: PlaceConflict, value: unknown, by: string, standing: boolean): string => {
     if (PLACE.includes(conflict.key)) {
@@ -61,7 +61,7 @@ export function conflictedThings(contents: LocalCollection, conflicts: readonly 
       return folder ? `In ${quoted(folder.title)}` : 'In a folder that is gone'
     }
     if (conflict.key === 'order') return by !== UNKNOWN_NAME ? `Where ${by} put it` : standing ? 'Where it is now' : 'Somewhere else'
-    if (conflict.map === 'blocks') return quoted(savedName(value))
+    if (conflict.map === 'blocks') return quoted(customBlockName(value))
     if (conflict.key === 'structure') return by !== UNKNOWN_NAME ? `As ${by} saved it` : standing ? 'As it is now' : 'Another version'
     return value === null || value === '' ? 'Empty' : String(value)
   }

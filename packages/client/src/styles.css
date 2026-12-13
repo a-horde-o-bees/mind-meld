@@ -5031,7 +5031,7 @@ select.is-unsettled {
   font-style: italic;
 }
 
-/* Filling the places a saved block had: each table it needs, and under it the fields of that table. */
+/* Filling the places a custom block had: each table it needs, and under it the fields of that table. */
 .slots__table {
   display: grid;
   gap: 6px;
@@ -5062,7 +5062,7 @@ select.is-unsettled {
   color: var(--text-dim);
 }
 
-/* On a copy of a saved block that has been saved over since. */
+/* On a copy of a custom block that has been saved over since. */
 .blocks__newer {
   display: flex;
   align-items: center;

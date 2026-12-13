@@ -7,7 +7,7 @@ import * as blocks from './blocks'
 import { called, inside, many } from './structure-source'
 import * as records from './records'
 import { recordTitle } from './rows'
-import * as saving from './saved-blocks'
+import * as saving from './custom-blocks'
 
 /**
  * What a change does beyond what it names, measured on the document as it
@@ -20,7 +20,7 @@ export interface Consequence {
   change: number
   op: string
   /** What the change names. */
-  of: { kind: 'table' | 'field' | 'choice' | 'block' | 'record' | 'document' | 'template' | 'saved block' | 'collection' | 'history'; id: string; name: string }
+  of: { kind: 'table' | 'field' | 'choice' | 'block' | 'record' | 'document' | 'template' | 'custom block' | 'collection' | 'history'; id: string; name: string }
   /** It deletes part of the document's structure, which is asked about whatever else goes with it. */
   structure?: true
   /** Filled-in records deleted with it, not counting a record the change names. */
@@ -45,7 +45,7 @@ export interface Consequence {
   inside?: number
   /** Blocks whose rows open a block that goes, and then open nothing, by name. */
   openedBy?: string[]
-  /** A placed copy is replaced, by a newer version of its saved block or by the same one placed again, and what was changed in it since it was placed is lost. */
+  /** A placed copy is replaced, by a newer version of its custom block or by the same one placed again, and what was changed in it since it was placed is lost. */
   replaced?: 'newer' | 'again'
   /** Documents deleted with a collection: deleting it, or its last editor leaving it. */
   documents?: number

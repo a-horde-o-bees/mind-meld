@@ -5,9 +5,9 @@ import { createFolder, listDocument, touchListed } from './collection-list'
 import { makeContents } from './contents'
 import { CONTENTS_PLACES, settleContentsConflict } from './contents-conflicts'
 import { addPlaceConflict } from './place-conflicts'
-import { recordSavers, type SavedBlock } from './saved-blocks'
+import { recordSavers, type CustomBlock } from './custom-blocks'
 
-const block = (name: string, text = 'Hello'): SavedBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as SavedBlock['blocks'][number]['block'], text }], slots: [] })
+const block = (name: string, text = 'Hello'): CustomBlock => ({ name, blocks: [{ id: 'b1', in: null, block: { kind: 'text' } as CustomBlock['blocks'][number]['block'], text }], slots: [] })
 
 /** A collection's list, each change to it replayed as the step a room would store. */
 function list(oldest?: Y.Doc) {
@@ -57,18 +57,18 @@ describe('a step of a collection’s list, read as the differences it made', () 
   it('reads a template saved and deleted, and a block saved, saved over, renamed and deleted', () => {
     const { doc, step, make } = list()
     step(() => doc.getMap<Y.Map<unknown>>('templates').set('t1', new Y.Map(Object.entries({ title: 'Weekly', icon: '📅', base: 'table', structure: '{}', order: 'a0' }))))
-    expect(make([{ op: 'delete_template', template: 't1' }])).toEqual([{ thing: 'template', id: 't1', name: 'Weekly', change: 'deleted', before: { name: 'Weekly', icon: '📅' } }])
-    const saved = make([{ op: 'save_block', block: block('Board') }])
+    expect(make([{ op: 'delete_custom_template', custom_template: 't1' }])).toEqual([{ thing: 'template', id: 't1', name: 'Weekly', change: 'deleted', before: { name: 'Weekly', icon: '📅' } }])
+    const saved = make([{ op: 'save_custom_block', block: block('Board') }])
     const id = saved[0]!.id
     expect(saved).toEqual([{ thing: 'block', id, name: 'Board', change: 'added', after: { name: 'Board' } }])
-    expect(make([{ op: 'save_over', saved: id, block: block('Board', 'Changed') }])).toEqual([{ thing: 'block', id, name: 'Board', change: 'saved_over', before: 'Board', after: 'Board' }])
-    expect(make([{ op: 'save_over', saved: id, block: block('Big board', 'Changed') }])).toEqual([{ thing: 'block', id, name: 'Big board', change: 'renamed', before: 'Board', after: 'Big board' }])
-    expect(make([{ op: 'delete_saved', saved: id }])).toEqual([{ thing: 'block', id, name: 'Big board', change: 'deleted', before: { name: 'Big board' } }])
+    expect(make([{ op: 'save_over_custom_block', custom_block: id, block: block('Board', 'Changed') }])).toEqual([{ thing: 'block', id, name: 'Board', change: 'saved_over', before: 'Board', after: 'Board' }])
+    expect(make([{ op: 'save_over_custom_block', custom_block: id, block: block('Big board', 'Changed') }])).toEqual([{ thing: 'block', id, name: 'Big board', change: 'renamed', before: 'Board', after: 'Big board' }])
+    expect(make([{ op: 'delete_custom_block', custom_block: id }])).toEqual([{ thing: 'block', id, name: 'Big board', change: 'deleted', before: { name: 'Big board' } }])
   })
 
   it('reads nothing for what nobody would call a change: when a document last changed, and who the room recorded saving a block', () => {
     const { doc, step, make } = list()
-    make([{ op: 'add_document', title: 'Plan' }, { op: 'save_block', block: block('Board') }])
+    make([{ op: 'add_document', title: 'Plan' }, { op: 'save_custom_block', block: block('Board') }])
     expect(step(() => touchListed(doc, idOf(doc, 'documents', 'Plan'), Date.now() + 120_000))).toEqual([])
     expect(step(() => recordSavers(doc, () => 'ana'))).toEqual([])
   })

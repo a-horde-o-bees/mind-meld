@@ -40,7 +40,7 @@ export interface CollectionHistoryCandidate {
   by: string
 }
 
-/** The part of a thing a conflict is over. */
+/** The part of a thing a conflict is over: `saved` is a custom block's contents, named by the key they are stored under. */
 export type CollectionHistoryPart = 'name' | 'icon' | 'place' | 'order' | 'saved' | 'structure'
 
 /**
@@ -56,7 +56,7 @@ export type CollectionHistoryDifference = { thing: ContentsThing; id: string; na
   | { change: 'moved'; before: CollectionHistoryPlace; after: CollectionHistoryPlace }
   /** Moved among what is in the same place: what it then stood between, null at either end. */
   | { change: 'reordered'; place: CollectionHistoryPlace; between: [string | null, string | null] }
-  /** A saved block saved over with what it holds now: its name before and after. */
+  /** A custom block saved over with what it holds now: its name before and after. */
   | { change: 'saved_over'; before: string; after: string }
   /** What it left this collection for, or came from, by a move made online. */
   | { change: 'left'; before: CollectionHistoryThing; to: OnlineChangeRecordCollection }
@@ -188,7 +188,7 @@ function readBlock(entry: Y.Map<unknown>): BlockState | null {
   if (typeof version !== 'string' || typeof stored !== 'string') return null
   try {
     const { name, ...holds } = JSON.parse(stored) as { name?: unknown }
-    return { name: text(name, 'Saved block'), version, holds: JSON.stringify(holds) }
+    return { name: text(name, 'Custom block'), version, holds: JSON.stringify(holds) }
   } catch {
     return null
   }
@@ -376,7 +376,7 @@ function neighbours(doc: Y.Doc, folder: string | null, id: string): [string | nu
   return at === -1 ? [null, null] : [called(at - 1), called(at + 1)]
 }
 
-/** A value in conflict as words: a folder by its title, a saved block by its name. */
+/** A value in conflict as words: a folder by its title, a custom block by its name. */
 function said(conflict: ConflictState, value: unknown, state: View): string {
   switch (conflict.key) {
     case 'folder':
@@ -388,9 +388,9 @@ function said(conflict: ConflictState, value: unknown, state: View): string {
       return 'Another structure'
     case 'saved':
       try {
-        return text((JSON.parse(String(value)) as { name?: unknown }).name, 'Saved block')
+        return text((JSON.parse(String(value)) as { name?: unknown }).name, 'Custom block')
       } catch {
-        return 'Saved block'
+        return 'Custom block'
       }
     default:
       return typeof value === 'string' ? value : JSON.stringify(value)

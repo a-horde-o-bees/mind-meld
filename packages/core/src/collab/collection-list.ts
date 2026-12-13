@@ -364,7 +364,7 @@ export function plantFolders(doc: Y.Doc, folders: Folder[]): Map<string, string>
 }
 
 /** A template someone saved from a document of this collection, offered to everyone in it. */
-export interface SavedTemplate {
+export interface CustomTemplate {
   id: string
   title: string
   icon: string
@@ -379,8 +379,8 @@ function templatesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>('templates')
 }
 
-export function listTemplates(doc: Y.Doc): SavedTemplate[] {
-  const templates: SavedTemplate[] = []
+export function listTemplates(doc: Y.Doc): CustomTemplate[] {
+  const templates: CustomTemplate[] = []
   for (const [id, entry] of templatesMap(doc)) {
     const base = BASES.find((each) => each === entry.get('base'))
     const structure = entry.get('structure')
@@ -391,8 +391,8 @@ export function listTemplates(doc: Y.Doc): SavedTemplate[] {
   return templates.sort(byOrder)
 }
 
-export function saveTemplate(doc: Y.Doc, input: { id?: string; title: string; icon: string; base: Base; structure: string }): SavedTemplate {
-  const template: SavedTemplate = { id: makeId(), ...input, order: keyBetween(listTemplates(doc).at(-1)?.order ?? null, null) }
+export function saveTemplate(doc: Y.Doc, input: { id?: string; title: string; icon: string; base: Base; structure: string }): CustomTemplate {
+  const template: CustomTemplate = { id: makeId(), ...input, order: keyBetween(listTemplates(doc).at(-1)?.order ?? null, null) }
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     for (const [key, value] of Object.entries(template)) if (key !== 'id') entry.set(key, value)

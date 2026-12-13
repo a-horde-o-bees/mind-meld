@@ -6,7 +6,7 @@ import { applyChanges, isRemoval, makeAll, NeedsAccepting, NoRoom, OperationErro
 import { addPlaceConflict, listPlaceConflicts } from './place-conflicts'
 import { addConflict, listConflicts } from './records'
 import { listBlocks } from './blocks'
-import { liftBlock, originOf } from './saved-blocks'
+import { liftBlock, originOf } from './custom-blocks'
 import { isText } from './restore'
 import { attempt } from './rollback'
 import { applyTemplate, TEMPLATES } from './templates'
@@ -204,9 +204,9 @@ function lister(doc: Y.Doc, r: ReturnType<typeof random>, versions: Map<number, 
       { kind: 'list', of: table(), fields: 'all', opens: block() },
     ])
   const place = () => (r.chance(0.5) ? {} : { in: r.chance(0.3) ? null : block(), ...(r.chance(0.5) ? { index: r.int(0, 4) } : {}) })
-  const saved = () => {
+  const customBlock = () => {
     try {
-      return liftBlock(doc, block()).saved
+      return liftBlock(doc, block()).customBlock
     } catch {
       return { name: 'nothing', blocks: [], slots: [] }
     }
@@ -312,9 +312,9 @@ function lister(doc: Y.Doc, r: ReturnType<typeof random>, versions: Map<number, 
       case 33:
         return { op: 'duplicate_block', block: block() }
       case 34:
-        return { op: 'place_block', saved: saved(), ...place(), ...(r.chance(0.5) ? { from: { collection: 'c1', block: 'k1', version: `v${r.int(1, 3)}` } } : {}), ...(r.chance(0.2) ? { unwired: true } : {}) }
+        return { op: 'place_block', custom_block: customBlock(), ...place(), ...(r.chance(0.5) ? { from: { collection: 'c1', block: 'k1', version: `v${r.int(1, 3)}` } } : {}), ...(r.chance(0.2) ? { unwired: true } : {}) }
       case 35:
-        return { op: 'place_block', saved: saved(), replace: maybe(placed, block()), from: { collection: 'c1', block: 'k1', version: `v${r.int(1, 3)}` } }
+        return { op: 'place_block', custom_block: customBlock(), replace: maybe(placed, block()), from: { collection: 'c1', block: 'k1', version: `v${r.int(1, 3)}` } }
       case 36:
         return { op: 'set_origin', block: block(), origin: r.chance(0.8) ? { collection: 'c1', block: 'k1', version: 'v1', filling: {}, pieces: [block()] } : { nonsense: true } }
       case 38:

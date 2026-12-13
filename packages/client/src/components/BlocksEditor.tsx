@@ -19,7 +19,7 @@ import { Ordered } from './Ordered'
 import { AGGREGATE_LABELS, StructureMark, useWas, type Reach } from './RecordsView'
 import { RichTextEditor } from './RichTextEditor'
 import { Expandable, InlineText, Menu } from './ui'
-import { CodeNotice, LackingNotice, NewerNotice, PlaceAsked, SaveActions, SavedOffers } from './SavedBlocks'
+import { CodeNotice, LackingNotice, NewerNotice, PlaceAsked, SaveActions, CustomBlockOffers } from './CustomBlocks'
 
 export { KIND_NAMES, called }
 
@@ -109,7 +109,7 @@ export function AddBlock({ reach, holder }: { reach: Reach; holder: string | nul
                 </span>
               )
             })}
-            <SavedOffers reach={reach} holder={holder} close={close} onAsk={setAsking} />
+            <CustomBlockOffers reach={reach} holder={holder} close={close} onAsk={setAsking} />
           </>
         )}
       </Menu>

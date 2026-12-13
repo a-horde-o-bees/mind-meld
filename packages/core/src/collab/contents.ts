@@ -2,7 +2,7 @@ import type * as Y from 'yjs'
 import { BASES, type Base, type ListedDocument } from '../lib/types'
 import { makeId } from '../lib/id'
 import * as list from './collection-list'
-import * as saving from './saved-blocks'
+import * as saving from './custom-blocks'
 import { attempt } from './rollback'
 import { NeedsAccepting, OperationError, type Accepting } from './operations'
 import type { Consequence } from './consequences'
@@ -13,7 +13,7 @@ import type { PlaceConflict } from './place-conflicts'
 
 /**
  * A collection's contents as plain data, and the changes to them as a list of
- * named operations: its documents, folders, saved templates and saved blocks,
+ * named operations: its documents, folders, custom templates and custom blocks,
  * all held in the collection's list. This is what happens inside that list;
  * what a change needs beyond it, such as a new document's starting contents,
  * is the channel's (`collection-channel.ts`).
@@ -34,16 +34,16 @@ export type CollectionChange =
   /** What is inside moves up to where the folder was. */
   | { op: 'delete_folder'; folder: string }
   /** The document's structure and blocks, without its data, offered to everyone in the collection. */
-  | { op: 'save_template'; document: string; title?: string; as?: string }
-  | { op: 'delete_template'; template: string }
-  | { op: 'save_block'; block: saving.SavedBlock; as?: string }
-  /** Every copy placed from the saved block then offers the newer version. */
-  | { op: 'save_over'; saved: string; block: saving.SavedBlock }
-  | { op: 'delete_saved'; saved: string }
+  | { op: 'save_custom_template'; document: string; title?: string; as?: string }
+  | { op: 'delete_custom_template'; custom_template: string }
+  | { op: 'save_custom_block'; block: saving.CustomBlock; as?: string }
+  /** Every copy placed from the custom block then offers the newer version. */
+  | { op: 'save_over_custom_block'; custom_block: string; block: saving.CustomBlock }
+  | { op: 'delete_custom_block'; custom_block: string }
   /** Keep one candidate of a conflict a read lists, `value` being one of its candidates' values. Writing the place in conflict settles it too. */
   | { op: 'settle_conflict'; map: string; id: string; key: string; value: unknown }
 
-/** What a change created: its position in the list, the name it gave it, its id, and for a saved block the version it now holds. */
+/** What a change created: its position in the list, the name it gave it, its id, and for a custom block the version it now holds. */
 export interface ContentsCreated {
   change: number
   as?: string
@@ -77,7 +77,7 @@ const MOST_CHANGES = 500
 const TITLE_RULE = `A title is 1 to ${TITLE_MOST} characters.`
 const STARTS = ['template', 'structure', 'copy_of'] as const
 // The fields that name something, where `@name` stands for what an earlier change of the list created.
-const NAMING = ['document', 'folder', 'in', 'template', 'copy_of', 'saved'] as const
+const NAMING = ['document', 'folder', 'in', 'template', 'copy_of', 'custom_template', 'custom_block'] as const
 
 type Args = Record<string, unknown>
 
@@ -140,15 +140,15 @@ function within(doc: Y.Doc, args: Args, kept: string | null): string | null {
   return folderHere(doc, text(args, 'in')).id
 }
 
-function savedHere(doc: Y.Doc, id: string): saving.SavedEntry {
-  const entry = saving.listSaved(doc).find((each) => each.id === id)
-  if (!entry) throw new OperationError(`There is no saved block ${id} in this collection.`)
+function customBlockHere(doc: Y.Doc, id: string): saving.CustomBlockEntry {
+  const entry = saving.listCustomBlocks(doc).find((each) => each.id === id)
+  if (!entry) throw new OperationError(`There is no custom block ${id} in this collection.`)
   return entry
 }
 
-function savedBlock(args: Args): saving.SavedBlock {
-  const block = saving.readSaved(args.block)
-  if (!block) throw new OperationError('"block" is not a saved block.')
+function customBlockOf(args: Args): saving.CustomBlock {
+  const block = saving.readCustomBlock(args.block)
+  if (!block) throw new OperationError('"block" is not a custom block.')
   return block
 }
 
@@ -187,7 +187,7 @@ function startOf(doc: Y.Doc, args: Args): Start {
   }
 }
 
-/** The structure a saved template holds, from where the list was readied, or a stand-in while the list is only tried. */
+/** The structure a custom template holds, from where the list was readied, or a stand-in while the list is only tried. */
 function readiedStructure(step: Readied, trial: boolean): { structure: string; base?: Base } {
   if (step.structure !== undefined) return { structure: step.structure, ...(step.base ? { base: step.base } : {}) }
   if (trial) return { structure: '{}' }
@@ -248,29 +248,29 @@ function make(doc: Y.Doc, op: string, args: Args, step: Readied, writer: string,
     case 'delete_folder':
       list.deleteFolder(doc, folderHere(doc, text(args, 'folder')).id)
       return null
-    case 'save_template': {
+    case 'save_custom_template': {
       const listed = listedHere(doc, text(args, 'document'))
       const named = title(optionalText(args, 'title') ?? (listed.title || 'Untitled'))
       const read = readiedStructure(step, trial)
       return { id: list.saveTemplate(doc, { ...(step.id ? { id: step.id } : {}), title: named, icon: listed.icon, base: listed.base ?? read.base ?? 'table', structure: read.structure }).id }
     }
-    case 'delete_template': {
-      const id = text(args, 'template')
-      if (!list.listTemplates(doc).some((each) => each.id === id)) throw new OperationError(`There is no saved template ${id} in this collection.`)
+    case 'delete_custom_template': {
+      const id = text(args, 'custom_template')
+      if (!list.listTemplates(doc).some((each) => each.id === id)) throw new OperationError(`There is no custom template ${id} in this collection.`)
       list.deleteTemplate(doc, id)
       return null
     }
-    case 'save_block': {
-      const { id, version } = saving.saveBlock(doc, savedBlock(args))
+    case 'save_custom_block': {
+      const { id, version } = saving.saveBlock(doc, customBlockOf(args))
       return { id, version }
     }
-    case 'save_over': {
-      const entry = savedHere(doc, text(args, 'saved'))
-      const { id, version } = saving.saveOver(doc, entry.id, savedBlock(args))
+    case 'save_over_custom_block': {
+      const entry = customBlockHere(doc, text(args, 'custom_block'))
+      const { id, version } = saving.saveOver(doc, entry.id, customBlockOf(args))
       return { id, version }
     }
-    case 'delete_saved':
-      saving.deleteSaved(doc, savedHere(doc, text(args, 'saved')).id)
+    case 'delete_custom_block':
+      saving.deleteCustomBlock(doc, customBlockHere(doc, text(args, 'custom_block')).id)
       return null
     case 'settle_conflict': {
       const place = { map: text(args, 'map'), id: text(args, 'id'), key: text(args, 'key') }
@@ -286,7 +286,7 @@ function make(doc: Y.Doc, op: string, args: Args, step: Readied, writer: string,
   }
 }
 
-/** What a deletion takes that it does not name: everything in a document, or the template or saved block itself. Null for any other change, and for one that will be refused. */
+/** What a deletion takes that it does not name: everything in a document, or the custom template or custom block itself. Null for any other change, and for one that will be refused. */
 function foresee(doc: Y.Doc, op: string, args: Args): Omit<Consequence, 'change' | 'op'> | null {
   const id = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : '')
   switch (op) {
@@ -294,13 +294,13 @@ function foresee(doc: Y.Doc, op: string, args: Args): Omit<Consequence, 'change'
       const listed = list.getListed(doc, id('document'))
       return listed ? { of: { kind: 'document', id: listed.id, name: listed.title || 'Untitled' } } : null
     }
-    case 'delete_template': {
-      const template = list.listTemplates(doc).find((each) => each.id === id('template'))
+    case 'delete_custom_template': {
+      const template = list.listTemplates(doc).find((each) => each.id === id('custom_template'))
       return template ? { of: { kind: 'template', id: template.id, name: template.title } } : null
     }
-    case 'delete_saved': {
-      const entry = saving.listSaved(doc).find((each) => each.id === id('saved'))
-      return entry ? { of: { kind: 'saved block', id: entry.id, name: entry.saved.name || 'Untitled' } } : null
+    case 'delete_custom_block': {
+      const entry = saving.listCustomBlocks(doc).find((each) => each.id === id('custom_block'))
+      return entry ? { of: { kind: 'custom block', id: entry.id, name: entry.customBlock.name || 'Untitled' } } : null
     }
     default:
       return null
@@ -369,7 +369,7 @@ function standing(doc: Y.Doc): string {
     documents: list.listedDocuments(doc).map(({ updatedAt: _updatedAt, ...rest }) => rest),
     folders: list.listFolders(doc),
     templates: list.listTemplates(doc),
-    saved: saving.listSaved(doc).map(({ by: _by, ...rest }) => rest),
+    customBlocks: saving.listCustomBlocks(doc).map(({ by: _by, ...rest }) => rest),
     conflicts: contentsConflicts(doc),
   })
 }
@@ -393,7 +393,7 @@ function attemptList(doc: Y.Doc, changes: unknown[], prepared: Prepared, wanted:
  * Make a list of changes in a collection's list, all of them or none: the
  * first that cannot be made leaves the list as it was. A change that creates
  * something may name it with `as`, and later changes refer to it as `@name`.
- * A list that deletes a document, a saved template or a saved block is
+ * A list that deletes a document, a custom template or a custom block is
  * refused with what would go, unless the call carries `confirm`.
  */
 export function makeContents(doc: Y.Doc, changes: unknown, prepared: Prepared = {}, accepting: Accepting = {}): ContentsCreated[] {
@@ -423,12 +423,12 @@ export const readDocument = (doc: Y.Doc, id: string): ListedDocument | null => l
 export const readFolders = (doc: Y.Doc): list.Folder[] => list.listFolders(doc)
 /** What a folder holds, or the top of the collection with null: folders and documents together in their order. */
 export const readChildren = (doc: Y.Doc, parent: string | null): list.Child[] => list.listChildren(doc, parent)
-export const readTemplates = (doc: Y.Doc): list.SavedTemplate[] => list.listTemplates(doc)
-export const readSaved = (doc: Y.Doc): saving.SavedEntry[] => saving.listSaved(doc)
+export const readTemplates = (doc: Y.Doc): list.CustomTemplate[] => list.listTemplates(doc)
+export const readCustomBlocks = (doc: Y.Doc): saving.CustomBlockEntry[] => saving.listCustomBlocks(doc)
 /** Every place of the contents that people set without seeing each other's change, with what stands there meanwhile and every candidate. */
 export const readConflicts = (doc: Y.Doc): PlaceConflict[] => contentsConflicts(doc)
 
-export type { Folder, Child, SavedTemplate } from './collection-list'
-export type { SavedEntry, SavedBlock } from './saved-blocks'
+export type { Folder, Child, CustomTemplate } from './collection-list'
+export type { CustomBlockEntry, CustomBlock } from './custom-blocks'
 export type { PlaceConflict } from './place-conflicts'
 export { DEFAULT_ICONS, TYPE_LABELS } from './collection-list'

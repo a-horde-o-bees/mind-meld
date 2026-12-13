@@ -9,7 +9,7 @@ import { UNSETTLED, isUnsettled, type Unsettled } from '../lib/unsettled'
 import { addBlock, blocksIn, countInside, fitsIn, getBlock, handedIn, holdersFor, lacks, listBlocks, offers, openingBlocks, openingOn, opensTargets, blocksTopToBottom, recordBlockOf, rewiring, throughFields } from './blocks'
 import { addPlaceConflict, listPlaceConflicts } from './place-conflicts'
 import * as source from './structure-source'
-import { lackingOf } from './saved-blocks'
+import { lackingOf } from './custom-blocks'
 import { parseSchedule } from '../lib/schedule'
 
 const idOf = (field: { id: string } | undefined | Unsettled) => (isUnsettled(field) ? field : field?.id)

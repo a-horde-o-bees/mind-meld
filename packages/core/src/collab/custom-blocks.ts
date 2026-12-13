@@ -18,16 +18,16 @@ import { addChoice, addField, addTable, FIELD_KINDS, getField, listChoices, list
  * what it needs, filled with a table or a field of the document it is placed
  * in.
  */
-export interface SavedBlock {
+export interface CustomBlock {
   name: string
-  /** The saved block first, and every block after the one it sits in. Their ids are its own. */
-  blocks: SavedPiece[]
+  /** The custom block first, and every block after the one it sits in. Their ids are its own. */
+  blocks: CustomBlockPiece[]
   slots: TableSlot[]
 }
 
-export interface SavedPiece {
+export interface CustomBlockPiece {
   id: string
-  /** The piece it sits in, or null for the saved block itself and for a block a row opens, which stands at the top of a document. */
+  /** The piece it sits in, or null for the custom block itself and for a block a row opens, which stands at the top of a document. */
   in: string | null
   /** Its configuration, naming slots for tables and fields and pieces for blocks. */
   block: BlockConfig
@@ -35,7 +35,7 @@ export interface SavedPiece {
   text?: string
 }
 
-/** A table the saved block needs, with the fields of it that the block names. */
+/** A table the custom block needs, with the fields of it that the block names. */
 export interface TableSlot {
   id: string
   /** What the table was called where the block was saved. */
@@ -69,12 +69,12 @@ function configurationOf(block: Block): BlockConfig {
 /**
  * A block as it is saved outside its document, and what filled its slots
  * there. A filter that names a record, a person or a document is left
- * behind, since it names data. `reuse` is what filled the slots of the saved
+ * behind, since it names data. `reuse` is what filled the slots of the custom
  * block this one is saved over: a table or a field that filled one keeps
  * that slot, so a copy placed from the older one is still wired when it takes
  * the newer.
  */
-export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved: SavedBlock; wired: Filling; pieces: string[] } {
+export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { customBlock: CustomBlock; wired: Filling; pieces: string[] } {
   const all = listBlocks(doc).sort(byOrder)
   const root = all.find((each) => each.id === id)
   if (!root) throw new RefusedChange(`no block ${id}`)
@@ -140,7 +140,7 @@ export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved:
     return each
   }
 
-  const blocks = taken.map((block): SavedPiece => {
+  const blocks = taken.map((block): CustomBlockPiece => {
     const config = renamed(configurationOf(block), { table: (table) => tableSlot(table)?.id ?? null, field: (field) => fieldSlot(field)?.slot.id ?? null, block: (other) => pieces.get(other) ?? null, filter })
     if (!config) throw new RefusedChange(`block ${block.id} is wired to a table or a field that is gone`)
     const text = block.kind === 'text' ? readMarkdown(blockText(doc, block.id)) : ''
@@ -151,21 +151,21 @@ export function liftBlock(doc: Y.Doc, id: string, reuse: Filling = {}): { saved:
     const target = slots.find((each) => wired[each.id] === table)
     if (target) slot.target = target.id
   }
-  return { saved: { name: root.name, blocks, slots }, wired, pieces: taken.map((block) => block.id) }
+  return { customBlock: { name: root.name, blocks, slots }, wired, pieces: taken.map((block) => block.id) }
 }
 
-/** A saved block under a name, which a copy of it is then called too where the block had none of its own. */
-export function calledAs(saved: SavedBlock, name: string): SavedBlock {
-  const [first, ...rest] = saved.blocks
-  if (!first || first.block.name) return { ...saved, name: saved.name || name }
-  return { ...saved, name, blocks: [{ ...first, block: { ...first.block, name } }, ...rest] }
+/** A custom block under a name, which a copy of it is then called too where the block had none of its own. */
+export function calledAs(customBlock: CustomBlock, name: string): CustomBlock {
+  const [first, ...rest] = customBlock.blocks
+  if (!first || first.block.name) return { ...customBlock, name: customBlock.name || name }
+  return { ...customBlock, name, blocks: [{ ...first, block: { ...first.block, name } }, ...rest] }
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 export const fieldsFor = (doc: Y.Doc, slot: FieldSlot, table: string): Field[] => source.fieldsFor(structureSourceOf(doc), slot, table)
 export const matchFields = (doc: Y.Doc, slot: TableSlot, table: string): Filling => source.matchFields(structureSourceOf(doc), slot, table)
-export const matchSlots = (doc: Y.Doc, saved: SavedBlock): Filling => source.matchSlots(structureSourceOf(doc), saved)
+export const matchSlots = (doc: Y.Doc, customBlock: CustomBlock): Filling => source.matchSlots(structureSourceOf(doc), customBlock)
 
 /**
  * A filling that says every slot, as place_block takes it: the slots it
@@ -173,29 +173,29 @@ export const matchSlots = (doc: Y.Doc, saved: SavedBlock): Filling => source.mat
  * place_block would otherwise fill them with what the document has of the
  * same name.
  */
-export function exactFilling(saved: SavedBlock, filling: Filling): Filling {
-  return { ...Object.fromEntries(saved.slots.flatMap((slot) => [slot.id, ...slot.fields.map((field) => field.id)]).map((slot) => [slot, ''])), ...filling }
+export function exactFilling(customBlock: CustomBlock, filling: Filling): Filling {
+  return { ...Object.fromEntries(customBlock.slots.flatMap((slot) => [slot.id, ...slot.fields.map((field) => field.id)]).map((slot) => [slot, ''])), ...filling }
 }
 
-export const unfilled = (doc: Y.Doc, saved: SavedBlock, filling: Filling): string[] => source.unfilled(structureSourceOf(doc), saved, filling)
+export const unfilled = (doc: Y.Doc, customBlock: CustomBlock, filling: Filling): string[] => source.unfilled(structureSourceOf(doc), customBlock, filling)
 
-/** Where a placed copy came from: the saved block and its version, what filled its slots, and the blocks that were placed. */
+/** Where a placed copy came from: the custom block and its version, what filled its slots, and the blocks that were placed. */
 export interface Origin {
   /** The collection it was saved to. */
   collection: string
   block: string
   version: string
   filling: Filling
-  /** Every block of the copy, the saved block's own first. */
+  /** Every block of the copy, the custom block's own first. */
   pieces: string[]
   /** On a copy placed without everything it needs: what each id its blocks name in place of a table or field stands for. */
   lacking?: Record<string, Lacked>
 }
 
-/** Which saved block a copy is of. Who saved it is not said here: a copy reads that from what its collection recorded, under `version`. */
+/** Which custom block a copy is of. Who saved it is not said here: a copy reads that from what its collection recorded, under `version`. */
 export type From = Pick<Origin, 'collection' | 'block' | 'version'>
 
-/** A table a copy was placed without, by what the saved block calls it, or with `field` a field of it. */
+/** A table a copy was placed without, by what the custom block calls it, or with `field` a field of it. */
 export interface Lacked {
   table: string
   field?: string
@@ -204,7 +204,7 @@ export interface Lacked {
 // By the id of the copy's own block. Kept beside the blocks and not in them, so a block's configuration stays what its kind defines.
 const origins = (doc: Y.Doc) => doc.getMap<string>('placed')
 
-/** Where a block was placed from, or null for one that was not placed from a saved block, or whose block is gone. */
+/** Where a block was placed from, or null for one that was not placed from a custom block, or whose block is gone. */
 export function originOf(doc: Y.Doc, id: string): Origin | null {
   const raw = origins(doc).get(id)
   if (typeof raw !== 'string' || !getBlock(doc, id)) return null
@@ -225,7 +225,7 @@ export function readOrigin(raw: unknown): Origin | null {
   return origin as unknown as Origin
 }
 
-/** Say where a block came from: the saved block it was placed from, or the one it was itself saved as. */
+/** Say where a block came from: the custom block it was placed from, or the one it was itself saved as. */
 export function setOrigin(doc: Y.Doc, id: string, origin: Origin): void {
   if (!getBlock(doc, id)) throw new RefusedChange(`no block ${id}`)
   origins(doc).set(id, JSON.stringify(origin))
@@ -238,11 +238,11 @@ interface Wired {
   text?: string
 }
 
-/** A saved block's pieces as they go into a document under the ids given, or the reason they cannot. */
-function wire(doc: Y.Doc, saved: SavedBlock, filling: Filling, holder: string | null, ids: Map<string, string>, lacking: boolean): Wired[] {
-  const problems = unfilled(doc, saved, filling)
+/** A custom block's pieces as they go into a document under the ids given, or the reason they cannot. */
+function wire(doc: Y.Doc, customBlock: CustomBlock, filling: Filling, holder: string | null, ids: Map<string, string>, lacking: boolean): Wired[] {
+  const problems = unfilled(doc, customBlock, filling)
   if (problems.length > 0 && !lacking) throw new RefusedChange(problems.join('; '))
-  const slotOf = new Map(saved.slots.flatMap((table) => table.fields.map((field) => [field.id, field] as const)))
+  const slotOf = new Map(customBlock.slots.flatMap((table) => table.fields.map((field) => [field.id, field] as const)))
   const filter = (each: Filter): Filter | null => {
     const slot = slotOf.get(each.field)
     if (slot?.kind !== 'choice' || !('value' in each) || typeof each.value !== 'string') return each
@@ -250,16 +250,16 @@ function wire(doc: Y.Doc, saved: SavedBlock, filling: Filling, holder: string | 
     const choice = name === undefined || !getField(doc, filling[slot.id]!) ? undefined : listChoices(doc, filling[slot.id]!).find((one) => same(one.name, name))
     return choice ? { ...each, value: choice.id } : null
   }
-  const wired = saved.blocks.map((piece, index): Wired => {
+  const wired = customBlock.blocks.map((piece, index): Wired => {
     const block = renamed(piece.block, { table: (slot) => filling[slot] ?? null, field: (slot) => filling[slot] ?? null, block: (other) => ids.get(other) ?? null, filter })
-    if (!block) throw new RefusedChange('the saved block names a slot it does not have')
+    if (!block) throw new RefusedChange('the custom block names a slot it does not have')
     const within = index === 0 ? holder : piece.in === null ? null : ids.get(piece.in)
-    if (within === undefined) throw new RefusedChange('the saved block names a block it does not have')
+    if (within === undefined) throw new RefusedChange('the custom block names a block it does not have')
     return { id: ids.get(piece.id)!, block, holder: within, ...(piece.text === undefined ? {} : { text: piece.text }) }
   })
-  if (wired.length === 0) throw new RefusedChange('the saved block holds no block')
+  if (wired.length === 0) throw new RefusedChange('the custom block holds no block')
   // A copy placed lacking something is held to where it fits once it is wired.
-  if (!lacking && !fitsIn(doc, wired[0]!.block, holder)) throw new RefusedChange('the saved block does not fit there')
+  if (!lacking && !fitsIn(doc, wired[0]!.block, holder)) throw new RefusedChange('the custom block does not fit there')
   return wired
 }
 
@@ -282,11 +282,11 @@ export function canMake(slot: FieldSlot): boolean {
  * a field slot of a table that is there. A choice field is made with the
  * choices the block's filters name. Says what now fills those slots.
  */
-function makeSlots(doc: Y.Doc, saved: SavedBlock, filling: Filling, made: Map<string, string>): Filling {
+function makeSlots(doc: Y.Doc, customBlock: CustomBlock, filling: Filling, made: Map<string, string>): Filling {
   const filled: Filling = {}
-  for (const slot of saved.slots) if (made.has(slot.id)) filled[slot.id] = addTable(doc, slot.name || 'Untitled', made.get(slot.id)).id
+  for (const slot of customBlock.slots) if (made.has(slot.id)) filled[slot.id] = addTable(doc, slot.name || 'Untitled', made.get(slot.id)).id
   const tableFor = (slot: string) => filled[slot] ?? filling[slot]
-  for (const slot of saved.slots) {
+  for (const slot of customBlock.slots) {
     const table = tableFor(slot.id)
     for (const needed of slot.fields) {
       const id = made.get(needed.id)
@@ -303,7 +303,7 @@ function makeSlots(doc: Y.Doc, saved: SavedBlock, filling: Filling, made: Map<st
   return filled
 }
 
-/** Where a copy is placed, and the saved block it is a copy of where that is saved somewhere. */
+/** Where a copy is placed, and the custom block it is a copy of where that is saved somewhere. */
 export interface Placing {
   in?: string | null
   index?: number
@@ -320,11 +320,11 @@ export interface Placing {
  * for every field slot of a table slot left so. Says the filling with those
  * in it, and what each stands for.
  */
-function standIns(doc: Y.Doc, saved: SavedBlock, filling: Filling, spare: Map<string, string>): { filling: Filling; lacking: Record<string, Lacked> } {
-  const at = new Set(source.faults(structureSourceOf(doc), saved, filling).map((fault) => fault.slot))
+function standIns(doc: Y.Doc, customBlock: CustomBlock, filling: Filling, spare: Map<string, string>): { filling: Filling; lacking: Record<string, Lacked> } {
+  const at = new Set(source.faults(structureSourceOf(doc), customBlock, filling).map((fault) => fault.slot))
   const stood: Filling = {}
   const lacking: Record<string, Lacked> = {}
-  for (const slot of saved.slots) {
+  for (const slot of customBlock.slots) {
     const table = slot.name || 'Untitled'
     if (at.has(slot.id)) lacking[(stood[slot.id] = spare.get(slot.id)!)] = { table }
     for (const needed of slot.fields) if (at.has(slot.id) || at.has(needed.id)) lacking[(stood[needed.id] = spare.get(needed.id)!)] = { table, field: needed.name || 'Untitled' }
@@ -333,64 +333,64 @@ function standIns(doc: Y.Doc, saved: SavedBlock, filling: Filling, spare: Map<st
 }
 
 /** An id for every slot, to stand in where nothing fills it. */
-const spareIds = (saved: SavedBlock) => new Map(saved.slots.flatMap((table) => [table.id, ...table.fields.map((field) => field.id)]).map((slot) => [slot, makeId()]))
+const spareIds = (customBlock: CustomBlock) => new Map(customBlock.slots.flatMap((table) => [table.id, ...table.fields.map((field) => field.id)]).map((slot) => [slot, makeId()]))
 
 /** A copy's blocks and where it came from, for a filling that may leave slots with nothing when that is allowed. */
-function copied(into: Y.Doc, saved: SavedBlock, full: Filling, holder: string | null, ids: Map<string, string>, pieces: string[], from: Placing['from'], spare: Map<string, string> | null): { wired: Wired[]; origin: Origin | undefined } {
-  const stood = spare ? standIns(into, saved, full, spare) : null
+function copied(into: Y.Doc, customBlock: CustomBlock, full: Filling, holder: string | null, ids: Map<string, string>, pieces: string[], from: Placing['from'], spare: Map<string, string> | null): { wired: Wired[]; origin: Origin | undefined } {
+  const stood = spare ? standIns(into, customBlock, full, spare) : null
   const lacking = stood !== null && Object.keys(stood.lacking).length > 0
-  const wired = wire(into, saved, lacking ? stood.filling : full, holder, ids, lacking)
-  // What it lacks is kept with the copy even where nothing says which saved block it came from, since that is all that says what its blocks are missing.
+  const wired = wire(into, customBlock, lacking ? stood.filling : full, holder, ids, lacking)
+  // What it lacks is kept with the copy even where nothing says which custom block it came from, since that is all that says what its blocks are missing.
   const kept = lacking ? { filling: Object.fromEntries(Object.entries(full).filter(([slot]) => stood.filling[slot] === full[slot])), lacking: stood.lacking } : { filling: full }
   const whence = from ? { collection: from.collection, block: from.block, version: from.version } : {}
   return { wired, origin: from || lacking ? { collection: '', block: '', version: '', ...whence, ...kept, pieces } : undefined }
 }
 
 /**
- * Place a copy of a saved block in a document, wired to what fills its slots,
- * and say what its blocks are now called, the saved block's own first. A
+ * Place a copy of a custom block in a document, wired to what fills its slots,
+ * and say what its blocks are now called, the custom block's own first. A
  * filter on a choice keeps the choice of the same name, and goes where the
  * field has none. Nothing is placed unless all of it can be.
  */
-export function placeBlock(doc: Y.Doc, saved: SavedBlock, filling: Filling, at: Placing = {}): string[] {
-  const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
-  const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
-  const made = makeIds(saved, at.make ?? [])
-  const spare = at.unwired ? spareIds(saved) : null
+export function placeBlock(doc: Y.Doc, customBlock: CustomBlock, filling: Filling, at: Placing = {}): string[] {
+  const ids = new Map(customBlock.blocks.map((piece) => [piece.id, makeId()]))
+  const pieces = customBlock.blocks.map((piece) => ids.get(piece.id)!)
+  const made = makeIds(customBlock, at.make ?? [])
+  const spare = at.unwired ? spareIds(customBlock) : null
   atomically(doc, () => {
-    const full = within(saved, { ...filling, ...makeSlots(doc, saved, filling, made) })
-    const { wired, origin } = copied(doc, saved, full, at.in ?? null, ids, pieces, at.from, spare)
+    const full = within(customBlock, { ...filling, ...makeSlots(doc, customBlock, filling, made) })
+    const { wired, origin } = copied(doc, customBlock, full, at.in ?? null, ids, pieces, at.from, spare)
     put(doc, wired, at.index, origin)
   })
   return pieces
 }
 
 /** An id for everything to be made. */
-function makeIds(saved: SavedBlock, make: string[]): Map<string, string> {
-  const slots = saved.slots.flatMap((table) => (make.includes(table.id) ? [table.id, ...table.fields.map((field) => field.id)] : table.fields.flatMap((field) => (make.includes(field.id) ? [field.id] : []))))
+function makeIds(customBlock: CustomBlock, make: string[]): Map<string, string> {
+  const slots = customBlock.slots.flatMap((table) => (make.includes(table.id) ? [table.id, ...table.fields.map((field) => field.id)] : table.fields.flatMap((field) => (make.includes(field.id) ? [field.id] : []))))
   return new Map(slots.map((slot) => [slot, makeId()]))
 }
 
-/** A filling with only the slots the saved block has. */
-function within(saved: SavedBlock, filling: Filling): Filling {
-  return Object.fromEntries(Object.entries(filling).filter(([slot]) => saved.slots.some((table) => table.id === slot || table.fields.some((field) => field.id === slot))))
+/** A filling with only the slots the custom block has. */
+function within(customBlock: CustomBlock, filling: Filling): Filling {
+  return Object.fromEntries(Object.entries(filling).filter(([slot]) => customBlock.slots.some((table) => table.id === slot || table.fields.some((field) => field.id === slot))))
 }
 
 /**
- * Put a newer version of a saved block where a copy of an older one stands:
+ * Put a newer version of a custom block where a copy of an older one stands:
  * the copy's blocks go, with what they held, and the newer one takes its
  * place. A block the copy's rows opened stays where a row outside the copy
  * opens it too.
  */
-export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: Filling, from: From, make: string[] = [], unwired = false): string[] {
+export function replaceCopy(doc: Y.Doc, id: string, customBlock: CustomBlock, filling: Filling, from: From, make: string[] = [], unwired = false): string[] {
   const origin = originOf(doc, id)
   const root = getBlock(doc, id)
-  if (!origin || !root) throw new RefusedChange(`block ${id} was not placed from a saved block`)
+  if (!origin || !root) throw new RefusedChange(`block ${id} was not placed from a custom block`)
   const index = blocksIn(doc, root.in).findIndex((each) => each.id === id)
-  const ids = new Map(saved.blocks.map((piece) => [piece.id, makeId()]))
-  const pieces = saved.blocks.map((piece) => ids.get(piece.id)!)
-  const made = makeIds(saved, make)
-  const spare = unwired ? spareIds(saved) : null
+  const ids = new Map(customBlock.blocks.map((piece) => [piece.id, makeId()]))
+  const pieces = customBlock.blocks.map((piece) => ids.get(piece.id)!)
+  const made = makeIds(customBlock, make)
+  const spare = unwired ? spareIds(customBlock) : null
   atomically(doc, () => {
     const outside = listBlocks(doc).filter((block) => !origin.pieces.includes(block.id))
     for (const piece of origin.pieces) {
@@ -398,8 +398,8 @@ export function replaceCopy(doc: Y.Doc, id: string, saved: SavedBlock, filling: 
       deleteBlock(doc, piece)
     }
     origins(doc).delete(id)
-    const full = within(saved, { ...filling, ...makeSlots(doc, saved, filling, made) })
-    const { wired, origin: next } = copied(doc, saved, full, root.in, ids, pieces, from, spare)
+    const full = within(customBlock, { ...filling, ...makeSlots(doc, customBlock, filling, made) })
+    const { wired, origin: next } = copied(doc, customBlock, full, root.in, ids, pieces, from, spare)
     put(doc, wired, index, next)
   })
   return pieces
@@ -437,13 +437,13 @@ export function copyOf(doc: Y.Doc, id: string): { root: string; origin: Origin }
   return null
 }
 
-/** A saved block as a collection holds it for everyone in it, or an account's own collection for that person alone. */
-export interface SavedEntry {
+/** A custom block as a collection holds it for everyone in it, or an account's own collection for that person alone. */
+export interface CustomBlockEntry {
   id: string
   /** Changes each time it is saved over, which is how a copy placed earlier knows of a newer one. */
   version: string
   order: string
-  saved: SavedBlock
+  customBlock: CustomBlock
   /**
    * Who sent what it holds now, as a writer id of `lib/writers.ts`: what the
    * collection's room recorded, never what an app or an agent said. Absent
@@ -453,17 +453,17 @@ export interface SavedEntry {
   by?: string
 }
 
-/** Whether a saved block holds a block someone coded. */
-export function hasCode(saved: SavedBlock): boolean {
-  return saved.blocks.some((piece) => piece.block.kind === 'code')
+/** Whether a custom block holds a block someone coded. */
+export function hasCode(customBlock: CustomBlock): boolean {
+  return customBlock.blocks.some((piece) => piece.block.kind === 'code')
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** A saved block read from what was stored, or null when it is not one that could be placed. */
-export function readSaved(raw: unknown): SavedBlock | null {
+/** A custom block read from what was stored, or null when it is not one that could be placed. */
+export function readCustomBlock(raw: unknown): CustomBlock | null {
   if (!isObject(raw) || typeof raw.name !== 'string' || !Array.isArray(raw.blocks) || !Array.isArray(raw.slots) || raw.blocks.length === 0) return null
-  const blocks: SavedPiece[] = []
+  const blocks: CustomBlockPiece[] = []
   for (const piece of raw.blocks) {
     const block = isObject(piece) ? parseBlock(piece.block) : null
     if (!isObject(piece) || !block || typeof piece.id !== 'string') return null
@@ -487,19 +487,19 @@ export function readSaved(raw: unknown): SavedBlock | null {
   return { name: raw.name, blocks, slots }
 }
 
-// In a collection's list, beside its documents and its templates.
-const savedMap = (list: Y.Doc) => list.getMap<Y.Map<unknown>>('blocks')
+// In a collection's list, beside its documents and its templates. Each entry holds its custom block as JSON under the stored key `saved`.
+const customBlockMap = (list: Y.Doc) => list.getMap<Y.Map<unknown>>('blocks')
 
 /** The blocks saved to a collection, in the order they were saved. One that cannot be read is left out. */
-export function listSaved(list: Y.Doc): SavedEntry[] {
-  const entries: SavedEntry[] = []
-  for (const [id, entry] of savedMap(list)) {
+export function listCustomBlocks(list: Y.Doc): CustomBlockEntry[] {
+  const entries: CustomBlockEntry[] = []
+  for (const [id, entry] of customBlockMap(list)) {
     const [version, order, stored] = [entry.get('version'), entry.get('order'), entry.get('saved')]
     if (typeof version !== 'string' || typeof order !== 'string' || typeof stored !== 'string') continue
     try {
-      const saved = readSaved(JSON.parse(stored))
+      const customBlock = readCustomBlock(JSON.parse(stored))
       const by = saverStamp(entry.get(SAVER))
-      if (saved) entries.push({ id, version, order, saved, ...(by?.version === version ? { by: by.by } : {}) })
+      if (customBlock) entries.push({ id, version, order, customBlock, ...(by?.version === version ? { by: by.by } : {}) })
     } catch {
       // Not JSON: left out like any other that cannot be read.
     }
@@ -508,33 +508,33 @@ export function listSaved(list: Y.Doc): SavedEntry[] {
 }
 
 /** Save a block to a collection. Who saved it is recorded by the collection's room, from who sent the change. */
-export function saveBlock(list: Y.Doc, saved: SavedBlock): SavedEntry {
-  const added: SavedEntry = { id: makeId(), version: makeId(), order: keyBetween(listSaved(list).at(-1)?.order ?? null, null), saved }
+export function saveBlock(list: Y.Doc, customBlock: CustomBlock): CustomBlockEntry {
+  const added: CustomBlockEntry = { id: makeId(), version: makeId(), order: keyBetween(listCustomBlocks(list).at(-1)?.order ?? null, null), customBlock }
   list.transact(() => {
-    const entry = savedMap(list).set(added.id, new Y.Map<unknown>())
+    const entry = customBlockMap(list).set(added.id, new Y.Map<unknown>())
     entry.set('version', added.version)
     entry.set('order', added.order)
-    entry.set('saved', JSON.stringify(saved))
+    entry.set('saved', JSON.stringify(customBlock))
   })
   return added
 }
 
 /** Save a block over one saved to the collection, which every copy placed from it then shows as a newer version. */
-export function saveOver(list: Y.Doc, id: string, saved: SavedBlock): SavedEntry {
-  const entry = savedMap(list).get(id)
+export function saveOver(list: Y.Doc, id: string, customBlock: CustomBlock): CustomBlockEntry {
+  const entry = customBlockMap(list).get(id)
   const order = entry?.get('order')
-  if (!entry || typeof order !== 'string') throw new RefusedChange('that saved block is gone')
+  if (!entry || typeof order !== 'string') throw new RefusedChange('that custom block is gone')
   const version = makeId()
   list.transact(() => {
     entry.set('version', version)
-    entry.set('saved', JSON.stringify(saved))
+    entry.set('saved', JSON.stringify(customBlock))
     // Saving over settles a conflict on what it holds, as writing a document's configuration does.
     clearPlaceConflict(list, { map: 'blocks', id, key: 'saved' })
   })
-  return { id, version, order, saved }
+  return { id, version, order, customBlock }
 }
 
-// Beside what a saved block holds: who sent it, with the version that was then, written by the collection's room alone.
+// Beside what a custom block holds: who sent it, with the version that was then, written by the collection's room alone.
 const SAVER = 'saver'
 
 function saverStamp(raw: unknown): { version: string; by: string } | null {
@@ -554,16 +554,16 @@ export interface WrittenAt {
 }
 
 /**
- * Record who saved each of a collection's saved blocks, or only those named:
+ * Record who saved each of a collection's custom blocks, or only those named:
  * who sent what it holds and its version, as `writerAt` says from where they
  * were written. Where the two were sent by different writers nobody is said
- * to have saved it. Who a saved block says saved it, as an earlier app wrote
+ * to have saved it. Who a custom block says saved it, as an earlier app wrote
  * it, is taken out. For the collection's room alone to call, inside its own
  * writing: whatever anyone else writes there is written over the next time
  * the room looks.
  */
 export function recordSavers(list: Y.Doc, writerAt: (at: WrittenAt) => string, ids?: Iterable<string>): void {
-  const map = savedMap(list)
+  const map = customBlockMap(list)
   list.transact(() => {
     for (const id of ids ?? [...map.keys()]) {
       const entry = map.get(id)
@@ -581,9 +581,9 @@ export function recordSavers(list: Y.Doc, writerAt: (at: WrittenAt) => string, i
   })
 }
 
-/** The saved blocks a change to a collection's list touched, by id: the ones it added, took away or changed inside. */
-export function savedTouched(list: Y.Doc, tr: Y.Transaction): string[] {
-  const map = savedMap(list) as Y.AbstractType<any>
+/** The custom blocks a change to a collection's list touched, by id: the ones it added, took away or changed inside. */
+export function customBlocksTouched(list: Y.Doc, tr: Y.Transaction): string[] {
+  const map = customBlockMap(list) as Y.AbstractType<any>
   const ids: string[] = []
   for (const [type, keys] of tr.changed) {
     if (type === map) ids.push(...[...keys].filter((key): key is string => key !== null))
@@ -593,7 +593,7 @@ export function savedTouched(list: Y.Doc, tr: Y.Transaction): string[] {
 }
 
 /** Who the collection recorded saving the block a copy was placed from, or undefined where that is not known: it is gone, has been saved over since, or is not recorded yet. */
-export function saverOf(origin: Origin, entries: SavedEntry[]): string | undefined {
+export function saverOf(origin: Origin, entries: CustomBlockEntry[]): string | undefined {
   const one = entries.find((each) => each.id === origin.block)
   return one?.version === origin.version ? one.by : undefined
 }
@@ -603,26 +603,26 @@ export function saverOf(origin: Origin, entries: SavedEntry[]): string | undefin
  * document's blocks by id, which is when a copy need not say
  * it holds code: what it was placed from is recorded as saved by `me`, and its
  * coded blocks still hold the markup and script that was saved. A copy whose
- * saved block was saved over or is gone, whose saving is not recorded yet, or
+ * custom block was saved over or is gone, whose saving is not recorded yet, or
  * whose code was changed since is not.
  */
-export function codeSavedBy(blockOf: (id: string) => Block | null | undefined, origin: Origin, entries: SavedEntry[], me: string | undefined): boolean {
+export function codeSavedBy(blockOf: (id: string) => Block | null | undefined, origin: Origin, entries: CustomBlockEntry[], me: string | undefined): boolean {
   if (me === undefined || saverOf(origin, entries) !== me) return false
-  const saved = entries.find((each) => each.id === origin.block)!.saved
-  if (saved.blocks.length !== origin.pieces.length) return false
-  return saved.blocks.every((piece, at) => {
+  const customBlock = entries.find((each) => each.id === origin.block)!.customBlock
+  if (customBlock.blocks.length !== origin.pieces.length) return false
+  return customBlock.blocks.every((piece, at) => {
     const block = blockOf(origin.pieces[at]!)
     if (piece.block.kind !== 'code' && block?.kind !== 'code') return true
     return piece.block.kind === 'code' && block?.kind === 'code' && piece.block.html === block.html && piece.block.script === block.script
   })
 }
 
-export function deleteSaved(list: Y.Doc, id: string): void {
-  savedMap(list).delete(id)
+export function deleteCustomBlock(list: Y.Doc, id: string): void {
+  customBlockMap(list).delete(id)
 }
 
-/** The saved block a placed copy can be brought up to: the one it was placed from, where that has been saved over since. */
-export function newerFor(origin: Origin | null, collection: string, entries: SavedEntry[]): SavedEntry | null {
+/** The custom block a placed copy can be brought up to: the one it was placed from, where that has been saved over since. */
+export function newerFor(origin: Origin | null, collection: string, entries: CustomBlockEntry[]): CustomBlockEntry | null {
   if (!origin || origin.collection !== collection) return null
   return entries.find((each) => each.id === origin.block && each.version !== origin.version) ?? null
 }

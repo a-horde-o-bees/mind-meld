@@ -64,18 +64,18 @@ describe('the views and panels that read a document only through the channel', (
     })
   })
 
-  it('take nothing from the collab modules that reads or writes a document: saved blocks, but for where a block was placed from', () => {
-    expect(collabTaken('./SavedBlocks.tsx')).toEqual({
+  it('take nothing from the collab modules that reads or writes a document: custom blocks, but for where a block was placed from', () => {
+    expect(collabTaken('./CustomBlocks.tsx')).toEqual({
       channel: ['changeAsking'],
-      // Saved blocks are saved in a collection's list, reached through the collection's channel.
+      // Custom blocks are saved in a collection's list, reached through the collection's channel.
       contents: ['conflictedIn', 'contentsOf', 'useContents', 'useContentsConflicts', 'useContentsValue'],
-      deleting: ['deleteSavedBlock'],
+      deleting: ['deleteCustomBlock'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
       operations: ['NoRoom', 'OperationError'],
       'structure-source': ['fieldsFor', 'matchFields', 'matchSlots', 'unfilled'],
       records: ['RefusedChange'],
-      'saved-blocks': [
+      'custom-blocks': [
         // Take no document.
         'calledAs',
         'canMake',
@@ -159,7 +159,7 @@ describe('the views and panels that read a document only through the channel', (
   })
 
   it('reach no document past the modules: none takes a part of one or listens to it', () => {
-    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu', 'BlocksEditor', 'RecordsView', 'StructurePanel', 'HistoryView', 'SavedBlocks']) expect(reachesStorage(`./${file}.tsx`)).toEqual([])
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu', 'BlocksEditor', 'RecordsView', 'StructurePanel', 'HistoryView', 'CustomBlocks']) expect(reachesStorage(`./${file}.tsx`)).toEqual([])
   })
 
   it('work out what they show from what was read with modules that reach no document', () => {

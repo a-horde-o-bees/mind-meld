@@ -66,7 +66,7 @@ describe('the writers a person asks a document to name', () => {
     expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: {}, unnamed: true })
   })
 
-  it('names who a collection’s list records, for a member of the collection, as it names who saved a saved block', async () => {
+  it('names who a collection’s list records, for a member of the collection, as it names who saved a custom block', async () => {
     const response = await writers(`collection_${household}`)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ accounts: ['ana', 'gone'], names: { ana: 'ana' } })

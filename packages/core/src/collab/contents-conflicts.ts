@@ -2,7 +2,7 @@ import type * as Y from 'yjs'
 import { entryAt, plain } from './conflict-entries'
 import { PLACE_KEYS, settles, updateListed } from './collection-list'
 import { listPlaceConflicts, type ConflictingPlaces, type Place, type PlaceConflict } from './place-conflicts'
-import { readSaved, saveOver } from './saved-blocks'
+import { readCustomBlock, saveOver } from './custom-blocks'
 
 /**
  * A collection's contents keep their conflicts as a document keeps its own:
@@ -12,11 +12,12 @@ import { readSaved, saveOver } from './saved-blocks'
  * the place settles it.
  */
 
-/** What can be in conflict in a collection's list, by map. A saved block's name is part of what it holds. */
+/** What can be in conflict in a collection's list, by map. A custom block's name is part of what it holds. */
 export const CONTENTS_PLACES: ConflictingPlaces = {
   documents: ['title', 'icon', ...PLACE_KEYS.documents],
   folders: ['title', ...PLACE_KEYS.folders],
   templates: ['title', 'icon', 'structure'],
+  // `saved` is the key a custom block's contents are stored under.
   blocks: ['saved'],
 }
 
@@ -37,16 +38,16 @@ function placeKeys({ map, key }: Place): readonly string[] | null {
  * Say which value holds at a place of the contents, and end its conflict. The
  * value is written even where it already stands, so that two people who
  * settle one conflict two ways apart are themselves in conflict. Keeping one
- * part of where a thing sits settles where it sits. A saved block kept is
+ * part of where a thing sits settles where it sits. A custom block kept is
  * saved over again, so every copy placed from it is offered the one kept.
  */
 export function settleContentsConflict(list: Y.Doc, place: Place, value: unknown): void {
   const entry = entryAt(list, place)
   list.transact(() => {
     if (place.map === 'blocks' && place.key === 'saved') {
-      const saved = typeof value === 'string' ? readSavedText(value) : null
-      if (saved && entry) {
-        saveOver(list, place.id, saved)
+      const customBlock = typeof value === 'string' ? readCustomBlockText(value) : null
+      if (customBlock && entry) {
+        saveOver(list, place.id, customBlock)
         return
       }
     }
@@ -56,9 +57,9 @@ export function settleContentsConflict(list: Y.Doc, place: Place, value: unknown
   })
 }
 
-function readSavedText(text: string) {
+function readCustomBlockText(text: string) {
   try {
-    return readSaved(JSON.parse(text))
+    return readCustomBlock(JSON.parse(text))
   } catch {
     return null
   }

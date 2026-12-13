@@ -13,7 +13,7 @@ import { CHANGE_TOO_LARGE, DOCUMENT_BACKSTOP, DOCUMENT_FULL, DOCUMENT_LIMIT, siz
 import { attempt, type Place } from './rollback'
 import * as records from './records'
 import * as blocks from './blocks'
-import * as saving from './saved-blocks'
+import * as saving from './custom-blocks'
 import * as restoring from './restore'
 import { makeId } from '../lib/id'
 import { frameIn, recordName, recordTitle, titleIn, type Names } from './rows'
@@ -739,8 +739,8 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     case 'duplicate_block': {
       const block = blocks.getBlock(doc, text(args, 'block'))
       if (!block) throw new OperationError(`no block ${text(args, 'block')}`)
-      const { saved, wired } = saving.liftBlock(doc, block.id)
-      return saving.placeBlock(doc, saved, wired, { in: block.in, index: blocks.blocksIn(doc, block.in).findIndex((each) => each.id === block.id) + 1 })[0]!
+      const { customBlock, wired } = saving.liftBlock(doc, block.id)
+      return saving.placeBlock(doc, customBlock, wired, { in: block.in, index: blocks.blocksIn(doc, block.in).findIndex((each) => each.id === block.id) + 1 })[0]!
     }
     case 'set_origin': {
       const origin = saving.readOrigin(args.origin)
@@ -749,8 +749,8 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       return null
     }
     case 'place_block': {
-      const saved = saving.readSaved(args.saved)
-      if (!saved) throw new OperationError('"saved" must be the id of a saved block, as read with a collection and saved lists them')
+      const customBlock = saving.readCustomBlock(args.custom_block)
+      if (!customBlock) throw new OperationError('"custom_block" must be the id of a custom block, as read with a collection and custom_blocks lists them')
       const texts = (value: unknown, what: string): Record<string, string> => {
         const given = value === undefined ? {} : object(value, what)
         if (!Object.values(given).every((each) => typeof each === 'string')) throw new OperationError(`${what} must hold only strings`)
@@ -765,10 +765,10 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       const replace = optionalText(args, 'replace')
       const unwired = args.unwired === true
       // What the document fills by name, then what filled the copy being replaced, then what the change says.
-      const filling = { ...saving.matchSlots(doc, saved), ...(replace === undefined ? {} : saving.originOf(doc, replace)?.filling), ...texts(args.filling, '"filling"') }
-      if (replace === undefined) return saving.placeBlock(doc, saved, filling, { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}), ...(from ? { from } : {}), make, unwired })[0]!
-      if (!from) throw new OperationError('"replace" is for a copy placed from a saved block, with the newer version of that block')
-      return saving.replaceCopy(doc, replace, saved, filling, from, make, unwired)[0]!
+      const filling = { ...saving.matchSlots(doc, customBlock), ...(replace === undefined ? {} : saving.originOf(doc, replace)?.filling), ...texts(args.filling, '"filling"') }
+      if (replace === undefined) return saving.placeBlock(doc, customBlock, filling, { ...holderOf(args), ...(typeof args.index === 'number' ? { index: args.index } : {}), ...(from ? { from } : {}), make, unwired })[0]!
+      if (!from) throw new OperationError('"replace" is for a copy placed from a custom block, with the newer version of that block')
+      return saving.replaceCopy(doc, replace, customBlock, filling, from, make, unwired)[0]!
     }
     case 'add_record': {
       const record = records.addRecord(doc, { parent: records.inTable(tableOf(args, 'a record')) })

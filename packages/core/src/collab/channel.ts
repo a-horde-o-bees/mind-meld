@@ -5,7 +5,7 @@ import type { Consequence } from './consequences'
 import { applyChanges, NeedsAccepting, readBlock, readRecords, readStructure, whatIf, type Accepting, type BlockRead, type ChangeContext, type Created, type DocumentStructure, type ReadRecord, type RecordQuery, type WhatIf } from './operations'
 import type { BlockConfig } from './blocks'
 import type { FieldKind, Value } from './records'
-import type { Filling, From, Origin, SavedBlock } from './saved-blocks'
+import type { Filling, From, Origin, CustomBlock } from './custom-blocks'
 
 /** What add_field and change_field configure on a field, each part left as it is when not given. */
 type FieldConfiguration = {
@@ -62,7 +62,7 @@ export type Change =
   | { op: 'delete_block'; block: string }
   | { op: 'duplicate_block'; block: string }
   /** What the document fills by name, then with `replace` what filled that copy, then `filling`, fill the slots. */
-  | { op: 'place_block'; saved: SavedBlock; filling?: Filling; from?: From; make?: string[]; unwired?: boolean; in?: string | null; index?: number; replace?: string }
+  | { op: 'place_block'; custom_block: CustomBlock; filling?: Filling; from?: From; make?: string[]; unwired?: boolean; in?: string | null; index?: number; replace?: string }
   | { op: 'set_origin'; block: string; origin: Origin }
   /** `version` is a version of the document's history, which the channel's context looks up. */
   | { op: 'restore_version'; version: number }
