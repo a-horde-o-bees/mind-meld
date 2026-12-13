@@ -1,4 +1,4 @@
-import { openingBlocks, openingName, openingOn } from '@mind-meld/core/collab/outline'
+import { openingBlocks, openingName, openingOn } from '@mind-meld/core/collab/structure-source'
 import type { Reading } from '@mind-meld/core/collab/reading'
 import { chooseBlock, useChosenBlock } from '../lib/chosen-block'
 import { setMode, useMode, type DocMode } from '../lib/doc-mode'
@@ -29,7 +29,7 @@ export function BlockMenu({
   const on = openingOn(shown, picked)?.id ?? null
   const current = offered.find((each) => each.id === on)
   return (
-    <span className="doc__view">
+    <span className="document__block">
       <Menu
         label={
           <>
@@ -38,7 +38,7 @@ export function BlockMenu({
         }
         title="Choose what this document shows"
         align="right"
-        className="doc__view-trigger"
+        className="document__block-trigger"
       >
         {(close) => (
           <>

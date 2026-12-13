@@ -204,14 +204,14 @@ export interface Folder {
    * the top instead: `loop` when concurrent moves put folders inside each
    * other, `orphan` when the folder it was in is gone.
    */
-  flag: 'loop' | 'orphan' | null
+  unplaced: 'loop' | 'orphan' | null
 }
 
 /**
  * Every folder, with the tree settled the same way on every device: Yjs
  * combines two valid moves into a loop, or keeps a folder inside one deleted
  * meanwhile, so the folder with the lowest id in a loop, and any folder whose
- * parent is missing, is shown at the top and flagged until someone moves it.
+ * parent is missing, is shown at the top and marked unplaced until someone moves it.
  */
 export function listFolders(doc: Y.Doc): Folder[] {
   const folders: Folder[] = []
@@ -220,13 +220,13 @@ export function listFolders(doc: Y.Doc): Folder[] {
     if (typeof order !== 'string') continue
     const title = entry.get('title')
     const parent = entry.get('parent')
-    folders.push({ id, order, title: typeof title === 'string' ? title : '', parent: typeof parent === 'string' ? parent : null, flag: null })
+    folders.push({ id, order, title: typeof title === 'string' ? title : '', parent: typeof parent === 'string' ? parent : null, unplaced: null })
   }
   const byId = new Map(folders.map((folder) => [folder.id, folder]))
   for (const folder of folders) {
     if (folder.parent !== null && !byId.has(folder.parent)) {
       folder.parent = null
-      folder.flag = 'orphan'
+      folder.unplaced = 'orphan'
     }
   }
   const settled = new Set<string>()
@@ -241,7 +241,7 @@ export function listFolders(doc: Y.Doc): Folder[] {
       const loop = path.slice(path.indexOf(current.id))
       const lifted = byId.get(loop.reduce((lowest, id) => (id < lowest ? id : lowest)))!
       lifted.parent = null
-      lifted.flag = 'loop'
+      lifted.unplaced = 'loop'
     }
     for (const id of path) settled.add(id)
   }
@@ -251,7 +251,7 @@ export function listFolders(doc: Y.Doc): Folder[] {
 export function createFolder(doc: Y.Doc, title: string, parent: string | null = null): Folder {
   if (parent !== null && !foldersMap(doc).has(parent)) parent = null
   const last = listChildren(doc, parent).at(-1)?.order ?? null
-  const folder: Folder = { id: makeId(), title, order: keyBetween(last, null), parent, flag: null }
+  const folder: Folder = { id: makeId(), title, order: keyBetween(last, null), parent, unplaced: null }
   doc.transact(() => {
     const entry = new Y.Map<unknown>()
     entry.set('title', title)

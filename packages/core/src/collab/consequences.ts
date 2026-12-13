@@ -4,7 +4,7 @@ import { broken, ruled } from '../lib/rules'
 import { UNSETTLED } from '../lib/unsettled'
 import type { Filter } from '../lib/arrange'
 import * as blocks from './blocks'
-import { called, inside, many } from './outline'
+import { called, inside, many } from './structure-source'
 import * as records from './records'
 import { recordTitle } from './rows'
 import * as saving from './saved-blocks'
@@ -81,14 +81,14 @@ function around(doc: Y.Doc): () => Pick<Found, 'stopped' | 'lacking'> {
   const working = records.workingCalculations(doc)
   const lacking = lackingByBlock(doc)
   // Named as they are called before the change, which may take the table or field an unnamed block is called by.
-  const outline = blocks.outlineOf(doc)
-  const names = new Map(blocks.listBlocks(doc).map((block) => [block.id, called(outline, block)]))
+  const source = blocks.structureSourceOf(doc)
+  const names = new Map(blocks.listBlocks(doc).map((block) => [block.id, called(source, block)]))
   return () => {
     const still = records.workingCalculations(doc)
     const stopped = [...working].filter((id) => !still.has(id) && records.getField(doc, id)).map((id) => records.getField(doc, id)!.name || 'Untitled')
     const now = lackingByBlock(doc)
     const left = blocks.listBlocks(doc).filter((block) => fresh(lacking.get(block.id) ?? new Set(), now.get(block.id) ?? new Set()) > 0)
-    return nonZero({ stopped, lacking: left.map((block) => names.get(block.id) ?? called(blocks.outlineOf(doc), block)) })
+    return nonZero({ stopped, lacking: left.map((block) => names.get(block.id) ?? called(blocks.structureSourceOf(doc), block)) })
   }
 }
 
@@ -160,9 +160,9 @@ export function foresee(doc: Y.Doc, op: string, args: Args): (() => Found | null
       const all = blocks.listBlocks(doc)
       const within = inside(all, block.id)
       const doomed = new Set([block.id, ...within])
-      const outline = blocks.outlineOf(doc)
-      const openedBy = all.filter((each) => !doomed.has(each.id) && many(each) && each.opens !== undefined && doomed.has(each.opens)).map((each) => called(outline, each))
-      const found: Found = { of: { kind: 'block', id: block.id, name: called(outline, block) }, structure: true, ...nonZero({ inside: within.length, openedBy }) }
+      const source = blocks.structureSourceOf(doc)
+      const openedBy = all.filter((each) => !doomed.has(each.id) && many(each) && each.opens !== undefined && doomed.has(each.opens)).map((each) => called(source, each))
+      const found: Found = { of: { kind: 'block', id: block.id, name: called(source, block) }, structure: true, ...nonZero({ inside: within.length, openedBy }) }
       return () => found
     }
     case 'change_field': {
@@ -189,7 +189,7 @@ export function foresee(doc: Y.Doc, op: string, args: Args): (() => Found | null
       const origin = replace === undefined ? null : saving.originOf(doc, replace)
       if (!block || !origin) return null
       const from = typeof args.from === 'object' && args.from !== null ? (args.from as Args) : {}
-      const found: Found = { of: { kind: 'block', id: block.id, name: called(blocks.outlineOf(doc), block) }, replaced: from.block === origin.block && from.version === origin.version ? 'again' : 'newer' }
+      const found: Found = { of: { kind: 'block', id: block.id, name: called(blocks.structureSourceOf(doc), block) }, replaced: from.block === origin.block && from.version === origin.version ? 'again' : 'newer' }
       return () => found
     }
     default:

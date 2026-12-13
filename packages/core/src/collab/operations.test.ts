@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyChanges, OperationError, readBlock, readStructureSummary, readPaged, readRecords, readStructure, versionsNamed, whatIf, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
+import { applyChanges, OperationError, readBlock, readDocumentSummary, readPaged, readRecords, readStructure, versionsNamed, whatIf, type Past, type ReadList, type ReadPage, type ReadRecord } from './operations'
 import { UNSETTLED_WORDS } from '../lib/unsettled'
 import { missingBlocks } from './blocks'
 import { channelOf, type Change } from './channel'
@@ -62,7 +62,7 @@ describe('conflicts over names, configuration and places', () => {
   it('lists them with the structure and settles one by keeping a candidate', () => {
     const doc = tasks()
     addPlaceConflict(doc, { map: 'fields', id: 't-title', key: 'name' }, [{ value: 'Chore', by: 'Ana' }, { value: 'Job', by: 'Ben' }])
-    expect(readStructureSummary(doc).conflicts).toMatchObject([{ map: 'fields', id: 't-title', key: 'name', candidates: [{ value: 'Chore' }, { value: 'Job' }, { by: 'unknown' }] }])
+    expect(readDocumentSummary(doc).conflicts).toMatchObject([{ map: 'fields', id: 't-title', key: 'name', candidates: [{ value: 'Chore' }, { value: 'Job' }, { by: 'unknown' }] }])
     expect(() => applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Other' }])).toThrow(OperationError)
     applyChanges(doc, [{ op: 'settle_conflict', map: 'fields', id: 't-title', key: 'name', value: 'Job' }])
     expect(readStructure(doc).tables[0]!.fields.find((field) => field.id === 't-title')!.name).toBe('Job')
@@ -89,7 +89,7 @@ describe('conflicts over names, configuration and places', () => {
     expect(title).not.toHaveProperty('description')
     expect(title.name).toBe('Task')
     expect(title.unsettled).toEqual(['required', 'description'])
-    expect(readStructureSummary(doc).tables[0]).toMatchObject({ unsettled: ['nameBy'], fields: expect.arrayContaining([expect.objectContaining({ id: 't-title', unsettled: ['required', 'description'] })]) })
+    expect(readDocumentSummary(doc).tables[0]).toMatchObject({ unsettled: ['nameBy'], fields: expect.arrayContaining([expect.objectContaining({ id: 't-title', unsettled: ['required', 'description'] })]) })
     const conflicts = readStructure(doc).conflicts!
     for (const key of ['required', 'description', 'nameBy']) expect(conflicts.find((each) => each.key === key)).not.toHaveProperty('standing')
     expect(conflicts.find((each) => each.key === 'name')).toMatchObject({ standing: 'Task' })
@@ -234,7 +234,7 @@ describe('reading a document as data', () => {
     expect(() => applyChanges(doc, [{ op: 'name_records_by', field: 't-title' }])).toThrow('"of" must be a string')
     expect(() => readRecords(doc)).toThrow('give "table", "record" or "block"')
     expect(readStructure(doc)).not.toHaveProperty('fields')
-    expect(readStructureSummary(doc)).not.toHaveProperty('fields')
+    expect(readDocumentSummary(doc)).not.toHaveProperty('fields')
   })
 
   it('knows no list field: none can be added, and a field is added only to a table that exists', () => {
@@ -408,7 +408,7 @@ describe('changing a document through named operations', () => {
     expect(readStructure(doc).tables[0]!.nameBy).toBe('r-name')
     applyChanges(doc, [{ op: 'name_records_by', of: 'r-places', field: 'r-contact' }])
     expect(readStructure(doc).tables[0]!.nameBy).toBe('r-contact')
-    expect(readStructureSummary(doc).tables[0]!.nameBy).toBe('r-contact')
+    expect(readDocumentSummary(doc).tables[0]!.nameBy).toBe('r-contact')
     expect(() => applyChanges(doc, [{ op: 'name_records_by', of: 'r-notes', field: 'r-name' }])).toThrow(OperationError)
 
     const [table, , second] = applyChanges(doc, [
@@ -435,7 +435,7 @@ describe('reading a document the way a person moves through it', () => {
 
   it('summarizes the tables with their fields, leaving the detail to the full structure', () => {
     const { doc } = restaurants()
-    const summary = readStructureSummary(doc)
+    const summary = readDocumentSummary(doc)
     expect(summary.tables).toMatchObject([{ id: 'r-places', name: 'Places', nameBy: 'r-name' }])
     expect(summary.tables[0]!.fields).toEqual([
       { id: 'r-name', name: 'Restaurant', kind: 'text' },
@@ -447,7 +447,7 @@ describe('reading a document the way a person moves through it', () => {
 
   it('counts a choice field\'s choices in the summary without listing them', () => {
     const doc = tasks()
-    expect(readStructureSummary(doc).tables[0]!.fields.find((field) => field.id === 't-status')).toEqual({ id: 't-status', name: 'Status', kind: 'choice', choices: 4 })
+    expect(readDocumentSummary(doc).tables[0]!.fields.find((field) => field.id === 't-status')).toEqual({ id: 't-status', name: 'Status', kind: 'choice', choices: 4 })
   })
 
   it('reads a level as its records in full, never a part of one', () => {
@@ -509,14 +509,14 @@ describe('tables and references as data', () => {
 
   it('outlines each table with its fields and where its references point', () => {
     const { doc, ids } = orders()
-    const summary = readStructureSummary(doc)
+    const summary = readDocumentSummary(doc)
     expect(summary.tables.map((table) => [table.name, table.fields.map((field) => field.name)])).toEqual([
       ['Restaurants', ['Name']],
       ['Orders', ['What', 'Restaurant']],
     ])
     expect(summary.tables[1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
     expect(readStructure(doc).tables[1]!.fields[1]).toMatchObject({ kind: 'reference', target: ids.restaurants })
-    expect(readStructureSummary(new Y.Doc()).tables).toEqual([])
+    expect(readDocumentSummary(new Y.Doc()).tables).toEqual([])
   })
 
   it('sets every record a reference that holds several points at in one value, and narrows a block by any of them', () => {
@@ -558,7 +558,7 @@ describe('tables and references as data', () => {
     applyChanges(doc, [{ op: 'change_table', table: ids.orders, name: 'Meals' }, { op: 'delete_table', table: ids.restaurants }], {}, { confirm: true })
     expect(readStructure(doc).tables).toMatchObject([{ name: 'Meals' }])
     expect(() => applyChanges(doc, [{ op: 'change_table', table: ids.orders }])).toThrow(OperationError)
-    expect(readStructureSummary(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
+    expect(readDocumentSummary(doc).tables!.map((table) => table.name)).toEqual(['Meals'])
     expect((readPaged(doc, { table: ids.orders! }) as ReadList<ReadRecord>).records).toEqual([{ id: ids.pancakes, values: { [ids.what!]: 'Pancakes' } }])
   })
 
@@ -604,7 +604,7 @@ describe('what a document shows, as data', () => {
   it('is its blocks and nothing else: pages, named views and saved views are not read or changed', () => {
     const doc = tasks()
     expect(Object.keys(readStructure(doc)).sort()).toEqual(['blocks', 'tables'])
-    expect(readStructureSummary(doc)).not.toHaveProperty('views')
+    expect(readDocumentSummary(doc)).not.toHaveProperty('views')
     for (const op of ['set_screen', 'delete_screen', 'set_start', 'add_lens', 'change_lens', 'delete_lens', 'add_view', 'change_view', 'delete_view']) {
       expect(() => applyChanges(doc, [{ op, id: 'x', name: 'x', screen: { kind: 'tabs', name: '', views: [] } }]), op).toThrow('unknown operation')
     }

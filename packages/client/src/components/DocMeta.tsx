@@ -23,9 +23,9 @@ export function DocMeta({ editedAt, handle, collection, children }: { editedAt: 
   const fullnessSaid = useFullnessAnnouncement(fullness)
 
   return (
-    <div className="doc__meta">
+    <div className="document__meta">
       {readOnly && (
-        <span className="doc__read-only" title="You are a reader in this collection. Changes you make here are not kept.">
+        <span className="document__read-only" title="You are a reader in this collection. Changes you make here are not kept.">
           Read only
         </span>
       )}
@@ -52,7 +52,7 @@ export function DocMeta({ editedAt, handle, collection, children }: { editedAt: 
         {fullnessSaid}
       </span>
       {editedAt > 0 && (
-        <span className="doc__updated" title="Last change">
+        <span className="document__updated" title="Last change">
           Edited {relativeTime(editedAt)}
         </span>
       )}

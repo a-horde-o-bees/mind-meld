@@ -40,7 +40,7 @@ function collabIn(source: string, at = ['../collab/', '@mind-meld/core/collab/']
 
 const collabTaken = (file: string, at?: string[]) => collabIn(readFileSync(new URL(file, import.meta.url), 'utf8'), at)
 
-const OUTLINE = '../../../core/src/collab/outline.ts'
+const STRUCTURE_SOURCE = '../../../core/src/collab/structure-source.ts'
 
 // Where a component reaches a Yjs document's storage itself, past any module: taking a type out of it, or listening to it.
 const reachesStorage = (file: string): string[] => readFileSync(new URL(file, import.meta.url), 'utf8').match(/\.(getMap|getArray|getText|getXmlFragment|observe|observeDeep)\(|\.on\('update'|^import (?!type)[^\n]*from 'yjs'/gm) ?? []
@@ -51,7 +51,7 @@ describe('the views and panels that read a document only through the channel', (
     expect(collabTaken('./ConflictsPanel.tsx')).toEqual({})
     expect(collabTaken('./Filters.tsx')).toEqual({})
     expect(collabTaken('./CodedSetup.tsx')).toEqual({})
-    expect(collabTaken('./BlockMenu.tsx')).toEqual({ outline: ['openingBlocks', 'openingName', 'openingOn'] })
+    expect(collabTaken('./BlockMenu.tsx')).toEqual({ 'structure-source': ['openingBlocks', 'openingName', 'openingOn'] })
     // Proof the reading finds imports, so an empty answer is not a pass: each of these four still takes types.
     for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu']) expect(readFileSync(new URL(`./${file}.tsx`, import.meta.url), 'utf8')).toMatch(/import type \{ Reading \} from '@mind-meld\/core\/collab\/reading'/)
   })
@@ -60,7 +60,7 @@ describe('the views and panels that read a document only through the channel', (
     expect(collabTaken('./BlocksEditor.tsx')).toEqual({
       // A text block's words are typed into where they are kept.
       blocks: ['blockText'],
-      outline: ['KIND_NAMES', 'blocksIn', 'called', 'fitsIn', 'handedIn', 'holdersFor', 'many', 'offers', 'openingBlocks', 'openingName', 'outlineBlocks', 'opensTargets', 'recordBlockOf', 'rewiring', 'throughFields'].sort(),
+      'structure-source': ['KIND_NAMES', 'blocksIn', 'called', 'fitsIn', 'handedIn', 'holdersFor', 'many', 'offers', 'openingBlocks', 'openingName', 'blocksTopToBottom', 'opensTargets', 'recordBlockOf', 'rewiring', 'throughFields'].sort(),
       channel: ['changeAsking'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
@@ -80,7 +80,7 @@ describe('the views and panels that read a document only through the channel', (
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
       operations: ['NoRoom', 'OperationError'],
-      outline: ['fieldsFor', 'matchFields', 'matchSlots', 'unfilled'],
+      'structure-source': ['fieldsFor', 'matchFields', 'matchSlots', 'unfilled'],
       records: ['RefusedChange'],
       'saved-blocks': [
         // Take no document.
@@ -120,7 +120,7 @@ describe('the views and panels that read a document only through the channel', (
       online: ['onlineOf'],
       // Why the collection's channel refused the icon of a template.
       operations: ['OperationError'],
-      outline: ['blocksIn', 'openingBlocks', 'openingOn', 'recordBlockOf'],
+      'structure-source': ['blocksIn', 'openingBlocks', 'openingOn', 'recordBlockOf'],
       'read-only': ['ReadOnlyProvider', 'useReadOnly'],
       reading: ['readingOf'],
       // duplicates, holds, inTable and nests take no document. The channel does not carry the rest: formatted text where it is
@@ -139,7 +139,7 @@ describe('the views and panels that read a document only through the channel', (
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
       fullness: ['useRefusing'],
       operations: ['NoRoom', 'OperationError'],
-      outline: ['calculationSources'],
+      'structure-source': ['calculationSources'],
       // None takes a document.
       records: ['CHANGEABLE_KINDS', 'FIELD_KINDS', 'canBeUnique', 'canChangeKind'],
       'structure-diff': ['levelKey', 'tableKey'],
@@ -175,10 +175,10 @@ describe('the views and panels that read a document only through the channel', (
   })
 
   it('work out what they show from what was read with modules that reach no document', () => {
-    expect(readFileSync(new URL(OUTLINE, import.meta.url), 'utf8')).not.toMatch(/Y\.Doc|'yjs'/)
-    expect(reachesStorage(OUTLINE)).toEqual([])
+    expect(readFileSync(new URL(STRUCTURE_SOURCE, import.meta.url), 'utf8')).not.toMatch(/Y\.Doc|'yjs'/)
+    expect(reachesStorage(STRUCTURE_SOURCE)).toEqual([])
     // A field's nesting and the error a refused block throws take no document. Proof the reading finds imports, so an empty answer is not a pass.
-    expect(collabTaken(OUTLINE, ['./'])).toEqual({ records: ['RefusedChange', 'nests'] })
+    expect(collabTaken(STRUCTURE_SOURCE, ['./'])).toEqual({ records: ['RefusedChange', 'nests'] })
   })
 
   it('cannot slip a read past the reading: a module taken whole, loaded as it runs or named another way is refused', () => {
@@ -186,8 +186,8 @@ describe('the views and panels that read a document only through the channel', (
     expect(() => collabIn("import * as records from '@mind-meld/core/collab/records'")).toThrow('takes all of collab/records')
     expect(() => collabIn("import records from '@mind-meld/core/collab/records'")).toThrow('takes all of collab/records')
     expect(() => collabIn("import * as hooks from '../collab/hooks'")).toThrow('takes all of collab/hooks')
-    expect(() => collabIn("import { getField } from '@mind-meld/core/collab/outline'\nconst records = await import('@mind-meld/core/collab/records')")).toThrow('loads a module as it runs')
-    expect(() => collabIn("import { getField } from '@mind-meld/core/collab/outline'\nimport {\n  // the one that reads\n  listFields,\n} from '@mind-meld/core/collab/records'")).toThrow('names a collab module 2 times and 1 were read')
+    expect(() => collabIn("import { getField } from '@mind-meld/core/collab/structure-source'\nconst records = await import('@mind-meld/core/collab/records')")).toThrow('loads a module as it runs')
+    expect(() => collabIn("import { getField } from '@mind-meld/core/collab/structure-source'\nimport {\n  // the one that reads\n  listFields,\n} from '@mind-meld/core/collab/records'")).toThrow('names a collab module 2 times and 1 were read')
   })
 })
 

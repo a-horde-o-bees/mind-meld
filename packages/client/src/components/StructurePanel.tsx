@@ -3,7 +3,7 @@ import { FIELD_KINDS, canBeUnique, canChangeKind, CHANGEABLE_KINDS, type Value, 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/core/collab/channel'
 import { NoRoom, OperationError } from '@mind-meld/core/collab/operations'
-import { calculationSources } from '@mind-meld/core/collab/outline'
+import { calculationSources } from '@mind-meld/core/collab/structure-source'
 import type { Reading } from '@mind-meld/core/collab/reading'
 import { KIND_LABELS, StructureMark, UnsettledMark, structureNote, useReading, useWas } from './RecordsView'
 import { UNSETTLED_WORDS, isUnsettled } from '@mind-meld/core/lib/unsettled'

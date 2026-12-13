@@ -3,7 +3,7 @@ import { RESTORES, type Restore } from './restore'
 import { structureChanges } from './structure-diff'
 import { spotsOf, type NamedWriter, type Glow } from './spots'
 import type { Seen } from '../lib/seen'
-import { openingBlocks } from './outline'
+import { openingBlocks } from './structure-source'
 import type { Reading } from './reading'
 import { accountOf, writerName } from '../lib/writers'
 

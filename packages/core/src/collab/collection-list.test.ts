@@ -111,9 +111,9 @@ describe('folders in a collection', () => {
     expect(moveFolder(a, one, two, 0)).toBe(true)
     expect(moveFolder(b, two, one, 0)).toBe(true)
     sync(a, b)
-    const tree = (doc: Y.Doc) => listFolders(doc).map((folder) => [folder.id, folder.parent, folder.flag])
+    const tree = (doc: Y.Doc) => listFolders(doc).map((folder) => [folder.id, folder.parent, folder.unplaced])
     expect(tree(a)).toEqual(tree(b))
-    const lifted = listFolders(a).filter((folder) => folder.flag === 'loop')
+    const lifted = listFolders(a).filter((folder) => folder.unplaced === 'loop')
     expect(lifted.map((folder) => folder.id)).toEqual([one < two ? one : two])
     expect(lifted[0]!.parent).toBeNull()
   })
@@ -128,7 +128,7 @@ describe('folders in a collection', () => {
     moveFolder(a, japan, trips, 0)
     deleteFolder(b, trips)
     sync(a, b)
-    expect(listFolders(a).map((folder) => [folder.title, folder.parent, folder.flag])).toEqual([['Japan', null, 'orphan']])
+    expect(listFolders(a).map((folder) => [folder.title, folder.parent, folder.unplaced])).toEqual([['Japan', null, 'orphan']])
   })
 
   it('leaves the folder behind when a document moves to another collection', () => {

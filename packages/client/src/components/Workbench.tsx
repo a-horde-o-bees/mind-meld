@@ -25,7 +25,7 @@ import { RecordsView } from './RecordsView'
 import type { SavedSetSource } from './SavedBlocks'
 import { RenameInput } from './ui'
 
-const Workspace = createContext<{ collections: Collection[]; selfId: string; selfName: string }>({ collections: [], selfId: '', selfName: '' })
+const Collections = createContext<{ collections: Collection[]; selfId: string; selfName: string }>({ collections: [], selfId: '', selfName: '' })
 
 /** A marker inside each rendered document, by panel id. Its parent is the pane a thumbnail is taken of. */
 const paneMarkers = new Map<string, HTMLElement>()
@@ -171,7 +171,7 @@ export function Workbench({
   }, [api, collections])
 
   return (
-    <Workspace.Provider value={{ collections, selfId: self.id, selfName: self.name }}>
+    <Collections.Provider value={{ collections, selfId: self.id, selfName: self.name }}>
       {phone && (
         <PhoneBar
           pane={phone}
@@ -201,7 +201,7 @@ export function Workbench({
           setApi(event.api)
         }}
       />
-    </Workspace.Provider>
+    </Collections.Provider>
   )
 }
 
@@ -216,7 +216,7 @@ function restore(api: DockviewApi, userId: string): void {
 }
 
 function useListed(tab: Tab) {
-  const { collections, selfId, selfName } = useContext(Workspace)
+  const { collections, selfId, selfName } = useContext(Collections)
   const collection = collections.find((each) => each.id === tab.collectionId) ?? null
   const listHandle = useDoc(collection ? listRoomFor(tab.collectionId) : null, collection ? tab.collectionId : null)
   const listDoc = listHandle?.doc ?? null
@@ -421,7 +421,7 @@ function TabName({ tab }: { tab: Tab }) {
 }
 
 function CollectionName({ id }: { id: string }) {
-  const { collections } = useContext(Workspace)
+  const { collections } = useContext(Collections)
   return <>{collections.find((each) => each.id === id)?.name ?? ''}</>
 }
 
