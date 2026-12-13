@@ -31,7 +31,7 @@ describe('room names', () => {
     expect(isValidRoom('doc_a1b2c3')).toBe(false)
   })
 
-  it('rejects anything else', () => {
+  it('refuses anything else', () => {
     // Room names become storage names and appear in URLs, so traversal,
     // separators and unknown prefixes all have to be refused.
     expect(isValidRoom('../etc/passwd')).toBe(false)
@@ -163,7 +163,7 @@ describe('snapshot chunking', () => {
     expect(staleKeys(3, 3)).toEqual([])
   })
 
-  it('rejects a nonsensical chunk size', () => {
+  it('refuses a nonsensical chunk size', () => {
     expect(() => splitSnapshot(bytes(10), 0)).toThrow()
   })
 })

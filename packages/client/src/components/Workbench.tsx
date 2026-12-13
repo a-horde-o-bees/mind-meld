@@ -22,7 +22,7 @@ import { DocumentMenu, reporting } from './DocumentMenu'
 import { Overview } from './Overview'
 import { HistoryView } from './HistoryView'
 import { RecordsView } from './RecordsView'
-import type { SavedSetSource } from './SavedBlocks'
+import type { CollectionSavedBlocksSource } from './SavedBlocks'
 import { RenameInput } from './ui'
 
 const Collections = createContext<{ collections: Collection[]; selfId: string; selfName: string }>({ collections: [], selfId: '', selfName: '' })
@@ -445,8 +445,8 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
   // A block is saved for everyone to the document's collection, and for this person alone to their own.
   const own = collections.find((each) => each.personal && each.id !== collection?.id) ?? null
   const ownList = useDoc(own ? listRoomFor(own.id) : null, own?.id ?? null)?.doc ?? null
-  const savedSets = useMemo(
-    (): SavedSetSource[] => [
+  const savedBlockSources = useMemo(
+    (): CollectionSavedBlocksSource[] => [
       ...(collection && listDoc ? [{ collection: collection.id, label: collection.personal ? 'Private' : collection.name, list: listDoc, room: listRoomFor(collection.id), canSave: canWrite(collection), me: selfId }] : []),
       ...(own && ownList ? [{ collection: own.id, label: 'Private', list: ownList, room: listRoomFor(own.id), canSave: true, me: selfId }] : []),
     ],
@@ -474,7 +474,7 @@ function DocPane({ params }: IDockviewPanelProps<Tab>) {
             else paneMarkers.delete(id)
           }}
         />
-        {history ? <HistoryView collectionId={collection.id} listed={listed} live={handle} listDoc={listDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} listed={listed} handle={handle} listDoc={listDoc} savedSets={savedSets} />}
+        {history ? <HistoryView collectionId={collection.id} listed={listed} live={handle} listDoc={listDoc} canRestore={!readOnly} /> : <RecordsView collectionId={collection.id} collectionName={collection.name} listed={listed} handle={handle} listDoc={listDoc} savedBlockSources={savedBlockSources} />}
       </RoomProvider>
     </ReadOnlyProvider>
   )
