@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { NeedsAccepting, OperationError } from '@mind-meld/document/collab/operations'
-import { MIXED, OFFLINE, type OnlineChange } from '@mind-meld/document/collab/online'
-import { readFolders } from '@mind-meld/document/collab/contents'
+import { NeedsAccepting, OperationError } from '@mind-meld/core/collab/operations'
+import { MIXED, OFFLINE, type OnlineChange } from '@mind-meld/core/collab/online'
+import { readFolders } from '@mind-meld/core/collab/contents'
 import { contentsOf } from './contents'
 import { onlineOf, refusalSaid, serverOnline } from './online'
 

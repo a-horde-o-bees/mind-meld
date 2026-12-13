@@ -1,5 +1,5 @@
-import { changeAsking, type LocalCollection, type SavedEntry, type SavedTemplate } from '@mind-meld/document/collab/collection-channel'
-import type { ListedDocument } from '@mind-meld/document/lib/types'
+import { changeAsking, type LocalCollection, type SavedEntry, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
+import type { ListedDocument } from '@mind-meld/core/lib/types'
 
 /** Put a question to the person, answering whether they agree. */
 export type Ask = (question: string) => boolean

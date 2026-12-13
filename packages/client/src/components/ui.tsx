@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from 'react-dom'
 import { initials } from '../lib/format'
 import { useTypingRefused } from './RefusalNotice'
-import type { Person } from '@mind-meld/document/lib/types'
+import type { Person } from '@mind-meld/core/lib/types'
 
 function colorFor(id: string): string {
   let hash = 0

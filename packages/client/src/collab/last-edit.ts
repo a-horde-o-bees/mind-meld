@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type * as Y from 'yjs'
-import { touchListed } from '@mind-meld/document/collab/collection-list'
+import { touchListed } from '@mind-meld/core/collab/collection-list'
 import type { DocHandle } from './docs'
 
 /**

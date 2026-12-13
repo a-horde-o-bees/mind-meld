@@ -1,7 +1,7 @@
-import type { Consequence } from '@mind-meld/document/collab/consequences'
-import { onlineCollection, type CollectionChannel } from '@mind-meld/document/collab/collection-channel'
-import { NeedsAccepting, OperationError } from '@mind-meld/document/collab/operations'
-import { OFFLINE, type Online } from '@mind-meld/document/collab/online'
+import type { Consequence } from '@mind-meld/core/collab/consequences'
+import { onlineCollection, type CollectionChannel } from '@mind-meld/core/collab/collection-channel'
+import { NeedsAccepting, OperationError } from '@mind-meld/core/collab/operations'
+import { OFFLINE, type Online } from '@mind-meld/core/collab/online'
 
 /**
  * The online kind of a collection's channel, as this device reaches it: one

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { channelOf } from '@mind-meld/document/collab/channel'
+import { channelOf } from '@mind-meld/core/collab/channel'
 import { codedChannel, type CodedRecord } from './coded'
-import { applyChanges, readRecords, readStructure } from '@mind-meld/document/collab/operations'
-import type { Wire } from '@mind-meld/document/lib/block'
+import { applyChanges, readRecords, readStructure } from '@mind-meld/core/collab/operations'
+import type { Wire } from '@mind-meld/core/lib/block'
 
 const WEEKLY = { start: '2026-01-05', repeat: { kind: 'weekly', every: 1, days: [1] } }
 

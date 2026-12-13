@@ -1,4 +1,4 @@
-import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
+import { DOCUMENT_BACKSTOP, DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
 
 /**
  * The numbers that bound what one account, collection, address or network can

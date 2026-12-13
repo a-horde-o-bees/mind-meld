@@ -1,5 +1,5 @@
-import type { CollectionChannel } from '@mind-meld/document/collab/collection-channel'
-import type { CollectionStorage, HistorySizes } from '@mind-meld/document/collab/online'
+import type { CollectionChannel } from '@mind-meld/core/collab/collection-channel'
+import type { CollectionStorage, HistorySizes } from '@mind-meld/core/collab/online'
 
 export type { CollectionStorage, HistorySizes }
 

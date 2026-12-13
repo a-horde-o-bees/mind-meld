@@ -1,6 +1,6 @@
-import type { Consequence } from '@mind-meld/document/collab/consequences'
-import { changesOf, type ContentsWhatIf } from '@mind-meld/document/collab/contents'
-import { NeedsAccepting, OperationError, type Accepting } from '@mind-meld/document/collab/operations'
+import type { Consequence } from '@mind-meld/core/collab/consequences'
+import { changesOf, type ContentsWhatIf } from '@mind-meld/core/collab/contents'
+import { NeedsAccepting, OperationError, type Accepting } from '@mind-meld/core/collab/operations'
 import {
   DISCARD_BEFORE,
   isOnlineOp,
@@ -13,8 +13,8 @@ import {
   type OnlineDone,
   type OnlineOp,
   type OnlineRead,
-} from '@mind-meld/document/collab/online'
-import type { ListedDocument } from '@mind-meld/document/lib/types'
+} from '@mind-meld/core/collab/online'
+import type { ListedDocument } from '@mind-meld/core/lib/types'
 import type { RoomCall } from './agent'
 import {
   canWrite,

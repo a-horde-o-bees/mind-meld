@@ -16,7 +16,7 @@
     "@dnd-kit/react": "0.5.3",
     "@headless-tree/core": "1.8.1",
     "@headless-tree/react": "1.8.1",
-    "@mind-meld/document": "0.1.0",
+    "@mind-meld/core": "0.1.0",
     "better-auth": "^1.7.29",
     "dockview-react": "8.11.1",
     "html-to-image": "^1.11.13",

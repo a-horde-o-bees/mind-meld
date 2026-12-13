@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { hueAt } from './colours'
 import { createHighlights, GLOW_MS, readWriters, showIn, type Glow } from './highlights'
-import { deleteRecord, renameField, richText, setValue } from '@mind-meld/document/collab/records'
-import { addField, addRecord } from '@mind-meld/document/collab/things'
-import { writerName } from '@mind-meld/document/lib/writers'
+import { deleteRecord, renameField, richText, setValue } from '@mind-meld/core/collab/records'
+import { addField, addRecord } from '@mind-meld/core/collab/things'
+import { writerName } from '@mind-meld/core/lib/writers'
 
 const REMOTE = 'remote'
 const ADA = { id: 'u-ada', name: 'Ada' }

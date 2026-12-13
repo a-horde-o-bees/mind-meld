@@ -1,7 +1,7 @@
 import * as Y from 'yjs'
-import { accountOf, UNKNOWN_WRITER, writerName } from '@mind-meld/document/lib/writers'
+import { accountOf, UNKNOWN_WRITER, writerName } from '@mind-meld/core/lib/writers'
 import { createColours, type Colours } from './colours'
-import { spotsOf, type NamedWriter, type Glow } from '@mind-meld/document/collab/spots'
+import { spotsOf, type NamedWriter, type Glow } from '@mind-meld/core/collab/spots'
 
 /**
  * Which parts of a document someone else just changed, and who it was.

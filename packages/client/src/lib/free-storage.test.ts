@@ -1,4 +1,4 @@
-import type { CollectionChannel } from '@mind-meld/document/collab/collection-channel'
+import type { CollectionChannel } from '@mind-meld/core/collab/collection-channel'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ACROSS_MIDNIGHT,

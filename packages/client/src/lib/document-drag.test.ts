@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { dropVerdict, type TreeDrag } from './document-drag'
-import type { ListedDocument } from '@mind-meld/document/lib/types'
+import type { ListedDocument } from '@mind-meld/core/lib/types'
 
 const listed = { id: 'd1', type: 'document', title: 'Plan' } as ListedDocument
 const folder = { id: 'f1', title: 'Trips', order: 'a', parent: null, flag: null }

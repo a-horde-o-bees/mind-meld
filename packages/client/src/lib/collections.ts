@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { onCollectionsChanged } from '../collab/notices'
 import { serverOnline } from '../collab/online'
-import { keyBetween, keysBetween } from '@mind-meld/document/lib/fractional'
-import type { CollectionSummary, Invite, Member, ReceivedInvite, Role } from '@mind-meld/document/collab/online'
+import { keyBetween, keysBetween } from '@mind-meld/core/lib/fractional'
+import type { CollectionSummary, Invite, Member, ReceivedInvite, Role } from '@mind-meld/core/collab/online'
 
 export type { Invite, Member, ReceivedInvite, Role }
 

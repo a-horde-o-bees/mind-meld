@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { normalize } from '@mind-meld/document/collab/normalize'
-import { addField, addRecord, listRecords } from '@mind-meld/document/collab/things'
+import { normalize } from '@mind-meld/core/collab/normalize'
+import { addField, addRecord, listRecords } from '@mind-meld/core/collab/things'
 import { ENTRIES_PER_PAGE, History, newFillRun } from '../src/history'
 import { memoryStorage } from './history-storage'
 

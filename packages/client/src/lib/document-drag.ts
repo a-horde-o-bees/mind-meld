@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type * as Y from 'yjs'
-import type { Folder } from '@mind-meld/document/collab/collection-channel'
-import type { ListedDocument } from '@mind-meld/document/lib/types'
+import type { Folder } from '@mind-meld/core/collab/collection-channel'
+import type { ListedDocument } from '@mind-meld/core/lib/types'
 
 /**
  * What is being dragged out of a collection's tree. The browser hides a

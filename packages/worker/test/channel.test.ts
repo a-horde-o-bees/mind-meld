@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 // What a module takes from the document package, by the names it imports.
 const taken = (file: string): string[] => {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-  return [...source.matchAll(/import\s*\{([^}]*)\}\s*from '@mind-meld\/document\/[^']+'/g)]
+  return [...source.matchAll(/import\s*\{([^}]*)\}\s*from '@mind-meld\/core\/[^']+'/g)]
     .flatMap((found) => found[1]!.split(','))
     .map((name) => name.trim().replace(/^type\s+/, ''))
     .filter((name) => name !== '')
@@ -30,10 +30,10 @@ const fromFills = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.ts'))
   .flatMap((file) => {
     const source = readFileSync(new URL(file, SRC), 'utf8')
-    const named = [...source.matchAll(/(?:import|export)\s+(?:type\s+)?\{([^}]*)\}\s*from\s*'@mind-meld\/document\/collab\/templates'/g)].flatMap((found) =>
+    const named = [...source.matchAll(/(?:import|export)\s+(?:type\s+)?\{([^}]*)\}\s*from\s*'@mind-meld\/core\/collab\/templates'/g)].flatMap((found) =>
       found[1]!.split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]!),
     )
-    const whole = /(?:import|export)\s+\*[^']*'@mind-meld\/document\/collab\/templates'/.test(source) ? ['*'] : []
+    const whole = /(?:import|export)\s+\*[^']*'@mind-meld\/core\/collab\/templates'/.test(source) ? ['*'] : []
     return [...named, ...whole].filter((name) => name !== '')
   })
 

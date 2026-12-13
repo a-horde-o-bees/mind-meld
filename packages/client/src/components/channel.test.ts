@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 // What a module takes from one of the collab modules, by the names it imports.
 const taken = (file: string, from = 'records'): string[] => {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-  const found = new RegExp(`import\\s*\\{([^}]*)\\}\\s*from '(?:\\.\\./collab|@mind-meld/document/collab)/${from}'`).exec(source)
+  const found = new RegExp(`import\\s*\\{([^}]*)\\}\\s*from '(?:\\.\\./collab|@mind-meld/core/collab)/${from}'`).exec(source)
   return (found?.[1] ?? '').split(',').map((name) => name.trim().replace(/^type\s+/, '')).filter((name) => name !== '')
 }
 
@@ -15,7 +15,7 @@ const writes = (names: string[]) => names.filter((name) => /^(add|set|change|del
 // What a module takes from the collab modules, `at` being the ways it names them: the values it imports from each, by
 // module, leaving out types. Anything that would take a module whole, load one as it runs, or name one in a way not
 // read as an import fails the reading.
-function collabIn(source: string, at = ['../collab/', '@mind-meld/document/collab/']): Record<string, string[]> {
+function collabIn(source: string, at = ['../collab/', '@mind-meld/core/collab/']): Record<string, string[]> {
   if (/\bimport\s*\(|\brequire\s*\(/.test(source)) throw new Error('it loads a module as it runs')
   const quoted = `'(?:${at.map((each) => each.replace(/[./]/g, (char) => `\\${char}`)).join('|')})`
   const found: Record<string, string[]> = {}
@@ -40,7 +40,7 @@ function collabIn(source: string, at = ['../collab/', '@mind-meld/document/colla
 
 const collabTaken = (file: string, at?: string[]) => collabIn(readFileSync(new URL(file, import.meta.url), 'utf8'), at)
 
-const OUTLINE = '../../../document/src/collab/outline.ts'
+const OUTLINE = '../../../core/src/collab/outline.ts'
 
 // Where a component reaches a Yjs document's storage itself, past any module: taking a type out of it, or listening to it.
 const reachesStorage = (file: string): string[] => readFileSync(new URL(file, import.meta.url), 'utf8').match(/\.(getMap|getArray|getText|getXmlFragment|observe|observeDeep)\(|\.on\('update'|^import (?!type)[^\n]*from 'yjs'/gm) ?? []
@@ -53,7 +53,7 @@ describe('the views and panels that read a document only through the channel', (
     expect(collabTaken('./CodedSetup.tsx')).toEqual({})
     expect(collabTaken('./BlockMenu.tsx')).toEqual({ outline: ['openingBlocks', 'openingName', 'openingOn'] })
     // Proof the reading finds imports, so an empty answer is not a pass: each of these four still takes types.
-    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu']) expect(readFileSync(new URL(`./${file}.tsx`, import.meta.url), 'utf8')).toMatch(/import type \{ Reading \} from '@mind-meld\/document\/collab\/reading'/)
+    for (const file of ['ConflictsPanel', 'Filters', 'CodedSetup', 'BlockMenu']) expect(readFileSync(new URL(`./${file}.tsx`, import.meta.url), 'utf8')).toMatch(/import type \{ Reading \} from '@mind-meld\/core\/collab\/reading'/)
   })
 
   it('take nothing from the collab modules that reads or writes a document: the blocks editor', () => {
@@ -182,12 +182,12 @@ describe('the views and panels that read a document only through the channel', (
   })
 
   it('cannot slip a read past the reading: a module taken whole, loaded as it runs or named another way is refused', () => {
-    expect(collabIn("import { type Field, listFields } from '@mind-meld/document/collab/records'\nimport type { Reading } from '@mind-meld/document/collab/reading'\nimport { useYValue } from '../collab/hooks'")).toEqual({ records: ['listFields'], hooks: ['useYValue'] })
-    expect(() => collabIn("import * as records from '@mind-meld/document/collab/records'")).toThrow('takes all of collab/records')
-    expect(() => collabIn("import records from '@mind-meld/document/collab/records'")).toThrow('takes all of collab/records')
+    expect(collabIn("import { type Field, listFields } from '@mind-meld/core/collab/records'\nimport type { Reading } from '@mind-meld/core/collab/reading'\nimport { useYValue } from '../collab/hooks'")).toEqual({ records: ['listFields'], hooks: ['useYValue'] })
+    expect(() => collabIn("import * as records from '@mind-meld/core/collab/records'")).toThrow('takes all of collab/records')
+    expect(() => collabIn("import records from '@mind-meld/core/collab/records'")).toThrow('takes all of collab/records')
     expect(() => collabIn("import * as hooks from '../collab/hooks'")).toThrow('takes all of collab/hooks')
-    expect(() => collabIn("import { getField } from '@mind-meld/document/collab/outline'\nconst records = await import('@mind-meld/document/collab/records')")).toThrow('loads a module as it runs')
-    expect(() => collabIn("import { getField } from '@mind-meld/document/collab/outline'\nimport {\n  // the one that reads\n  listFields,\n} from '@mind-meld/document/collab/records'")).toThrow('names a collab module 2 times and 1 were read')
+    expect(() => collabIn("import { getField } from '@mind-meld/core/collab/outline'\nconst records = await import('@mind-meld/core/collab/records')")).toThrow('loads a module as it runs')
+    expect(() => collabIn("import { getField } from '@mind-meld/core/collab/outline'\nimport {\n  // the one that reads\n  listFields,\n} from '@mind-meld/core/collab/records'")).toThrow('names a collab module 2 times and 1 were read')
   })
 })
 
@@ -204,13 +204,13 @@ describe('the history and the choice of a template', () => {
 
 // Every module under the client's src and the document package's, apart from tests, with the names it takes from each module it imports or re-exports from, that module given by its path under packages.
 const PACKAGES = new URL('../../../', import.meta.url)
-const imports = ['client/src/', 'document/src/']
+const imports = ['client/src/', 'core/src/']
   .flatMap((dir) => readdirSync(new URL(dir, PACKAGES), { recursive: true, encoding: 'utf8' }).map((file) => dir + file.split('\\').join('/')))
   .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
   .flatMap((file) => {
     const source = readFileSync(new URL(file, PACKAGES), 'utf8')
     const from = (spec: string) =>
-      spec.startsWith('.') ? posix.join(posix.dirname(file), spec) : spec.startsWith('@mind-meld/document/') ? `document/src/${spec.slice('@mind-meld/document/'.length)}` : spec
+      spec.startsWith('.') ? posix.join(posix.dirname(file), spec) : spec.startsWith('@mind-meld/core/') ? `core/src/${spec.slice('@mind-meld/core/'.length)}` : spec
     const named = [...source.matchAll(/(?:import|export)\s+(?:type\s+)?\{([^}]*)\}\s*from\s*'([^']+)'/g)].map((found) => ({
       file,
       from: from(found[2]!),
@@ -220,7 +220,7 @@ const imports = ['client/src/', 'document/src/']
     return [...named, ...whole]
   })
 
-const TEMPLATES = 'document/src/collab/templates'
+const TEMPLATES = 'core/src/collab/templates'
 
 // The modules that take `name` from `module`, a module that takes all of it included.
 const importers = (name: string, module: string): string[] =>
@@ -229,11 +229,11 @@ const importers = (name: string, module: string): string[] =>
 describe('filling a document directly, which is done only as it is made', () => {
   it('is reached only from making a document and from the channel: nothing else takes a fill', () => {
     // Proof the scan finds the modules that take a fill, and reads the components, so an empty answer is not a pass.
-    expect(importers('applyTemplate', TEMPLATES)).toContain('document/src/collab/operations.ts')
+    expect(importers('applyTemplate', TEMPLATES)).toContain('core/src/collab/operations.ts')
     expect(importers('applyTemplateStructure', TEMPLATES)).toContain('client/src/collab/transfer.ts')
     expect(importers('starterOf', 'client/src/collab/transfer')).toContain('client/src/components/NewDocumentMenu.tsx')
 
-    expect(importers('applyTemplate', TEMPLATES).filter((file) => !['document/src/collab/operations.ts', 'client/src/collab/transfer.ts'].includes(file))).toEqual([])
+    expect(importers('applyTemplate', TEMPLATES).filter((file) => !['core/src/collab/operations.ts', 'client/src/collab/transfer.ts'].includes(file))).toEqual([])
     expect(importers('applyTemplateStructure', TEMPLATES).filter((file) => file !== 'client/src/collab/transfer.ts')).toEqual([])
     expect(importers('seedCopy', 'client/src/collab/transfer')).toEqual([])
   })

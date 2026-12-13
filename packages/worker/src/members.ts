@@ -1,4 +1,4 @@
-import { LAST_EDITOR_LEAVING } from '@mind-meld/document/lib/delete-prompt'
+import { LAST_EDITOR_LEAVING } from '@mind-meld/core/lib/delete-prompt'
 import {
   canWrite,
   carryOut,
