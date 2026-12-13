@@ -16,7 +16,7 @@ export function shorteningQuestion(collection: string, stored: number, next: num
   if (next >= stored) return null
   return (
     `Keep history for ${daysOf(next)} instead of ${daysOf(stored)}? ` +
-    `History older than ${daysOf(next)} is discarded for good, for every document in “${collection}”. It cannot be brought back.`
+    `History older than ${daysOf(next)} is discarded for good, for “${collection}” and every document in it. It cannot be brought back.`
   )
 }
 

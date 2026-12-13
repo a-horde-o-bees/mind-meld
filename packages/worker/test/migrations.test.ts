@@ -317,3 +317,39 @@ describe('the invite ids migration', () => {
     expect(sqlite.prepare(`select count(*) as "n" from "collection_inviter"`).get()).toEqual({ n: 0 })
   })
 })
+
+describe('the online changes migration', () => {
+  it('adds the record of online changes, ordered by an id of its own, which goes with its collection and outlives the accounts it names', () => {
+    const sqlite = new DatabaseSync(':memory:')
+    for (const file of files.filter((each) => each < '0020')) apply(sqlite, file)
+    sqlite.exec(`
+      insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values ('ana', 'Ana', 'ana@example.com', 1, 0, 0), ('ben', 'Ben', 'ben@example.com', 1, 0, 0);
+      insert into "collection" ("id", "name", "createdAt", "historyDays") values ('c', 'Household', 0, 30), ('d', 'Work', 0, 30);
+      insert into "collection_member" ("collectionId", "userId", "role") values ('c', 'ana', 'editor'), ('c', 'ben', 'reader'), ('d', 'ana', 'editor');
+    `)
+    const schema = () => sqlite.prepare(`select "type", "name", "sql" from sqlite_master where "tbl_name" not in ('online_change', 'sqlite_sequence') order by "name"`).all()
+    const schemaBefore = schema()
+
+    apply(sqlite, files.find((each) => each.startsWith('0020'))!)
+
+    expect(schema()).toEqual(schemaBefore)
+    sqlite.exec(`
+      insert into "online_change" ("collectionId", "at", "writer", "op", "member") values ('c', 5, 'ana', 'make_collection', null), ('d', 5, 'ana', 'make_collection', null), ('c', 5, 'agent:ana', 'change_role', 'ben');
+    `)
+    expect(sqlite.prepare(`select "id", "collectionId", "held" from "online_change" order by "id"`).all()).toEqual([
+      { id: 1, collectionId: 'c', held: '{}' },
+      { id: 2, collectionId: 'd', held: '{}' },
+      { id: 3, collectionId: 'c', held: '{}' },
+    ])
+    expect(() => sqlite.exec(`insert into "online_change" ("collectionId", "at", "writer", "op") values ('x', 5, 'ana', 'make_collection')`)).toThrow(/FOREIGN KEY/)
+    expect(() => sqlite.exec(`insert into "online_change" ("collectionId", "at", "op") values ('c', 5, 'make_collection')`)).toThrow(/NOT NULL/)
+
+    sqlite.exec(`delete from "user" where "id" = 'ben'`)
+    expect(sqlite.prepare(`select "member" from "online_change" where "id" = 3`).get()).toEqual({ member: 'ben' })
+    sqlite.exec(`delete from "collection" where "id" = 'c'`)
+    expect(sqlite.prepare(`select "id" from "online_change"`).all()).toEqual([{ id: 2 }])
+    sqlite.exec(`insert into "online_change" ("collectionId", "at", "writer", "op") values ('d', 6, 'ana', 'rename_collection')`)
+    expect(sqlite.prepare(`select max("id") as "id" from "online_change"`).get()).toEqual({ id: 4 })
+    expect(sqlite.prepare(`pragma foreign_key_check`).all()).toEqual([])
+  })
+})

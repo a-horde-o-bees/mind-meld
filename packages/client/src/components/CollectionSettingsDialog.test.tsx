@@ -120,7 +120,7 @@ describe("a collection's change history in its settings", () => {
 describe('shortening how long a collection keeps its history', () => {
   it('asks first, naming the collection and the days, and that what is older goes for good from every document', () => {
     expect(shorteningQuestion('Household', 365, 30)).toBe(
-      'Keep history for 30 days instead of 365 days? History older than 30 days is discarded for good, for every document in “Household”. It cannot be brought back.',
+      'Keep history for 30 days instead of 365 days? History older than 30 days is discarded for good, for “Household” and every document in it. It cannot be brought back.',
     )
     expect(shorteningQuestion('Household', 2, 1)).toContain('History older than 1 day is discarded')
   })

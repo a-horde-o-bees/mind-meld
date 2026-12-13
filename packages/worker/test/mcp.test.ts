@@ -55,6 +55,7 @@ function rooms() {
   }
   // What the online kind reaches beyond the database: a room's storage goes with the plain document standing for it.
   const runtime: Runtime = {
+    writer: 'agent',
     rooms: ask,
     discard: () => Promise.reject(new Error('no history is discarded here')),
     sizes: async () => ({ stored: 0, contents: 0, days: [], complete: true }),
@@ -76,7 +77,7 @@ let shared: string
 
 /** Send one JSON-RPC request the way an agent does, over HTTP, through the MCP server. */
 async function rpc(userId: string, body: Record<string, unknown>, origin?: string): Promise<{ result: unknown }> {
-  const handler = createMcpHandler(() => agentServer({ db, userId, rooms: world.ask, runtime: world.runtime, ...(origin ? { origin } : {}) }))
+  const handler = createMcpHandler(() => agentServer({ db, userId, rooms: world.ask, runtime: { ...world.runtime, writer: `agent:${userId}` }, ...(origin ? { origin } : {}) }))
   const response = await handler.fetch(
     new Request('https://planner.example.com/mcp', {
       method: 'POST',
@@ -427,6 +428,14 @@ describe('what an agent’s tools reach', () => {
     expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'keep_history', days: 10, was: 400 }], confirm: true })).result).toEqual([{ change: 0, op: 'keep_history', days: 10 }])
   })
 
+  it('records an online change an agent makes, and a collection it makes, as made by the agent of its person', async () => {
+    await call('ana', 'update', { collection: shared, changes: [{ op: 'rename_collection', name: 'Home', was: 'Household' }] })
+    const { id } = (await call('ana', 'create', { name: 'Work' })).result as unknown as { id: string }
+    const { changes } = await online(db, 'ben', world.runtime).read(shared, { of: 'changes' })
+    expect(changes[0]).toMatchObject({ writer: 'agent:ana', op: 'rename_collection', was: 'Household', name: 'Home' })
+    expect((await online(db, 'ana', world.runtime).read(id, { of: 'changes' })).changes).toMatchObject([{ writer: 'agent:ana', op: 'make_collection' }])
+  })
+
   it('invites an address and withdraws the invite by its id', async () => {
     expect((await call('ana', 'update', { collection: shared, changes: [{ op: 'invite', email: 'dee@example.com', role: 'reader' }] })).result).toEqual([{ change: 0, op: 'invite' }])
     const { invites } = (await call('ana', 'read', { collection: shared, members: true })).result as unknown as { invites: { id: string; email?: string; role: string }[] }
@@ -714,7 +723,7 @@ describe('the addresses a member is shown', () => {
     await addPerson(db, 'ana', shared, 'fay@example.com', 'reader')
     await addPerson(db, 'cy', shared, 'fay@example.com', 'reader')
     const quiet = async () => {}
-    const runtime: Runtime = { rooms: world.ask, discard: () => Promise.reject(new Error('unused')), sizes: () => Promise.reject(new Error('unused')), wipe: quiet, recheck: quiet, tell: quiet, announce: quiet, later: () => {} }
+    const runtime: Runtime = { writer: 'agent', rooms: world.ask, discard: () => Promise.reject(new Error('unused')), sizes: () => Promise.reject(new Error('unused')), wipe: quiet, recheck: quiet, tell: quiet, announce: quiet, later: () => {} }
 
     /** Every answer `who` can get about the collection, as one text. */
     const everything = async (who: string) => {
@@ -1214,7 +1223,7 @@ describe('blocks saved to place again', () => {
 })
 
 describe('the channel onto a collection an agent changes through', () => {
-  const access = (userId: string) => ({ db, userId, rooms: world.ask, runtime: world.runtime })
+  const access = (userId: string) => ({ db, userId, rooms: world.ask, runtime: { ...world.runtime, writer: `agent:${userId}` } })
   const channel = (userId: string, collection: string, role: 'editor' | 'reader' = 'editor') => contentsOf(access(userId), collection, role)
   const listed = (collection: string) => (world.docs.get(listRoomOf(collection)) ? readDocuments(world.docs.get(listRoomOf(collection))!).map((each) => each.id) : [])
   const registered = async (id: string) => (await db.prepare(`select "collectionId" from "document" where "room" = ?`).bind(`document_${id}`).first<{ collectionId: string }>())?.collectionId ?? null

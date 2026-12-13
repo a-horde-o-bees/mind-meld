@@ -1,5 +1,6 @@
 import { DEFAULT_HISTORY_DAYS } from './history'
 import { CAPS } from './limits'
+import { entryFrom } from './online-record'
 import { collectionOfListRoom } from './routing'
 
 /**
@@ -160,13 +161,16 @@ export async function listCollections(db: D1Database, userId: string): Promise<C
 
   // Two devices can list at once; the unique `personalOf` makes the second
   // insert a no-op, and the member row is derived from whichever one won.
+  const id = crypto.randomUUID()
+  const at = Date.now()
   await db.batch([
     db
       .prepare(
         `insert into "collection" ("id", "name", "personalOf", "createdAt", "historyDays") values (?, ?, ?, ?, ${STARTING_DAYS})
          on conflict ("personalOf") do nothing`,
       )
-      .bind(crypto.randomUUID(), PERSONAL_NAME, userId, Date.now(), userId, DEFAULT_HISTORY_DAYS),
+      .bind(id, PERSONAL_NAME, userId, at, userId, DEFAULT_HISTORY_DAYS),
+    entryFrom(db, id, { writer: userId, at }, 'make_collection', `null, null, '{}'`, `where exists (select 1 from "collection" where "id" = ?)`, [id]),
     db
       .prepare(
         `insert or ignore into "collection_member" ("collectionId", "userId", "role")
@@ -177,20 +181,24 @@ export async function listCollections(db: D1Database, userId: string): Promise<C
   return readCollections(db, userId)
 }
 
+/** Make a collection, with `userId` its first editor. The collection's record says `writer` made it: the account, or its agent. */
 export async function createCollection(
   db: D1Database,
   userId: string,
   name: unknown,
+  writer = userId,
 ): Promise<CollectionSummary> {
   const cleaned = cleanName(name)
   const id = crypto.randomUUID()
+  const at = Date.now()
   await db.batch([
     db
       .prepare(
         `insert into "collection" ("id", "name", "personalOf", "createdAt", "historyDays")
          select ?, ?, null, ?, ${STARTING_DAYS} where ${MAY_EDIT_ONE_MORE}`,
       )
-      .bind(id, cleaned, Date.now(), userId, DEFAULT_HISTORY_DAYS, userId),
+      .bind(id, cleaned, at, userId, DEFAULT_HISTORY_DAYS, userId),
+    entryFrom(db, id, { writer, at }, 'make_collection', `null, null, '{}'`, `where exists (select 1 from "collection" where "id" = ?)`, [id]),
     db
       .prepare(
         `insert into "collection_member" ("collectionId", "userId", "role")

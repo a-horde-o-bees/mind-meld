@@ -13,6 +13,7 @@ import {
   type Role,
 } from './collections'
 import { CAPS, RATES, withinRate } from './limits'
+import { entryFrom, memberRemoved, pruned, type Writing } from './online-record'
 
 /**
  * Who is in a collection, and how that changes. Kept beside `collections.ts`
@@ -159,7 +160,7 @@ export async function inviting(
   collectionId: string,
   email: unknown,
   role: unknown,
-): Promise<Plan & { address: string; role: Role; member: boolean; counted: () => Promise<void> }> {
+): Promise<Plan & { id: string; address: string; role: Role; member: boolean; counted: () => Promise<void> }> {
   const address = cleanEmail(email)
   const cleanedRole = cleanRole(role)
   await editorOfShared(db, userId, collectionId)
@@ -173,6 +174,7 @@ export async function inviting(
     .first()
 
   const now = Date.now()
+  const id = crypto.randomUUID()
   return {
     ...plan(member ? [] : [
       db
@@ -180,13 +182,14 @@ export async function inviting(
           `insert into "collection_invite" ("id", "collectionId", "email", "role", "createdAt") values (?, ?, ?, ?, ?)
            on conflict ("collectionId", "email") do nothing`,
         )
-        .bind(crypto.randomUUID(), collectionId, address, cleanedRole, now),
+        .bind(id, collectionId, address, cleanedRole, now),
       db
         .prepare(
           `insert or ignore into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values (?, ?, ?, ?)`,
         )
         .bind(collectionId, address, userId, now),
     ]),
+    id,
     address,
     role: cleanedRole,
     member: member !== null,
@@ -244,9 +247,10 @@ async function inviteFor(db: D1Database, userId: string, collectionId: string): 
 /**
  * Accept an invite: become a member with the role it offers. An
  * invite to edit is refused while the account edits as many collections
- * as it may, and keeps waiting.
+ * as it may, and keeps waiting. With `writing`, the collection's record says
+ * who joined by which invite.
  */
-export async function joinCollection(db: D1Database, userId: string, collectionId: string): Promise<void> {
+export async function joinCollection(db: D1Database, userId: string, collectionId: string, writing?: Writing): Promise<void> {
   if (!(await inviteFor(db, userId, collectionId))) {
     if (await membership(db, userId, collectionId)) return
     throw new CollectionError(404, 'No such invite.')
@@ -259,6 +263,20 @@ export async function joinCollection(db: D1Database, userId: string, collectionI
          where i."collectionId" = ? and i."email" = ${CONFIRMED} and (i."role" = 'reader' or ${MAY_EDIT_ONE_MORE})`,
       )
       .bind(userId, collectionId, userId, userId),
+    ...(writing
+      ? [
+          entryFrom(
+            db,
+            collectionId,
+            writing,
+            'join',
+            `i."id", m."userId", json_object('role', m."role")`,
+            `from "collection_invite" i join "collection_member" m on m."collectionId" = i."collectionId" and m."userId" = ? where i."collectionId" = ? and i."email" = ${CONFIRMED}`,
+            [userId, collectionId, userId],
+          ),
+          pruned(db, collectionId, writing.at),
+        ]
+      : []),
     db
       .prepare(
         `delete from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}
@@ -289,13 +307,18 @@ export async function declining(db: D1Database, userId: string, collectionId: st
   if (!(await inviteFor(db, userId, collectionId))) throw new CollectionError(404, 'No such invite.')
 }
 
-/** Turn an invite down. Only the invite goes, so the person can be invited again. */
-export async function declineInvite(db: D1Database, userId: string, collectionId: string): Promise<void> {
-  const declined = await db
-    .prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}`)
-    .bind(collectionId, userId)
-    .run()
-  if (declined.meta.changes === 0) throw new CollectionError(404, 'No such invite.')
+/** Turn an invite down. Only the invite goes, so the person can be invited again. With `writing`, the collection's record says which invite was declined. */
+export async function declineInvite(db: D1Database, userId: string, collectionId: string, writing?: Writing): Promise<void> {
+  const answers = await db.batch([
+    ...(writing
+      ? [
+          entryFrom(db, collectionId, writing, 'decline', `"id", null, '{}'`, `from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}`, [collectionId, userId]),
+          pruned(db, collectionId, writing.at),
+        ]
+      : []),
+    db.prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ${CONFIRMED}`).bind(collectionId, userId),
+  ])
+  if (answers[answers.length - 1]!.meta.changes === 0) throw new CollectionError(404, 'No such invite.')
 }
 
 export async function cancelInvite(db: D1Database, userId: string, collectionId: string, invite: unknown): Promise<string> {
@@ -417,15 +440,18 @@ export class LeavingLast extends CollectionError {
  * Remove a member. An editor can remove anyone; anyone can remove themselves.
  * The last editor leaving changes nothing here and is answered 'last editor':
  * their leaving deletes the collection, which is `deleteCollection`'s to do.
+ * With `writing`, the collection's record says who was removed.
  */
 export async function removeMember(
   db: D1Database,
   userId: string,
   collectionId: string,
   targetUserId: string,
+  writing?: Writing,
 ): Promise<'removed' | 'last editor'> {
   try {
-    await carryOut(db, [await removing(db, userId, collectionId, targetUserId)])
+    const recorded = writing ? plan([memberRemoved(db, collectionId, writing, targetUserId), pruned(db, collectionId, writing.at)]) : plan([])
+    await carryOut(db, [joined(recorded, await removing(db, userId, collectionId, targetUserId))])
     return 'removed'
   } catch (err) {
     if (err instanceof LeavingLast) return 'last editor'

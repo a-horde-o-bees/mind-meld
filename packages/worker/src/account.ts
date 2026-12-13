@@ -1,4 +1,5 @@
 import { CollectionError } from './collections'
+import { prunedOfMember } from './online-record'
 import { listRoomOf } from './routing'
 
 /**
@@ -135,13 +136,15 @@ export async function accountFootprint(db: D1Database, userId: string): Promise<
  *
  * The account leaves every collection it is in. A collection where it is the
  * last editor goes with it, with every document in it, whoever else can read
- * it; any other stays, because it is theirs too. Sessions, sign-in identities,
- * agent approvals and tokens go with the user row, by the schema's cascades.
+ * it; any other stays, because it is theirs too, and its record says they
+ * left. Sessions, sign-in identities, agent approvals and tokens go with the
+ * user row, by the schema's cascades.
  */
 export async function deleteAccount(db: D1Database, user: { id: string; email: string }, confirmation: unknown): Promise<void> {
   if (typeof confirmation !== 'string' || confirmation.trim().toLowerCase() !== user.email.toLowerCase()) {
     throw new CollectionError(400, 'Type the email address of this account to delete it.')
   }
+  const at = Date.now()
   await db.batch([
     db
       .prepare(
@@ -150,6 +153,13 @@ export async function deleteAccount(db: D1Database, user: { id: string; email: s
          )`,
       )
       .bind(user.id),
+    db
+      .prepare(
+        `insert into "online_change" ("collectionId", "at", "writer", "op", "invite", "member", "held")
+         select "collectionId", ?, "userId", 'remove_member', null, "userId", json_object('role', "role") from "collection_member" where "userId" = ?`,
+      )
+      .bind(at, user.id),
+    prunedOfMember(db, user.id, at),
     db.prepare(`delete from "user" where "id" = ?`).bind(user.id),
   ])
 }

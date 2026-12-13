@@ -33,6 +33,7 @@ const roomOf = (name: string) => {
 let later: Promise<unknown>[] = []
 
 const runtime: Runtime = {
+  writer: 'agent',
   rooms: async (room, call) => {
     asked.push(`${room} ${call.call}`)
     if (failing(room, call)) throw new Error(`room ${room} answered 500`)
@@ -53,7 +54,7 @@ const runtime: Runtime = {
   later: (work) => void later.push(work),
 }
 
-const as = (userId: string) => online(db, userId, runtime)
+const as = (userId: string) => online(db, userId, { ...runtime, writer: userId })
 
 /** A document listed in a collection's list and registered in the database. */
 async function listed(collection: string, title: string, folder?: string): Promise<string> {
@@ -205,7 +206,7 @@ describe('what is hard to reverse', () => {
 
   it('holds keeping history for fewer days, and not for more', async () => {
     const held = (await as('ana').change(household, [{ op: 'keep_history', days: 30, was: 365 }], {}).catch((err: unknown) => err)) as NeedsAccepting
-    expect(held.reason).toBe('keeping history for 30 days instead of 365 days: what is older is discarded for good, for every document in “Household”')
+    expect(held.reason).toBe('keeping history for 30 days instead of 365 days: what is older is discarded for good, for “Household” and every document in it')
     expect(await readCollectionRetention(db, 'ana', household)).toBe(365)
     expect(await as('ana').change(household, [{ op: 'keep_history', days: 400, was: 365 }], {})).toEqual([{ change: 0, op: 'keep_history', days: 400 }])
     expect(await as('ana').change(household, [{ op: 'keep_history', days: 30, was: 400 }], { confirm: true })).toEqual([{ change: 0, op: 'keep_history', days: 30 }])

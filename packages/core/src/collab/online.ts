@@ -88,6 +88,8 @@ export type OnlineRead =
   | { of: 'storage' }
   /** What a document stores and what its history adds each day. */
   | { of: 'history_sizes'; document: string }
+  /** The record of the online changes made to the collection, newest first, a page at a time: `before` is the `next` the page before answered. */
+  | { of: 'changes'; before?: number; limit?: number }
 
 export interface Member {
   userId: string
@@ -124,13 +126,59 @@ export interface CollectionStorage {
   documents: { room: string; bytes: number }[]
 }
 
+/**
+ * Who an invite was for, as the record answers it: the member who joined by
+ * it, once one has; until then only its id, with its address only for a
+ * member who invited it while it still waits.
+ */
+export type OnlineChangeRecordInvite = { member: string } | { invite: string; email?: string }
+
+/** A collection a move names, with its name only for a member of it. */
+export interface OnlineChangeRecordCollection {
+  id: string
+  name?: string
+}
+
+/**
+ * One online change as the collection's record answers it: when it was made,
+ * the writer who made it, as a document's history names writers, and what it
+ * changed, `was` beside what replaced it. `member` is an account id, and
+ * `documents` and `folders` are as the collection's lists name them.
+ */
+export type OnlineChangeRecord = { id: number; at: number; writer: string } & (
+  | { op: 'make_collection' }
+  | { op: 'rename_collection'; was: string; name: string }
+  | { op: 'keep_history'; was: number; days: number }
+  /** `again` where the address was already invited, and the writer invited it too. */
+  | { op: 'invite'; invited: OnlineChangeRecordInvite; role: Role; again?: true }
+  | { op: 'change_invite_role'; invited: OnlineChangeRecordInvite; was: Role; role: Role }
+  | { op: 'cancel_invite'; invited: OnlineChangeRecordInvite; role: Role }
+  | { op: 'join'; invited: OnlineChangeRecordInvite; role: Role }
+  | { op: 'decline'; invited: OnlineChangeRecordInvite }
+  | { op: 'change_role'; member: string; was: Role; role: Role }
+  /** The member removing themselves is their leaving. */
+  | { op: 'remove_member'; member: string; role: Role }
+  /** Recorded in both collections: `to` in the one they left, `from` in the one they came to. */
+  | ({ op: 'move_document_to' | 'move_folder_to'; documents: string[]; folders: string[] } & ({ to: OnlineChangeRecordCollection } | { from: OnlineChangeRecordCollection }))
+)
+
+/** A page of a collection's record of online changes, with what to call each account it names today: one that is gone has no name. */
+export interface OnlineChangeRecordPage {
+  changes: OnlineChangeRecord[]
+  names: Record<string, string>
+  /** Where the next page begins, as `before`; absent on the last. */
+  next?: number
+}
+
 export type OnlineAnswer<R extends OnlineRead> = R extends { of: 'members' }
   ? { members: Member[]; invites: Invite[] }
   : R extends { of: 'history_days' }
     ? { days: number }
     : R extends { of: 'storage' }
       ? CollectionStorage
-      : HistorySizes
+      : R extends { of: 'changes' }
+        ? OnlineChangeRecordPage
+        : HistorySizes
 
 export interface CollectionSummary {
   id: string
