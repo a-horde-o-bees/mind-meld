@@ -805,7 +805,7 @@ export class History {
     return this.inTurn(async () => {
       await this.write()
       const found = (await this.replay([version], (past) => past)).get(version)
-      if (!found) throw new HistoryError(`There is no version ${version}. Versions are listed by read_history, and the oldest state still kept is version ${this.meta.base}.`)
+      if (!found) throw new HistoryError(`There is no version ${version}. Versions are listed by read with history, and the oldest state still kept is version ${this.meta.base}.`)
       return found
     })
   }

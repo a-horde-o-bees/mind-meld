@@ -751,7 +751,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
     }
     case 'place_block': {
       const saved = saving.readSaved(args.saved)
-      if (!saved) throw new OperationError('"saved" must be the id of a saved block, as the saved_blocks tool gives it')
+      if (!saved) throw new OperationError('"saved" must be the id of a saved block, as read with a collection and saved lists them')
       const texts = (value: unknown, what: string): Record<string, string> => {
         const given = value === undefined ? {} : object(value, what)
         if (!Object.values(given).every((each) => typeof each === 'string')) throw new OperationError(`${what} must hold only strings`)
