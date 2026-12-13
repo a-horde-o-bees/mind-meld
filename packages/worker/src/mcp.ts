@@ -1,11 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { NeedsAccepting, OperationError, TEMPLATE_KEYS, type RoomCall } from './agent'
-import { canWrite, CollectionError, listCollections, membership, registerDocument, resolveRoomAccess, type Role, type RoomAccess } from './collections'
+import { canWrite, CollectionError, membership, registerDocument, resolveRoomAccess, type Role, type RoomAccess } from './collections'
 import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsCreated, type ContentsWhatIf, type Folder, type SavedTemplate } from '@mind-meld/document/collab/collection-channel'
 import type { ListedDocument } from '@mind-meld/document/lib/types'
 import type { SavedBlock } from '@mind-meld/document/collab/saved-blocks'
-import { listMembers } from './members'
+import type { OnlineAnswer, OnlineRead } from '@mind-meld/document/collab/online'
+import { online, Refusal, type Runtime } from './online'
 import { listRoomOf, isValidRoom } from './routing'
 import { DOCUMENT_LIMIT } from '@mind-meld/document/collab/fullness'
 import { writerName } from '@mind-meld/document/lib/writers'
@@ -26,6 +27,28 @@ export interface AgentAccess {
   /** The address people open the app at, for links to what a tool made. */
   origin?: string
   rooms: (room: string, call: RoomCall) => Promise<unknown>
+}
+
+// The online kind's reads that the tools make reach only the database.
+const UNREACHED: Runtime = {
+  rooms: () => Promise.reject(new Error('not offered to an agent yet')),
+  discard: () => Promise.reject(new Error('not offered to an agent yet')),
+  sizes: () => Promise.reject(new Error('not offered to an agent yet')),
+  wipe: () => Promise.reject(new Error('not offered to an agent yet')),
+  recheck: async () => {},
+  tell: async () => {},
+  announce: async () => {},
+  later: () => {},
+}
+
+/** What the online kind reads of a collection, as the account reads it, its refusals said in words. */
+async function readOnline<R extends OnlineRead>(access: AgentAccess, collectionId: string, read: R): Promise<OnlineAnswer<R>> {
+  try {
+    return await online(access.db, access.userId, UNREACHED).read(collectionId, read)
+  } catch (err) {
+    if (err instanceof Refusal) throw new ToolError(err.reason)
+    throw err
+  }
 }
 
 /** A refusal the agent is told about in words, so it can correct itself, with what the changes would do where that is why. */
@@ -65,7 +88,7 @@ async function documentAccess(access: AgentAccess, id: string, write: boolean): 
  * handed what the collection holds.
  */
 async function prepared(access: AgentAccess, collectionId: string, given: Record<string, unknown>[]): Promise<{ changes: Record<string, unknown>[]; people: Record<string, string> }> {
-  const { members } = await listMembers(access.db, access.userId, collectionId)
+  const { members } = await readOnline(access, collectionId, { of: 'members' })
   const people = Object.fromEntries(members.map((member) => [member.userId, member.name]))
   const changes = await Promise.all(
     given.map(async (change) => {
@@ -227,7 +250,7 @@ export const TOOLS = [
     description: 'The collections this account belongs to, with its role in each: an editor can change documents, a reader can only read them.',
     input: z.object({}),
     readOnly: true,
-    run: (access) => listCollections(access.db, access.userId),
+    run: async (access) => (await online(access.db, access.userId, UNREACHED).collections()).collections,
   }),
   tool({
     name: 'list_members',
@@ -236,7 +259,7 @@ export const TOOLS = [
     input: z.object({ collection }),
     readOnly: true,
     run: async (access, args) => {
-      const { members } = await listMembers(access.db, access.userId, args.collection)
+      const { members } = await readOnline(access, args.collection, { of: 'members' })
       return members.map(({ userId, name, role }) => ({ id: userId, name, role }))
     },
   }),

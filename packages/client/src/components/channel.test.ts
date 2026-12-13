@@ -116,6 +116,8 @@ describe('the views and panels that read a document only through the channel', (
       highlights: ['GLOW_MS', 'showIn'],
       hooks: ['useGlows'],
       'last-edit': ['useLastEdit'],
+      // Who a person field may name: the collection's members, read online through the collection's channel.
+      online: ['onlineOf'],
       // Why the collection's channel refused the icon of a template.
       operations: ['OperationError'],
       outline: ['blocksIn', 'openingBlocks', 'openingOn', 'recordBlockOf'],

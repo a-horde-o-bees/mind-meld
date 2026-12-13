@@ -96,7 +96,7 @@ function listTakers(): Record<string, string[]> {
 }
 
 describe("a collection's list in the app", () => {
-  it('is read and changed only through its channel, but for the note of when a document last changed and a move to another collection', () => {
+  it('is read and changed only through its channel, but for the note of when a document last changed', () => {
     // Proof the reading finds the list's functions and the modules that take them, so an empty answer is not a pass.
     expect(LIST_FUNCTIONS['collection-list']).toContain('updateListed')
     expect(LIST_FUNCTIONS['saved-blocks']).toEqual(expect.arrayContaining(['listSaved', 'saveBlock', 'saveOver', 'deleteSaved']))
@@ -104,10 +104,28 @@ describe("a collection's list in the app", () => {
       // The system's own note of when a document last changed, not something a user does.
       'collab/last-edit.ts': ['touchListed'],
       'components/HistoryView.tsx': ['touchListed'],
-      // Moving a document or a folder to another collection, which is made online.
-      'collab/transfer.ts': ['adoptListed', 'deleteFolder', 'deleteListed', 'folderContents', 'plantFolders'],
     })
   })
+})
 
-  it.todo('moves a document or a folder to another collection through an online request, not by writing both lists')
+// The routes the online kind of a collection's channel is carried out through, and those it replaced.
+const ONLINE_ROUTES = /\/api\/collections|\/history\/(?:discard|sizes)\b/
+const ORDERING = /request\('\/api\/collections', 'PATCH'/g
+
+describe("a collection's online side in the app", () => {
+  it('is reached only through its channel, but for ordering one’s own collections, an account setting', () => {
+    const calling = modules.filter(({ source }) => ONLINE_ROUTES.test(source)).map(({ file }) => file)
+    expect(calling.sort()).toEqual(['collab/online.ts', 'lib/collections.ts'])
+    // The one mention there is the order of the account's own collections in its sidebar.
+    const collections = modules.find(({ file }) => file === 'lib/collections.ts')!.source
+    expect(collections.match(/\/api\/collections/g)).toHaveLength(collections.match(ORDERING)?.length ?? -1)
+    expect(collections.match(ORDERING)).toHaveLength(1)
+  })
+
+  it('moves no document to another collection from the app: the server does, as one online change', () => {
+    // A room's own route is how the contents kind registers and removes a document's storage; moving was a PATCH to it.
+    const rooms = modules.filter(({ source }) => /\/api\/rooms\//.test(source))
+    expect(rooms.length).toBeGreaterThan(0)
+    expect(rooms.filter(({ source }) => /'PATCH'/.test(source)).map(({ file }) => file)).toEqual([])
+  })
 })

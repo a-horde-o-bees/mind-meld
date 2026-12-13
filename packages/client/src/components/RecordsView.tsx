@@ -43,7 +43,8 @@ import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf, type Numbering } from '@mind-meld/document/lib/numbering'
 import { broken, ruled } from '@mind-meld/document/lib/rules'
 import { BASIC, iconAfter, type Template } from '@mind-meld/document/collab/templates'
-import { listMembers, type Member } from '../lib/collections'
+import type { Member } from '../lib/collections'
+import { onlineOf } from '../collab/online'
 import { useWriterName, useWriterNames, WriterNames } from '../lib/writer-names'
 import { chooseBlock, useChosenBlock } from '../lib/chosen-block'
 import { readSeen, type Seen } from '@mind-meld/document/lib/seen'
@@ -195,7 +196,7 @@ function useMembers(collectionId: string): Member[] | null {
   useEffect(() => {
     let current = true
     setMembers(null)
-    listMembers(collectionId).then(
+    onlineOf(collectionId).read({ of: 'members' }).then(
       (membership) => {
         if (current) setMembers(membership.members)
       },

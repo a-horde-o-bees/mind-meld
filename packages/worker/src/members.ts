@@ -1,9 +1,15 @@
+import { LAST_EDITOR_LEAVING } from '@mind-meld/document/lib/delete-prompt'
 import {
   canWrite,
+  carryOut,
   CollectionError,
   EDIT_LIMIT_JOINING,
+  guarded,
+  joined,
   MAY_EDIT_ONE_MORE,
   membership,
+  plan,
+  type Plan,
   type Role,
 } from './collections'
 import { CAPS, RATES, withinRate } from './limits'
@@ -114,12 +120,23 @@ export async function addPerson(
   email: unknown,
   role: unknown,
 ): Promise<{ email: string; role: Role; hasAccount: boolean }> {
+  const invite = await inviting(db, userId, collectionId, email, role)
+  await invite.counted()
+  await carryOut(db, [invite])
+  return { email: invite.address, role: invite.role, hasAccount: await hasAccount(db, invite.address) }
+}
+
+/** An invite checked and ready to make. `counted` counts it against how many the inviter may make a day, refusing past that: done once it is to be made. */
+export async function inviting(
+  db: D1Database,
+  userId: string,
+  collectionId: string,
+  email: unknown,
+  role: unknown,
+): Promise<Plan & { address: string; role: Role; counted: () => Promise<void> }> {
   const address = cleanEmail(email)
   const cleanedRole = cleanRole(role)
   await editorOfShared(db, userId, collectionId)
-  if (!(await withinRate(db, `invite:user:${userId}`, RATES.invite))) {
-    throw new CollectionError(429, `An account can invite ${RATES.invite.max} people a day. Try again tomorrow.`)
-  }
 
   const member = await db
     .prepare(
@@ -131,24 +148,33 @@ export async function addPerson(
   if (member) throw new CollectionError(400, 'That person is already a member.')
 
   const now = Date.now()
-  await db.batch([
-    db
-      .prepare(
-        `insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values (?, ?, ?, ?)
-         on conflict ("collectionId", "email") do update set "role" = excluded."role"`,
-      )
-      .bind(collectionId, address, cleanedRole, now),
-    db
-      .prepare(
-        `insert or ignore into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values (?, ?, ?, ?)`,
-      )
-      .bind(collectionId, address, userId, now),
-  ])
-  const account = await db
-    .prepare(`select 1 from "user" where lower("email") = ? and "emailVerified" = 1`)
-    .bind(address)
-    .first()
-  return { email: address, role: cleanedRole, hasAccount: account !== null }
+  return {
+    ...plan([
+      db
+        .prepare(
+          `insert into "collection_invite" ("collectionId", "email", "role", "createdAt") values (?, ?, ?, ?)
+           on conflict ("collectionId", "email") do update set "role" = excluded."role"`,
+        )
+        .bind(collectionId, address, cleanedRole, now),
+      db
+        .prepare(
+          `insert or ignore into "collection_inviter" ("collectionId", "email", "userId", "invitedAt") values (?, ?, ?, ?)`,
+        )
+        .bind(collectionId, address, userId, now),
+    ]),
+    address,
+    role: cleanedRole,
+    counted: async () => {
+      if (!(await withinRate(db, `invite:user:${userId}`, RATES.invite))) {
+        throw new CollectionError(429, `An account can invite ${RATES.invite.max} people a day. Try again tomorrow.`)
+      }
+    },
+  }
+}
+
+/** Whether a confirmed account has the address, so the person invited can join now. */
+export async function hasAccount(db: D1Database, address: string): Promise<boolean> {
+  return (await db.prepare(`select 1 from "user" where lower("email") = ? and "emailVerified" = 1`).bind(address).first()) !== null
 }
 
 // The address an account has confirmed, which is the address its invites wait for.
@@ -217,6 +243,26 @@ export async function joinCollection(db: D1Database, userId: string, collectionI
   if (!(await membership(db, userId, collectionId))) throw new CollectionError(403, EDIT_LIMIT_JOINING)
 }
 
+/**
+ * What `joinCollection` would refuse, found without joining: no invite, or an
+ * invite to edit while the account edits as many collections as it may.
+ */
+export async function joining(db: D1Database, userId: string, collectionId: string): Promise<void> {
+  const invite = await inviteFor(db, userId, collectionId)
+  if (!invite) {
+    if (await membership(db, userId, collectionId)) return
+    throw new CollectionError(404, 'No such invite.')
+  }
+  if (invite.role === 'reader') return
+  const may = await db.prepare(`select ${MAY_EDIT_ONE_MORE} as "may"`).bind(userId).first<{ may: number }>()
+  if (may?.may !== 1) throw new CollectionError(403, EDIT_LIMIT_JOINING)
+}
+
+/** What `declineInvite` would refuse, found without declining. */
+export async function declining(db: D1Database, userId: string, collectionId: string): Promise<void> {
+  if (!(await inviteFor(db, userId, collectionId))) throw new CollectionError(404, 'No such invite.')
+}
+
 /** Turn an invite down. Only the invite goes, so the person can be invited again. */
 export async function declineInvite(db: D1Database, userId: string, collectionId: string): Promise<void> {
   const declined = await db
@@ -232,21 +278,24 @@ export async function cancelInvite(
   collectionId: string,
   email: string,
 ): Promise<string> {
-  await editorOfShared(db, userId, collectionId)
-  const address = email.trim().toLowerCase()
-  await db
-    .prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ?`)
-    .bind(collectionId, address)
-    .run()
-  return address
+  const cancel = await cancelling(db, userId, collectionId, email)
+  await carryOut(db, [cancel])
+  return cancel.address
 }
 
-// Each guard below lives inside the one statement that makes the change. Two
-// editors leaving or demoting each other at the same moment would both pass a
-// check made in a separate query, and leave the collection with no editor;
-// two collections making one person an editor at once would both pass the
-// limit on what an account edits.
+export async function cancelling(db: D1Database, userId: string, collectionId: string, email: unknown): Promise<Plan & { address: string }> {
+  await editorOfShared(db, userId, collectionId)
+  const address = typeof email === 'string' ? email.trim().toLowerCase() : ''
+  return { ...plan([db.prepare(`delete from "collection_invite" where "collectionId" = ? and "email" = ?`).bind(collectionId, address)]), address }
+}
+
+// Each guard below is made with the change it guards. Two editors leaving or
+// demoting each other at the same moment would both pass a check made in a
+// separate query, and leave the collection with no editor; two collections
+// making one person an editor at once would both pass the limit on what an
+// account edits.
 const ANOTHER_EDITOR = `(select count(*) from "collection_member" where "collectionId" = ? and "role" = 'editor') > 1`
+const ROLE_NOW = `(select "role" from "collection_member" where "collectionId" = ? and "userId" = ?)`
 
 export async function setRole(
   db: D1Database,
@@ -255,25 +304,32 @@ export async function setRole(
   targetUserId: string,
   role: unknown,
 ): Promise<void> {
+  await carryOut(db, [await settingRole(db, userId, collectionId, targetUserId, role)])
+}
+
+export async function settingRole(db: D1Database, userId: string, collectionId: string, targetUserId: unknown, role: unknown): Promise<Plan> {
   const cleanedRole = cleanRole(role)
   await editorOfShared(db, userId, collectionId)
-  if (!(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
+  if (typeof targetUserId !== 'string' || !(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
 
-  const changed = await db
-    .prepare(
-      `update "collection_member" set "role" = ? where "collectionId" = ? and "userId" = ?
-       and ("role" != 'editor' or ? = 'editor' or ${ANOTHER_EDITOR})
-       and ("role" = 'editor' or ? != 'editor' or ${MAY_EDIT_ONE_MORE})`,
-    )
-    .bind(cleanedRole, collectionId, targetUserId, cleanedRole, collectionId, cleanedRole, targetUserId)
-    .run()
-  if (changed.meta.changes > 0) return
-  if (cleanedRole !== 'editor') throw new CollectionError(400, LAST_EDITOR)
-  const person = await db.prepare(`select "name" from "user" where "id" = ?`).bind(targetUserId).first<{ name: string }>()
-  throw new CollectionError(
-    403,
-    `${person?.name ?? 'That person'} already edits ${CAPS.editedCollectionsPerAccount} collections, the most an account can. They can leave one, or stay a reader here.`,
+  return joined(
+    guarded(db, `${ROLE_NOW} != 'editor' or ? = 'editor' or ${ANOTHER_EDITOR}`, [collectionId, targetUserId, cleanedRole, collectionId], () => new CollectionError(400, LAST_EDITOR)),
+    guarded(db, `${ROLE_NOW} = 'editor' or ? != 'editor' or ${MAY_EDIT_ONE_MORE}`, [collectionId, targetUserId, cleanedRole, targetUserId], async () => {
+      const person = await db.prepare(`select "name" from "user" where "id" = ?`).bind(targetUserId).first<{ name: string }>()
+      return new CollectionError(
+        403,
+        `${person?.name ?? 'That person'} already edits ${CAPS.editedCollectionsPerAccount} collections, the most an account can. They can leave one, or stay a reader here.`,
+      )
+    }),
+    plan([db.prepare(`update "collection_member" set "role" = ? where "collectionId" = ? and "userId" = ?`).bind(cleanedRole, collectionId, targetUserId)]),
   )
+}
+
+/** The last editor leaving, which deletes the collection: refused here, for whoever carries out the leaving to delete it. */
+export class LeavingLast extends CollectionError {
+  constructor() {
+    super(409, LAST_EDITOR_LEAVING)
+  }
 }
 
 /**
@@ -287,23 +343,37 @@ export async function removeMember(
   collectionId: string,
   targetUserId: string,
 ): Promise<'removed' | 'last editor'> {
+  try {
+    await carryOut(db, [await removing(db, userId, collectionId, targetUserId)])
+    return 'removed'
+  } catch (err) {
+    if (err instanceof LeavingLast) return 'last editor'
+    throw err
+  }
+}
+
+/** A removal checked and ready to make. The last editor leaving is refused with `LeavingLast` when it is made. */
+export async function removing(db: D1Database, userId: string, collectionId: string, targetUserId: unknown): Promise<Plan> {
   const member = await standing(db, userId, collectionId)
   if (member.personal) throw new CollectionError(403, 'The Private collection cannot be left.')
   if (targetUserId !== userId && !canWrite(member.role)) {
     throw new CollectionError(403, 'Only an editor can remove another member.')
   }
-  if (!(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
+  if (typeof targetUserId !== 'string' || !(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
 
-  const removed = await db
-    .prepare(
-      `delete from "collection_member" where "collectionId" = ? and "userId" = ?
-       and ("role" != 'editor' or ${ANOTHER_EDITOR})`,
-    )
-    .bind(collectionId, targetUserId, collectionId)
-    .run()
-  if (removed.meta.changes > 0) return 'removed'
-  if (targetUserId === userId) return 'last editor'
-  throw new CollectionError(400, LAST_EDITOR)
+  return joined(
+    guarded(db, `${ROLE_NOW} != 'editor' or ${ANOTHER_EDITOR}`, [collectionId, targetUserId, collectionId], () => (targetUserId === userId ? new LeavingLast() : new CollectionError(400, LAST_EDITOR))),
+    plan([db.prepare(`delete from "collection_member" where "collectionId" = ? and "userId" = ?`).bind(collectionId, targetUserId)]),
+  )
+}
+
+/** Whether the account is the only editor of a collection, so that its leaving deletes it. */
+export async function lastEditor(db: D1Database, userId: string, collectionId: string): Promise<boolean> {
+  const row = await db
+    .prepare(`select ${ROLE_NOW} = 'editor' and not ${ANOTHER_EDITOR} as "last"`)
+    .bind(collectionId, userId, collectionId)
+    .first<{ last: number }>()
+  return row?.last === 1
 }
 
 /** Every room of a collection, its list included, for re-checking open sockets. */

@@ -3,6 +3,7 @@ import { makeId } from '../lib/id'
 import type { Base, ListedDocument } from '../lib/types'
 import type { Consequence } from './consequences'
 import { NeedsAccepting, OperationError, type Accepting } from './operations'
+import { kindOf, MIXED, type Online, type OnlineAnswer, type OnlineChange, type OnlineDone, type OnlineRead } from './online'
 import {
   changesOf,
   contentsWhatIf,
@@ -27,15 +28,18 @@ import {
 } from './contents'
 
 /**
- * The one way a collection's contents are read and changed, by the app's
- * screens and an agent's tools alike, as a document's are through its own
- * channel (`channel.ts`).
+ * The one way a collection is read and changed, by the app's screens and an
+ * agent's tools alike, as a document is through its own channel
+ * (`channel.ts`). It takes two kinds of change, one kind to a list.
  *
- * A change is made in the collection's list, which a device holds and changes
- * offline. What some changes need beyond the list, whoever builds the channel
- * supplies (`Beyond`). Everything the list alone would refuse is found before
- * anything beyond it is touched, so a refused list leaves nothing registered
- * or written elsewhere.
+ * Its contents are changed in the collection's list, which a device holds and
+ * changes offline. What some of those changes need beyond the list, whoever
+ * builds the channel supplies (`Beyond`). Everything the list alone would
+ * refuse is found before anything beyond it is touched, so a refused list
+ * leaves nothing registered or written elsewhere.
+ *
+ * The online kind (`online.ts`) is carried out where whoever builds the
+ * channel sends it (`Online`), only with a connection.
  */
 
 /** What lies outside the list, as whoever builds the channel reaches it. A change that needs a part that is not given is refused. */
@@ -72,11 +76,13 @@ export interface ListAt {
 }
 
 export interface ChannelOptions {
-  /** The role of whoever changes through it. A reader's changes are refused. */
+  /** The role of whoever changes through it. A reader's changes to the contents are refused; what a reader may do online, the online side decides. */
   role?: 'editor' | 'reader'
   /** The account a new document is recorded as made by. */
   writer?: string
   beyond?: Beyond
+  /** Where the online kind is carried out, and the collection it is carried out on. Without it, online changes and reads are refused. */
+  online?: { reach: Online; collection: string }
 }
 
 export interface CollectionChannel {
@@ -85,11 +91,19 @@ export interface CollectionChannel {
    * created. A list that deletes a document, a saved template or a saved
    * block is refused with a `NeedsAccepting` naming what would go, until it is
    * sent again with `confirm`. Asynchronous because some changes reach beyond
-   * the list, and changes to a collection's settings are made online.
+   * the list.
    */
   change(changes: CollectionChange[], accepting?: Accepting): Promise<ContentsCreated[]>
-  /** What `change` would do with the same list, with nothing made, here or beyond the list. */
-  whatIf(changes: CollectionChange[]): Promise<ContentsWhatIf>
+  /**
+   * Make a list of online changes, answering what each did. What is hard to
+   * reverse is refused with a `NeedsAccepting` naming what would go, until it
+   * is sent again with `confirm`.
+   */
+  change(changes: OnlineChange[], accepting?: Accepting): Promise<OnlineDone[]>
+  /** What `change` would do with the same list, with nothing made, here, beyond the list or online. */
+  whatIf(changes: CollectionChange[] | OnlineChange[]): Promise<ContentsWhatIf>
+  /** Read what is known of the collection only online. */
+  read<R extends OnlineRead>(read: R): Promise<OnlineAnswer<R>>
 }
 
 /** A channel onto a collection's list that this device holds, read as it stands. */
@@ -107,6 +121,8 @@ export interface LocalCollection extends CollectionChannel {
 type Args = Record<string, unknown>
 
 const COPYING = 'Copying a document is not offered here.'
+const ONLINE_UNOFFERED = 'Changing a collection online is not offered here.'
+const CONTENTS_UNOFFERED = 'Changing a collection’s contents is not offered here.'
 const STARTING = 'Making a document with starting contents is not offered here.'
 
 /** Why a change cannot be made with what is given beyond the list, or null where it can. */
@@ -138,14 +154,29 @@ function unoffered(changes: unknown[], beyond: Beyond): OperationError | null {
   return null
 }
 
-export function collectionChannel(list: ListAt, { role = 'editor', writer = '', beyond = {} }: ChannelOptions = {}): CollectionChannel {
+/** The kind a list is of, refusing a list that mixes them, and one of a kind that is not offered. */
+function kindHere(changes: unknown, list: ListAt | null, online: ChannelOptions['online']): 'contents' | 'online' {
+  const kind = kindOf(changesOf(changes))
+  if (kind === 'mixed') throw new OperationError(MIXED)
+  if (kind === 'online' && !online) throw new OperationError(ONLINE_UNOFFERED)
+  if (kind === 'contents' && !list) throw new OperationError(CONTENTS_UNOFFERED)
+  return kind
+}
+
+const refused = (err: unknown): ContentsWhatIf => {
+  if (err instanceof OperationError) return { would: 'refuse', message: err.message, reason: err.reason }
+  throw err
+}
+
+/** A channel onto a collection: its list where one is given, and its online side where that is. */
+export function collectionChannel(list: ListAt | null, { role = 'editor', writer = '', beyond = {}, online }: ChannelOptions = {}): CollectionChannel {
   const refusal = (changes: unknown): OperationError | null => {
     if (role === 'reader') return new OperationError(READ_ONLY_COLLECTION)
     return unoffered(changesOf(changes), beyond)
   }
 
-  return {
-    whatIf: async (changes) => {
+  const contents = (at: ListAt) => ({
+    whatIf: async (changes: unknown): Promise<ContentsWhatIf> => {
       try {
         const refused = refusal(changes)
         if (refused) return { would: 'refuse', message: refused.message, reason: refused.reason }
@@ -153,17 +184,17 @@ export function collectionChannel(list: ListAt, { role = 'editor', writer = '', 
         if (err instanceof OperationError) return { would: 'refuse', message: err.message, reason: err.reason }
         throw err
       }
-      return list.whatIf(changes, { writer })
+      return at.whatIf(changes as unknown[], { writer })
     },
 
-    change: async (changes, accepting = {}) => {
+    change: async (changes: unknown, accepting: Accepting = {}): Promise<ContentsCreated[]> => {
       const refused = refusal(changes)
       if (refused) throw refused
       const all = changes as unknown[]
       // A new document is registered under the id it is listed under, and a template made in the list may start one, so their ids are chosen first.
       const steps: Readied[] = all.map((raw) => (['add_document', 'save_template'].includes((raw as Args)?.op as string) ? { id: makeId() } : {}))
       const prepared: Prepared = { writer, steps }
-      const tried = await list.whatIf(all, prepared)
+      const tried = await at.whatIf(all, prepared)
       if (tried.would === 'refuse') throw new OperationError(tried.message, tried.reason)
       if (tried.would === 'need_accepting' && accepting.confirm !== true) throw new NeedsAccepting(tried.consequences)
 
@@ -171,37 +202,37 @@ export function collectionChannel(list: ListAt, { role = 'editor', writer = '', 
       const named = namesIn(all, steps.map((step) => step.id))
       const made = new Map(steps.flatMap((step, at) => (step.id ? [[step.id, at] as const] : [])))
       const starts = new Map<number, Starting>()
-      for (const [at, args] of named.entries()) {
+      for (const [index, args] of named.entries()) {
         const source = args.op === 'add_document' ? args.copy_of : args.op === 'save_template' ? args.document : undefined
-        if (typeof source === 'string' && made.has(source) && named[made.get(source)!]!.op === 'add_document') throw new OperationError(`change ${at} (${String(args.op)}): a document made in the same list holds nothing yet`, 'A document made in the same list holds nothing yet.')
-        if (args.op === 'save_template') steps[at] = { ...steps[at], ...(await beyond.template!(source as string)) }
+        if (typeof source === 'string' && made.has(source) && named[made.get(source)!]!.op === 'add_document') throw new OperationError(`change ${index} (${String(args.op)}): a document made in the same list holds nothing yet`, 'A document made in the same list holds nothing yet.')
+        if (args.op === 'save_template') steps[index] = { ...steps[index], ...(await beyond.template!(source as string)) }
         if (args.op !== 'add_document') continue
-        if (typeof args.template === 'string') starts.set(at, { by: 'template', key: args.template })
-        else if (typeof args.structure === 'string') starts.set(at, { by: 'structure', structure: args.structure })
-        else if (typeof source === 'string') starts.set(at, { by: 'contents', contents: await beyond.copy!(source) })
+        if (typeof args.template === 'string') starts.set(index, { by: 'template', key: args.template })
+        else if (typeof args.structure === 'string') starts.set(index, { by: 'structure', structure: args.structure })
+        else if (typeof source === 'string') starts.set(index, { by: 'contents', contents: await beyond.copy!(source) })
         else if (typeof args.saved_template === 'string') {
           const earlier = made.get(args.saved_template)
-          const structure = earlier !== undefined ? steps[earlier]!.structure : (await list.templates()).find((each) => each.id === args.saved_template)?.structure
-          if (structure !== undefined) starts.set(at, { by: 'structure', structure })
+          const structure = earlier !== undefined ? steps[earlier]!.structure : (await at.templates()).find((each) => each.id === args.saved_template)?.structure
+          if (structure !== undefined) starts.set(index, { by: 'structure', structure })
         }
       }
       // A refusal after some are registered takes those back, so a list not made leaves none registered.
       const registered: string[] = []
       let created: ContentsCreated[]
       try {
-        for (const [at, step] of steps.entries()) {
-          if (named[at]!.op !== 'add_document' || !beyond.register) continue
+        for (const [index, step] of steps.entries()) {
+          if (named[index]!.op !== 'add_document' || !beyond.register) continue
           await beyond.register(step.id!)
           registered.push(step.id!)
         }
-        created = await list.make(all, prepared, accepting)
+        created = await at.make(all, prepared, accepting)
       } catch (err) {
         for (const id of registered.reverse()) await beyond.remove?.(id).catch(() => {})
         throw err
       }
 
-      for (const [at, starting] of starts) {
-        const id = steps[at]!.id!
+      for (const [index, starting] of starts) {
+        const id = steps[index]!.id!
         if (starting.by === 'template') await beyond.fill!.template!(id, starting.key)
         else if (starting.by === 'structure') await beyond.fill!.structure!(id, starting.structure)
         else await beyond.fill!.contents!(id, starting.contents)
@@ -209,7 +240,40 @@ export function collectionChannel(list: ListAt, { role = 'editor', writer = '', 
       for (const args of named) if (args.op === 'delete_document' && typeof args.document === 'string') await beyond.remove?.(args.document)
       return created
     },
+  })
+
+
+  return {
+    whatIf: async (changes) => {
+      let kind: 'contents' | 'online'
+      try {
+        kind = kindHere(changes, list, online)
+      } catch (err) {
+        return refused(err)
+      }
+      if (kind === 'contents') return contents(list!).whatIf(changes)
+      try {
+        return await online!.reach.whatIf(online!.collection, changes as unknown[])
+      } catch (err) {
+        return refused(err)
+      }
+    },
+
+    change: (async (changes: unknown, accepting: Accepting = {}) => {
+      if (kindHere(changes, list, online) === 'contents') return contents(list!).change(changes, accepting)
+      return online!.reach.change(online!.collection, changes as unknown[], accepting)
+    }) as CollectionChannel['change'],
+
+    read: async (read) => {
+      if (!online) throw new OperationError(ONLINE_UNOFFERED)
+      return online.reach.read(online.collection, read)
+    },
   }
+}
+
+/** A channel onto a collection's online side alone, for a screen that holds no list. Changes to its contents are refused. */
+export function onlineCollection(reach: Online, collection: string): CollectionChannel {
+  return collectionChannel(null, { online: { reach, collection } })
 }
 
 /** The list a device holds, as a channel reaches it. */
@@ -255,3 +319,4 @@ export async function changeAsking(channel: CollectionChannel, changes: Collecti
 }
 
 export type { CollectionChange, ContentsCreated, ContentsWhatIf, Folder, Child, SavedTemplate, SavedEntry }
+export type { Online, OnlineChange, OnlineDone, OnlineRead, OnlineAnswer }

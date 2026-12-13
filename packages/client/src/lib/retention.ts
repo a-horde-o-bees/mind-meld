@@ -34,14 +34,3 @@ export async function readAccountRetention(): Promise<AccountRetention> {
 export async function saveAccountRetention(days: number): Promise<AccountRetention> {
   return (await request(ACCOUNT, 'PUT', { days })) as AccountRetention
 }
-
-const ofCollection = (id: string) => `/api/collections/${encodeURIComponent(id)}/history`
-
-/** How many days every document in a collection keeps its history. */
-export async function readCollectionRetention(id: string): Promise<number> {
-  return ((await request(ofCollection(id), 'GET')) as { days: number }).days
-}
-
-export async function saveCollectionRetention(id: string, days: number): Promise<void> {
-  await request(ofCollection(id), 'PUT', { days })
-}

@@ -1,3 +1,4 @@
+import type { CollectionChannel } from '@mind-meld/document/collab/collection-channel'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ACROSS_MIDNIGHT,
@@ -310,25 +311,31 @@ describe('discarding a document’s history', () => {
     vi.unstubAllGlobals()
   })
 
-  /** A room answering each discard in turn with `answers`, the last again once they run out. */
+  /** A collection's channel whose room answers each discard in turn with `answers`, the last again once they run out. `asked` holds the instant each asked for, and `sent` each list as it was sent. */
   function room(answers: { storedBefore: number; storedAfter: number; underway?: boolean }[]) {
     const asked: unknown[] = []
-    vi.stubGlobal('fetch', async (_path: string, init: { body: string }) => {
-      asked.push(JSON.parse(init.body))
-      return new Response(JSON.stringify(answers[Math.min(asked.length, answers.length) - 1]), { status: 200 })
-    })
-    return asked
+    const sent: unknown[] = []
+    const channel = {
+      change: async (changes: { before: number }[], accepting: { confirm?: boolean }) => {
+        sent.push({ changes, ...accepting })
+        asked.push({ before: changes[0]!.before })
+        return [{ change: 0, op: 'discard_history', ...answers[Math.min(asked.length, answers.length) - 1] }]
+      },
+    } as unknown as CollectionChannel
+    return { asked, sent, channel }
   }
 
   it('asks again with the same instant while the room says part of it is still to be carried out, and answers from the first stored to the last', async () => {
-    const asked = room([{ storedBefore: 900, storedAfter: 700, underway: true }, { storedBefore: 700, storedAfter: 500, underway: true }, { storedBefore: 500, storedAfter: 400 }])
-    expect(await discardHistory('document_a', D2)).toEqual({ storedBefore: 900, storedAfter: 400, underway: false })
+    const { asked, sent, channel } = room([{ storedBefore: 900, storedAfter: 700, underway: true }, { storedBefore: 700, storedAfter: 500, underway: true }, { storedBefore: 500, storedAfter: 400 }])
+    expect(await discardHistory(channel, 'a', D2)).toEqual({ storedBefore: 900, storedAfter: 400, underway: false })
     expect(asked).toEqual([{ before: D2 }, { before: D2 }, { before: D2 }])
+    // The screen asked already, so each is sent accepted.
+    expect(sent[0]).toEqual({ changes: [{ op: 'discard_history', document: 'a', before: D2 }], confirm: true })
   })
 
   it('stops asking after a bounded number of times, saying part is still to go', async () => {
-    const asked = room([{ storedBefore: 900, storedAfter: 800, underway: true }])
-    expect(await discardHistory('document_a', D2)).toEqual({ storedBefore: 900, storedAfter: 800, underway: true })
+    const { asked, channel } = room([{ storedBefore: 900, storedAfter: 800, underway: true }])
+    expect(await discardHistory(channel, 'a', D2)).toEqual({ storedBefore: 900, storedAfter: 800, underway: true })
     expect(asked).toHaveLength(DISCARD_ROUNDS)
   })
 })

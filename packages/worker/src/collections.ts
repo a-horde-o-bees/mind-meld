@@ -29,6 +29,65 @@ export class CollectionError extends Error {
   }
 }
 
+/**
+ * A change to the database checked and ready to make: its statements, made
+ * in one batch with those of the other changes of its list, so all of them
+ * are made or none. A guard among them stands for a rule only the database
+ * can hold at the moment it is made, such as how many editors are left; one
+ * that fails stops the whole batch with the refusal it stands for.
+ */
+export interface Plan {
+  statements: D1PreparedStatement[]
+  refusals: Map<string, () => CollectionError | Promise<CollectionError>>
+}
+
+export const plan = (statements: D1PreparedStatement[], refusals: Plan['refusals'] = new Map()): Plan => ({ statements, refusals })
+
+let guards = 0
+
+/**
+ * A statement that fails, naming itself, unless `condition` holds when it
+ * runs, and the plan that carries it: SQLite has no statement that refuses
+ * outside a trigger, but reading a JSON path that is not one fails with the
+ * path in its error.
+ */
+export function guarded(db: D1Database, condition: string, binds: unknown[], refusal: () => CollectionError | Promise<CollectionError>): Plan {
+  const token = `refused-${(guards += 1)}-${Math.random().toString(36).slice(2, 8)}`
+  return plan([db.prepare(`select json_extract('{}', case when (${condition}) then '$' else ? end) as "held"`).bind(...binds, token)], new Map([[token, refusal]]))
+}
+
+export const joined = (...plans: Plan[]): Plan => plan(plans.flatMap((each) => each.statements), new Map(plans.flatMap((each) => [...each.refusals])))
+
+/** Which plan of a batch a refusal from `carryOut` was thrown for, by its position. */
+export const refusedAt = new WeakMap<CollectionError, number>()
+
+// Ends a trial: everything before it is taken back.
+const TRIED = 'tried-only'
+
+/**
+ * Make what the plans hold, all in one batch, or none of it: a guard that
+ * fails throws its refusal and leaves the database as it was. A `trial` is
+ * taken back whole once it is through, answering only whether it would be.
+ */
+export async function carryOut(db: D1Database, plans: Plan[], { trial = false }: { trial?: boolean } = {}): Promise<void> {
+  const statements = plans.flatMap((each) => each.statements)
+  if (statements.length === 0) return
+  try {
+    await db.batch(trial ? [...statements, db.prepare(`select json_extract('{}', ?)`).bind(TRIED)] : statements)
+  } catch (err) {
+    const said = err instanceof Error ? err.message : String(err)
+    const token = /refused-\d+-[a-z0-9]*/.exec(said)?.[0]
+    const at = token === undefined ? -1 : plans.findIndex((each) => each.refusals.has(token))
+    if (at !== -1) {
+      const refusal = await plans[at]!.refusals.get(token!)!()
+      refusedAt.set(refusal, at)
+      throw refusal
+    }
+    if (trial && said.includes(TRIED)) return
+    throw err
+  }
+}
+
 const NAME_MAX = 80
 const PERSONAL_NAME = 'Private'
 
@@ -219,9 +278,18 @@ export async function renameCollection(
   collectionId: string,
   name: unknown,
 ): Promise<void> {
+  await carryOut(db, [await renaming(db, userId, collectionId, name)])
+}
+
+export async function renaming(db: D1Database, userId: string, collectionId: string, name: unknown): Promise<Plan> {
   const cleaned = cleanName(name)
   await editedShared(db, userId, collectionId)
-  await db.prepare(`update "collection" set "name" = ? where "id" = ?`).bind(cleaned, collectionId).run()
+  return plan([db.prepare(`update "collection" set "name" = ? where "id" = ?`).bind(cleaned, collectionId)])
+}
+
+/** A collection's name as it is stored, for one of its members. */
+export async function nameOf(db: D1Database, collectionId: string): Promise<string> {
+  return (await db.prepare(`select "name" from "collection" where "id" = ?`).bind(collectionId).first<{ name: string }>())?.name ?? ''
 }
 
 /** The document rooms a collection holds, for an editor about to delete it. */
@@ -355,6 +423,11 @@ export async function unregisterDocument(db: D1Database, userId: string, room: s
  * links to the document keep working and offline edits still combine.
  */
 export async function moveDocument(db: D1Database, userId: string, room: string, targetCollectionId: unknown): Promise<void> {
+  await carryOut(db, [await moving(db, userId, room, targetCollectionId)])
+}
+
+/** A document's move to another collection, checked and ready to make. */
+export async function moving(db: D1Database, userId: string, room: string, targetCollectionId: unknown): Promise<Plan> {
   if (collectionOfListRoom(room) !== null) throw new CollectionError(404, 'No such document.')
   if (typeof targetCollectionId !== 'string') throw new CollectionError(400, 'Name the collection to move it to.')
   const document = await documentAccess(db, userId, room)
@@ -363,32 +436,16 @@ export async function moveDocument(db: D1Database, userId: string, room: string,
   const target = await membership(db, userId, targetCollectionId)
   if (!target) throw new CollectionError(404, 'No such collection.')
   if (!canWrite(target.role)) throw new CollectionError(403, 'You can only read that collection.')
-  // The guard is inside the update, so two documents moved in at once cannot
-  // both take the target's last room.
-  const moved = await db
-    .prepare(
-      `update "document" set "collectionId" = ? where "room" = ? and (
-         "collectionId" = ? or (
-           select count(*) < ? and coalesce(sum("bytes"), 0) + (select "bytes" from "document" where "room" = ?) <= ?
-           from "document" where "collectionId" = ?
-         )
-       )`,
-    )
-    .bind(
-      targetCollectionId,
-      room,
-      targetCollectionId,
-      CAPS.documentsPerCollection,
-      room,
-      CAPS.storageBytesPerCollection,
-      targetCollectionId,
-    )
-    .run()
-  if (moved.meta.changes > 0) return
-  const held = await db
-    .prepare(`select count(*) as "documents" from "document" where "collectionId" = ?`)
-    .bind(targetCollectionId)
-    .first<{ documents: number }>()
-  if ((held?.documents ?? 0) >= CAPS.documentsPerCollection) throw new CollectionError(409, MOVE_REFUSED_DOCUMENTS)
-  throw new CollectionError(409, MOVE_REFUSED_STORAGE)
+  // The guards are made with the move, so two documents moved in at once cannot both take the target's last room.
+  const there = `(select "collectionId" from "document" where "room" = ?) = ?`
+  return joined(
+    guarded(db, `${there} or (select count(*) from "document" where "collectionId" = ?) < ?`, [room, targetCollectionId, targetCollectionId, CAPS.documentsPerCollection], () => new CollectionError(409, MOVE_REFUSED_DOCUMENTS)),
+    guarded(
+      db,
+      `${there} or (select coalesce(sum("bytes"), 0) from "document" where "collectionId" = ?) + (select "bytes" from "document" where "room" = ?) <= ?`,
+      [room, targetCollectionId, targetCollectionId, room, CAPS.storageBytesPerCollection],
+      () => new CollectionError(409, MOVE_REFUSED_STORAGE),
+    ),
+    plan([db.prepare(`update "document" set "collectionId" = ? where "room" = ?`).bind(targetCollectionId, room)]),
+  )
 }

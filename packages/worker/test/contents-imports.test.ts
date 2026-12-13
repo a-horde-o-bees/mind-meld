@@ -45,3 +45,36 @@ describe("a collection's list in the Worker", () => {
     })
   })
 })
+
+// What carries out or reads the online kind of a collection's channel: each change's rule and the reads only made online.
+const ONLINE_FUNCTIONS = {
+  collections: ['createCollection', 'renameCollection', 'renaming', 'deleteCollection', 'roomsToDelete', 'moveDocument', 'moving', 'storageOfDocuments'],
+  members: ['addPerson', 'inviting', 'cancelInvite', 'cancelling', 'setRole', 'settingRole', 'removeMember', 'removing', 'joinCollection', 'joining', 'declineInvite', 'declining', 'listMembers', 'listReceivedInvites'],
+  retention: ['setCollectionRetention', 'keeping', 'readCollectionRetention'],
+}
+
+/** Each module of the Worker but those that hold the rules, with the online functions it takes. */
+function onlineTakers(): Record<string, string[]> {
+  const found: Record<string, string[]> = {}
+  for (const { file, source } of modules) {
+    for (const [, clause, from] of source.matchAll(/\bimport\s+(?!type\s)\{([^}]*)\}\s*from\s*'\.\/(collections|members|retention)'/g)) {
+      const names = clause!
+        .split(',')
+        .map((name) => name.trim().split(/\s+as\s+/)[0]!)
+        .filter((name) => ONLINE_FUNCTIONS[from as keyof typeof ONLINE_FUNCTIONS].includes(name))
+      if (names.length > 0) found[file] = [...(found[file] ?? []), ...names].sort()
+    }
+  }
+  return found
+}
+
+describe("the online kind of a collection's channel in the Worker", () => {
+  it('is carried out and read in one module, whoever asks for it', () => {
+    // Proof the scan finds the rules' functions, so an empty answer is not a pass.
+    for (const [from, names] of Object.entries(ONLINE_FUNCTIONS)) {
+      const source = readFileSync(new URL(`${from}.ts`, SRC), 'utf8')
+      for (const name of names) expect(source).toMatch(new RegExp(`export async function ${name}\\(`))
+    }
+    expect(Object.keys(onlineTakers())).toEqual(['online.ts'])
+  })
+})

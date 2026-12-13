@@ -1,22 +1,18 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { onCollectionsChanged } from '../collab/notices'
+import { onlineOf, refusalSaid } from '../collab/online'
 import {
-  addPerson,
-  cancelInvite,
   canWrite,
   invitedNotice,
-  listMembers,
   removalQuestion,
-  removeMember,
   ROLE_LABELS,
-  setRole,
   waitingInvite,
   type Collection,
   type Invite,
   type Member,
   type Role,
 } from '../lib/collections'
-import { readCollectionRetention, saveCollectionRetention, shorteningQuestion } from '../lib/retention'
+import { shorteningQuestion } from '../lib/retention'
 import type { Person } from '@mind-meld/document/lib/types'
 import { EditableField, HistoryDaysField } from './EditableField'
 import { Avatar } from './ui'
@@ -221,12 +217,13 @@ export function CollectionSettingsDialog({
   const [role, setNewRole] = useState<Role>('editor')
   const editor = canWrite(collection)
   const shared = !collection.personal
+  const channel = useMemo(() => onlineOf(collection.id), [collection.id])
 
   const load = useCallback(async () => {
-    const [listed, days] = await Promise.all([shared ? listMembers(collection.id) : null, readCollectionRetention(collection.id)])
+    const [listed, kept] = await Promise.all([shared ? channel.read({ of: 'members' }) : null, channel.read({ of: 'history_days' })])
     setMembership(listed)
-    setRetention(days)
-  }, [collection.id, shared])
+    setRetention(kept.days)
+  }, [channel, shared])
 
   const attempt = useCallback(
     async (action: () => Promise<void>) => {
@@ -236,7 +233,7 @@ export function CollectionSettingsDialog({
         await action()
         await load()
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'That did not work.')
+        setError(refusalSaid(err))
       }
     },
     [load],
@@ -260,9 +257,9 @@ export function CollectionSettingsDialog({
   const add = (event: FormEvent) => {
     event.preventDefault()
     void attempt(async () => {
-      const added = await addPerson(collection.id, email, role)
+      const [added] = await channel.change([{ op: 'invite', email, role }])
       setEmail('')
-      setNotice(invitedNotice(added))
+      if (added?.op === 'invite') setNotice(invitedNotice(added))
     })
   }
 
@@ -272,9 +269,10 @@ export function CollectionSettingsDialog({
     const leaving = member.userId === self.id
     const { question, deletes } = removalQuestion(collection, membership?.members ?? [], member, self.id, documents)
     if (!window.confirm(question)) return
+    // The question asked was accepted, so where it said the collection goes, that is accepted with it.
     void attempt(async () => {
-      await removeMember(collection.id, member.userId, deletes)
-      if (leaving) onLeft(deletes)
+      const [done] = await channel.change([{ op: 'remove_member', member: member.userId }], { confirm: deletes })
+      if (leaving) onLeft(done?.op === 'remove_member' && done.deleted === true)
     })
   }
 
@@ -297,9 +295,9 @@ export function CollectionSettingsDialog({
                 invites={membership.invites}
                 selfId={self.id}
                 editor={editor}
-                onRole={(member, next) => void attempt(() => setRole(collection.id, member.userId, next))}
+                onRole={(member, next) => void attempt(async () => void (await channel.change([{ op: 'change_role', member: member.userId, role: next }])))}
                 onRemove={remove}
-                onWithdraw={(invite) => void attempt(() => cancelInvite(collection.id, invite.email))}
+                onWithdraw={(invite) => void attempt(async () => void (await channel.change([{ op: 'cancel_invite', email: invite.email }])))}
               />
             )}
 
@@ -335,7 +333,12 @@ export function CollectionSettingsDialog({
           days={retention}
           editable={editor}
           onSave={async (days) => {
-            await saveCollectionRetention(collection.id, days)
+            // Asked already, where it keeps less than it does, so what that discards is accepted with it.
+            try {
+              await channel.change([{ op: 'keep_history', days }], { confirm: true })
+            } catch (err) {
+              throw new Error(refusalSaid(err))
+            }
             setRetention(days)
           }}
         />

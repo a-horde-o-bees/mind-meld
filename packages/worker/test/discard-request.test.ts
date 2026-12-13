@@ -50,11 +50,21 @@ beforeEach(async () => {
 })
 
 const ask = async (path: string, init: RequestInit = {}) => {
-  const response = await worker.fetch(new Request(`https://planner.example.com/api/rooms/${path}`, init), env, { waitUntil: (work: Promise<unknown>) => waited.push(work) } as unknown as ExecutionContext)
+  const response = await worker.fetch(new Request(`https://planner.example.com/api/collections/${household}/${path}`, init), env, { waitUntil: (work: Promise<unknown>) => waited.push(work) } as unknown as ExecutionContext)
   await Promise.all(waited)
   return { status: response.status, body: (await response.json()) as unknown }
 }
-const discard = (room: string, body: unknown = { before: Date.UTC(2026, 11, 1) }) => ask(`${room}/history/discard`, { method: 'POST', body: JSON.stringify(body) })
+// A document is named by its id, which its room's name ends with; a collection's list room names no document.
+const idOf = (room: string) => room.replace(/^document_/, '')
+// Made through the collection's channel, accepted as the screen that frees storage accepts it; what it did is answered as the one change of its list did it.
+const discard = async (room: string, body: unknown = { before: Date.UTC(2026, 11, 1) }) => {
+  const { status, body: answer } = await ask('changes', { method: 'POST', body: JSON.stringify({ changes: [{ op: 'discard_history', document: idOf(room), ...(body as object) }], confirm: true }) })
+  const done = (answer as { done?: { change: number; op: string }[] }).done
+  if (!done) return { status, body: answer }
+  const { change: _change, op: _op, ...did } = done[0]!
+  return { status, body: did }
+}
+const sizesOf = (room: string) => ask(`reads?of=history_sizes&document=${encodeURIComponent(idOf(room))}`)
 
 describe('discarding a document’s history', () => {
   it('asks the document’s room for an editor, and answers what it stored before and after', async () => {
@@ -86,7 +96,7 @@ describe('discarding a document’s history', () => {
   })
 
   it('takes nothing but a POST', async () => {
-    expect((await ask('document_first/history/discard')).status).toBe(405)
+    expect((await ask('changes')).status).toBe(405)
   })
 
   it('has the collection’s other documents look again when it took the collection from full to not, waking no list', async () => {
@@ -103,16 +113,16 @@ describe('discarding a document’s history', () => {
 
 describe('what a document’s history adds each day', () => {
   it('answers any member, readers included, with what the room says', async () => {
-    expect(await ask('document_first/history/sizes')).toEqual({ status: 200, body: sizes })
+    expect(await sizesOf('document_first')).toEqual({ status: 200, body: sizes })
     signedIn.id = 'ben'
-    expect(await ask('document_first/history/sizes')).toEqual({ status: 200, body: sizes })
+    expect(await sizesOf('document_first')).toEqual({ status: 200, body: sizes })
   })
 
   it('answers anyone else, and a collection’s index, as for a room that does not exist', async () => {
     signedIn.id = 'cy'
-    expect(await ask('document_first/history/sizes')).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(await sizesOf('document_first')).toEqual({ status: 404, body: { error: 'unknown room' } })
     signedIn.id = 'ana'
-    expect(await ask(`${listRoomOf(household)}/history/sizes`)).toEqual({ status: 404, body: { error: 'unknown room' } })
+    expect(await sizesOf(listRoomOf(household))).toEqual({ status: 404, body: { error: 'unknown room' } })
     expect(asked).toEqual([])
   })
 })

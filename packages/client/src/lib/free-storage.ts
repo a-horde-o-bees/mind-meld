@@ -1,4 +1,7 @@
-import { request } from './collections'
+import type { CollectionChannel } from '@mind-meld/document/collab/collection-channel'
+import type { CollectionStorage, HistorySizes } from '@mind-meld/document/collab/online'
+
+export type { CollectionStorage, HistorySizes }
 
 /**
  * The arithmetic of the screen that frees a collection's storage: where each
@@ -11,45 +14,25 @@ export const DAY = 24 * 60 * 60 * 1000
 
 export const dayStart = (time: number): number => Math.floor(time / DAY) * DAY
 
-/** What a document's room answers for its history, as `GET /api/rooms/<room>/history/sizes` gives it. */
-export interface HistorySizes {
-  stored: number
-  contents: number
-  /** Each UTC day, oldest first: what a discard before `start` frees, and what the day's history adds. Null until measured. */
-  days: { day: string; start: number; frees: number | null; bytes: number | null }[]
-  /** True once nothing more will be measured: a day still null then never will be, as for a document too large to measure it. */
-  complete: boolean
-}
-
-/** What each document of a collection stores, as `GET /api/collections/<id>/storage` gives it. */
-export interface CollectionStorage {
-  used: number
-  limit: number
-  documents: { room: string; bytes: number }[]
-}
-
-export async function readHistorySizes(room: string): Promise<HistorySizes> {
-  return (await request(`/api/rooms/${encodeURIComponent(room)}/history/sizes`, 'GET')) as HistorySizes
-}
-
-export async function readCollectionStorage(collectionId: string): Promise<CollectionStorage> {
-  return (await request(`/api/collections/${encodeURIComponent(collectionId)}/storage`, 'GET')) as CollectionStorage
-}
+/** The id of the document a room holds, as the collection's channel names it. */
+export const documentOf = (room: string): string => room.replace(/^document_/, '')
 
 /** The most times a discard is asked for while the room says part of it is still to be carried out. */
 export const DISCARD_ROUNDS = 30
 
 /**
- * Discard a document's history before `before`. A room carries out a long
+ * Discard a document's history before `before`, through its collection's
+ * channel, accepted already where the screen asked. A room carries out a long
  * discard a bounded part per request and says when some is left, so it is
  * asked again, up to `DISCARD_ROUNDS` times: `underway` stays set only if the
  * room still had some left then, of which it carries out more each time it
  * loads. `storedBefore` is what the first answer said.
  */
-export async function discardHistory(room: string, before: number): Promise<{ storedBefore: number; storedAfter: number; underway: boolean }> {
+export async function discardHistory(channel: CollectionChannel, document: string, before: number): Promise<{ storedBefore: number; storedAfter: number; underway: boolean }> {
   let first: number | null = null
   for (let round = 1; ; round++) {
-    const answer = (await request(`/api/rooms/${encodeURIComponent(room)}/history/discard`, 'POST', { before })) as { storedBefore: number; storedAfter: number; underway?: boolean }
+    const [answer] = (await channel.change([{ op: 'discard_history', document, before }], { confirm: true })) as { storedBefore: number; storedAfter: number; underway?: boolean }[]
+    if (!answer) throw new Error('The server refused that.')
     first ??= answer.storedBefore
     if (!answer.underway || round >= DISCARD_ROUNDS) return { storedBefore: first, storedAfter: answer.storedAfter, underway: answer.underway === true }
   }
