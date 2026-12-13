@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { makeContents } from '@mind-meld/core/collab/contents'
+import { CONTENTS_PLACES } from '@mind-meld/core/collab/contents-conflicts'
+import { addPlaceConflict } from '@mind-meld/core/collab/place-conflicts'
 import type { CollectionHistoryContents, CollectionHistoryEntry, CollectionHistoryPage } from '@mind-meld/core/collab/collection-history'
 import type { OnlineChange } from '@mind-meld/core/collab/online'
 import { answerRoomCall, OperationError, type RoomCall } from '../src/agent'
@@ -40,7 +42,17 @@ function rooms() {
     asked.push(room)
     const { doc, history } = await open(room)
     if (call.call === 'contents_history' && !contents.has(room)) contents.set(room, new ContentsHistory(room, history))
-    return answerRoomCall(doc, call as Exclude<RoomCall, { call: 'writers' }>, history, undefined, undefined, undefined, contents.get(room))
+    // What only the room may write, it writes as the system.
+    const writing = <T>(write: () => T, writer?: string): T => {
+      const was = said.writer
+      said.writer = writer ?? was
+      try {
+        return write()
+      } finally {
+        said.writer = was
+      }
+    }
+    return answerRoomCall(doc, call as Exclude<RoomCall, { call: 'writers' }>, history, writing, undefined, undefined, contents.get(room))
   }
   return { said, open, ask, histories, asked }
 }
@@ -235,6 +247,23 @@ describe('a collection’s history', () => {
     ])
     // Ben is not a member of the garden, so it is not named for him.
     expect(JSON.stringify((await history('ben')).entries.slice(0, 2))).not.toContain('Garden')
+  })
+
+  it('says a document whose title is in conflict moved as "Unsettled", in both, with the conflict it brought kept where it went', async () => {
+    const garden = (await createCollection(db, 'ana', 'Garden')).id
+    const [{ id: plan }] = (await contents('ana', [{ op: 'add_document', title: 'Plan' }])) as [{ id: string }, ...unknown[]]
+    world.said.writer = 'system'
+    addPlaceConflict((await world.open(listRoomOf(household))).doc, { map: 'documents', id: plan, key: 'title' }, [{ value: 'Plan B', by: 'ben' }], CONTENTS_PLACES)
+    pass(1000)
+    world.said.writer = 'ana'
+    await change('ana', [{ op: 'move_document_to', document: plan, collection: garden }])
+    expect((await history('ana')).entries[0]).toMatchObject({ kind: 'contents', differences: [{ id: plan, name: 'Unsettled', change: 'left', before: { name: 'Unsettled' } }] })
+    const [arrived] = (await history('ana', {}, garden)).entries
+    expect(arrived).toMatchObject({ kind: 'contents', writers: ['ana'] })
+    expect((arrived as CollectionHistoryContents).differences).toEqual([
+      { thing: 'document', id: plan, name: 'Unsettled', change: 'arrived', after: expect.objectContaining({ name: 'Unsettled' }), from: { id: household, name: 'Household' } },
+      { thing: 'document', id: plan, name: 'Unsettled', change: 'conflict_kept', part: 'name', candidates: [{ value: 'Plan B', by: 'ben' }, { value: 'Plan', by: 'unknown' }] },
+    ])
   })
 
   it('reads the Private collection’s contents as its person’s and their agent’s, with no rename to read', async () => {

@@ -1,7 +1,8 @@
 import * as Y from 'yjs'
 import type { History, HistoryMark } from './history'
 import type { ContentsBefore, ContentsHistory } from './collection-history'
-import { contentsWhatIf, makeContents, placeable, readDocument, readConflicts, readDocuments, readFolders, readCustomBlocks, readTemplates, type Prepared } from '@mind-meld/core/collab/contents'
+import { contentsWhatIf, copiedFrom, makeContents, placeable, readDocument, readConflicts, readDocuments, readFolders, readCustomBlocks, readTemplates, type Copying, type Prepared } from '@mind-meld/core/collab/contents'
+import { carryConflicts, type CarriedConflict } from '@mind-meld/core/collab/contents-conflicts'
 import {
   applyChanges,
   NeedsAccepting,
@@ -23,8 +24,8 @@ import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/
 import { getBlock, hasStructure } from '@mind-meld/core/collab/blocks'
 import { RefusedChange } from '@mind-meld/core/collab/records'
 import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type TemplateStructure } from '@mind-meld/core/collab/templates'
-import { letGo, movingOut, takeIn, type Moving } from '@mind-meld/core/collab/online'
-import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
+import { arriving, letGo, movingOut, takeIn, type Moving } from '@mind-meld/core/collab/online'
+import { SYSTEM_WRITER, UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 
 /**
  * What an agent can ask of one room, and the answer. The Worker decides who
@@ -69,6 +70,10 @@ export type RoomCall =
   | ({ call: 'take_moved' } & Moving)
   /** Unlist what a move took to another collection. */
   | { call: 'let_go'; folders: string[]; documents: string[] }
+  /** What a copy listed elsewhere, as `copy`, starts as and the conflicts it carries, read from this list, where the document it copies is listed. */
+  | ({ call: 'read_copied'; copy: string } & Copying)
+  /** Keep in this list the conflicts a copy not yet listed here carries, as `read_copied` answered them. */
+  | { call: 'carry'; copy: string; conflicts: CarriedConflict[] }
   /** A block of a document as it is saved, with what filled its slots. `over` is the custom block it is to be saved over. */
   | { call: 'lift'; block: string; name?: string; over?: { collection: string; block: string } }
   | { call: 'adopt'; block: string; origin: Origin }
@@ -77,7 +82,7 @@ export type RoomCall =
   /** A collection's list alone: its part of a page of the collection's history (`collection-history.ts`). */
   | { call: 'contents_history'; since: number; limit: number; before?: ContentsBefore; mark?: string; titled?: string[] }
 
-const WRITES: RoomCall['call'][] = ['change', 'template', 'fill_structure', 'fill_contents', 'change_contents', 'adopt', 'take_moved', 'let_go']
+const WRITES: RoomCall['call'][] = ['change', 'template', 'fill_structure', 'fill_contents', 'change_contents', 'adopt', 'take_moved', 'let_go', 'carry']
 
 export function writes(call: RoomCall): boolean {
   return WRITES.includes(call.call) && !(call.call === 'change_contents' && call.what_if === true)
@@ -117,14 +122,15 @@ export async function readPast(call: RoomCall, history: History): Promise<PastRe
  * Answer a call, reading from the document's history where the call asks for
  * the past, or from `read`, what it read of the past already (`readPast`).
  * `contents` is a collection's list's own, which a document's room has none of.
- * Everything the call writes is written inside `writing`, in one synchronous run after its last await.
+ * Everything the call writes is written inside `writing`, in one synchronous run after its last await,
+ * as the caller unless it names the system: what only the room may write, such as a conflict entry.
  * `collectionFull` says why the document's collection takes only removals, while it does.
  */
 export async function answerRoomCall(
   doc: Y.Doc,
   call: Exclude<RoomCall, { call: 'writers' }>,
   history: History,
-  writing: <T>(write: () => T) => T = (write) => write(),
+  writing: <T>(write: () => T, writer?: typeof SYSTEM_WRITER) => T = (write) => write(),
   collectionFull?: string,
   read?: PastRead,
   contents?: ContentsHistory | null,
@@ -156,6 +162,19 @@ export async function answerRoomCall(
       const found = read?.found ?? (await history.pasts(versionsNamed(call.changes)))
       return writing(() => answerNow(doc, call, { past: (version) => found.get(version), ...(collectionFull === undefined ? {} : { collectionFull }) }))
     }
+    case 'take_moved': {
+      // The conflicts first, so the step that lists what arrived reads it as it arrives, a title in conflict as unsettled.
+      const { folders, conflicts } = arriving(call)
+      writing(() => carryConflicts(doc, conflicts), SYSTEM_WRITER)
+      return writing(() => takeIn(doc, { folders: call.folders, documents: call.documents }, folders))
+    }
+    case 'carry': {
+      // Only a copy about to be listed carries conflicts, and only over its own title and icon.
+      if (readDocument(doc, call.copy)) throw new OperationError(`A document ${call.copy} is already listed in this collection.`)
+      const carried = call.conflicts.filter((each) => each.map === 'documents' && each.id === call.copy && (each.key === 'title' || each.key === 'icon'))
+      writing(() => carryConflicts(doc, carried), SYSTEM_WRITER)
+      return null
+    }
     default:
       return writing(() => answerNow(doc, call))
   }
@@ -186,7 +205,7 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'last_changed' | 'history_steps' | 'contents_history' }>, context: ChangeContext = {}): unknown {
+function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 'lost' | 'last_changed' | 'history_steps' | 'contents_history' | 'take_moved' | 'carry' }>, context: ChangeContext = {}): unknown {
   switch (call.call) {
     case 'structure':
       return call.full ? readStructure(doc) : readDocumentSummary(doc)
@@ -218,8 +237,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return readContents(doc, call)
     case 'read_moving':
       return movingOut(doc, call.document !== undefined ? { document: call.document } : { folder: call.folder ?? '' })
-    case 'take_moved':
-      return takeIn(doc, { folders: call.folders, documents: call.documents })
+    case 'read_copied':
+      return copiedFrom(doc, call.copy, { source: call.source, title: call.title, icon: call.icon })
     case 'let_go':
       letGo(doc, call)
       return null

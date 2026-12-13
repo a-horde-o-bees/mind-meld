@@ -617,7 +617,7 @@ export class Room extends YServer<Env> {
       if (call.call === 'contents_history' && collectionOfListRoom(this.name) !== null) this.contents ??= new ContentsHistory(this.name, this.history)
       const read = await this.readApart(call, request)
       const collectionFull = this.ledger.overStorage ? NOT_TAKING.collection : undefined
-      const result = await answerRoomCall(this.document, call, this.history, (write) => this.writeAs(writer, write), collectionFull, read, this.contents)
+      const result = await answerRoomCall(this.document, call, this.history, (write, as) => this.writeAs(as ?? writer, write), collectionFull, read, this.contents)
       if (writes(call)) await this.checkConflicts()
       // Saved before answering, so an agent is never told a change was made
       // that the room could still lose by being put to sleep.

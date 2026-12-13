@@ -8,7 +8,7 @@ import { NeedsAccepting, OperationError, type Accepting } from './operations'
 import type { Consequence } from './consequences'
 import { RefusedChange } from './records'
 import { TEMPLATES } from './templates'
-import { contentsConflicts, settleContentsConflict, unsettle, unsettledParts, type ContentsConflict, type Unsettling } from './contents-conflicts'
+import { conflictsHeld, contentsConflicts, settleContentsConflict, unsettle, unsettledParts, type CarriedConflict, type ContentsConflict, type Unsettling } from './contents-conflicts'
 import { UNSETTLED_WORDS } from '../lib/unsettled'
 
 /**
@@ -60,11 +60,31 @@ export type ContentsWhatIf =
   | { would: 'change_nothing' }
   | { would: 'go_through'; created: ContentsCreated[] }
 
-/** What was read or settled outside the list for one change before it is made: the id a new document was registered under, and what a template or a copy was read to hold. */
+/** What was read or settled outside the list for one change before it is made: the id a new document was registered under, what a template or a copy was read to hold, and what a copy starts as where its source is listed. */
 export interface Readied {
   id?: string
   base?: Base
   structure?: string
+  start?: CopyStart
+}
+
+/** What a copy of a document is listed as unless the change says otherwise, read where the document it copies is listed. */
+export interface CopyStart {
+  title: string
+  icon: string
+  base?: Base
+}
+
+/**
+ * What a copy takes from where the document it copies is listed: its title,
+ * with the copy ending or as it is, or nothing where the copy is given a
+ * title; and its icon, or nothing where it is given one. Each comes with any
+ * conflict kept over it.
+ */
+export interface Copying {
+  source: string
+  title: 'copy' | 'same' | null
+  icon: boolean
 }
 
 /** What a list of changes is made with beyond itself: who makes it, and what was readied for each change by its position. */
@@ -97,6 +117,21 @@ const COPY = ' copy'
 /** What a copy of a document called `of` is called unless it is given a title: its title and " copy", the title cut short where both would not fit. */
 export function copyTitle(of: string): string {
   return `${(of.trim() || 'Untitled').slice(0, TITLE_MOST - COPY.length).trimEnd()}${COPY}`
+}
+
+/**
+ * What a copy of `copying.source`, listed in `list`, starts as, and the
+ * conflicts it carries, kept for `copy`: over its title, each candidate given
+ * what the title is given, and over its icon, each as it is.
+ */
+export function copiedFrom(list: Y.Doc, copy: string, copying: Copying): { start: CopyStart; conflicts: CarriedConflict[] } {
+  const listed = listedHere(list, copying.source)
+  const titled = (value: unknown): unknown => (typeof value !== 'string' ? value : copying.title === 'same' ? value.trim() || 'Untitled' : copyTitle(value))
+  const carried = conflictsHeld(list, { documents: [listed.id] }, ({ key }) => (key === 'title' && copying.title !== null) || (key === 'icon' && copying.icon))
+  return {
+    start: { title: titled(listed.title) as string, icon: listed.icon, ...(listed.base ? { base: listed.base } : {}) },
+    conflicts: carried.map((each) => ({ ...each, id: copy, ...(each.key === 'title' ? { value: titled(each.value) } : {}) })),
+  }
 }
 
 function title(value: string): string {
@@ -164,7 +199,7 @@ function customBlockOf(args: Args): saving.CustomBlock {
 /** What a new document starts as, of the ways `add_document` takes, with what it is called and shown as unless the change says otherwise. */
 type Start = { title: string; icon: string; base?: Base }
 
-function startOf(doc: Y.Doc, args: Args): Start {
+function startOf(doc: Y.Doc, args: Args, step: Readied): Start {
   if (args.saved_template !== undefined) throw new OperationError('"saved_template" is not taken: give a custom template’s id as "template".')
   const given = STARTS.filter((key) => args[key] !== undefined)
   if (given.length > 1) throw new OperationError(`Give at most one of ${STARTS.join(', ')}.`)
@@ -191,6 +226,7 @@ function startOf(doc: Y.Doc, args: Args): Start {
       return plain
     }
     case 'copy_of': {
+      if (step.start) return step.start
       const source = readDocument(doc, text(args, 'copy_of'))
       return { title: copyTitle(source ? shownTitle(source) : ''), icon: source?.icon ?? plain.icon, ...(source?.base ? { base: source.base } : {}) }
     }
@@ -208,7 +244,7 @@ function readiedStructure(step: Readied, trial: boolean): { structure: string; b
 function make(doc: Y.Doc, op: string, args: Args, step: Readied, writer: string, trial: boolean): { id: string; version?: string } | null {
   switch (op) {
     case 'add_document': {
-      const start = startOf(doc, args)
+      const start = startOf(doc, args, step)
       const folder = within(doc, args, null)
       const at = index(args)
       const id = step.id ?? makeId()

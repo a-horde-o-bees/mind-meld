@@ -982,6 +982,69 @@ describe('what an agent reads and settles of a conflict in a collection’s cont
     expect(listCustomBlocks(list)[0]!.customBlock).toMatchObject({ name: 'Kanban', blocks: [{ text: 'From Ana' }] })
   })
 
+  /** Chores, called Chores A by ben or Chores B by cy, stored as Chores B, and shown as 🧹 by cy or as stored. */
+  async function choresInConflict(): Promise<string> {
+    const id = await newTasks()
+    const list = world.docs.get(listRoomOf(shared))!
+    updateListed(list, id, { title: 'Chores B' })
+    addPlaceConflict(list, { map: 'documents', id, key: 'title' }, [{ value: 'Chores A', by: 'ben' }, { value: 'Chores B', by: 'cy' }], CONTENTS_PLACES)
+    addPlaceConflict(list, { map: 'documents', id, key: 'icon' }, [{ value: '🧹', by: 'cy' }], CONTENTS_PLACES)
+    await db.prepare(`update "user" set "name" = 'Cyrus' where "id" = 'cy'`).run()
+    return id
+  }
+  type Read = { conflicts?: { map: string; id: string; key: string; candidates: { value: unknown; by: string; name: string }[] }[]; documents: { id: string; title?: string; unsettled?: string[] }[] }
+  const readOf = async (collection: string) => (await call('ana', 'read', { collection })).result as unknown as Read
+
+  it('copies a document with its title and icon in conflict within its collection, each title given the copy ending, and its source keeps its own', async () => {
+    const id = await choresInConflict()
+    const before = (await readOf(shared)).conflicts
+    const made = (await call('ana', 'create', { collection: shared, copy_of: id })).result as unknown as { id: string; title?: string; unsettled?: string[] }
+    expect(made).not.toHaveProperty('title')
+    expect(made.unsettled).toEqual(['title', 'icon'])
+    const copy = made.id
+    const read = await readOf(shared)
+    expect(read.documents.find((each) => each.id === copy)).toMatchObject({ unsettled: ['title', 'icon'] })
+    expect(read.documents.find((each) => each.id === copy)).not.toHaveProperty('title')
+    expect(read.conflicts!.filter((each) => each.id === copy).map(({ key, candidates }) => ({ key, candidates }))).toEqual([
+      { key: 'title', candidates: [{ value: 'Chores A copy', by: 'ben', name: 'ben' }, { value: 'Chores B copy', by: 'cy', name: 'Cyrus' }] },
+      { key: 'icon', candidates: [{ value: '🧹', by: 'cy', name: 'Cyrus' }, { value: '✅', by: 'unknown', name: 'Unknown' }] },
+    ])
+    expect(read.conflicts!.filter((each) => each.id === id)).toEqual(before)
+    // Settled where it is now like any other.
+    await call('ana', 'update', { collection: shared, changes: [{ op: 'settle_conflict', map: 'documents', id: copy, key: 'title', value: 'Chores A copy' }] })
+    expect((await readOf(shared)).documents.find((each) => each.id === copy)).toMatchObject({ title: 'Chores A copy', unsettled: ['icon'] })
+  })
+
+  it('copies one into another collection with its conflicts, naming a writer who is not a member there by the name they chose', async () => {
+    const id = await choresInConflict()
+    const own = (await createCollection(db, 'ana', 'Ana’s')).id
+    const copy = ((await call('ana', 'create', { collection: own, copy_of: id })).result as unknown as { id: string }).id
+    const read = await readOf(own)
+    expect(read.documents).toEqual([expect.objectContaining({ id: copy, unsettled: ['title', 'icon'] })])
+    expect(read.conflicts!.find((each) => each.key === 'title')!.candidates).toEqual([
+      { value: 'Chores A copy', by: 'ben', name: 'ben' },
+      { value: 'Chores B copy', by: 'cy', name: 'Cyrus' },
+    ])
+    expect(JSON.stringify(read)).not.toContain('@example.com')
+  })
+
+  it('calls a copy made in another collection after the document it copies, as within one', async () => {
+    const id = await newTasks()
+    const own = (await createCollection(db, 'ana', 'Ana’s')).id
+    expect((await call('ana', 'create', { collection: own, copy_of: id })).result).toMatchObject({ title: 'Chores copy', icon: '✅' })
+  })
+
+  it('moves a document with its title in conflict, which reads where it went as it read where it was', async () => {
+    const id = await choresInConflict()
+    const own = (await createCollection(db, 'ana', 'Ana’s')).id
+    const before = await readOf(shared)
+    await call('ana', 'update', { collection: shared, changes: [{ op: 'move_document_to', document: id, collection: own }] })
+    const after = await readOf(own)
+    expect(after.conflicts).toEqual(before.conflicts)
+    expect(after.documents).toEqual(before.documents.filter((each) => each.id === id))
+    expect((await readOf(shared)).conflicts).toBeUndefined()
+  })
+
   it('refuses a reader’s settling', async () => {
     const id = await newTasks()
     addPlaceConflict(world.docs.get(listRoomOf(shared))!, { map: 'documents', id, key: 'title' }, [{ value: 'Chores A', by: 'ben' }], CONTENTS_PLACES)
