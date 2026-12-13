@@ -3,6 +3,7 @@ import { makeId } from '../lib/id'
 import type { Base, ListedDocument } from '../lib/types'
 import type { Consequence } from './consequences'
 import { NeedsAccepting, OperationError, type Accepting } from './operations'
+import { TEMPLATES } from './templates'
 import { kindOf, MIXED, type Online, type OnlineAnswer, type OnlineChange, type OnlineDone, type OnlineRead } from './online'
 import {
   changesOf,
@@ -129,14 +130,16 @@ const ONLINE_UNOFFERED = 'Changing a collection online is not offered here.'
 const CONTENTS_UNOFFERED = 'Changing a collection’s contents is not offered here.'
 const STARTING = 'Making a document with starting contents is not offered here.'
 
+const isSystemTemplate = (key: unknown): key is string => TEMPLATES.some((each) => each.key === key)
+
 /** Why a change cannot be made with what is given beyond the list, or null where it can. */
 function lacking(args: Args, beyond: Beyond): string | null {
   const fill = beyond.fill ?? {}
   switch (args.op) {
     case 'add_document':
       if (args.copy_of !== undefined) return beyond.copy && fill.contents ? null : COPYING
-      if (args.template !== undefined) return fill.template ? null : STARTING
-      if (args.structure !== undefined || args.saved_template !== undefined) return fill.structure ? null : STARTING
+      if (args.template !== undefined) return (isSystemTemplate(args.template) ? fill.template : fill.structure) ? null : STARTING
+      if (args.structure !== undefined) return fill.structure ? null : STARTING
       return null
     case 'save_template':
       return beyond.template ? null : 'Saving a document as a template is not offered here.'
@@ -211,14 +214,13 @@ export function collectionChannel(list: ListAt | null, { role = 'editor', writer
         if (typeof source === 'string' && made.has(source) && named[made.get(source)!]!.op === 'add_document') throw new OperationError(`change ${index} (${String(args.op)}): a document made in the same list holds nothing yet`, 'A document made in the same list holds nothing yet.')
         if (args.op === 'save_template') steps[index] = { ...steps[index], ...(await beyond.template!(source as string)) }
         if (args.op !== 'add_document') continue
-        if (typeof args.template === 'string') starts.set(index, { by: 'template', key: args.template })
-        else if (typeof args.structure === 'string') starts.set(index, { by: 'structure', structure: args.structure })
-        else if (typeof source === 'string') starts.set(index, { by: 'contents', contents: await beyond.copy!(source) })
-        else if (typeof args.saved_template === 'string') {
-          const earlier = made.get(args.saved_template)
-          const structure = earlier !== undefined ? steps[earlier]!.structure : (await at.templates()).find((each) => each.id === args.saved_template)?.structure
+        if (isSystemTemplate(args.template)) starts.set(index, { by: 'template', key: args.template })
+        else if (typeof args.template === 'string') {
+          const earlier = made.get(args.template)
+          const structure = earlier !== undefined ? steps[earlier]!.structure : (await at.templates()).find((each) => each.id === args.template)?.structure
           if (structure !== undefined) starts.set(index, { by: 'structure', structure })
-        }
+        } else if (typeof args.structure === 'string') starts.set(index, { by: 'structure', structure: args.structure })
+        else if (typeof source === 'string') starts.set(index, { by: 'contents', contents: await beyond.copy!(source) })
       }
       // A refusal after some are registered takes those back, so a list not made leaves none registered.
       const registered: string[] = []

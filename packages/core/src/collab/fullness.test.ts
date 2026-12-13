@@ -102,7 +102,7 @@ describe('which changes are removals', () => {
     expect(isRemoval({ op: 'write_text', markdown: '' })).toBe(true)
     expect(isRemoval({ op: 'edit_text', find: 'x', replace: '' })).toBe(true)
     const adding = [
-      'add_record', 'add_table', 'add_field', 'add_choice', 'add_link', 'add_block', 'duplicate_block', 'place_block', 'apply_template',
+      'add_record', 'add_table', 'add_field', 'add_choice', 'add_link', 'add_block', 'duplicate_block', 'place_block',
       'move_record', 'move_block', 'move_link', 'change_table', 'change_field', 'rename_choice', 'name_records_by', 'change_block', 'set_origin',
       'count', 'set_outcome', 'settle_conflict', 'restore_version', 'restore_record', 'restore_field', 'restore_removed_field',
     ]

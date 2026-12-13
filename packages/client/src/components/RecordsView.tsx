@@ -1,6 +1,5 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
-import { contentsOf } from '../collab/contents'
 import { fragmentText } from '@mind-meld/core/collab/rich-text'
 import type { RowFrame } from '@mind-meld/core/collab/rows'
 import { question } from '@mind-meld/core/lib/delete-prompt'
@@ -9,7 +8,7 @@ import { blockText, hasStructure, type Block } from '@mind-meld/core/collab/bloc
 import { blocksIn, openingBlocks, openingOn, recordBlockOf } from '@mind-meld/core/collab/structure-source'
 import { HOLDERS, UPCOMING_DAYS, handedOn, refined, rowActions, rowMatches, topOf, type Passed } from '@mind-meld/core/lib/block'
 import { changeAsking, channelOf, type Change, type Channel } from '@mind-meld/core/collab/channel'
-import { OperationError, type ReadRecord } from '@mind-meld/core/collab/operations'
+import type { ReadRecord } from '@mind-meld/core/collab/operations'
 import { readingOf, type Reading } from '@mind-meld/core/collab/reading'
 import { nobody, paint } from '../collab/colours'
 import { UNKNOWN_NAME } from '@mind-meld/core/lib/writers'
@@ -42,7 +41,6 @@ import { isSortable } from '@dnd-kit/react/sortable'
 import { DRAG_SENSORS } from '../lib/drag'
 import { numberOf, type Numbering } from '@mind-meld/core/lib/numbering'
 import { broken, ruled } from '@mind-meld/core/lib/rules'
-import { BASIC, iconAfter, type Template } from '@mind-meld/core/collab/templates'
 import type { Member } from '../lib/collections'
 import { onlineOf } from '../collab/online'
 import { useWriterName, useWriterNames, WriterNames } from '../lib/writer-names'
@@ -118,7 +116,7 @@ interface At {
 const OpenBlock = createContext<(block: string, at: At) => void>(() => {})
 
 // Whether the document is being changed where it is used: each block then stands in its outline with its setup to hand, and no value in it can be changed.
-const Editing = createContext(false)
+export const Editing = createContext(false)
 
 // What every block of the document on show changes records through.
 const Data = createContext<Channel | null>(null)
@@ -277,7 +275,7 @@ function personName(doc: Y.Doc, members: Member[], id: string): string {
 }
 
 export function RecordsView({ collectionId, collectionName, listed, handle, listDoc, savedBlockSources = NO_SAVED_BLOCK_SOURCES }: Props) {
-  // An empty document offers its templates, and the local
+  // An empty document says so only once synced: the local
   // cache is empty on a device that has never opened this one.
   const [synced, setSynced] = useState(false)
   useEffect(() => {
@@ -298,9 +296,8 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
   const shown = useReading(data)
   const readOnly = useReadOnly()
   const editedAt = useLastEdit(handle, listDoc, listed.id, listed.updatedAt, readOnly)
-  const canEdit = hasStructure(doc) && !readOnly
   const [, navigate] = useRoute()
-  const editing = useEditing(listed.id) && canEdit
+  const editing = useEditing(listed.id) && !readOnly
   // What edit mode has on screen: the document itself, every block it holds, or its structure.
   const [part, setPart] = useState<'page' | 'blocks' | 'structure'>('page')
   const [conflicts, setConflicts] = useState<ConflictsOpen | null>(null)
@@ -311,13 +308,7 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
       collectionId={collectionId}
       listed={listed}
       handle={handle}
-      first={{
-        synced,
-        onTemplate: (template) =>
-          void contentsOf(listDoc, { id: collectionId, role: readOnly ? 'reader' : 'editor' })
-            .change([{ op: 'change_document', document: listed.id, icon: iconAfter(listed.icon, template), base: template.base }])
-            .catch((err: unknown) => window.alert(err instanceof OperationError ? err.reason : String(err))),
-      }}
+      first={{ synced }}
     />
   )
   // A block is shown where it stands: through the menu when the document opens on the block at the top around it, and on a page of its own otherwise.
@@ -336,20 +327,13 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
         <div className="document__body document__body--table">
           <DocMeta editedAt={editedAt} handle={handle} collection={{ id: collectionId, name: collectionName }}>
             <ConflictsBadge data={data} shown={shown} readOnly={readOnly} open={conflicts} onOpen={setConflicts} />
-            {canEdit && (
-              <button
-                type="button"
-                className={editing ? 'document__edit is-active' : 'document__edit'}
-                aria-pressed={editing}
-                title={editing ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
-                onClick={() => {
-                  setPart('page')
-                  setMode(listed.id, editing ? 'view' : 'edit')
-                }}
-              >
-                {editing ? 'Done' : 'Edit'}
-              </button>
-            )}
+            <EditButton
+              editing={editing}
+              onToggle={() => {
+                setPart('page')
+                setMode(listed.id, editing ? 'view' : 'edit')
+              }}
+            />
             <BlockMenu
               shown={shown}
               documentId={listed.id}
@@ -385,33 +369,30 @@ export function RecordsView({ collectionId, collectionName, listed, handle, list
   )
 }
 
-/** What a document that holds nothing yet shows: the templates to choose from, once this device knows it has the whole document. */
-function StartChooser({ data, synced, onTemplate }: { data: Channel; synced: boolean; onTemplate: (template: Template) => void }) {
-  const full = useRefusing()
-  if (!synced) return <div className="records__start">Checking for the latest version…</div>
+/** The button that turns edit mode on and off, for anyone who may change the document. */
+export function EditButton({ editing, onToggle }: { editing: boolean; onToggle: () => void }) {
+  if (useReadOnly()) return null
   return (
-    <div className="records__start">
-      <p>Choose what this document is. Everything can be changed afterwards.</p>
-      <div className="records__templates">
-        {BASIC.map((template) => (
-          <button
-            key={template.key}
-            type="button"
-            {...addable(full)}
-            onClick={() => {
-              data.change([{ op: 'apply_template', template: template.key }])
-              onTemplate(template)
-            }}
-          >
-            <strong>
-              <span aria-hidden="true">{template.icon}</span> {template.label}
-            </strong>
-            <span>{template.hint}</span>
-          </button>
-        ))}
-      </div>
-    </div>
+    <button
+      type="button"
+      className={editing ? 'document__edit is-active' : 'document__edit'}
+      aria-pressed={editing}
+      title={editing ? 'Stop changing what this document shows' : 'Change what this document shows, where it shows it'}
+      onClick={onToggle}
+    >
+      {editing ? 'Done' : 'Edit'}
+    </button>
   )
+}
+
+/** What a document that holds nothing yet shows, once this device knows it has the whole document: where to add to it, to whoever may. */
+export function NothingYet({ synced }: { synced: boolean }) {
+  const readOnly = useReadOnly()
+  const editing = useContext(Editing)
+  if (!synced) return <p className="records__start">Checking for the latest version…</p>
+  if (readOnly) return <p className="records__start">This document holds nothing yet.</p>
+  if (editing) return <p className="records__start">This document holds nothing yet. Add a table under Structure, then a block under All blocks to show it. A block of words needs no table.</p>
+  return <p className="records__start">This document holds nothing yet. Choose Edit to add to it.</p>
 }
 
 interface BodyProps {
@@ -420,8 +401,8 @@ interface BodyProps {
   handle: DocHandle
   /** The block to open on in place of the one this device chose, where the document still opens through it. */
   openOn?: string
-  /** What an empty document needs to offer its templates; left out where it must not offer them. */
-  first?: { synced: boolean; onTemplate: (template: Template) => void }
+  /** Whether this device knows it has the whole document, for an empty one to say it holds nothing; left out where it must not say so. */
+  first?: { synced: boolean }
 }
 
 /**
@@ -461,8 +442,8 @@ function DocumentPage({ collectionId, listed, handle, first, openOn }: BodyProps
   const documentTitle = listed.title || 'Untitled'
   const opening = openingOn(shown, openOn ?? chosen)
   const readOnly = useReadOnly()
-  // A document nobody has given a structure or a record offers its templates, where it may: never on a copy standing at an earlier version.
-  const blank = first !== undefined && !readOnly && !hasStructure(doc) && listRecords(doc, null).length === 0
+  // Never said of a copy standing at an earlier version.
+  const blank = first !== undefined && !hasStructure(doc) && listRecords(doc, null).length === 0
   const page = here && (route.block || opened) ? { block: route.block ?? null, where: route.block ? route.where : undefined } : null
   const named = here && route.record ? opened : undefined
 
@@ -475,7 +456,7 @@ function DocumentPage({ collectionId, listed, handle, first, openOn }: BodyProps
     <OpenRecord.Provider value={open}>
       <OpenBlock.Provider value={openBlock}>
         {blank ? (
-          <StartChooser data={data} synced={first.synced} onTemplate={first.onTemplate} />
+          <NothingYet synced={first.synced} />
         ) : page ? (
           <BlockPage handle={handle} id={page.block} record={named} where={page.where} documentTitle={documentTitle} />
         ) : opening ? (

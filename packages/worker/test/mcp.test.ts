@@ -168,6 +168,13 @@ describe('the tools an agent has', () => {
       for (const old of OLD_TOOLS) expect(told, old).not.toContain(old)
     })
 
+    it('names no change or parameter that is gone, in anything an agent is told', async () => {
+      const told = JSON.stringify([await listed(), await instructions(), await Promise.all(['how', ...TOPICS].map((topic) => call('ana', 'guide', { topic })))])
+      // Proof the guide was read, so an absence is not a pass.
+      expect(told).toContain('save_template')
+      for (const old of ['apply_template', 'saved_template']) expect(told, old).not.toContain(old)
+    })
+
     it('names tools and parts of the reference by the words the app uses for them', async () => {
       const tools = await listed()
       expect(tools.map((tool) => tool.name)).toContain('read')
@@ -562,8 +569,7 @@ describe('what an agent’s tools reach', () => {
     await call('ana', 'update', { document: fromTemplate.id, changes: [{ op: 'add_record', table: 't-tasks', values: { 't-title': 'Sweep' } }] })
 
     const [{ id: template }] = (await call('ana', 'update', { collection: made.id, changes: [{ op: 'save_template', document: fromTemplate.id, title: 'Weekly' }] })).result as unknown as [{ id: string }]
-    expect(((await call('ana', 'read', { collection: made.id, templates: true })).result as unknown as { templates: unknown[] }).templates).toEqual([{ id: template, title: 'Weekly', icon: tasks.icon, base: tasks.base }])
-    const fromSaved = (await call('ana', 'create', { collection: made.id, saved_template: template })).result as unknown as { id: string }
+    const fromSaved = (await call('ana', 'create', { collection: made.id, template })).result as unknown as { id: string }
     expect(fromSaved).toMatchObject({ title: 'Weekly' })
     expect(readStructure(world.docs.get(`document_${fromSaved.id}`)!)).toEqual(readStructure(world.docs.get(`document_${fromTemplate.id}`)!))
     expect(readRecords(world.docs.get(`document_${fromSaved.id}`)!, { table: 't-tasks' })).toEqual([])
@@ -576,6 +582,38 @@ describe('what an agent’s tools reach', () => {
     const filed = (await call('ana', 'create', { collection: made.id, title: 'Filed', in: folder, index: 0 })).result as unknown as { id: string }
     expect(((await call('ana', 'read', { collection: made.id })).result as unknown as { documents: { id: string; folder?: string }[] }).documents.find((each) => each.id === filed.id)).toMatchObject({ folder: 'Home' })
     expect((await call('ana', 'create', { collection: made.id, template: 'tasks', copy_of: copy.id })).error).toMatch(/Give at most one of/)
+  })
+
+  it('makes a document from any template the collection can use, given as template, and refuses one it cannot', async () => {
+    const restaurants = TEMPLATES.find((each) => each.key === 'restaurants')!
+    const fromSystem = (await call('ana', 'create', { collection: shared, template: 'restaurants' })).result as unknown as { id: string }
+    expect(fromSystem).toMatchObject({ title: restaurants.title, icon: restaurants.icon })
+    const [{ id: custom }] = (await call('ana', 'update', { collection: shared, changes: [{ op: 'save_template', document: fromSystem.id, title: 'Lunches' }] })).result as unknown as [{ id: string }]
+    const fromCustom = (await call('ana', 'create', { collection: shared, template: custom })).result as unknown as { id: string }
+    expect(fromCustom).toMatchObject({ title: 'Lunches', icon: restaurants.icon })
+    expect(readStructure(world.docs.get(`document_${fromCustom.id}`)!)).toEqual(readStructure(world.docs.get(`document_${fromSystem.id}`)!))
+
+    const theirs = (await createCollection(db, 'ana', 'Work')).id
+    for (const template of ['nope', custom]) {
+      expect((await call('ana', 'create', { collection: theirs, template })).error).toBe(
+        `There is no template ${template} in this collection: give one of ${TEMPLATES.map((each) => each.key).join(', ')}, or the id of a custom template saved to it.`,
+      )
+    }
+    expect((await call('ana', 'create', { collection: shared, saved_template: custom })).error).toBe('"saved_template" is not taken: give a custom template’s id as "template".')
+    expect(((await call('ana', 'read', { collection: theirs })).result as unknown as { documents: unknown[] }).documents).toEqual([])
+    expect((await db.prepare(`select count(*) as "n" from "document" where "collectionId" = ?`).bind(theirs).first<{ n: number }>())!.n).toBe(0)
+  })
+
+  it('reads every template a collection can use, the system’s first, each marked by kind, and counts only the custom ones in its summary', async () => {
+    const id = await newTasks()
+    const tasks = TEMPLATES.find((each) => each.key === 'tasks')!
+    const [{ id: custom }] = (await call('ana', 'update', { collection: shared, changes: [{ op: 'save_template', document: id, title: 'Weekly' }] })).result as unknown as [{ id: string }]
+    expect(((await call('ana', 'read', { collection: shared, templates: true })).result as unknown as { templates: unknown[] }).templates).toEqual([
+      ...TEMPLATES.map((each) => ({ id: each.key, title: each.label, icon: each.icon, kind: 'system' })),
+      { id: custom, title: 'Weekly', icon: tasks.icon, base: tasks.base, kind: 'custom' },
+    ])
+    expect((await call('ana', 'read', { collection: shared })).result).toMatchObject({ custom_templates: 1 })
+    expect((await call('ana', 'read', { collection: shared })).result).not.toHaveProperty('templates')
   })
 
   it('finds collections and documents by title without opening a document, and records within one document', async () => {
@@ -624,7 +662,7 @@ describe('reading from a summary down', () => {
     expect(account.more).toEqual(MORE.account)
 
     const collection = (await call('ana', 'read', { collection: shared })).result as unknown as { more: Record<string, string> }
-    expect(collection).toEqual({ id: shared, name: 'Household', role: 'editor', personal: false, documents: [{ id, title: 'Chores', icon: '✅' }], members: 2, invites: 0, saved: 0, templates: 0, more: MORE.collection })
+    expect(collection).toEqual({ id: shared, name: 'Household', role: 'editor', personal: false, documents: [{ id, title: 'Chores', icon: '✅' }], members: 2, invites: 0, saved: 0, custom_templates: 0, more: MORE.collection })
 
     const document = (await call('ana', 'read', { document: id })).result as unknown as { blocks: { id: string; kind: string }[]; more: Record<string, string> }
     expect(document).toMatchObject({ id, title: 'Chores', icon: '✅', collection: shared, tables: [{ id: 't-tasks' }], size: { full: false } })
@@ -1323,7 +1361,7 @@ describe('the channel onto a collection an agent changes through', () => {
     const saved = readTemplates(world.docs.get(listRoomOf(shared))!).find((each) => each.id === template!.id)!
     expect(saved).toMatchObject({ title: 'Chores', base: 'tree' })
     expect(saved.structure).not.toContain('Sweep')
-    const [made] = await channel('ana', shared).change([{ op: 'add_document', title: 'Next week', saved_template: template!.id }])
+    const [made] = await channel('ana', shared).change([{ op: 'add_document', title: 'Next week', template: template!.id }])
     expect(await registered(made!.id)).toBe(shared)
     const started = world.docs.get(`document_${made!.id}`)!
     expect(readStructure(started)).toEqual(readStructure(world.docs.get(`document_${source}`)!))
@@ -1372,6 +1410,7 @@ describe('what a room is asked for to start a document', () => {
   }
 
   it('writes only the starting contents, and reads only to copy or make a template', () => {
+    expect(writes({ call: 'template', key: 'tasks' })).toBe(true)
     expect(writes({ call: 'fill_structure', structure: '{}' })).toBe(true)
     expect(writes({ call: 'fill_contents', contents: '' })).toBe(true)
     expect(writes({ call: 'copy' })).toBe(false)
@@ -1401,7 +1440,7 @@ describe('what a room is asked for to start a document', () => {
       block: (doc) => void addBlock(doc, { kind: 'text', name: 'Words' }),
     }
     for (const [what, put] of Object.entries(holding)) {
-      for (const fill of [{ call: 'fill_structure', structure }, { call: 'fill_contents', contents: copied }] as RoomCall[]) {
+      for (const fill of [{ call: 'template', key: 'tasks' }, { call: 'fill_structure', structure }, { call: 'fill_contents', contents: copied }] as RoomCall[]) {
         const doc = new Y.Doc()
         put(doc)
         const before = Y.encodeStateVector(doc)
@@ -1411,7 +1450,7 @@ describe('what a room is asked for to start a document', () => {
         expect(Y.encodeStateVector(doc)).toEqual(before)
       }
     }
-    for (const fill of [{ call: 'fill_structure', structure }, { call: 'fill_contents', contents: copied }] as RoomCall[]) {
+    for (const fill of [{ call: 'template', key: 'tasks' }, { call: 'fill_structure', structure }, { call: 'fill_contents', contents: copied }] as RoomCall[]) {
       const doc = new Y.Doc()
       await answerRoomCall(doc, fill as Exclude<RoomCall, { call: 'writers' }>, await history())
       expect(readStructure(doc)).toEqual(readStructure(source))

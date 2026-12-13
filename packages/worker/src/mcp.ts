@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { fromBase64, NeedsAccepting, OperationError, TEMPLATE_KEYS, toBase64, type RoomCall } from './agent'
+import { fromBase64, NeedsAccepting, OperationError, toBase64, type RoomCall } from './agent'
 import { canWrite, CollectionError, membership, nameOf, registerDocument, resolveRoomAccess, type Role, type RoomAccess } from './collections'
 import { collectionChannel, type CollectionChange, type CollectionChannel, type ContentsCreated, type ContentsWhatIf, type Folder, type PlaceConflict, type SavedTemplate } from '@mind-meld/core/collab/collection-channel'
 import { changesOf, TITLE_MOST } from '@mind-meld/core/collab/contents'
@@ -11,6 +11,7 @@ import { kindOf, type OnlineAnswer, type OnlineRead } from '@mind-meld/core/coll
 import { MOST_ONLINE, online, Refusal, removeDocument, type Runtime } from './online'
 import { listRoomOf, isValidRoom } from './routing'
 import { DOCUMENT_LIMIT } from '@mind-meld/core/collab/fullness'
+import { TEMPLATES } from '@mind-meld/core/collab/templates'
 import { writerName } from '@mind-meld/core/lib/writers'
 import { RETENTION_MOST_DAYS } from './history'
 import { RATES } from './limits'
@@ -343,7 +344,7 @@ const version = z.number().optional().describe('A version, as read with history 
 const CHANGES =
   'The changes, made in order, all or none. Each is { "op": name, ...fields }. Call guide for the operations and their fields before the first change of a kind you have not made yet.'
 
-const HOW_CHANGES_WORK = `A list of changes goes to update with either a document's id or a collection's, and acts inside that one document or collection. All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A call whose changes do more than they name makes nothing and answers with every such consequence under "consequences", each with "change", its position in the list from 0, and what it would do: in a document, deleting a table, field, choice or block, always; deleting a record that takes records belonging to it or empties references to it; changing a field so that values no longer fit its kind, references keep only their first record or point into a table it no longer points at, or its rules flag values they did not; stopping a calculated field or leaving a block lacking what it uses; replacing a placed copy, losing what was changed in it; in a collection, deleting a saved template or block, keeping less history, discarding a document's history, or the last editor leaving. Each is measured after the changes before it in the list. Repeat the same call with "confirm": true once all of it is meant. A document holds at most ${DOCUMENT_LIMIT / MB} MB, and read with its id answers how full it is. While a document is full, or its collection stores all it may, only removals are made: deleting a record, field, table, block, choice or link, clearing a schedule's outcome, setting values to null, and clearing text or cutting words from it. Any other change is refused with the reason, and so is a list that would take a document past its limit, whole. A list for a collection holds changes to its contents (guide collection) or online changes (guide online), never both. To test a list without making it, send it to whatif, which takes the same changes, makes nothing and answers whether update would refuse it and why, what it would do beyond what it names, that it would change nothing, or what it would create; send it to update to make it.`
+const HOW_CHANGES_WORK = `A list of changes goes to update with either a document's id or a collection's, and acts inside that one document or collection. All of the changes in one call are made or none: the first that cannot be made stops the list and nothing is changed. A change that creates something may carry "as": "name", and later changes in the same list refer to what it made as "@name" wherever an id goes. A call whose changes do more than they name makes nothing and answers with every such consequence under "consequences", each with "change", its position in the list from 0, and what it would do: in a document, deleting a table, field, choice or block, always; deleting a record that takes records belonging to it or empties references to it; changing a field so that values no longer fit its kind, references keep only their first record or point into a table it no longer points at, or its rules flag values they did not; stopping a calculated field or leaving a block lacking what it uses; replacing a placed copy, losing what was changed in it; in a collection, deleting a custom template or a saved block, keeping less history, discarding a document's history, or the last editor leaving. Each is measured after the changes before it in the list. Repeat the same call with "confirm": true once all of it is meant. A document holds at most ${DOCUMENT_LIMIT / MB} MB, and read with its id answers how full it is. While a document is full, or its collection stores all it may, only removals are made: deleting a record, field, table, block, choice or link, clearing a schedule's outcome, setting values to null, and clearing text or cutting words from it. Any other change is refused with the reason, and so is a list that would take a document past its limit, whole. A list for a collection holds changes to its contents (guide collection) or online changes (guide online), never both. To test a list without making it, send it to whatif, which takes the same changes, makes nothing and answers whether update would refuse it and why, what it would do beyond what it names, that it would change nothing, or what it would create; send it to update to make it.`
 
 /** What each kind of change takes, given to an agent when it asks and not before. */
 const REFERENCE = {
@@ -353,7 +354,6 @@ const REFERENCE = {
 - change_field { field, name?, kind?, index?, target?, several?, listed?, owned?, hidden?, unique?, calc? } index is its position among its sibling fields, from 0. kind changes a field between text, number, checkbox, date, link and choice: values that read as the new kind are converted, and the rest are no longer values of the record but stay stored, listed under unfit when records are read, until set_values writes or clears that field. required (a value is expected), description (what the field is for), default (the value a new record starts with, null for none) and limits ({ min?, max? } on a number, { minLength?, maxLength?, pattern? } on text, null for none) are rules: a value that breaks one is flagged to whoever reads it and never refused. add_field takes them too. calc is { over, sum } on a calculated field: over is a reference field, in any table, that points at this field's records, and each record then shows how many point at it (a restaurant's count of orders), or with sum, a number field of those records, their total.
 - delete_field { field } removes the field and every value in it.
 - add_choice { field, name }, rename_choice { choice, name }, delete_choice { choice }
-- apply_template { template } gives a document one of the app's templates: its tables, fields, choices and blocks. template is one of the keys create's template takes, and create already applies it to the document it makes, so this is for a document that was made without one. It is refused for a document that already has any table, field or block.
 - name_records_by { of, field } says which text field the records of a table are called by wherever one is referred to: in a reference, a breadcrumb, a conflict or history. of is the table's id. Without it they are called by their first text field. read gives the field in use as "nameBy".
 - settle_conflict { map, id, key, value } says which value holds where read lists a conflict of a document: an entry of its conflicts, each { map, id, key, standing?, candidates: [{ value, by, name }] }, is a name, part of a configuration or a place that users set at the same time without seeing each other's change. Configuration in conflict takes no effect until it is settled: the field or table reads as if it were not set, leaves it out of its structure and lists it under its "unsettled", so a field is not hidden, required, unique, limited, described, owned or unlisted by it, a new record gets no default from it, a calculation whose source is in conflict has no value on any record, and a table whose naming field is in conflict has no nameBy and every record's name is unsettled. Writing that part of the configuration with change_field or name_records_by settles it too. A name, a type, what a reference points at, whether it holds several, and a position stand as combining the changes left them meanwhile, and standing is that value. value must be one of the candidates' values. A conflict over a record's own value is on the record instead, listed under its conflicts when records are read, and is settled with settle_conflict { record, field, value }, value one of that field's candidates, or by writing the field with set_values.`,
   blocks: `Blocks: everything a document shows of its tables. Copying a block and placing a saved one are under saved, and a block with a script of its own under code.
@@ -406,13 +406,13 @@ const REFERENCE = {
 - restore_field { version, record, field } puts one field of one record back the way the version had it. It is refused when the record has since been deleted, the field removed or made a different kind, or the choice or record it held has since been deleted.
 - restore_removed_field { version, field } brings back a field the version held, with its choices and what each record still in the document held in it. It is refused when the version does not hold it, while it is in the document, or when its table has since been removed.
 - read with a document and lost true answers under "lost" the places where combining users' changes lost something, each { kind, version, at, where, kept?, dropped, reason? }. kind "conflict": two users set the same value without seeing each other's; kept is the value left stored and dropped the other, each { by, value }, by a writer id named under names as for steps; on a record's field both stay flagged under the record's conflicts until a user writes the field. kind "late": a value written, usually offline, into something deleted meanwhile; with reason "removed" its record or entry was gone and the value was discarded, and with reason "no field" its field was gone and the value is stored where nothing shows it. where is { map, id, key }: the map ("records", "fields" and so on), the id of the entry in it and the key written, which for a record is a field id; null when that could not be told. version is the step the change arrived in: read the version before it to see what the value was written against.`,
-  collection: `A collection's contents: the folders its documents are filed in, what each document is called and where it sits, and the templates and blocks saved to it. Each is a change in an update list given the collection's id, and read with that id shows them. Making a document, new, from a template or as a copy, is create, and deleting one is delete: neither goes in a list. Who can reach the collection and what it keeps are online changes (guide online), and a list holds changes of one kind only. An account that can only read the collection can make none of these.
+  collection: `A collection's contents: the folders its documents are filed in, what each document is called and where it sits, and the custom templates and blocks saved to it. Each is a change in an update list given the collection's id, and read with that id shows them. Making a document, new, from a template or as a copy, is create, and deleting one is delete: neither goes in a list. Who can reach the collection and what it keeps are online changes (guide online), and a list holds changes of one kind only. An account that can only read the collection can make none of these.
 - change_document { document, title?, icon?, base? } renames a document, gives it another icon, or says which plain kind it is a version of, base one of ${BASES.join(', ')}. A title is 1 to ${TITLE_MOST} characters.
 - move_document { document, in?, index? } in is a folder's id, null for the top of the collection; without in it stays in the folder it is in. index is its place there, from 0, and without it it goes last.
 - add_folder { title, in?, index? } makes a folder and answers its id. change_folder { folder, title } renames one, move_folder { folder, in?, index? } moves it with everything in it, never into itself or a folder inside it, and delete_folder { folder } removes it, what was inside moving up to where it was. read with the collection lists its folders with their ids.
-- save_template { document, title? } offers the tables, fields, choices and blocks of one of the collection's documents, none of its records, to everyone in the collection as a saved template, called by the document's title unless given one. create with saved_template starts a document from it, and read with templates lists them. delete_template { template } removes one, and needs confirm.
+- save_template { document, title? } offers the tables, fields, choices and blocks of one of the collection's documents, none of its records, to everyone in the collection as a custom template, called by the document's title unless given one. create with its id as template starts a document from it, and read with templates lists every template the collection can use, the system's and its custom ones. delete_template { template } removes a custom template, and needs confirm.
 - save_block { document, block, name?, over? } saves a block of a document, with the blocks inside it and those its rows open, to the collection, to be placed again (guide saved): block is the block's id in the document, which then records that it is a copy of what was saved. It is called by name, or else by the block's own name. With over, the id of a saved block, it replaces that one instead, keeping what it is called unless given a name, and the copies placed from it then offer the newer version. A saved block holds no data and names no table or field: read with saved lists each with the slots it needs. delete_saved { saved } removes one, and needs confirm.
-- A change that makes a folder, a template or a saved block may carry "as": "name", and later changes in the same list refer to it as "@name".
+- A change that makes a folder, a custom template or a saved block may carry "as": "name", and later changes in the same list refer to it as "@name".
 - read with the collection lists under "conflicts" what users changed in its contents at the same time without seeing each other's change, as a document's read does: each { map, id, key, standing, candidates: [{ value, by, name }] }, where map is "documents", "folders", "templates" or "blocks", id the id of the one in conflict, and key what of it: a title, an icon, the folder it is in ("folder" for a document, "parent" for a folder, null being the top of the collection), its place among what is there ("order"), or what a saved block holds ("saved", JSON of the block, its name inside). standing is what holds meanwhile, and by is the writer id Mind Meld recorded writing each candidate (guide history), name what to call it today. One candidate is kept with settle_conflict, sent in the collection's update list with map, id, key and value as for a document's (guide structure), value one of its candidates' values. Writing the place settles it too: change_document or change_folder for a title or an icon, move_document or move_folder for where it sits, and save_block with over for a saved block. Keeping either part of where something sits settles both. Two users who settle one conflict two ways without seeing each other's are themselves in conflict.`,
   online: `Who can reach a collection and what it keeps: changes made at once on the server, never offline, each in an update list given the collection's id. A list holds these or the collection's contents (guide collection), never both, and at most ${MOST_ONLINE} of these. Each needs the account to be an editor of the collection, except joining, declining and leaving it. The Private collection cannot be renamed, shared, left or deleted. A change that replaces a value carries "was", the value it expects to replace, as a read gave it: the name, the number of days, or the role. Without it, or where someone has changed the value since, the change is refused and says what the value is now.
 - rename_collection { name, was }
@@ -452,13 +452,13 @@ const cursor = z.string().optional().describe('The "next" of the page before.')
 /** What `read` reads further at each level, named in its answer at that level. */
 export const MORE = {
   account: {
-    collection: 'a collection id: its documents and folders, what is in conflict, and how many members, invites, saved blocks and templates it has',
+    collection: 'a collection id: its documents and folders, what is in conflict, and how many members, invites, saved blocks and custom templates it has',
     document: 'a document id: its tables, fields, blocks in outline, conflicts and how full it is',
   },
   collection: {
     members: 'true: its members and the invites waiting',
     saved: 'true: its saved blocks, each with the slots it needs',
-    templates: 'true: its saved templates',
+    templates: 'true: every template a document in it can start from: the system’s, then its custom ones',
     history_days: 'true: how many days its documents keep their history',
     storage: 'true: what each document stores, and the collection’s total and limit',
     history_sizes: 'a document id of it: what that document stores and what its history adds each day',
@@ -534,7 +534,7 @@ async function readCollection(access: AgentAccess, id: string, args: ReadArgs) {
       members: people.members.length,
       invites: people.invites.length,
       saved: saved.length,
-      templates: templates.length,
+      custom_templates: templates.length,
       more: MORE.collection,
     })
   }
@@ -551,7 +551,10 @@ async function readCollection(access: AgentAccess, id: string, args: ReadArgs) {
         answer.saved = await savedBlocks(access, id)
         break
       case 'templates':
-        answer.templates = ((await access.rooms(listRoomOf(id), { call: 'read_contents', of: 'templates' })) as SavedTemplate[]).map(({ id: template, title, icon, base }) => ({ id: template, title, icon, base }))
+        answer.templates = [
+          ...TEMPLATES.map(({ key, label, icon }) => ({ id: key, title: label, icon, kind: 'system' })),
+          ...((await access.rooms(listRoomOf(id), { call: 'read_contents', of: 'templates' })) as SavedTemplate[]).map(({ id: template, title, icon, base }) => ({ id: template, title, icon, base, kind: 'custom' })),
+        ]
         break
       case 'history_days':
         answer.history_days = (await readOnline(access, id, { of: 'history_days' })).days
@@ -606,7 +609,9 @@ async function readDocument(access: AgentAccess, id: string, args: ReadArgs) {
 }
 
 /** What create takes; anything else is a change inside a document or collection. */
-const CREATE_KEYS = ['name', 'collection', 'title', 'icon', 'in', 'index', 'template', 'saved_template', 'copy_of']
+const CREATE_KEYS = ['name', 'collection', 'title', 'icon', 'in', 'index', 'template', 'copy_of']
+// Not a change inside a document either: the collection's channel refuses it, saying what to give in its place.
+const REFUSED_BY_CHANNEL = ['saved_template']
 const DELETE_KEYS = ['collection', 'document', 'confirm']
 const INSIDE = 'Adding, changing or removing anything inside a document or collection is update: { document or collection, changes: [{ "op": name, ... }] }, and guide says what each change takes.'
 
@@ -663,7 +668,7 @@ export const TOOLS = [
     name: 'read',
     title: 'Read',
     description:
-      'Read what this account can see, from a summary down. With no id: its collections, with its role in each (an editor can change what is in it, a reader can only read it), and the invites waiting for it. With collection: its documents and folders, and how many members, invites, saved blocks and templates it has. With document: its title, its tables and fields, its blocks in outline, what is in conflict and how full it is. Each of those answers lists under "more" the parameters that read further at that level; guide reading says what a document\'s answers hold.',
+      'Read what this account can see, from a summary down. With no id: its collections, with its role in each (an editor can change what is in it, a reader can only read it), and the invites waiting for it. With collection: its documents and folders, and how many members, invites, saved blocks and custom templates it has. With document: its title, its tables and fields, its blocks in outline, what is in conflict and how full it is. Each of those answers lists under "more" the parameters that read further at that level; guide reading says what a document\'s answers hold.',
     input: readInput,
     readOnly: true,
     run: async (access, args) => {
@@ -687,7 +692,7 @@ export const TOOLS = [
     name: 'create',
     title: 'Create',
     description:
-      'Make a new collection or a new document. With name alone: a collection, of which this account is the editor. With collection: a document in it, new, from one of the app\'s templates, from a template saved to the collection, or as a copy of another document; it answers the document\'s id and a link a person can open. Anything inside a document or collection is added with update.',
+      'Make a new collection or a new document. With name alone: a collection, of which this account is the editor. With collection: a document in it, new, from a template, or as a copy of another document; it answers the document\'s id and a link a person can open. Anything inside a document or collection is added with update.',
     input: z.looseObject({
       name: z.string().optional().describe('The name of a new collection.'),
       collection: collectionId.optional().describe('The collection to make a document in.'),
@@ -696,16 +701,15 @@ export const TOOLS = [
       in: z.string().nullable().optional().describe('The id of a folder of the collection to file it in, null or left out for the top.'),
       index: z.number().int().min(0).optional().describe('Its place there, from 0: last when left out.'),
       template: z
-        .enum(TEMPLATE_KEYS as [string, ...string[]])
+        .string()
         .optional()
-        .describe('One of the app\'s templates. text, markdown: one page of plain or formatted text. list: a checklist. tree: an outline. table: a name column. tasks: an outline of tasks with status, assignee, schedule, notes. restaurants: food orders: places to eat, each listing its orders (who, order, active) by person.'),
-      saved_template: z.string().optional().describe('The id of a template saved to the collection, as read with templates lists them.'),
+        .describe('The template it starts from: a system template\'s key, or a custom template\'s id, as read with templates lists them. The system\'s: text, markdown: one page of plain or formatted text. list: a checklist. tree: an outline. table: a name column. tasks: an outline of tasks with status, assignee, schedule, notes. restaurants: food orders: places to eat, each listing its orders (who, order, active) by person.'),
       copy_of: z.string().optional().describe('The id of a document this account can read, to copy with everything in it.'),
     }),
     readOnly: false,
     destructive: false,
     run: async (access, args) => {
-      const extra = Object.keys(args).filter((key) => !CREATE_KEYS.includes(key))
+      const extra = Object.keys(args).filter((key) => !CREATE_KEYS.includes(key) && !REFUSED_BY_CHANNEL.includes(key))
       if (extra.length > 0) throw new ToolError(`create makes a whole collection or document, and takes no ${extra.join(', ')}. ${INSIDE}`)
       const { name, collection, ...rest } = args
       if (collection === undefined) {
@@ -731,7 +735,7 @@ export const TOOLS = [
     name: 'update',
     title: 'Update',
     description:
-      'Change what is inside one document or one collection with a list of changes, made all or none. Given document: its tables, fields, records, text and blocks. Given collection: its folders, saved templates and saved blocks, and what each document is called and where it sits; or, in a list of their own, its name, members, invites, how long it keeps history, and moving its documents elsewhere. Read guide for the kind of change first: structure, blocks, saved, code, records, text and history for a document, collection and online for a collection. It answers the ids of what the changes created. To test a list without making it, use whatif.',
+      'Change what is inside one document or one collection with a list of changes, made all or none. Given document: its tables, fields, records, text and blocks. Given collection: its folders, custom templates and saved blocks, and what each document is called and where it sits; or, in a list of their own, its name, members, invites, how long it keeps history, and moving its documents elsewhere. Read guide for the kind of change first: structure, blocks, saved, code, records, text and history for a document, collection and online for a collection. It answers the ids of what the changes created. To test a list without making it, use whatif.',
     input: z.object({
       collection: collectionId.optional(),
       document: documentId.optional(),
@@ -828,7 +832,7 @@ export const TOOLS = [
     name: 'guide',
     title: 'Guide',
     description:
-      'The reference for one part of the app, read before the first change of that kind: what update and whatif take there and the fields of each. how: how a list of changes is made, all or none, and accepted. structure: tables, fields and choices. blocks: what a document shows. saved: copying a block and placing saved ones. code: a block with markup and a script of its own. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. reading: what read answers of a document, and finding records with search. history: reading a document\'s history, and restoring what it holds. collection: folders, documents\' titles and places, saved templates and saving blocks. online: a collection\'s name, members, invites, history kept, and moving documents to another collection.',
+      'The reference for one part of the app, read before the first change of that kind: what update and whatif take there and the fields of each. how: how a list of changes is made, all or none, and accepted. structure: tables, fields and choices. blocks: what a document shows. saved: copying a block and placing saved ones. code: a block with markup and a script of its own. records: adding, setting, moving and deleting records, links, counters and schedule outcomes. text: editing rich text. reading: what read answers of a document, and finding records with search. history: reading a document\'s history, and restoring what it holds. collection: folders, documents\' titles and places, custom templates and saving blocks. online: a collection\'s name, members, invites, history kept, and moving documents to another collection.',
     input: z.object({ topic: z.enum(['how', ...TOPICS]) }),
     readOnly: true,
     run: async (_access, args) => (args.topic === 'how' ? { how: HOW_CHANGES_WORK } : { how: HOW_CHANGES_WORK, operations: REFERENCE[args.topic as keyof typeof REFERENCE] }),

@@ -15,7 +15,6 @@ import * as records from './records'
 import * as blocks from './blocks'
 import * as saving from './saved-blocks'
 import * as restoring from './restore'
-import { applyTemplate, TEMPLATES } from './templates'
 import { makeId } from '../lib/id'
 import { frameIn, recordName, recordTitle, titleIn, type Names } from './rows'
 import { RefusedChange, type Field, type FieldKind, type RecordItem, type Value } from './records'
@@ -846,14 +845,6 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       const found = find === '' ? 0 : current.split(find).length - 1
       if (found !== 1) throw new OperationError(`"find" must match exactly one place in the text, and it matches ${found}`)
       writeMarkdown(fragment, current.replace(find, () => text(args, 'replace')), current)
-      return null
-    }
-    case 'apply_template': {
-      const key = text(args, 'template')
-      const template = TEMPLATES.find((each) => each.key === key)
-      if (!template) throw new OperationError(`no template "${key}"`)
-      if (blocks.hasStructure(doc)) throw new OperationError('a template is applied only to a document that has no tables, fields or blocks yet')
-      applyTemplate(doc, template)
       return null
     }
     case 'restore_version': {

@@ -4,6 +4,7 @@ import { changeAsking, localCollection, type Beyond } from './collection-channel
 import { contentsWhatIf, copyTitle, makeContents, READ_ONLY_COLLECTION, TITLE_MOST, type CollectionChange } from './contents'
 import { NeedsAccepting, OperationError } from './operations'
 import type { SavedBlock } from './saved-blocks'
+import { TEMPLATES } from './templates'
 
 const SAVED: SavedBlock = { name: 'Board', blocks: [{ id: 'b1', in: null, block: { kind: 'text', name: 'Board' } }], slots: [] }
 
@@ -275,19 +276,65 @@ describe("a collection's channel", () => {
     expect(data.documents()).toEqual([])
   })
 
-  it('makes a document from a template saved to the collection, with that template’s structure', async () => {
+  it('makes a document from a custom template saved to the collection, given its id as template, with that template’s structure', async () => {
     const { data, filled } = collection()
     const [listed] = await data.change([{ op: 'add_document', title: 'Groceries' }])
     const [template, made] = await data.change([
       { op: 'save_template', document: listed!.id, as: 'shopping' },
-      { op: 'add_document', saved_template: '@shopping' },
+      { op: 'add_document', template: '@shopping' },
     ])
     expect((await refusal(data.change([{ op: 'add_document', title: 'New', as: 'new' }, { op: 'save_template', document: '@new' }]))).reason).toBe('A document made in the same list holds nothing yet.')
     expect(data.templates()).toMatchObject([{ id: template!.id, title: 'Groceries', base: 'list', structure: '{"fields":{}}' }])
     expect(filled.get(made!.id)).toEqual({ structure: '{"fields":{}}' })
-    const [again] = await data.change([{ op: 'add_document', saved_template: template!.id }])
+    const [again] = await data.change([{ op: 'add_document', template: template!.id }])
     expect(filled.get(again!.id)).toEqual({ structure: '{"fields":{}}' })
     expect(data.document(again!.id)).toMatchObject({ title: 'Groceries', base: 'list' })
+  })
+
+  it('makes a document from a system template, given its key as template', async () => {
+    const { data, filled } = collection()
+    const [made] = await data.change([{ op: 'add_document', template: 'list' }])
+    expect(filled.get(made!.id)).toEqual({ template: 'list' })
+    expect(data.document(made!.id)).toMatchObject({ title: TEMPLATES.find((each) => each.key === 'list')!.title, base: 'list' })
+  })
+
+  it('takes a system template’s key over a custom template that has the same id', async () => {
+    const { doc, data, filled } = collection()
+    const [listed] = await data.change([{ op: 'add_document', title: 'Groceries' }])
+    makeContents(doc, [{ op: 'save_template', document: listed!.id, title: 'Mine' }], { steps: [{ id: 'tasks', structure: '{"fields":{}}' }] })
+    expect(data.templates().map((each) => each.id)).toEqual(['tasks'])
+    const [made] = await data.change([{ op: 'add_document', template: 'tasks' }])
+    expect(filled.get(made!.id)).toEqual({ template: 'tasks' })
+    expect(data.document(made!.id)).toMatchObject({ title: 'New task list' })
+  })
+
+  it('refuses a template that is neither a system template nor a custom one of this collection, whole, with nothing registered, listed or filled', async () => {
+    const elsewhere = collection()
+    const [source] = await elsewhere.data.change([{ op: 'add_document', title: 'Groceries' }])
+    const [theirs] = await elsewhere.data.change([{ op: 'save_template', document: source!.id }])
+    const { doc, data, reached } = collection()
+    const before = Y.encodeStateAsUpdate(doc)
+    for (const template of ['nope', theirs!.id, '@unnamed']) {
+      const why = `There is no template ${template} in this collection: give one of ${TEMPLATES.map((each) => each.key).join(', ')}, or the id of a custom template saved to it.`
+      const refused = await refusal(data.change([{ op: 'add_document', title: 'First' }, { op: 'add_document', template }]))
+      expect(refused.message).toBe(`change 1 (add_document): ${why}`)
+      expect(await data.whatIf([{ op: 'add_document', template }])).toEqual({ would: 'refuse', message: `change 0 (add_document): ${why}`, reason: why })
+    }
+    expect(reached).toEqual([])
+    expect(data.documents()).toEqual([])
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before)
+  })
+
+  it('refuses saved_template, saying a custom template is given as template', async () => {
+    const { data, reached } = collection()
+    const [listed] = await data.change([{ op: 'add_document', title: 'Groceries' }])
+    const [template] = await data.change([{ op: 'save_template', document: listed!.id }])
+    reached.length = 0
+    const change = { op: 'add_document', saved_template: template!.id } as unknown as CollectionChange
+    expect((await refusal(data.change([change]))).reason).toBe('"saved_template" is not taken: give a custom template’s id as "template".')
+    expect(await data.whatIf([change])).toMatchObject({ would: 'refuse', reason: '"saved_template" is not taken: give a custom template’s id as "template".' })
+    expect(reached).toEqual([])
+    expect(data.documents().map((each) => each.title)).toEqual(['Groceries'])
   })
 
   it('saves a block, saves over it with a new version and answers each version', async () => {

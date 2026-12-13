@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import { BASES, type Base } from '../lib/types'
-import { DEFAULT_ICONS, type SavedTemplate } from './collection-list'
+import type { SavedTemplate } from './collection-list'
 import type { BlockConfig } from '../lib/block'
 import { addBlock, openingOn } from './blocks'
 import { addChoice, addField, addTable, setFieldListed, setFieldOwned, setFieldTarget, setNameField, type FieldKind } from './records'
@@ -260,11 +260,3 @@ export function inferBase(doc: Y.Doc): Base {
   return opening?.kind === 'table' && opening.nestBy ? 'tree' : 'table'
 }
 
-/**
- * The icon a document has once it takes a template: the template's own, unless
- * someone has already picked one that no template starts with.
- */
-export function iconAfter(current: string, template: Template): string {
-  const untouched = Object.values(DEFAULT_ICONS).includes(current) || TEMPLATES.some((each) => each.icon === current)
-  return untouched ? template.icon : current
-}

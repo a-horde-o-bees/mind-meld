@@ -23,7 +23,7 @@ import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/f
 import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/core/collab/saved-blocks'
 import { getBlock, hasStructure } from '@mind-meld/core/collab/blocks'
 import { RefusedChange } from '@mind-meld/core/collab/records'
-import { applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type TemplateStructure } from '@mind-meld/core/collab/templates'
+import { applyTemplate, applyTemplateStructure, inferBase, readTemplateStructure, seedCopy, TEMPLATES, type TemplateStructure } from '@mind-meld/core/collab/templates'
 import { letGo, movingOut, takeIn, type Moving } from '@mind-meld/core/collab/online'
 import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 
@@ -48,6 +48,7 @@ export type RoomCall =
   | { call: 'change'; changes: unknown; people: Record<string, string>; confirm?: boolean }
   /** What the same `change` would do, with nothing made. */
   | { call: 'what_if'; changes: unknown; people: Record<string, string> }
+  /** Give a new document one of the system's templates, by its key. */
   | { call: 'template'; key: string }
   /** Everything the document holds now, for a copy of it, in base64. */
   | { call: 'copy' }
@@ -156,8 +157,10 @@ export async function answerRoomCall(
  * holds anything. A record always sits in a table, so one that holds a record
  * holds a table.
  */
-function startingEmpty(doc: Y.Doc): void {
+function filling(doc: Y.Doc, fill: () => void): null {
   if (hasStructure(doc)) throw new OperationError('starting contents go only into a new document, and this one already holds tables, fields or blocks')
+  fill()
+  return null
 }
 
 export function fromBase64(text: string): Uint8Array {
@@ -186,22 +189,20 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return applyChanges(doc, call.changes, { people: call.people, ...context }, { confirm: call.confirm === true })
     case 'what_if':
       return whatIf(doc, call.changes, { people: call.people, ...context })
-    case 'template':
-      applyOne(doc, { op: 'apply_template', template: call.key })
-      return null
+    case 'template': {
+      const template = TEMPLATES.find((each) => each.key === call.key)
+      if (!template) throw new OperationError(`no template "${call.key}"`)
+      return filling(doc, () => applyTemplate(doc, template))
+    }
     case 'copy':
       if (sizeOf(doc).wouldPass(0, DOCUMENT_LIMIT)) throw new OperationError(COPY_TOO_LARGE)
       return toBase64(Y.encodeStateAsUpdate(doc))
     case 'as_template':
       return { structure: JSON.stringify(readTemplateStructure(doc)), base: inferBase(doc) }
     case 'fill_structure':
-      startingEmpty(doc)
-      applyTemplateStructure(doc, JSON.parse(call.structure) as TemplateStructure)
-      return null
+      return filling(doc, () => applyTemplateStructure(doc, JSON.parse(call.structure) as TemplateStructure))
     case 'fill_contents':
-      startingEmpty(doc)
-      seedCopy(fromBase64(call.contents), doc)
-      return null
+      return filling(doc, () => seedCopy(fromBase64(call.contents), doc))
     case 'change_contents':
       return call.what_if ? contentsWhatIf(doc, call.changes, call.prepared) : makeContents(doc, call.changes, call.prepared, { confirm: call.confirm === true })
     case 'read_contents':
@@ -246,8 +247,6 @@ function readContents(doc: Y.Doc, call: Extract<RoomCall, { call: 'read_contents
     }
   }
 }
-
-export const TEMPLATE_KEYS = TEMPLATES.map((template) => template.key)
 
 /** Make one change that the agent asked for as a call of its own, not in a list of changes, so a refusal says why without a place in a list. */
 function applyOne(doc: Y.Doc, change: Record<string, unknown>): void {

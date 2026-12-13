@@ -2,13 +2,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// What a module takes from one of the collab modules, by the names it imports.
-const taken = (file: string, from = 'records'): string[] => {
-  const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-  const found = new RegExp(`import\\s*\\{([^}]*)\\}\\s*from '(?:\\.\\./collab|@mind-meld/core/collab)/${from}'`).exec(source)
-  return (found?.[1] ?? '').split(',').map((name) => name.trim().replace(/^type\s+/, '')).filter((name) => name !== '')
-}
-
 // countUnfit only reads, so of the names that start with count only countBy writes.
 const writes = (names: string[]) => names.filter((name) => /^(add|set|change|delete|remove|move|rename|place|replace|save|clear|settle|apply|restore)[A-Z]|^(countBy|rewire)$/.test(name))
 
@@ -106,8 +99,6 @@ describe('the views and panels that read a document only through the channel', (
       'rich-text': ['fragmentText'],
       channel: ['changeAsking', 'channelOf'],
       colours: ['nobody', 'paint'],
-      // The collection's channel takes the icon of a template.
-      contents: ['contentsOf'],
       // Whether the collection is full, which a document cannot say of itself.
       docs: ['contextFor'],
       // How much room the document has, kept as it changes, which the channel answers only by refusing.
@@ -118,8 +109,6 @@ describe('the views and panels that read a document only through the channel', (
       'last-edit': ['useLastEdit'],
       // Who a person field may name: the collection's members, read online through the collection's channel.
       online: ['onlineOf'],
-      // Why the collection's channel refused the icon of a template.
-      operations: ['OperationError'],
       'structure-source': ['blocksIn', 'openingBlocks', 'openingOn', 'recordBlockOf'],
       'read-only': ['ReadOnlyProvider', 'useReadOnly'],
       reading: ['readingOf'],
@@ -127,7 +116,6 @@ describe('the views and panels that read a document only through the channel', (
       // typed, the name remembered for someone who left, and, with hasStructure, whether a document nobody has given a structure
       // holds a field or a record outside any table.
       records: ['duplicates', 'holds', 'inTable', 'listRecords', 'nests', 'rememberedName', 'richText'],
-      templates: ['BASIC', 'iconAfter'],
       version: ['movedAmong', 'sameValue', 'useVersion', 'withGone'],
     })
   })
@@ -191,14 +179,12 @@ describe('the views and panels that read a document only through the channel', (
   })
 })
 
-describe('the history and the choice of a template', () => {
-  it('change a document only through the channel: history takes nothing that writes, and the starter chooser no template that does', () => {
+describe('the history', () => {
+  it('changes a document only through the channel: it takes nothing that writes', () => {
     const history = Object.values(collabTaken('./HistoryView.tsx')).flat()
-    const starters = taken('./RecordsView.tsx', 'templates')
-    // Proof each import was found, so an empty answer is not a pass. History restores through the channel it opens onto the live document.
+    // Proof the import was found, so an empty answer is not a pass. History restores through the channel it opens onto the live document.
     expect(history).toContain('channelOf')
-    expect(starters).toContain('BASIC')
-    expect([...writes(history), ...writes(starters)]).toEqual([])
+    expect(writes(history)).toEqual([])
   })
 })
 
@@ -227,13 +213,13 @@ const importers = (name: string, module: string): string[] =>
   [...new Set(imports.filter((each) => each.from === module && (each.names.includes(name) || each.names.includes('*'))).map((each) => each.file))].sort()
 
 describe('filling a document directly, which is done only as it is made', () => {
-  it('is reached only from making a document and from the channel: nothing else takes a fill', () => {
+  it('is reached only from making a document: nothing else takes a fill', () => {
     // Proof the scan finds the modules that take a fill, and reads the components, so an empty answer is not a pass.
-    expect(importers('applyTemplate', TEMPLATES)).toContain('core/src/collab/operations.ts')
+    expect(importers('applyTemplate', TEMPLATES)).toContain('client/src/collab/transfer.ts')
     expect(importers('applyTemplateStructure', TEMPLATES)).toContain('client/src/collab/transfer.ts')
     expect(importers('starterOf', 'client/src/collab/transfer')).toContain('client/src/components/NewDocumentMenu.tsx')
 
-    expect(importers('applyTemplate', TEMPLATES).filter((file) => !['core/src/collab/operations.ts', 'client/src/collab/transfer.ts'].includes(file))).toEqual([])
+    expect(importers('applyTemplate', TEMPLATES)).toEqual(['client/src/collab/transfer.ts'])
     expect(importers('applyTemplateStructure', TEMPLATES).filter((file) => file !== 'client/src/collab/transfer.ts')).toEqual([])
     expect(importers('seedCopy', TEMPLATES)).toEqual(['client/src/collab/transfer.ts'])
   })
