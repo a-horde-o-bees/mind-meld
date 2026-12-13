@@ -329,40 +329,6 @@ describe('a record’s value and a name in conflict at once, in the one map', ()
   })
 })
 
-describe('a conflict entry stored with a name, before the room recorded writers', () => {
-  async function withOldEntry() {
-    const at = await room()
-    const old = at.copy()
-    old.getMap('conflicts').set(`records|${at.record.id}|${at.name.id}|old1`, { value: 'from ana', by: 'Ana' })
-    old.getMap('conflicts').set(`records|${at.record.id}|${at.name.id}|old2`, { value: 'from ben', by: 'Ben' })
-    // Written to the room's own document while it was asleep, as rooms wrote them before they kept records.
-    Y.applyUpdate(at.server, Y.encodeStateAsUpdate(old, Y.encodeStateVector(at.server)))
-    await at.wake()
-    return at
-  }
-
-  it('reads as written by nobody known, since nothing recorded whose it was', async () => {
-    const at = await withOldEntry()
-    // The value standing was never added to the conflict either, so it too has nobody recorded.
-    expect(candidates(at.server)).toEqual([
-      { value: 'first', by: 'unknown' },
-      { value: 'from ana', by: 'unknown' },
-      { value: 'from ben', by: 'unknown' },
-    ])
-  })
-
-  it('is held as it stands: a copy cannot give it a writer', async () => {
-    const at = await withOldEntry()
-    const copy = at.copy()
-    copy.getMap('conflicts').set(`records|${at.record.id}|${at.name.id}|old1`, { value: 'from ana', writer: 'ana' })
-    await at.send(copy, 'ben')
-    expect(candidates(at.server).map((each) => each.by)).toEqual(['unknown', 'unknown', 'unknown'])
-  })
-
-  // A restore can bring back only what the room recorded, and a conflict settled before the room first woke recording was never recorded.
-  it.todo('comes back with a restore of a version from before rooms recorded writers, after it was settled')
-})
-
 describe('a conflict entry the room finds unrecorded as it wakes', () => {
   /** A change saved with the document while the room was evicted before it could check it. */
   const unchecked = (at: Room, write: (doc: Y.Doc) => void, origin: string | null) => {
@@ -422,6 +388,17 @@ describe('a conflict entry the room finds unrecorded as it wakes', () => {
     unchecked(at, (doc) => doc.getMap('conflicts').set(key, { value: 'from somewhere', writer: 'ana' }), null)
     await at.wake()
     expect(at.server.getMap('conflicts').get(key)).toEqual({ value: 'from somewhere', writer: 'unknown' })
+  })
+
+  it('is judged by who sent it when a copy wrote it with no writer: taken out from a known writer, kept under no writer from nobody anyone can tell', async () => {
+    const at = await room()
+    await inConflict(at)
+    const [known, stray] = [`records|${at.record.id}|${at.name.id}|known`, `records|${at.record.id}|${at.name.id}|stray`]
+    unchecked(at, (doc) => doc.getMap('conflicts').set(known, { value: 'from ben' }), 'ben')
+    unchecked(at, (doc) => doc.getMap('conflicts').set(stray, { value: 'from somewhere' }), null)
+    await at.wake()
+    expect(at.server.getMap('conflicts').has(known)).toBe(false)
+    expect(at.server.getMap('conflicts').get(stray)).toEqual({ value: 'from somewhere', writer: 'unknown' })
   })
 
   it('is put back to its record when a copy changed it unchecked', async () => {

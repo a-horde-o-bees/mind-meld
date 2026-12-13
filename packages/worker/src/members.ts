@@ -45,7 +45,7 @@ export interface ReceivedInvite {
   collectionId: string
   name: string
   role: Role
-  /** The names of the editors who invited them, first inviter first. Empty for an invite made before inviters were kept. */
+  /** The names of the editors who invited them, first inviter first. Empty where every one of them has deleted their account. */
   invitedBy: string[]
 }
 

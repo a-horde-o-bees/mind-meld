@@ -162,8 +162,7 @@ function overlaid<T>(held: Map<string, T>, changed: Map<string, T | null>): Look
 const MAPS = { documents: 'document', folders: 'folder', templates: 'template', blocks: 'block' } as const
 type MapName = keyof typeof MAPS
 
-// A step may write a custom block whole, its name inside, under `saved`.
-const PARTS: Record<string, CollectionHistoryPart> = { title: 'name', name: 'name', icon: 'icon', folder: 'place', parent: 'place', order: 'order', block: 'block', saved: 'block', structure: 'structure' }
+const PARTS: Record<string, CollectionHistoryPart> = { title: 'name', name: 'name', icon: 'icon', folder: 'place', parent: 'place', order: 'order', block: 'block', structure: 'structure' }
 
 const text = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback)
 
@@ -186,13 +185,10 @@ function readTemplate(entry: Y.Map<unknown>): TemplateState | null {
 }
 
 function readBlock(entry: Y.Map<unknown>): BlockState | null {
-  const [version, held, legacy] = [entry.get('version'), entry.get('block'), entry.get('saved')]
-  if (typeof version !== 'string') return null
+  const [version, held] = [entry.get('version'), entry.get('block')]
+  if (typeof version !== 'string' || typeof held !== 'string') return null
   try {
-    if (typeof held === 'string') return { name: text(entry.get('name'), 'Custom block'), version, holds: JSON.stringify(JSON.parse(held)) }
-    if (typeof legacy !== 'string') return null
-    const { name, ...holds } = JSON.parse(legacy) as { name?: unknown }
-    return { name: text(entry.get('name'), text(name, 'Custom block')), version, holds: JSON.stringify(holds) }
+    return { name: text(entry.get('name'), 'Custom block'), version, holds: JSON.stringify(JSON.parse(held)) }
   } catch {
     return null
   }
@@ -216,7 +212,7 @@ function readConflicts(doc: Y.Doc): Map<string, ConflictState> {
   const found = new Map<string, ConflictState>()
   if (doc.getMap('conflicts').size === 0) return found
   for (const open of openPlaceConflicts(doc)) {
-    if (!CONTENTS_PLACES[open.map]?.includes(open.key) && !(open.map === 'blocks' && open.key === 'saved')) continue
+    if (!CONTENTS_PLACES[open.map]?.includes(open.key)) continue
     found.set(prefixOf(open), { map: open.map, id: open.id, key: open.key, candidates: open.candidates })
   }
   return found
@@ -357,7 +353,6 @@ function thingDifferences(doc: Y.Doc, before: View, after: View, touched: Record
         continue
       }
       if (map === 'blocks') {
-        // A step that writes a custom block whole under `saved` renames it by saving it over with the same contents.
         const renamedOnly = was.holds === now.holds && was.name !== now.name
         if (was.version !== now.version && !renamedOnly) found.push({ ...base, change: 'saved_over', before: nameOf(was, before), after: nameOf(now, after) })
         else if (was.name !== now.name) found.push({ ...base, change: 'renamed', before: nameOf(was, before), after: nameOf(now, after) })
@@ -400,12 +395,6 @@ function said(conflict: ConflictState, value: unknown, state: View): string {
       return 'Another structure'
     case 'block':
       return 'Another version'
-    case 'saved':
-      try {
-        return text((JSON.parse(String(value)) as { name?: unknown }).name, 'Custom block')
-      } catch {
-        return 'Custom block'
-      }
     default:
       return typeof value === 'string' ? value : JSON.stringify(value)
   }

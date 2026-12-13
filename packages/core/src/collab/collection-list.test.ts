@@ -224,15 +224,6 @@ describe('when a document last changed', () => {
     updateListed(doc, listed.id, { title: 'Packing', icon: '🧳' })
     expect(entryOf(doc, listed.id).has('updatedAt')).toBe(false)
   })
-
-  it('is left unread where a list stored it on an entry, which reads as before otherwise', () => {
-    const doc = new Y.Doc()
-    const listed = listDocument(doc, 'document', 'Plan', 'u1')
-    const before = getListed(doc, listed.id)
-    entryOf(doc, listed.id).set('updatedAt', 1_700_000_000_000)
-    expect(getListed(doc, listed.id)).toEqual(before)
-    expect(listedDocuments(doc)).toEqual([before])
-  })
 })
 
 describe('custom templates', () => {

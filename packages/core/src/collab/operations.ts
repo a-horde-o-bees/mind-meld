@@ -758,7 +758,7 @@ function make(doc: Y.Doc, op: string, args: Args, context: Making): string | nul
       }
       const make = args.make === undefined ? [] : Array.isArray(args.make) && args.make.every((each) => typeof each === 'string') ? (args.make as string[]) : null
       if (make === null) throw new OperationError('"make" must be a list of slot ids')
-      // Who saved it, as an earlier app or agent said it, is no part of where a copy came from.
+      // Who saved it, where an app or agent says it, is no part of where a copy came from.
       const { by: _by, ...whence } = args.from === undefined ? ({} as Args) : object(args.from, '"from"')
       const { collection, block, version } = texts(whence, '"from"')
       const from = collection !== undefined && block !== undefined && version !== undefined ? { collection, block, version } : undefined

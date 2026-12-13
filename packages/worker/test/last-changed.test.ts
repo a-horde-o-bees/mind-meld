@@ -46,17 +46,6 @@ describe('when a document last changed, as its history dates it', () => {
     await history.flush()
     expect(await answerRoomCall(doc, { call: 'last_changed' }, history)).toBe(now())
   })
-
-  it('is dated by its newest step in a history stored before its totals counted it', async () => {
-    const { doc, history, storage, now } = await watched()
-    addRecord(doc)
-    await history.flush()
-    const meta = storage.data.get('history:meta') as { changedAt?: number }
-    delete meta.changedAt
-    const reopened = new History(storage)
-    await reopened.open(null, now())
-    expect(await reopened.changedAt()).toBe(now())
-  })
 })
 
 describe('a copy joining a document’s room', () => {

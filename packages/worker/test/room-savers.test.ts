@@ -100,15 +100,14 @@ describe('who saved a custom block', () => {
     const { ana, ben, open } = await scene()
     const anas = await open(ana)
     const bens = await open(ben)
-    // Ben's app says Ana saved it, as an app once wrote who saved a block.
+    // Ben's app says Ana saved it, as the room writes it.
     const added = await bens.write((doc) => {
       const made = saveBlock(doc, coded())
-      entry(doc, made.id).set('by', JSON.stringify({ id: ana, name: 'Ana' }))
+      entry(doc, made.id).set('saver', JSON.stringify({ version: made.version, by: ana }))
       return made
     })
     await anas.answer()
     expect(listCustomBlocks(anas.doc)).toMatchObject([{ id: added.id, by: ben }])
-    expect(entry(anas.doc, added.id).has('by')).toBe(false)
   })
 
   it('is put back when an editor writes someone else in, so a forged saver cannot pass for the one looking', async () => {
@@ -163,17 +162,12 @@ describe('who saved a custom block', () => {
   it('is recorded as the room wakes for a custom block it holds with none, from who its history says sent it', async () => {
     const world = await scene()
     const bens = await world.open(world.ben)
-    // A room that did not record savers, as before rooms did.
+    // A change the room saved without checking it.
     ;(world.room as unknown as { savers: unknown }).savers = null
-    const added = await bens.write((doc) => {
-      const made = saveBlock(doc, coded())
-      entry(doc, made.id).set('by', JSON.stringify({ id: world.ana, name: 'Ana' }))
-      return made
-    })
+    const added = await bens.write((doc) => saveBlock(doc, coded()))
     expect(listCustomBlocks(bens.doc)[0]).not.toHaveProperty('by')
     await world.sleep()
     const anas = await world.open(world.ana)
     expect(listCustomBlocks(anas.doc)).toMatchObject([{ id: added.id, by: world.ben }])
-    expect(entry(anas.doc, added.id).has('by')).toBe(false)
   })
 })

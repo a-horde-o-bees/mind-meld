@@ -486,11 +486,10 @@ export class History {
   /**
    * When the newest change recorded was made, stored yet or not: the time a
    * document last changed. Null for a history with no change it can date.
-   * A history whose totals do not count it dates it by its newest step.
    */
   changedAt(): Promise<number | null> {
     return this.inTurn(async () => {
-      let at = Math.max(this.meta.changedAt ?? 0, (await this.loadRecent()).at(-1)?.entry.to ?? 0)
+      let at = this.meta.changedAt ?? 0
       for (const each of this.pending) at = Math.max(at, each.at)
       return at > 0 ? at : null
     })

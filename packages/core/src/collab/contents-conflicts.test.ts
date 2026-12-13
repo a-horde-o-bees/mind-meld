@@ -79,7 +79,7 @@ describe('what a collection’s list keeps in conflict', () => {
     expect(localCollection(doc).conflicts()).toEqual(contentsConflicts(doc))
   })
 
-  it('lists the top among the candidates of a place in conflict, whether the top is stored as null or not stored, as an older copy leaves it', () => {
+  it('lists the top among the candidates of a place in conflict, whether the top is stored as null or not stored, as a thing made at the top stores no key', () => {
     const { doc, trips, plan } = list()
     moveListed(doc, plan.id, 0, trips.id)
     moveListed(doc, plan.id, 0, null)
@@ -91,13 +91,13 @@ describe('what a collection’s list keeps in conflict', () => {
     expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual([trips.id, null])
   })
 
-  it('keeps the entries of a conflict through a change an older copy makes, which knows nothing of them', () => {
+  it('keeps the entries of a conflict through a change made by a copy that has not yet received them', () => {
     const { doc, plan } = list()
     addPlaceConflict(doc, { map: 'documents', id: plan.id, key: 'title' }, [{ value: 'Plan A', by: 'u-ana' }], CONTENTS_PLACES)
-    // An older copy renames by setting the title alone.
-    const older = copyOf(doc)
-    older.getMap<Y.Map<unknown>>('documents').get(plan.id)!.set('title', 'Plan C')
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(older, Y.encodeStateVector(doc)))
+    // A copy without the entries renames by setting the title alone.
+    const behind = copyOf(doc)
+    behind.getMap<Y.Map<unknown>>('documents').get(plan.id)!.set('title', 'Plan C')
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(behind, Y.encodeStateVector(doc)))
     expect(conflictsMap(doc).size).toBe(1)
     expect(contentsConflicts(doc)[0]!.candidates.map((each) => each.value)).toEqual(['Plan A', 'Plan C'])
   })
@@ -317,23 +317,6 @@ describe('settling a conflict in a collection’s contents', () => {
     expect(contentsConflicts(doc).map((each) => each.key)).toEqual(['name'])
     saveOver(doc, customBlock.id, block('Board', 'Again'))
     expect(contentsConflicts(doc)).toEqual([])
-  })
-
-  it('reads a conflict kept under saved, where a custom block held its name inside, as one on what it holds, and settles it so', () => {
-    const doc = new Y.Doc()
-    const entry = doc.getMap<Y.Map<unknown>>('blocks').set('old', new Y.Map<unknown>())
-    entry.set('version', 'v1')
-    entry.set('order', 'a0')
-    entry.set('saved', JSON.stringify(block('Board', 'From Ben')))
-    // Stored as the room kept it, which `addPlaceConflict` no longer writes.
-    conflictsMap(doc).set('blocks|old|saved|1', { value: JSON.stringify(block('Board', 'From Ana')), writer: 'u-ana' })
-    conflictsMap(doc).set('blocks|old|saved|2', { value: JSON.stringify(block('Board', 'From Ben')), writer: 'u-ben' })
-    const [conflict] = contentsConflicts(doc)
-    expect(conflict).toEqual({ map: 'blocks', id: 'old', key: 'block', candidates: [{ value: heldOf(block('Board', 'From Ana')), by: 'u-ana' }, { value: heldOf(block('Board', 'From Ben')), by: 'u-ben' }] })
-    makeContents(doc, [{ op: 'settle_conflict', map: 'blocks', id: 'old', key: 'block', value: conflict!.candidates[0]!.value }])
-    expect(listCustomBlocks(doc)[0]!.customBlock).toEqual(block('Board', 'From Ana'))
-    expect(conflictsMap(doc).size).toBe(0)
-    expect(entry.has('saved')).toBe(false)
   })
 
   it('lets a reader see the conflicts and refuses their settling', async () => {
