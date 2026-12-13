@@ -13,6 +13,7 @@ import {
   listMembers,
   removeMember,
   setRole,
+  settingRole,
 } from '../src/members'
 import { listRoomOf } from '../src/routing'
 import { addMember, addUser, migratedDatabase } from './d1'
@@ -81,12 +82,12 @@ describe('inviting people', () => {
     expect(await listReceivedInvites(db, cy)).toHaveLength(1)
   })
 
-  it('makes one invite naming every editor who invited the address, offering the role last offered', async () => {
+  it('makes one invite naming every editor who invited the address, leaving the role it first offered as it is', async () => {
     await addMember(db, household, ben, 'editor')
     await addPerson(db, ana, household, 'cy@example.com', 'reader')
     await addPerson(db, ben, household, 'cy@example.com', 'editor')
     await addPerson(db, ana, household, 'cy@example.com', 'editor')
-    expect(await invites()).toEqual([{ id: anyId, email: 'cy@example.com', role: 'editor', invitedBy: ['ana', 'ben'] }])
+    expect(await invites()).toEqual([{ id: anyId, email: 'cy@example.com', role: 'reader', invitedBy: ['ana', 'ben'] }])
     const cy = await addUser(db, 'cy')
     expect((await listReceivedInvites(db, cy))[0]!.invitedBy).toEqual(['ana', 'ben'])
   })
@@ -124,9 +125,9 @@ describe('inviting people', () => {
     await addMember(db, household, dee, 'reader')
     await addPerson(db, ana, household, 'cy@example.com', 'reader')
     const id = await idOf('cy@example.com')
-    expect(await status(changingInviteRole(db, dee, household, id, 'editor'))).toBe(403)
-    expect(await status(changingInviteRole(db, ben, household, id, 'owner'))).toBe(400)
-    await carryOut(db, [await changingInviteRole(db, ben, household, id, 'editor')])
+    expect(await status(changingInviteRole(db, dee, household, id, 'editor', 'reader'))).toBe(403)
+    expect(await status(changingInviteRole(db, ben, household, id, 'owner', 'reader'))).toBe(400)
+    await carryOut(db, [await changingInviteRole(db, ben, household, id, 'editor', 'reader')])
     expect(await invites(ben)).toEqual([{ id, role: 'editor', invitedBy: ['ana'] }])
     const cy = await addUser(db, 'cy')
     expect(await listReceivedInvites(db, cy)).toEqual([{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }])
@@ -140,7 +141,7 @@ describe('inviting people', () => {
     const gone = await idOf('dee@example.com')
     await cancelInvite(db, ana, household, gone)
     for (const id of [elsewhere, gone, 'nothing', 7]) {
-      for (const attempt of [cancelInvite(db, ana, household, id), changingInviteRole(db, ana, household, id, 'editor')]) {
+      for (const attempt of [cancelInvite(db, ana, household, id), changingInviteRole(db, ana, household, id, 'editor', 'reader')]) {
         expect(await attempt.catch((err: unknown) => err)).toMatchObject({ status: 404, message: 'No such invite.' })
       }
     }
@@ -306,7 +307,7 @@ describe('the limit on collections an account edits', () => {
   it('refuses making a reader an editor past ten, naming them to the editor doing it', async () => {
     await editing(ben, CAPS.editedCollectionsPerAccount)
     await addMember(db, household, ben, 'reader')
-    const refused = await setRole(db, ana, household, ben, 'editor').catch((err: unknown) => err)
+    const refused = await setRole(db, ana, household, ben, 'editor', 'reader').catch((err: unknown) => err)
     expect(refused).toMatchObject({
       status: 403,
       message: 'ben already edits 10 collections, the most an account can. They can leave one, or stay a reader here.',
@@ -326,7 +327,7 @@ describe('the limit on collections an account edits', () => {
     await addPerson(db, ana, household, 'ben@example.com', 'editor')
     expect(await status(joinCollection(db, ben, household))).toBe(403)
     expect(await status(createCollection(db, ben, 'new'))).toBe(403)
-    await setRole(db, ben, 'old0', ben, 'editor')
+    await setRole(db, ben, 'old0', ben, 'editor', 'editor')
     expect(await edited()).toBe(12)
   })
 
@@ -344,7 +345,7 @@ describe('the limit on collections an account edits', () => {
     const other = (await createCollection(db, ana, 'Garden')).id
     await addMember(db, household, ben, 'reader')
     await addMember(db, other, ben, 'reader')
-    const outcomes = await Promise.allSettled([setRole(db, ana, household, ben, 'editor'), setRole(db, ana, other, ben, 'editor')])
+    const outcomes = await Promise.allSettled([setRole(db, ana, household, ben, 'editor', 'reader'), setRole(db, ana, other, ben, 'editor', 'reader')])
     expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected'])
   })
 })
@@ -365,35 +366,48 @@ describe('roles', () => {
   beforeEach(() => addMember(db, household, ben, 'editor'))
 
   it('lets any editor change anyone’s role, another editor’s included', async () => {
-    await setRole(db, ben, household, ana, 'reader')
+    await setRole(db, ben, household, ana, 'reader', 'editor')
     expect(await roleOf(ana)).toBe('reader')
-    await setRole(db, ben, household, ana, 'editor')
+    await setRole(db, ben, household, ana, 'editor', 'reader')
     expect(await roleOf(ana)).toBe('editor')
   })
 
   it('is refused to readers', async () => {
     const cy = await addUser(db, 'cy')
     await addMember(db, household, cy, 'reader')
-    expect(await status(setRole(db, cy, household, cy, 'editor'))).toBe(403)
-    expect(await status(setRole(db, cy, household, ben, 'reader'))).toBe(403)
+    expect(await status(setRole(db, cy, household, cy, 'editor', 'reader'))).toBe(403)
+    expect(await status(setRole(db, cy, household, ben, 'reader', 'editor'))).toBe(403)
   })
 
   it('refuses the role owner as it refuses any unknown role', async () => {
-    expect(await status(setRole(db, ana, household, ben, 'owner'))).toBe(400)
+    expect(await status(setRole(db, ana, household, ben, 'owner', 'editor'))).toBe(400)
     expect(await roleOf(ben)).toBe('editor')
   })
 
   it('will not let the last editor make themselves a reader, and says what to do instead', async () => {
-    await setRole(db, ana, household, ben, 'reader')
-    const refused = await setRole(db, ana, household, ana, 'reader').catch((err: unknown) => err)
+    await setRole(db, ana, household, ben, 'reader', 'editor')
+    const refused = await setRole(db, ana, household, ana, 'reader', 'editor').catch((err: unknown) => err)
     expect(refused).toMatchObject({ status: 400, message: expect.stringMatching(/Leave it, or make another member an editor/) })
     expect(await roleOf(ana)).toBe('editor')
   })
 
+  it('refuses a change checked before its member or its invite went as missing, not as made against a value since changed', async () => {
+    const cy = await addUser(db, 'cy')
+    await addMember(db, household, cy, 'reader')
+    await addPerson(db, ana, household, 'dee@example.com', 'reader')
+    const id = await idOf('dee@example.com')
+    const role = await settingRole(db, ana, household, cy, 'editor', 'reader')
+    const offered = await changingInviteRole(db, ana, household, id, 'editor', 'reader')
+    await removeMember(db, ana, household, cy)
+    await cancelInvite(db, ana, household, id)
+    expect(await carryOut(db, [role]).catch((err: unknown) => err)).toMatchObject({ status: 404, message: 'No such member.' })
+    expect(await carryOut(db, [offered]).catch((err: unknown) => err)).toMatchObject({ status: 404, message: 'No such invite.' })
+  })
+
   it('keeps an editor when two editors make each other readers at once', async () => {
     const outcomes = await Promise.allSettled([
-      setRole(db, ana, household, ben, 'reader'),
-      setRole(db, ben, household, ana, 'reader'),
+      setRole(db, ana, household, ben, 'reader', 'editor'),
+      setRole(db, ben, household, ana, 'reader', 'editor'),
     ])
     expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected'])
     expect([await roleOf(ana), await roleOf(ben)].sort()).toEqual(['editor', 'reader'])
@@ -420,7 +434,7 @@ describe('removing people', () => {
     const cy = await addUser(db, 'cy')
     await addMember(db, household, cy, 'reader')
     expect(await status(removeMember(db, cy, household, ben))).toBe(403)
-    await setRole(db, ben, household, ben, 'reader')
+    await setRole(db, ben, household, ben, 'reader', 'editor')
     expect(await status(removeMember(db, cy, household, ana))).toBe(403)
     expect(await removeMember(db, cy, household, cy)).toBe('removed')
     expect(await roleOf(cy)).toBeNull()
@@ -432,7 +446,7 @@ describe('removing people', () => {
   })
 
   it('changes nothing when the last editor leaves, and says so, for the collection to be deleted', async () => {
-    await setRole(db, ana, household, ben, 'reader')
+    await setRole(db, ana, household, ben, 'reader', 'editor')
     expect(await removeMember(db, ana, household, ana)).toBe('last editor')
     expect(await roleOf(ana)).toBe('editor')
   })

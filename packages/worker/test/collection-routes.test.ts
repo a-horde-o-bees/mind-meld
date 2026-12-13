@@ -35,8 +35,8 @@ const OUT_OF_DATE = { status: 410, body: { error: 'This copy of the app is out o
 
 describe("a collection's channel over HTTP", () => {
   it('takes a list of changes, or answers what it would do', async () => {
-    expect(await ask(`/api/collections/${household}/changes`, 'POST', { changes: [{ op: 'rename_collection', name: 'Home' }], what_if: true })).toEqual({ status: 200, body: { would: 'go_through', created: [] } })
-    expect(await ask(`/api/collections/${household}/changes`, 'POST', { changes: [{ op: 'rename_collection', name: 'Home' }] })).toEqual({ status: 200, body: { done: [{ change: 0, op: 'rename_collection' }] } })
+    expect(await ask(`/api/collections/${household}/changes`, 'POST', { changes: [{ op: 'rename_collection', name: 'Home', was: 'Household' }], what_if: true })).toEqual({ status: 200, body: { would: 'go_through', created: [] } })
+    expect(await ask(`/api/collections/${household}/changes`, 'POST', { changes: [{ op: 'rename_collection', name: 'Home', was: 'Household' }] })).toEqual({ status: 200, body: { done: [{ change: 0, op: 'rename_collection' }] } })
     expect((await ask('/api/collections')).body).toMatchObject({ collections: [{ name: 'Private' }, { name: 'Home' }] })
   })
 

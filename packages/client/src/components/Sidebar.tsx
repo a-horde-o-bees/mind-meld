@@ -437,10 +437,11 @@ function CollectionSection({
     onDropped(now)
   }
 
-  const rename = async (name: string) => {
+  const rename = async (name: string, was: string) => {
     try {
-      await onlineOf(collection.id).change([{ op: 'rename_collection', name }])
+      await onlineOf(collection.id).change([{ op: 'rename_collection', name, was }])
     } catch (err) {
+      await onChanged().catch(() => {})
       throw new Error(refusalSaid(err))
     }
     await onChanged()

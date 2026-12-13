@@ -51,8 +51,14 @@ export interface ReceivedInvite {
 const ROLES: readonly Role[] = ['editor', 'reader']
 export const LAST_EDITOR = 'A collection keeps at least one editor. Leave it, or make another member an editor first.'
 
+const isRole = (role: unknown): role is Role => typeof role === 'string' && ROLES.includes(role as Role)
+
+/** A member's role in words: their name, or `you` for the account making the change, starting a sentence where `you` is "You". */
+const roleSaid = (who: { name: string } | { you: string }, role: Role, now = '') =>
+  `${'you' in who ? `${who.you} are` : `${who.name} is`} ${now}${role === 'editor' ? 'an editor' : 'a reader'} here`
+
 function cleanRole(role: unknown): Role {
-  if (typeof role !== 'string' || !ROLES.includes(role as Role)) {
+  if (!isRole(role)) {
     throw new CollectionError(400, 'A role is editor or reader.')
   }
   return role as Role
@@ -134,9 +140,11 @@ export async function listMembers(
  * not the address has an account yet. An invite waits for an address, not
  * an account, so nobody gains access by registering someone else's address:
  * only an account that has confirmed it sees the invite. Every editor who
- * invites the address is named on the one invite, which offers the role
- * last offered. Inviting a member changes nothing, and is answered as any
- * other invite is, so typing an address never tells whose it is.
+ * invites the address is named on the one invite, which keeps offering the
+ * role it was first made with: changing that is `changingInviteRole`'s, which
+ * says the role it replaces. Inviting a member changes nothing, and is
+ * answered as any other invite is, so typing an address never tells whose it
+ * is.
  */
 export async function addPerson(db: D1Database, userId: string, collectionId: string, email: unknown, role: unknown): Promise<void> {
   const invite = await inviting(db, userId, collectionId, email, role)
@@ -170,7 +178,7 @@ export async function inviting(
       db
         .prepare(
           `insert into "collection_invite" ("id", "collectionId", "email", "role", "createdAt") values (?, ?, ?, ?, ?)
-           on conflict ("collectionId", "email") do update set "role" = excluded."role"`,
+           on conflict ("collectionId", "email") do nothing`,
         )
         .bind(crypto.randomUUID(), collectionId, address, cleanedRole, now),
       db
@@ -316,18 +324,30 @@ export async function cancelling(db: D1Database, userId: string, collectionId: s
   return { ...plan([db.prepare(`delete from "collection_invite" where "collectionId" = ? and "id" = ?`).bind(collectionId, found.id)]), address: found.address }
 }
 
-/** Change the role an invite offers: any editor can, whether or not they invited the address. */
+/**
+ * Change the role an invite offers: any editor can, whether or not they
+ * invited the address. Refused when it is made unless the invite still offers
+ * `was`. Answers the role it offered as it was read.
+ */
 export async function changingInviteRole(
   db: D1Database,
   userId: string,
   collectionId: string,
   invite: unknown,
   role: unknown,
+  was: unknown,
 ): Promise<Plan & { address: string; was: Role; role: Role }> {
   const cleanedRole = cleanRole(role)
   const found = await waitingInvite(db, userId, collectionId, invite)
+  if (!isRole(was)) throw new CollectionError(400, `Say as was the role this replaces: that invite offers the ${found.role} role.`)
   return {
-    ...plan([db.prepare(`update "collection_invite" set "role" = ? where "collectionId" = ? and "id" = ?`).bind(cleanedRole, collectionId, found.id)]),
+    ...joined(
+      guarded(db, `(select "role" from "collection_invite" where "collectionId" = ? and "id" = ?) = ?`, [collectionId, found.id, was], async () => {
+        const now = await db.prepare(`select "role" from "collection_invite" where "collectionId" = ? and "id" = ?`).bind(collectionId, found.id).first<{ role: Role }>()
+        return now ? new CollectionError(409, `That invite now offers the ${now.role} role. Change it from that.`) : new CollectionError(404, 'No such invite.')
+      }),
+      plan([db.prepare(`update "collection_invite" set "role" = ? where "collectionId" = ? and "id" = ?`).bind(cleanedRole, collectionId, found.id)]),
+    ),
     address: found.address,
     was: found.role,
     role: cleanedRole,
@@ -348,16 +368,32 @@ export async function setRole(
   collectionId: string,
   targetUserId: string,
   role: unknown,
+  was: unknown,
 ): Promise<void> {
-  await carryOut(db, [await settingRole(db, userId, collectionId, targetUserId, role)])
+  await carryOut(db, [await settingRole(db, userId, collectionId, targetUserId, role, was)])
 }
 
-export async function settingRole(db: D1Database, userId: string, collectionId: string, targetUserId: unknown, role: unknown): Promise<Plan> {
+/**
+ * A change of a member's role checked and ready to make. When it is made,
+ * the member having the role `was` says is checked first: the rules after it
+ * are about the roles as they are, which a person who saw another is told of
+ * before anything else.
+ */
+export async function settingRole(db: D1Database, userId: string, collectionId: string, targetUserId: unknown, role: unknown, was: unknown): Promise<Plan> {
   const cleanedRole = cleanRole(role)
   await editorOfShared(db, userId, collectionId)
-  if (typeof targetUserId !== 'string' || !(await membership(db, targetUserId, collectionId))) throw new CollectionError(404, 'No such member.')
+  const target = typeof targetUserId === 'string' ? await membership(db, targetUserId, collectionId) : null
+  if (!target) throw new CollectionError(404, 'No such member.')
+  const self = targetUserId === userId
+  const name = async () => (await db.prepare(`select "name" from "user" where "id" = ?`).bind(targetUserId).first<{ name: string }>())?.name ?? 'That person'
+  if (!isRole(was)) throw new CollectionError(400, `Say as was the role this replaces: ${roleSaid(self ? { you: 'you' } : { name: await name() }, target.role)}.`)
 
   return joined(
+    guarded(db, `${ROLE_NOW} = ?`, [collectionId, targetUserId, was], async () => {
+      const now = await membership(db, targetUserId as string, collectionId)
+      if (!now) return new CollectionError(404, 'No such member.')
+      return new CollectionError(409, `${roleSaid(self ? { you: 'You' } : { name: await name() }, now.role, 'now ')}. Change ${self ? 'your' : 'their'} role from that.`)
+    }),
     guarded(db, `${ROLE_NOW} != 'editor' or ? = 'editor' or ${ANOTHER_EDITOR}`, [collectionId, targetUserId, cleanedRole, collectionId], () => new CollectionError(400, LAST_EDITOR)),
     guarded(db, `${ROLE_NOW} = 'editor' or ? != 'editor' or ${MAY_EDIT_ONE_MORE}`, [collectionId, targetUserId, cleanedRole, targetUserId], async () => {
       const person = await db.prepare(`select "name" from "user" where "id" = ?`).bind(targetUserId).first<{ name: string }>()

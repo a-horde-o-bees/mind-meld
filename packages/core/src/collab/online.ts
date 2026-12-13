@@ -16,17 +16,26 @@ import { OperationError, type Accepting } from './operations'
 
 export type Role = 'editor' | 'reader'
 
-/** A change made online to one collection. `member` is an account id; `document` and `folder` are as the collection's list names them. */
+/**
+ * A change made online to one collection. `member` is an account id;
+ * `document` and `folder` are as the collection's list names them. A change
+ * that replaces a value says, as `was`, the value it expects to replace: one
+ * without it is refused, and so is one made against a value someone has since
+ * changed, each saying what the value is now.
+ */
 export type OnlineChange =
-  | { op: 'rename_collection'; name: string }
-  /** How many days every document in the collection keeps its history. Keeping fewer discards what is older, so it is held until accepted. */
-  | { op: 'keep_history'; days: number }
-  /** Invite an address, which joins or declines; inviting it again offers the role given last. Inviting a member changes nothing, and answers as any invite does. */
+  /** `was` is the name the collection is expected to have. */
+  | { op: 'rename_collection'; name: string; was: string }
+  /** How many days every document in the collection keeps its history, `was` the number it is expected to keep now. Keeping fewer discards what is older, so it is held until accepted. */
+  | { op: 'keep_history'; days: number; was: number }
+  /** Invite an address, which joins or declines. Inviting it again adds the sender to who invited it and leaves the role it offers as it is. Inviting a member changes nothing, and answers as any invite does. */
   | { op: 'invite'; email: string; role: Role }
   /** `invite` is the id the members read gives a waiting invite. */
   | { op: 'cancel_invite'; invite: string }
-  | { op: 'change_invite_role'; invite: string; role: Role }
-  | { op: 'change_role'; member: string; role: Role }
+  /** `was` is the role the invite is expected to offer. */
+  | { op: 'change_invite_role'; invite: string; role: Role; was: Role }
+  /** `was` is the role the member is expected to have. */
+  | { op: 'change_role'; member: string; role: Role; was: Role }
   /** Removing oneself is leaving, which deletes the collection when one is its last editor, and is held until accepted then. */
   | { op: 'remove_member'; member: string }
   /** Accept the invite this account has to the collection. */

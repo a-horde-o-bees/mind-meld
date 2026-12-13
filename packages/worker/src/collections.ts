@@ -279,14 +279,25 @@ export async function renameCollection(
   userId: string,
   collectionId: string,
   name: unknown,
+  was: unknown,
 ): Promise<void> {
-  await carryOut(db, [await renaming(db, userId, collectionId, name)])
+  await carryOut(db, [await renaming(db, userId, collectionId, name, was)])
 }
 
-export async function renaming(db: D1Database, userId: string, collectionId: string, name: unknown): Promise<Plan> {
+async function calledNow(db: D1Database, collectionId: string): Promise<CollectionError> {
+  const name = await nameOf(db, collectionId)
+  return name === '' ? new CollectionError(404, 'No such collection.') : new CollectionError(409, `This collection is now called “${name}”. Rename it from that.`)
+}
+
+/** A rename checked and ready to make, refused when it is made unless the collection is still called `was`, cleaned as a name is. */
+export async function renaming(db: D1Database, userId: string, collectionId: string, name: unknown, was: unknown): Promise<Plan> {
   const cleaned = cleanName(name)
   await editedShared(db, userId, collectionId)
-  return plan([db.prepare(`update "collection" set "name" = ? where "id" = ?`).bind(cleaned, collectionId)])
+  if (typeof was !== 'string') throw new CollectionError(400, `Say as was the name this replaces: the collection is called “${await nameOf(db, collectionId)}”.`)
+  return joined(
+    guarded(db, `(select "name" from "collection" where "id" = ?) = ?`, [collectionId, was.trim()], () => calledNow(db, collectionId)),
+    plan([db.prepare(`update "collection" set "name" = ? where "id" = ?`).bind(cleaned, collectionId)]),
+  )
 }
 
 /** A collection's name as it is stored, for one of its members. */

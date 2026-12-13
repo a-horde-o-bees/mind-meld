@@ -36,7 +36,7 @@ describe("a collection's channel, with its two kinds of change", () => {
     const { reach, sent } = recording()
     const list = new Y.Doc()
     const channel = localCollection(list, { online: { reach, collection: 'c1' } }) as CollectionChannel
-    const mixed = [{ op: 'add_folder', title: 'Bills' }, { op: 'rename_collection', name: 'Home' }] as unknown as OnlineChange[]
+    const mixed = [{ op: 'add_folder', title: 'Bills' }, { op: 'rename_collection', name: 'Home', was: 'House' }] as unknown as OnlineChange[]
     expect(await refusalOf(channel.change(mixed))).toBe(MIXED)
     expect(await channel.whatIf(mixed)).toEqual({ would: 'refuse', message: MIXED, reason: MIXED })
     expect(listFolders(list)).toEqual([])
@@ -69,7 +69,7 @@ describe("a collection's channel, with its two kinds of change", () => {
 
   it('refuses a kind that is not offered where it is built', async () => {
     const { reach } = recording()
-    expect(await refusalOf(localCollection(new Y.Doc()).change([{ op: 'rename_collection', name: 'Home' }]))).toBe('Changing a collection online is not offered here.')
+    expect(await refusalOf(localCollection(new Y.Doc()).change([{ op: 'rename_collection', name: 'Home', was: 'House' }]))).toBe('Changing a collection online is not offered here.')
     expect(await refusalOf(localCollection(new Y.Doc()).read({ of: 'members' }))).toBe('Changing a collection online is not offered here.')
     expect(await refusalOf(onlineCollection(reach, 'c1').change([{ op: 'add_folder', title: 'Bills' }]))).toBe('Changing a collection’s contents is not offered here.')
   })

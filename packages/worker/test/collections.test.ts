@@ -55,7 +55,7 @@ describe('personal collection', () => {
 
   it('cannot be renamed or deleted, even by its editor', async () => {
     const [personal] = await listCollections(db, ana)
-    expect(await status(renameCollection(db, ana, personal!.id, 'Mine'))).toBe(403)
+    expect(await status(renameCollection(db, ana, personal!.id, 'Mine', 'Private'))).toBe(403)
     expect(await status(roomsToDelete(db, ana, personal!.id))).toBe(403)
     expect(await status(deleteCollection(db, ana, personal!.id))).toBe(403)
   })
@@ -94,11 +94,11 @@ describe('collections', () => {
     const cy = await addUser(db, 'cy')
     await addMember(db, id, ben, 'editor')
     await addMember(db, id, cy, 'reader')
-    expect(await status(renameCollection(db, cy, id, 'Ours'))).toBe(403)
+    expect(await status(renameCollection(db, cy, id, 'Ours', 'Household'))).toBe(403)
     expect(await status(roomsToDelete(db, cy, id))).toBe(403)
     expect(await status(deleteCollection(db, cy, id))).toBe(403)
 
-    await renameCollection(db, ben, id, 'Ours')
+    await renameCollection(db, ben, id, 'Ours', 'Household')
     expect(await listCollections(db, ana)).toContainEqual(expect.objectContaining({ id, name: 'Ours' }))
     await deleteCollection(db, ben, id)
     expect(await listCollections(db, ana)).not.toContainEqual(expect.objectContaining({ id }))
@@ -106,7 +106,7 @@ describe('collections', () => {
 
   it('answers a non-member as if the collection did not exist', async () => {
     const { id } = await createCollection(db, ana, 'Household')
-    expect(await status(renameCollection(db, ben, id, 'Ours'))).toBe(404)
+    expect(await status(renameCollection(db, ben, id, 'Ours', 'Household'))).toBe(404)
     expect(await status(deleteCollection(db, ben, id))).toBe(404)
   })
 

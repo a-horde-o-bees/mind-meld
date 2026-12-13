@@ -3,12 +3,14 @@ import {
   canWrite,
   deletionQuestion,
   groupCollections,
+  inviteRoleChange,
   inviteText,
   INVITED,
   invitedWho,
   ordersForMove,
   readCachedCollections,
   removalQuestion,
+  roleChange,
   ROLE_LABELS,
   type Collection,
 } from './collections'
@@ -77,6 +79,10 @@ describe('moving a collection in the sidebar', () => {
 describe('roles', () => {
   it('are editor and reader, and nothing else', () => {
     expect(Object.keys(ROLE_LABELS)).toEqual(['editor', 'reader'])
+  })
+  it('are changed from the role the members table shows, for a member and an invite alike', () => {
+    expect(roleChange({ userId: 'u-ben', name: 'Ben', image: null, role: 'reader' }, 'editor')).toEqual({ op: 'change_role', member: 'u-ben', role: 'editor', was: 'reader' })
+    expect(inviteRoleChange({ id: 'i1', role: 'editor', invitedBy: ['Ana'] }, 'reader')).toEqual({ op: 'change_invite_role', invite: 'i1', role: 'reader', was: 'editor' })
   })
 })
 

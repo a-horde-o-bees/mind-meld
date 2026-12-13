@@ -30,17 +30,17 @@ function throughChannel(path: string, method: string, body?: unknown): { path: s
   const found = /^\/api\/collections\/([^/]+)(?:\/(members|invites|join|decline)(?:\/([^/]+))?)?$/.exec(path)
   if (!found) return { path, method, body }
   const [, id, resource, target] = found
-  const given = (body ?? {}) as { name?: string; email?: string; role?: string; deleteIfLast?: boolean }
+  const given = (body ?? {}) as { name?: string; email?: string; role?: string; was?: string; deleteIfLast?: boolean }
   let change: Record<string, unknown>
   let confirm = false
   if (resource === undefined) {
-    change = method === 'PATCH' ? { op: 'rename_collection', name: given.name } : { op: 'delete_collection' }
+    change = method === 'PATCH' ? { op: 'rename_collection', name: given.name, was: given.was } : { op: 'delete_collection' }
     confirm = method === 'DELETE'
   } else if (resource === 'members' && target === undefined) change = { op: 'invite', email: given.email, role: given.role }
   else if (resource === 'members') {
-    change = method === 'PATCH' ? { op: 'change_role', member: target, role: given.role } : { op: 'remove_member', member: target }
+    change = method === 'PATCH' ? { op: 'change_role', member: target, role: given.role, was: given.was } : { op: 'remove_member', member: target }
     confirm = given.deleteIfLast === true
-  } else if (resource === 'invites') change = method === 'PATCH' ? { op: 'change_invite_role', invite: target, role: given.role } : { op: 'cancel_invite', invite: target }
+  } else if (resource === 'invites') change = method === 'PATCH' ? { op: 'change_invite_role', invite: target, role: given.role, was: given.was } : { op: 'cancel_invite', invite: target }
   else change = { op: resource }
   return { path: `/api/collections/${id}/changes`, method: 'POST', body: { changes: [change], ...(confirm ? { confirm } : {}) }, one: true }
 }
@@ -96,7 +96,7 @@ describe('an open app hearing that its collections changed', () => {
     const [invite] = (await listMembers(db, 'ana', household)).invites
 
     told = []
-    expect((await asAna(`/api/collections/${household}/invites/${invite!.id}`, 'PATCH', { role: 'reader' })).status).toBe(200)
+    expect((await asAna(`/api/collections/${household}/invites/${invite!.id}`, 'PATCH', { role: 'reader', was: 'editor' })).status).toBe(200)
     expect(told.sort()).toEqual([anas, bens].sort())
 
     told = []
@@ -172,7 +172,7 @@ describe('an open app hearing that its collections changed', () => {
     await addMember(db, household, 'ben', 'editor')
     const bens = await personalRoom('ben')
 
-    await asAna(`/api/collections/${household}/members/ben`, 'PATCH', { role: 'reader' })
+    await asAna(`/api/collections/${household}/members/ben`, 'PATCH', { role: 'reader', was: 'editor' })
     expect(told).toEqual([bens])
 
     await asAna(`/api/collections/${household}/members/ben`, 'DELETE')
@@ -184,7 +184,7 @@ describe('an open app hearing that its collections changed', () => {
     const members = [await personalRoom('ana'), await personalRoom('ben')].sort()
     await personalRoom('cy')
 
-    await asAna(`/api/collections/${household}`, 'PATCH', { name: 'Home' })
+    await asAna(`/api/collections/${household}`, 'PATCH', { name: 'Home', was: 'Household' })
     expect(told.sort()).toEqual(members)
 
     told = []
