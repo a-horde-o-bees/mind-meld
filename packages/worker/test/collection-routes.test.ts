@@ -31,8 +31,6 @@ const ask = async (path: string, method = 'GET', body?: unknown) => {
   return { status: response.status, body: (await response.json()) as unknown }
 }
 
-const OUT_OF_DATE = { status: 410, body: { error: 'This copy of the app is out of date. Reload the page to carry on.' } }
-
 describe("a collection's channel over HTTP", () => {
   it('takes a list of changes, or answers what it would do', async () => {
     expect(await ask(`/api/collections/${household}/changes`, 'POST', { changes: [{ op: 'rename_collection', name: 'Home' }], what_if: true })).toEqual({ status: 200, body: { would: 'go_through', created: [] } })
@@ -54,24 +52,9 @@ describe("a collection's channel over HTTP", () => {
     expect((await ask(`/api/collections/${household}/reads?of=members`)).body).toMatchObject({ members: [{ userId: 'ana', role: 'editor' }], invites: [] })
   })
 
-  it('tells a copy of the app that asks a route it replaced to reload', async () => {
-    for (const [path, method] of [
-      [`/api/collections/${household}`, 'PATCH'],
-      [`/api/collections/${household}`, 'DELETE'],
-      [`/api/collections/${household}/members`, 'GET'],
-      [`/api/collections/${household}/members`, 'POST'],
-      [`/api/collections/${household}/members/ben`, 'DELETE'],
-      [`/api/collections/${household}/invites/ben@example.com`, 'DELETE'],
-      [`/api/collections/${household}/join`, 'POST'],
-      [`/api/collections/${household}/decline`, 'POST'],
-      [`/api/collections/${household}/storage`, 'GET'],
-      [`/api/collections/${household}/history`, 'PUT'],
-      ['/api/rooms/document_bills', 'PATCH'],
-      ['/api/rooms/document_bills/history/discard', 'POST'],
-      ['/api/rooms/document_bills/history/sizes', 'GET'],
-    ]) {
-      expect(await ask(path!, method)).toEqual(OUT_OF_DATE)
-    }
+  it('has nothing else under a collection', async () => {
+    expect(await ask(`/api/collections/${household}/members`)).toEqual({ status: 404, body: { error: 'not found' } })
+    expect(await ask(`/api/collections/${household}`, 'DELETE')).toEqual({ status: 404, body: { error: 'not found' } })
   })
 
   it('keeps the routes the contents and the account use', async () => {
