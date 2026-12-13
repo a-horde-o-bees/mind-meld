@@ -10,12 +10,14 @@ import {
   readDocumentSummary,
   readPaged,
   readStructure,
+  searchRecords,
   takenFrom,
   versionsNamed,
   whatIf,
   type ChangeContext,
   type PageQuery,
   type Past,
+  type RecordSearch,
 } from '@mind-meld/core/collab/operations'
 import { COPY_TOO_LARGE, DOCUMENT_LIMIT, sizeOf } from '@mind-meld/core/collab/fullness'
 import { calledAs, hasCode, liftBlock, originOf, type Origin } from '@mind-meld/core/collab/saved-blocks'
@@ -36,6 +38,8 @@ import { UNKNOWN_WRITER } from '@mind-meld/core/lib/writers'
 export type RoomCall =
   | { call: 'structure'; full?: boolean; version?: number }
   | { call: 'records'; query: PageQuery; version?: number }
+  /** The records that hold every word looked for, with the people a person field may name. */
+  | { call: 'search'; query: RecordSearch; people: Record<string, string> }
   | { call: 'history_page'; before?: number; limit?: number }
   | { call: 'lost'; cursor?: string; limit?: number }
   /** A page of the history for a device to download: see `History.stepsPage`. */
@@ -176,6 +180,8 @@ function answerNow(doc: Y.Doc, call: Exclude<RoomCall, { call: 'history_page' | 
       return call.full ? readStructure(doc) : readDocumentSummary(doc)
     case 'records':
       return readPaged(doc, call.query)
+    case 'search':
+      return searchRecords(doc, call.query, { people: call.people })
     case 'change':
       return applyChanges(doc, call.changes, { people: call.people, ...context }, { confirm: call.confirm === true })
     case 'what_if':
