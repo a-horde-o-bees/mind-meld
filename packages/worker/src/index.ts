@@ -406,7 +406,7 @@ function runtimeOf(env: Env, ctx: ExecutionContext, user: SessionUser): Runtime 
     wipe: (room) => wipeRoom(env, room),
     recheck: (rooms) => recheck(env, rooms),
     tell: (rooms) => tellCollectionsChanged(env, rooms),
-    announce: (collectionId, added) => announce(env, user, collectionId, added),
+    announce: (_collectionId, collectionName, added) => announce(env, user, collectionName, added),
     later: (work) => ctx.waitUntil(work),
   }
 }
@@ -464,15 +464,13 @@ async function handleCollectionRequest(
 async function announce(
   env: Env,
   inviter: SessionUser,
-  collectionId: string,
+  collectionName: string,
   added: { email: string; role: 'editor' | 'reader'; hasAccount: boolean },
 ): Promise<void> {
   try {
-    const collection = (await listCollections(env.DB, inviter.id)).find((each) => each.id === collectionId)
-    if (!collection) return
     await sendMail(env, {
       to: added.email,
-      ...inviteEmail(inviter.name, collection.name, added.role, env.APP_URL, added.hasAccount),
+      ...inviteEmail(inviter.name, collectionName, added.role, env.APP_URL, added.hasAccount),
     })
   } catch (err) {
     // The person is already invited; a failed notice must not undo or hide that.

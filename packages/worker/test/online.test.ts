@@ -9,9 +9,9 @@ import { CAPS, RATES } from '../src/limits'
 import { createCollection, EDIT_LIMIT_JOINING, listCollections, MOVE_REFUSED_DOCUMENTS, MOVE_REFUSED_STORAGE, resolveRoomAccess } from '../src/collections'
 import { addPerson, LAST_EDITOR, listMembers } from '../src/members'
 import { readCollectionRetention } from '../src/retention'
-import { online, Refusal, type Runtime } from '../src/online'
+import { MOST_ONLINE, online, Refusal, TOO_MANY_ONLINE, type Runtime } from '../src/online'
 import { listRoomOf } from '../src/routing'
-import { addMember, addUser, migratedDatabase } from './d1'
+import { addMember, addUser, counting, migratedDatabase } from './d1'
 
 let db: D1Database
 let household: string
@@ -28,6 +28,9 @@ const roomOf = (name: string) => {
   if (!rooms.has(name)) rooms.set(name, new Y.Doc())
   return rooms.get(name)!
 }
+
+/** Work left running after an answer, which counts against the same request. */
+let later: Promise<unknown>[] = []
 
 const runtime: Runtime = {
   rooms: async (room, call) => {
@@ -46,8 +49,8 @@ const runtime: Runtime = {
   wipe: async (room) => void asked.push(`${room} wipe`),
   recheck: async (each) => void asked.push(`recheck ${[...each].sort().join(' ')}`),
   tell: async (each) => void asked.push(`tell ${(await each).length}`),
-  announce: async (collection, added) => void asked.push(`announce ${collection} ${added.email}`),
-  later: () => {},
+  announce: async (collection, name, added) => void asked.push(`announce ${collection} ${name} ${added.email}`),
+  later: (work) => void later.push(work),
 }
 
 const as = (userId: string) => online(db, userId, runtime)
@@ -80,6 +83,7 @@ beforeEach(async () => {
   asked = []
   failing = () => false
   discarded = { storedBefore: 300, storedAfter: 100, reopened: false }
+  later = []
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -248,7 +252,13 @@ describe('what an online change answers', () => {
       { change: 0, op: 'invite', email: 'ben@example.com', role: 'reader', hasAccount: true },
       { change: 1, op: 'invite', email: 'dee@example.com', role: 'editor', hasAccount: false },
     ])
-    expect(asked.filter((each) => each.startsWith('announce'))).toEqual([`announce ${household} ben@example.com`, `announce ${household} dee@example.com`])
+    expect(asked.filter((each) => each.startsWith('announce'))).toEqual([`announce ${household} Household ben@example.com`, `announce ${household} Household dee@example.com`])
+  })
+
+  it('announces an invite under the name the collection is given earlier in the same list', async () => {
+    await as('ana').change(household, [{ op: 'rename_collection', name: 'Home' }, { op: 'invite', email: 'ben@example.com', role: 'reader' }], {})
+    await Promise.all(later)
+    expect(asked.filter((each) => each.startsWith('announce'))).toEqual([`announce ${household} Home ben@example.com`])
   })
 
   it('says what a discard stored before and after, and whether some is still under way', async () => {
@@ -360,5 +370,67 @@ describe('what is read online of a collection', () => {
       invites: [{ collectionId: household, name: 'Household', role: 'editor', invitedBy: ['ana'] }],
     })
     expect(await refusal(as('ben').make(''))).toMatchObject({ reason: 'A collection name is 1 to 80 characters.', status: 400 })
+  })
+})
+
+describe('the database queries one online list makes', () => {
+  // A Worker invocation on the free plan makes at most 50; the request's own sign-in lookup takes a few of them.
+  const MOST = 45
+
+  /** The queries a list makes as `who`, everything it leaves running included. */
+  async function queriesOf(who: string, collection: string, changes: OnlineChange[], confirm = true): Promise<number> {
+    const { db: watched, queries } = counting(db)
+    await online(watched, who, runtime)
+      .change(collection, changes, { confirm })
+      .catch(() => {})
+    await Promise.all(later)
+    return queries()
+  }
+
+  /** A folder holding `count` documents, listed and registered in a collection. */
+  async function folderOf(collection: string, count: number): Promise<string> {
+    const list = roomOf(listRoomOf(collection))
+    const [folder] = makeContents(list, [{ op: 'add_folder', title: `Folder of ${count}` }])
+    for (let index = 0; index < count; index += 1) await listed(collection, `Doc ${index}`, folder!.id)
+    return folder!.id
+  }
+
+  it('is the same for a move however many documents it carries, and the move is made', async () => {
+    const small = await folderOf(household, 2)
+    const large = await folderOf(household, 60)
+    const forSmall = await queriesOf('ana', household, [{ op: 'move_folder_to', folder: small, collection: garden }])
+    const forLarge = await queriesOf('ana', household, [{ op: 'move_folder_to', folder: large, collection: garden }])
+    expect(forLarge).toBe(forSmall)
+    expect(forLarge).toBeLessThanOrEqual(5)
+    expect(readDocuments(roomOf(listRoomOf(garden)))).toHaveLength(62)
+    const { results } = await db.prepare(`select count(*) as "moved" from "document" where "collectionId" = ?`).bind(garden).all<{ moved: number }>()
+    expect(results[0]!.moved).toBe(62)
+  })
+
+  it('holds a move of many documents to the target’s room as a whole, in the words it always gave', async () => {
+    const folder = await folderOf(household, 3)
+    const full = (await createCollection(db, 'ana', 'Full')).id
+    for (let index = 0; index < CAPS.documentsPerCollection - 2; index += 1) await resolveRoomAccess(db, 'ana', `document_full${index}`, full)
+    expect(await refusal(as('ana').change(household, [{ op: 'move_folder_to', folder, collection: full }], {}))).toMatchObject({ reason: MOVE_REFUSED_DOCUMENTS, status: 409 })
+    const bytes = (CAPS.storageBytesPerCollection / 3) | 0
+    await db.prepare(`update "document" set "bytes" = ? where "collectionId" = ?`).bind(bytes + 1, household).run()
+    expect(await refusal(as('ana').change(household, [{ op: 'move_folder_to', folder, collection: garden }], {}))).toMatchObject({ reason: MOVE_REFUSED_STORAGE, status: 409 })
+    expect(readDocuments(roomOf(listRoomOf(garden)))).toEqual([])
+    expect(readDocuments(roomOf(listRoomOf(household)))).toHaveLength(3)
+  })
+
+  it('stays under the limit for the longest list of the costliest change, held or made', async () => {
+    const invites: OnlineChange[] = Array.from({ length: MOST_ONLINE }, (_, index) => ({ op: 'invite', email: `p${index}@example.com`, role: 'reader' }))
+    expect(await queriesOf('ana', household, invites)).toBeLessThanOrEqual(MOST)
+    const others: OnlineChange[] = [{ op: 'keep_history', days: 30 }, ...invites.slice(1).map((each, index) => ({ ...each, email: `q${index}@example.com` }))]
+    expect(await queriesOf('ana', household, others, false)).toBeLessThanOrEqual(MOST)
+    expect(await queriesOf('ana', household, others, true)).toBeLessThanOrEqual(MOST)
+  })
+
+  it('refuses a longer list, saying how many it may hold', async () => {
+    const invites: OnlineChange[] = Array.from({ length: MOST_ONLINE + 1 }, (_, index) => ({ op: 'invite', email: `p${index}@example.com`, role: 'reader' }))
+    expect(await refusal(as('ana').change(household, invites, {}))).toEqual({ message: TOO_MANY_ONLINE, reason: TOO_MANY_ONLINE, status: 400 })
+    expect(TOO_MANY_ONLINE).toBe('A list of online changes holds at most 6 changes.')
+    expect((await listMembers(db, 'ana', household)).invites).toEqual([])
   })
 })

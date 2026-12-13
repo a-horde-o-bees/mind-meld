@@ -69,3 +69,37 @@ export async function addMember(
     .bind(collectionId, userId, role)
     .run()
 }
+
+/**
+ * The same database, counting what D1 counts against a Worker invocation's
+ * queries: each `first`, `all` and `run`, and a whole `batch` as one.
+ */
+export function counting(db: D1Database): { db: D1Database; queries: () => number; reset: () => void } {
+  let queries = 0
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(statement, {
+      get(target, key) {
+        if (key === 'bind') return (...values: unknown[]) => wrap(target.bind(...values))
+        if (key === 'first' || key === 'all' || key === 'run' || key === 'raw') {
+          return (...args: unknown[]) => {
+            queries += 1
+            return (target[key] as (...a: unknown[]) => unknown)(...args)
+          }
+        }
+        const value = Reflect.get(target, key)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+  const counted = {
+    prepare: (sql: string) => wrap(db.prepare(sql)),
+    exec: (sql: string) => {
+      queries += 1
+      return db.exec(sql)
+    },
+    batch: (statements: D1PreparedStatement[]) => {
+      queries += 1
+      return db.batch(statements)
+    },
+  } as unknown as D1Database
+  return { db: counted, queries: () => queries, reset: () => (queries = 0) }
+}

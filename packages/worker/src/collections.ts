@@ -49,7 +49,9 @@ let guards = 0
  * A statement that fails, naming itself, unless `condition` holds when it
  * runs, and the plan that carries it: SQLite has no statement that refuses
  * outside a trigger, but reading a JSON path that is not one fails with the
- * path in its error.
+ * path in its error. D1 under `wrangler dev` passes that text on in the error
+ * a failed batch throws, and takes the whole batch back, as `node:sqlite` in
+ * the tests does; deployed D1 answers the statement with the same text.
  */
 export function guarded(db: D1Database, condition: string, binds: unknown[], refusal: () => CollectionError | Promise<CollectionError>): Plan {
   const token = `refused-${(guards += 1)}-${Math.random().toString(36).slice(2, 8)}`
@@ -447,5 +449,29 @@ export async function moving(db: D1Database, userId: string, room: string, targe
       () => new CollectionError(409, MOVE_REFUSED_STORAGE),
     ),
     plan([db.prepare(`update "document" set "collectionId" = ? where "room" = ?`).bind(targetCollectionId, room)]),
+  )
+}
+
+/**
+ * Documents moved together from one collection to another, ready to make with
+ * no read of its own, whatever their number: the account's standing in both
+ * collections is checked before. The guards hold for the documents as a whole
+ * when the move is made: every one still registered where it is moved from,
+ * and the target's room for documents and for storage taking all of them.
+ */
+export function movingAll(db: D1Database, rooms: string[], sourceCollectionId: string, targetCollectionId: string): Plan {
+  if (rooms.length === 0) return plan([])
+  const moved = JSON.stringify(rooms)
+  const among = `"room" in (select "value" from json_each(?))`
+  return joined(
+    guarded(db, `(select count(*) from "document" where "collectionId" = ? and ${among}) = json_array_length(?)`, [sourceCollectionId, moved, moved], () => new CollectionError(404, 'No such document.')),
+    guarded(db, `(select count(*) from "document" where "collectionId" = ?) + json_array_length(?) <= ?`, [targetCollectionId, moved, CAPS.documentsPerCollection], () => new CollectionError(409, MOVE_REFUSED_DOCUMENTS)),
+    guarded(
+      db,
+      `(select coalesce(sum("bytes"), 0) from "document" where "collectionId" = ?) + (select coalesce(sum("bytes"), 0) from "document" where ${among}) <= ?`,
+      [targetCollectionId, moved, CAPS.storageBytesPerCollection],
+      () => new CollectionError(409, MOVE_REFUSED_STORAGE),
+    ),
+    plan([db.prepare(`update "document" set "collectionId" = ? where "collectionId" = ? and ${among}`).bind(targetCollectionId, sourceCollectionId, moved)]),
   )
 }

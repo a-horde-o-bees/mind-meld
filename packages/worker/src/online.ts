@@ -27,7 +27,7 @@ import {
   locateDocument,
   membership,
   refusedAt,
-  moving,
+  movingAll,
   nameOf,
   renaming,
   resolveRoomAccess,
@@ -86,8 +86,8 @@ export interface Runtime {
   recheck(rooms: string[]): Promise<void>
   /** Tell the open apps behind these rooms that their account's collections changed. Best effort. */
   tell(rooms: Promise<string[]> | string[]): Promise<void>
-  /** Send the invited address its notice. Best effort. */
-  announce(collectionId: string, added: { email: string; role: Role; hasAccount: boolean }): Promise<void>
+  /** Send the invited address its notice, naming the collection. Best effort. */
+  announce(collectionId: string, collectionName: string, added: { email: string; role: Role; hasAccount: boolean }): Promise<void>
   /** Carry on with work after the answer is sent. */
   later(work: Promise<unknown>): void
 }
@@ -102,6 +102,17 @@ export class Refusal extends OperationError {
     super(message, reason)
   }
 }
+
+/**
+ * The most changes one online list holds. On the free plan a Worker
+ * invocation makes at most 50 database queries, a batch counting as one.
+ * The costliest change, an invite, makes 6 of its own, counting what follows
+ * it after the answer, besides the batch and two reads the whole list shares;
+ * a move makes the same 3 however many documents it carries. A request with
+ * six invites makes 43, its sign-in lookup included.
+ */
+export const MOST_ONLINE = 6
+export const TOO_MANY_ONLINE = `A list of online changes holds at most ${MOST_ONLINE} changes.`
 
 type Args = Record<string, unknown>
 type Done = Omit<OnlineDone, 'change'>
@@ -131,9 +142,17 @@ function refusalOf(err: unknown, at: number, op: string): unknown {
 
 /** The online kind of a collection's channel, as one account reaches it in the Worker. */
 export function online(db: D1Database, userId: string, runtime: Runtime): Online {
-  const tellMembers = (collection: string) => runtime.later(runtime.tell(personalRoomsOfMembers(db, collection)))
+  // Read once for a whole list, however many of its changes need it, so a list's queries grow only by what each change must read itself.
+  let once = new Map<string, Promise<unknown>>()
+  const memo = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+    if (!once.has(key)) once.set(key, read())
+    return once.get(key) as Promise<T>
+  }
+  const membersRooms = (collection: string) => memo(`members:${collection}`, () => personalRoomsOfMembers(db, collection))
+  const nameHere = (collection: string) => memo(`name:${collection}`, () => nameOf(db, collection))
+  const tellMembers = (collection: string) => runtime.later(runtime.tell(membersRooms(collection)))
   const tellInvited = (collection: string, email: string) =>
-    runtime.later(runtime.tell(Promise.all([personalRoomOfAddress(db, email), personalRoomsOfMembers(db, collection)]).then((rooms) => rooms.flat())))
+    runtime.later(runtime.tell(Promise.all([personalRoomOfAddress(db, email), membersRooms(collection)]).then((rooms) => rooms.flat())))
   // A removal or a change of role does not wait for each room's next alarm.
   const recheckAll = (collection: string) => runtime.later(roomsOf(db, collection).then((rooms) => runtime.recheck([...rooms, listRoomOf(collection)])))
 
@@ -152,28 +171,20 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
   /** A move of what `which` names to the collection `to`: every document in it moved in the database, then listed there, then unlisted here. */
   async function move(collection: string, op: OnlineOp, which: { document: string } | { folder: string }, to: unknown): Promise<Step> {
     if (typeof to !== 'string') throw new CollectionError(400, 'Name the collection to move it to.')
-    if ('document' in which) {
-      // As for a document the account cannot reach, whichever collection it is in.
-      if (typeof which.document !== 'string' || (await locateDocument(db, userId, documentRoom(which.document))) !== collection) throw new CollectionError(404, 'No such document.')
-    } else {
-      const source = await membership(db, userId, collection)
-      if (!source) throw new CollectionError(404, 'No such collection.')
-      if (!canWrite(source.role)) throw new CollectionError(403, 'Readers cannot move documents.')
-      if (typeof which.folder !== 'string') throw new CollectionError(400, 'Name the folder to move.')
-      const target = await membership(db, userId, to)
-      if (!target) throw new CollectionError(404, 'No such collection.')
-      if (!canWrite(target.role)) throw new CollectionError(403, 'You can only read that collection.')
-    }
+    const id = 'document' in which ? which.document : which.folder
+    // Read once whatever the move carries: a request has a bounded number of database reads.
+    const source = await membership(db, userId, collection)
+    // A document the account cannot reach answers as one that does not exist, whichever collection it is in.
+    if (!source) throw new CollectionError(404, 'document' in which ? 'No such document.' : 'No such collection.')
+    if (!canWrite(source.role)) throw new CollectionError(403, 'Readers cannot move documents.')
+    if (typeof id !== 'string') throw new CollectionError(400, 'document' in which ? 'No such document.' : 'Name the folder to move.')
+    const target = await membership(db, userId, to)
+    if (!target) throw new CollectionError(404, 'No such collection.')
+    if (!canWrite(target.role)) throw new CollectionError(403, 'You can only read that collection.')
     if (to === collection) throw new CollectionError(400, 'It is already in that collection.')
     const taken = (await runtime.rooms(listRoomOf(collection), { call: 'read_moving', ...which })) as Moving
-    const plans: Plan[] = []
-    for (const listed of taken.documents) {
-      const room = documentRoom(listed.id)
-      if ((await locateDocument(db, userId, room)) !== collection) throw new CollectionError(404, 'No such document.')
-      plans.push(await moving(db, userId, room, to))
-    }
     return {
-      plan: joined(...plans),
+      plan: movingAll(db, taken.documents.map((listed) => documentRoom(listed.id)), collection, to),
       made: async () => {
         const documents = (await runtime.rooms(listRoomOf(to), { call: 'take_moved', ...taken })) as ListedDocument[]
         await runtime.rooms(listRoomOf(collection), { call: 'let_go', folders: taken.folders.map((folder) => folder.id), documents: taken.documents.map((listed) => listed.id) })
@@ -192,8 +203,10 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         const plan = await renaming(db, userId, collection, args.name)
         return {
           plan,
-          unchanged: typeof args.name === 'string' && args.name.trim() === (await nameOf(db, collection)),
+          unchanged: typeof args.name === 'string' && args.name.trim() === (await nameHere(collection)),
           made: async () => {
+            // Whatever names the collection after this, such as an invite of the same list, names it as it is now called.
+            once.delete(`name:${collection}`)
             tellMembers(collection)
             return { op }
           },
@@ -204,7 +217,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         return {
           plan: keep,
           unchanged: keep.days === keep.was,
-          foresee: async () => (keep.days < keep.was ? { of: { kind: 'collection', id: collection, name: await nameOf(db, collection) }, keeps: { days: keep.days, was: keep.was } } : null),
+          foresee: async () => (keep.days < keep.was ? { of: { kind: 'collection', id: collection, name: await nameHere(collection) }, keeps: { days: keep.days, was: keep.was } } : null),
           made: async () => ({ op, days: keep.days }) as Done,
         }
       }
@@ -215,7 +228,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
           counted: invite.counted,
           made: async () => {
             const added = { email: invite.address, role: invite.role, hasAccount: await hasAccount(db, invite.address) }
-            runtime.later(runtime.announce(collection, added))
+            runtime.later(nameHere(collection).then((name) => runtime.announce(collection, name, added)))
             tellInvited(collection, added.email)
             return { op, ...added } as Done
           },
@@ -259,11 +272,11 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
         // Leaving: the last editor's deletes the collection, which is made here rather than in the batch.
         const documents = async () => (await roomsOf(db, collection)).length
         return {
-          foresee: async () => ((await lastEditor(db, userId, collection)) ? { of: { kind: 'collection', id: collection, name: await nameOf(db, collection) }, documents: await documents() } : null),
+          foresee: async () => ((await lastEditor(db, userId, collection)) ? { of: { kind: 'collection', id: collection, name: await nameHere(collection) }, documents: await documents() } : null),
           made: async (accepting) => {
             if ((await removeMember(db, userId, collection, userId)) === 'last editor') {
               // Asked for by name, so a person who was not shown that the collection goes, because another editor left after they looked, is told first.
-              if (accepting.confirm !== true) throw new NeedsAccepting([{ change: 0, op, of: { kind: 'collection', id: collection, name: await nameOf(db, collection) }, documents: await documents() }])
+              if (accepting.confirm !== true) throw new NeedsAccepting([{ change: 0, op, of: { kind: 'collection', id: collection, name: await nameHere(collection) }, documents: await documents() }])
               await deleteWhole(collection)
               return { op, deleted: true } as Done
             }
@@ -289,7 +302,7 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
       case 'delete_collection': {
         const rooms = await roomsToDelete(db, userId, collection)
         return {
-          foresee: async () => ({ of: { kind: 'collection', id: collection, name: await nameOf(db, collection) }, documents: rooms.length }),
+          foresee: async () => ({ of: { kind: 'collection', id: collection, name: await nameHere(collection) }, documents: rooms.length }),
           made: async () => {
             await deleteWhole(collection)
             return { op }
@@ -325,8 +338,10 @@ export function online(db: D1Database, userId: string, runtime: Runtime): Online
 
   /** The list checked whole: every change refused before any is made, and what each does beyond what it names. */
   async function checked(collection: string, changes: unknown): Promise<{ ops: OnlineOp[]; steps: Step[] }> {
+    once = new Map()
     const all = changesOf(changes)
     if (kindOf(all) === 'mixed') throw new Refusal(MIXED, MIXED)
+    if (all.length > MOST_ONLINE) throw new Refusal(TOO_MANY_ONLINE, TOO_MANY_ONLINE)
     const listed = all.map((raw) => (typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Args) : {}))
     // The shape of the whole list is settled before any change of it is checked.
     for (const [at, args] of listed.entries()) {
