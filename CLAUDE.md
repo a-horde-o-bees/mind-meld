@@ -13,14 +13,6 @@ One repo running two live Cloudflare Workers: an always-current dev environment 
 
 Run from the repo root. There is no linter.
 
-```bash
-npm ci
-npm run typecheck      # every package; add -w @mind-meld/worker, -w @mind-meld/client or -w @mind-meld/core for one
-npm test
-npm run build          # client
-npm run dev            # the real Worker on :8787 via wrangler dev --env dev
-```
-
 Run only the checks for the paths a change touches, found with `git status --short` and `git diff --name-only origin/dev...HEAD`:
 
 | Changed path | Run from the repo root |
