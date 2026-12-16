@@ -71,6 +71,8 @@ One `packages/worker/wrangler.jsonc` defines two Workers. Nothing is shared betw
 
 Each address is a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) named in the environment's `routes`, on a zone in the same Cloudflare account. The deploy creates its DNS record and certificate. Each Worker also still answers on `mind-meld-<name>.a-horde-o-bees.workers.dev`, which `MIND_MELD_EXTRA_ORIGINS` trusts so a session that began there keeps working. Signing in happens only at the address in `APP_URL`: the sign-in screen moves there from any other host, and Google sign-in, email links and agents use it alone.
 
+The dev environment's addresses send `X-Robots-Tag: noindex`, so search engines leave them out. Its pages are static assets, so the header comes from `packages/client/public/_headers`, which names each dev host. Cloudflare adds the header by itself only to Preview URLs, not to a Worker's own workers.dev address or a Custom Domain. A host added to the dev environment is added to that file too, and the worker suite fails until it is.
+
 Every wrangler command names its environment with `--env <name>`, and Wrangler names each Worker `mind-meld-<name>`. The config's top level has no entry point, so a deploy without the flag fails.
 
 An environment is four things: an `env.<name>` block in `wrangler.jsonc`, a D1 database, a Worker with its own secrets, and a git branch that deploys it.
