@@ -1,0 +1,7 @@
+# The dev environment is not for search engines. Cloudflare adds this header itself only to Preview URLs, so each
+# address the dev Worker answers on is named here; the prod Worker's addresses are not.
+https://dev.mindmeld.ahordeobees.com/*
+  X-Robots-Tag: noindex
+
+https://mind-meld-dev.a-horde-o-bees.workers.dev/*
+  X-Robots-Tag: noindex
